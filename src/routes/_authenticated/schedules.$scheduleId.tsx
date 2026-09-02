@@ -1,0 +1,538 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { TopBar } from "@/components/app-shell";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import {
+  List as ListIcon, GanttChart, CalendarDays, CalendarRange, FileDown,
+  LayoutTemplate, Search, ChevronLeft, ChevronRight, Filter, X,
+} from "lucide-react";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import { exportScheduleToPdf } from "@/lib/schedule-export";
+import { DrawSchedule } from "@/components/draw-schedule";
+import { TaskPanel } from "@/components/schedule/task-panel";
+import { CategoryRail } from "@/components/schedule/category-rail";
+import { TemplateDialog } from "@/components/schedule/template-dialog";
+import { ListView, GanttView, CalendarView, type Grouped } from "@/components/schedule/views";
+import {
+  addDays, cascadeFrom, daysBetween, fmtDate, todayISO, parseISO, toISO,
+} from "@/lib/schedule-graph";
+import {
+  DEFAULT_FILTERS, TASK_TYPE_META, TASK_TYPES,
+  type ScheduleTask, type TaskLink, type ScheduleCategory, type ScheduleFilters, type TaskType,
+} from "@/lib/schedule-types";
+import { useProvidePageContext } from "@/lib/page-context";
+
+export const Route = createFileRoute("/_authenticated/schedules/$scheduleId")({
+  head: () => ({ meta: [{ title: "BuildOS — Schedule" }] }),
+  component: SchedulePage,
+});
+
+type ViewMode = "list" | "gantt" | "month" | "week";
+
+function SchedulePage() {
+  const { scheduleId } = Route.useParams();
+  const qc = useQueryClient();
+  const [view, setView] = useState<ViewMode>("list");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [filters, setFilters] = useState<ScheduleFilters>(DEFAULT_FILTERS);
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [anchor, setAnchor] = useState<string>(todayISO());
+  const [showFilters, setShowFilters] = useState(false);
+
+  const { data: schedule } = useQuery({
+    queryKey: ["schedule", scheduleId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("schedules").select("*").eq("id", scheduleId).single();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const { data: tasks = [] } = useQuery({
+    queryKey: ["schedule_tasks", scheduleId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedule_tasks").select("*").eq("schedule_id", scheduleId).order("sort_order");
+      if (error) throw error;
+      return (data ?? []) as ScheduleTask[];
+    },
+  });
+
+  const { data: links = [] } = useQuery({
+    queryKey: ["schedule_task_links", scheduleId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedule_task_links").select("*").eq("schedule_id", scheduleId);
+      if (error) throw error;
+      return (data ?? []) as TaskLink[];
+    },
+  });
+
+  const { data: categories = [] } = useQuery({
+    queryKey: ["schedule_categories", scheduleId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedule_categories").select("*")
+        .or(`schedule_id.eq.${scheduleId},schedule_id.is.null`)
+        .order("position");
+      if (error) throw error;
+      return (data ?? []) as ScheduleCategory[];
+    },
+  });
+
+  // Property/deal context so Foreman knows which schedule is on screen.
+  const { data: contextLabel } = useQuery({
+    queryKey: ["schedule_context", scheduleId, schedule?.deal_id, schedule?.project_id],
+    enabled: !!schedule,
+    queryFn: async () => {
+      if (schedule?.deal_id) {
+        const { data } = await supabase
+          .from("deals").select("address, city, state").eq("id", schedule.deal_id).maybeSingle();
+        if (data) return [data.address, data.city, data.state].filter(Boolean).join(", ");
+      }
+      if (schedule?.project_id) {
+        const { data } = await supabase.from("projects").select("name").eq("id", schedule.project_id).maybeSingle();
+        if (data?.name) return data.name;
+      }
+      return schedule?.title ?? "";
+    },
+  });
+
+  useProvidePageContext(
+    schedule
+      ? `The user is viewing the build schedule "${schedule.title}"${
+          contextLabel ? ` for the property ${contextLabel}` : ""
+        } (schedule_id=${scheduleId}${schedule.deal_id ? `, deal_id=${schedule.deal_id}` : ""}). ` +
+        `It has ${tasks.length} tasks. Assume any schedule or task question refers to this schedule — do not ask which property.`
+      : null,
+  );
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["schedule_tasks", scheduleId] });
+    qc.invalidateQueries({ queryKey: ["schedule_task_links", scheduleId] });
+  };
+
+  /* ---------------- mutations ---------------- */
+
+  const patchTask = async (id: string, patch: Partial<ScheduleTask>) => {
+    const { error } = await supabase.from("schedule_tasks").update(patch as never).eq("id", id);
+    if (error) { toast.error(error.message); return; }
+    invalidate();
+  };
+
+  /** Moves a task and cascades every linked downstream task. */
+  const changeDates = async (
+    id: string,
+    patch: { start_date?: string; duration_days?: number; end_date?: string },
+  ) => {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) return;
+    const start = patch.start_date ?? t.start_date;
+    const dur = patch.end_date
+      ? Math.max(1, daysBetween(start, patch.end_date) + 1)
+      : Math.max(1, Math.round(patch.duration_days ?? t.duration_days));
+    const end = addDays(start, dur - 1);
+
+    const { error } = await supabase
+      .from("schedule_tasks")
+      .update({ start_date: start, end_date: end, duration_days: dur } as never)
+      .eq("id", id);
+    if (error) { toast.error(error.message); return; }
+
+    const next = tasks.map((x) =>
+      x.id === id ? { ...x, start_date: start, end_date: end, duration_days: dur } : x,
+    );
+    const shifts = cascadeFrom(id, next, links);
+    if (shifts.length) {
+      await Promise.all(
+        shifts.map((s) =>
+          supabase.from("schedule_tasks")
+            .update({ start_date: s.start_date, end_date: s.end_date } as never).eq("id", s.id),
+        ),
+      );
+      toast.success(`${shifts.length} linked task${shifts.length === 1 ? "" : "s"} rescheduled`);
+    }
+    invalidate();
+  };
+
+  const addTask = async (categoryId: string | null) => {
+    if (!schedule) return;
+    const cat = categories.find((c) => c.id === categoryId);
+    const siblings = tasks.filter((t) => (t.category_id ?? null) === categoryId);
+    const last = siblings[siblings.length - 1];
+    const start = last ? addDays(last.end_date, 1) : schedule.start_date;
+    const { data, error } = await supabase.from("schedule_tasks").insert({
+      schedule_id: scheduleId,
+      owner_id: schedule.owner_id,
+      category_id: categoryId,
+      phase: cat?.name ?? "General",
+      name: "New task",
+      task_type: "build",
+      start_date: start,
+      end_date: start,
+      duration_days: 1,
+      sort_order: tasks.length,
+      status: "Open",
+    } as never).select("id").single();
+    if (error) { toast.error(error.message); return; }
+    invalidate();
+    setOpenTaskId(data.id);
+  };
+
+  const deleteTask = async (id: string) => {
+    const { error } = await supabase.from("schedule_tasks").delete().eq("id", id);
+    if (error) { toast.error(error.message); return; }
+    setOpenTaskId(null);
+    invalidate();
+    toast.success("Task deleted");
+  };
+
+  /* ---------------- filtering + grouping ---------------- */
+
+  const filtered = useMemo(() => {
+    const q = filters.search.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (q && !(`${t.name} ${t.cost_code ?? ""} ${t.assignee ?? ""}`.toLowerCase().includes(q))) return false;
+      if (filters.status === "incomplete" && t.status === "Completed") return false;
+      if (filters.status === "complete" && t.status !== "Completed") return false;
+      if (filters.assignment === "unassigned" && (t.assignee || t.vendor_id || t.assignee_member_id)) return false;
+      if (filters.type !== "all" && t.task_type !== filters.type) return false;
+      if (filters.categoryId !== "all" && (t.category_id ?? "__none") !== filters.categoryId) return false;
+      if (filters.behind) {
+        const v = t.baseline_end ? daysBetween(t.baseline_end, t.actual_end || t.end_date) : 0;
+        if (v <= 0) return false;
+      }
+      return true;
+    });
+  }, [tasks, filters]);
+
+  const groups: Grouped[] = useMemo(() => {
+    const map = new Map<string, ScheduleTask[]>();
+    for (const c of categories) map.set(c.id, []);
+    for (const t of filtered) {
+      const key = t.category_id && map.has(t.category_id) ? t.category_id : `phase:${t.phase || "General"}`;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(t);
+    }
+    return [...map.entries()]
+      .filter(([, items]) => items.length > 0)
+      .map(([key, items]) => ({
+        key,
+        label: key.startsWith("phase:")
+          ? key.slice(6)
+          : categories.find((c) => c.id === key)?.name ?? "Category",
+        items,
+      }));
+  }, [filtered, categories]);
+
+  const counts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const t of tasks) if (t.category_id) c[t.category_id] = (c[t.category_id] ?? 0) + 1;
+    return c;
+  }, [tasks]);
+
+  const openTask = tasks.find((t) => t.id === openTaskId) ?? null;
+
+  const activeFilterCount =
+    (filters.status !== "all" ? 1 : 0) +
+    (filters.assignment !== "all" ? 1 : 0) +
+    (filters.type !== "all" ? 1 : 0) +
+    (filters.behind ? 1 : 0) +
+    (filters.categoryId !== "all" ? 1 : 0);
+
+  if (!schedule) {
+    return <><TopBar title="Schedule" /><div className="p-8 text-sm text-muted-foreground">Loading…</div></>;
+  }
+
+  const shiftAnchor = (dir: 1 | -1) => {
+    const d = parseISO(anchor);
+    if (view === "week") d.setUTCDate(d.getUTCDate() + dir * 7);
+    else d.setUTCMonth(d.getUTCMonth() + dir);
+    setAnchor(toISO(d));
+  };
+
+  const VIEWS: { key: ViewMode; label: string; Icon: typeof ListIcon }[] = [
+    { key: "list", label: "List", Icon: ListIcon },
+    { key: "gantt", label: "Gantt", Icon: GanttChart },
+    { key: "month", label: "Month", Icon: CalendarDays },
+    { key: "week", label: "Week", Icon: CalendarRange },
+  ];
+
+  return (
+    <>
+      <TopBar title={schedule.title} />
+      <div className="p-4 sm:p-8 max-w-[1700px] space-y-5">
+        {/* header row */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs font-mono uppercase text-muted-foreground">
+            Start {fmtDate(schedule.start_date)} · {tasks.length} tasks
+            {contextLabel ? ` · ${contextLabel}` : ""}
+            {schedule.estimate_id && (
+              <>
+                {" · "}
+                <Link
+                  to="/estimates/$estimateId"
+                  params={{ estimateId: schedule.estimate_id }}
+                  className="text-accent-yellow hover:underline"
+                >
+                  Back to estimate
+                </Link>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex border border-border rounded overflow-hidden">
+              {VIEWS.map((v) => (
+                <button
+                  key={v.key}
+                  onClick={() => setView(v.key)}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-mono uppercase flex items-center gap-1.5 border-l border-border first:border-l-0",
+                    view === v.key
+                      ? "bg-accent-yellow/15 text-accent-yellow"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <v.Icon className="size-3.5" /> <span className="hidden sm:inline">{v.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => setTemplatesOpen(true)}
+              className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
+            >
+              <LayoutTemplate className="size-3.5" /> <span className="hidden sm:inline">Templates</span>
+            </button>
+
+            <button
+              onClick={async () => {
+                await exportScheduleToPdf({ schedule, tasks: filtered, address: contextLabel || schedule.title });
+                toast.success("PDF exported");
+              }}
+              className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
+            >
+              <FileDown className="size-3.5" /> <span className="hidden sm:inline">Export</span>
+            </button>
+          </div>
+        </div>
+
+        {/* filter bar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+            <Input
+              value={filters.search}
+              onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
+              placeholder="Search tasks, cost codes, assignees"
+              className="h-9 pl-8 text-sm"
+            />
+          </div>
+
+          <button
+            onClick={() => setShowFilters((s) => !s)}
+            className={cn(
+              "inline-flex items-center gap-1.5 border rounded px-3 h-9 text-xs font-mono uppercase",
+              activeFilterCount ? "border-accent-yellow text-accent-yellow" : "border-border text-muted-foreground",
+            )}
+          >
+            <Filter className="size-3.5" /> Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}
+          </button>
+
+          {(view === "month" || view === "week") && (
+            <div className="inline-flex items-center gap-1 ml-auto">
+              <button onClick={() => shiftAnchor(-1)} className="border border-border rounded p-1.5 hover:bg-muted/20">
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <span className="text-xs font-mono uppercase w-[130px] text-center">
+                {parseISO(anchor).toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+              </span>
+              <button onClick={() => shiftAnchor(1)} className="border border-border rounded p-1.5 hover:bg-muted/20">
+                <ChevronRight className="size-3.5" />
+              </button>
+              <button
+                onClick={() => setAnchor(todayISO())}
+                className="border border-border rounded px-2 py-1.5 text-[10px] font-mono uppercase hover:bg-muted/20"
+              >
+                Today
+              </button>
+            </div>
+          )}
+        </div>
+
+        {showFilters && (
+          <div className="flex flex-wrap items-center gap-2 border border-border rounded-lg p-3 bg-card">
+            <Select
+              value={filters.status}
+              onValueChange={(v) => setFilters((f) => ({ ...f, status: v as ScheduleFilters["status"] }))}
+            >
+              <SelectTrigger className="h-8 w-[150px] text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                <SelectItem value="incomplete">Incomplete</SelectItem>
+                <SelectItem value="complete">Complete</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={filters.assignment}
+              onValueChange={(v) => setFilters((f) => ({ ...f, assignment: v as ScheduleFilters["assignment"] }))}
+            >
+              <SelectTrigger className="h-8 w-[150px] text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Anyone</SelectItem>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={filters.type}
+              onValueChange={(v) => setFilters((f) => ({ ...f, type: v as TaskType | "all" }))}
+            >
+              <SelectTrigger className="h-8 w-[150px] text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All task types</SelectItem>
+                {TASK_TYPES.map((k) => (
+                  <SelectItem key={k} value={k}>{TASK_TYPE_META[k].label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <button
+              onClick={() => setFilters((f) => ({ ...f, behind: !f.behind }))}
+              className={cn(
+                "h-8 px-3 rounded border text-xs font-mono uppercase",
+                filters.behind ? "border-red-500 text-red-500" : "border-border text-muted-foreground",
+              )}
+            >
+              Behind baseline
+            </button>
+
+            {activeFilterCount > 0 && (
+              <button
+                onClick={() => setFilters((f) => ({ ...DEFAULT_FILTERS, search: f.search }))}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+              >
+                <X className="size-3" /> Clear
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* legend */}
+        <div className="flex flex-wrap gap-2">
+          {TASK_TYPES.map((k) => {
+            const m = TASK_TYPE_META[k];
+            return (
+              <span
+                key={k}
+                className={cn(
+                  "text-[10px] font-mono uppercase border rounded px-2 py-1 inline-flex items-center gap-1.5",
+                  m.chipClass,
+                )}
+              >
+                <m.Icon className="size-3" /> {m.label}
+              </span>
+            );
+          })}
+        </div>
+
+        {/* body */}
+        <div className="flex flex-col lg:flex-row gap-5 items-start">
+          <CategoryRail
+            categories={categories}
+            counts={counts}
+            scheduleId={scheduleId}
+            ownerId={schedule.owner_id}
+            activeId={filters.categoryId}
+            onSelect={(id) => setFilters((f) => ({ ...f, categoryId: id }))}
+            onAddTask={addTask}
+          />
+
+          <div className="flex-1 min-w-0 w-full space-y-5">
+            {filtered.length === 0 ? (
+              <div className="border border-border rounded-lg p-12 text-center text-sm text-muted-foreground">
+                {tasks.length === 0
+                  ? "No tasks yet — add one from the category rail, or import a template."
+                  : "No tasks match these filters."}
+              </div>
+            ) : view === "list" ? (
+              <ListView
+                groups={groups}
+                collapsed={collapsed}
+                toggleGroup={(key) => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+                onOpen={(t) => setOpenTaskId(t.id)}
+                onToggleDone={(t, done) =>
+                  patchTask(t.id, {
+                    status: done ? "Completed" : "Open",
+                    percent_complete: done ? 100 : 0,
+                    actual_end: done ? (t.actual_end ?? todayISO()) : null,
+                  })
+                }
+                onAddTask={(groupKey) =>
+                  addTask(groupKey.startsWith("phase:") ? null : groupKey)
+                }
+              />
+            ) : view === "gantt" ? (
+              <GanttView
+                groups={groups}
+                tasks={filtered}
+                links={links}
+                onOpen={(t) => setOpenTaskId(t.id)}
+                onMove={(t, newStart, dur) =>
+                  changeDates(t.id, { start_date: newStart, duration_days: dur })
+                }
+              />
+            ) : (
+              <CalendarView
+                tasks={filtered}
+                mode={view === "month" ? "month" : "week"}
+                anchor={anchor}
+                onOpen={(t) => setOpenTaskId(t.id)}
+              />
+            )}
+
+            <DrawSchedule
+              scheduleId={scheduleId}
+              estimateId={schedule.estimate_id}
+              scheduleStart={schedule.start_date}
+              ownerId={schedule.owner_id}
+            />
+          </div>
+        </div>
+      </div>
+
+      <TaskPanel
+        task={openTask}
+        tasks={tasks}
+        links={links}
+        categories={categories}
+        scheduleId={scheduleId}
+        ownerId={schedule.owner_id}
+        onClose={() => setOpenTaskId(null)}
+        onPatch={patchTask}
+        onDatesChanged={changeDates}
+        onDelete={deleteTask}
+      />
+
+      <TemplateDialog
+        open={templatesOpen}
+        onOpenChange={setTemplatesOpen}
+        scheduleId={scheduleId}
+        ownerId={schedule.owner_id}
+        scheduleStart={schedule.start_date}
+        tasks={tasks}
+        categories={categories}
+        onImported={invalidate}
+      />
+    </>
+  );
+}

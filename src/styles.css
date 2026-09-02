@@ -1,0 +1,263 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+
+  /* Blueprint Authority — indigo primary, amber accent. Legacy aliases keep
+     existing components themed without per-file edits. */
+  --color-accent-yellow: var(--accent-amber);
+  --color-accent-orange: var(--accent-amber-deep);
+  --color-brand-blue: var(--primary);
+  --color-brand-cyan: var(--primary-soft);
+  --color-brand-deep: var(--primary-deep);
+  --color-navy: var(--primary-deep);
+  --color-navy-soft: var(--primary);
+  --color-sky: var(--primary-soft);
+  --color-primary-deep: var(--primary-deep);
+  --color-accent-amber: var(--accent-amber);
+  --color-accent-amber-deep: var(--accent-amber-deep);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --font-display: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-accent: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", monospace;
+}
+
+/* Blueprint Authority — Stripe-tier finance trust + builder warmth.
+   BG #F7F8FA · Surface #FFF · Ink #1A1F2E · Primary indigo #2B3B8F · Amber #F5A623 */
+:root {
+  --radius: 1.25rem;
+
+  --background: oklch(0.978 0.003 255);     /* #F7F8FA cool off-white */
+  --foreground: oklch(0.22 0.025 260);      /* #1A1F2E deep ink */
+
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.22 0.025 260);
+
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.22 0.025 260);
+
+  /* Primary = Blueprint Indigo #2B3B8F */
+  --primary: oklch(0.41 0.14 268);
+  --primary-foreground: oklch(0.99 0.003 255);
+  --primary-deep: oklch(0.30 0.12 268);     /* deeper indigo for headings/hover */
+  --primary-soft: oklch(0.72 0.10 262);     /* mid indigo for gradients/sky */
+
+  --secondary: oklch(0.96 0.005 255);
+  --secondary-foreground: oklch(0.28 0.03 260);
+
+  --muted: oklch(0.96 0.005 255);
+  --muted-foreground: oklch(0.50 0.02 258);
+
+  /* Builder warmth — soft amber chip */
+  --accent: oklch(0.96 0.04 85);
+  --accent-foreground: oklch(0.42 0.12 65);
+
+  /* Amber accent — CTAs highlights, warning, hero glints */
+  --accent-amber: oklch(0.78 0.15 75);       /* #F5A623 */
+  --accent-amber-deep: oklch(0.62 0.14 60);  /* deeper amber */
+
+  --destructive: oklch(0.58 0.22 25);
+  --destructive-foreground: oklch(1 0 0);
+
+  --border: oklch(0.92 0.005 258);
+  --input: oklch(0.95 0.005 258);
+  --ring: oklch(0.41 0.14 268);
+
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.25 0.025 260);
+  --sidebar-primary: oklch(0.41 0.14 268);
+  --sidebar-primary-foreground: oklch(0.99 0.003 255);
+  --sidebar-accent: oklch(0.96 0.01 260);
+  --sidebar-accent-foreground: oklch(0.30 0.12 268);
+  --sidebar-border: oklch(0.92 0.005 258);
+  --sidebar-ring: oklch(0.41 0.14 268);
+
+  /* Premium indigo-tinted shadow */
+  --shadow-elegant:
+    0 1px 0 color-mix(in oklab, var(--foreground) 3%, transparent),
+    0 1px 2px color-mix(in oklab, var(--foreground) 5%, transparent),
+    0 14px 32px -18px color-mix(in oklab, var(--primary-deep) 35%, transparent);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html, body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "ss01", "cv11";
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    color: oklch(0.18 0.025 260);
+  }
+
+  h1, h2 {
+    letter-spacing: -0.03em;
+  }
+
+  /* Financial / data legibility — align number columns */
+  table, .tabular-nums, [class*="font-mono"] {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+}
+
+
+
+
+/* Flat warm canvas */
+@utility blueprint-grid {
+  background-color: var(--color-background);
+}
+
+/* Signature gradient: deep indigo → indigo, with amber-tinted alt utility */
+@utility brand-gradient {
+  background-image: linear-gradient(135deg, var(--primary-deep) 0%, var(--primary) 60%, var(--primary-soft) 100%);
+}
+
+@utility brand-gradient-text {
+  background-image: linear-gradient(135deg, var(--primary-deep) 0%, var(--primary) 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+@utility amber-gradient {
+  background-image: linear-gradient(135deg, var(--accent-amber) 0%, var(--accent-amber-deep) 100%);
+}
+
+@utility shadow-elegant {
+  box-shadow: var(--shadow-elegant);
+}
+
+/* =====================================================================
+   Client-ready document styling (Development Memo, Pitch Deck outline)
+   Applies on-screen polish and print/PDF-export refinements.
+   ===================================================================== */
+.memo-doc,
+.deck-doc {
+  color: var(--foreground);
+  font-family: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "ss01", "cv11";
+  letter-spacing: -0.005em;
+  line-height: 1.6;
+}
+.memo-doc h1,
+.memo-doc h2,
+.memo-doc h3,
+.deck-doc h1,
+.deck-doc h2 {
+  letter-spacing: -0.02em;
+}
+.memo-doc p,
+.deck-doc p {
+  color: color-mix(in oklab, var(--foreground) 88%, transparent);
+}
+
+@media print {
+  @page {
+    size: Letter;
+    margin: 0.6in 0.65in 0.75in 0.65in;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+  }
+  /* Hide app chrome so only the document prints */
+  .print\:hidden,
+  [role="dialog"] > button[aria-label="Close"],
+  header,
+  nav,
+  aside,
+  footer.app-footer {
+    display: none !important;
+  }
+  [role="dialog"],
+  [data-radix-dialog-content] {
+    position: static !important;
+    transform: none !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  .memo-doc,
+  .deck-doc {
+    font-size: 10.5pt;
+    line-height: 1.55;
+    color: #111 !important;
+  }
+  .memo-doc h1,
+  .deck-doc h1 {
+    font-size: 20pt;
+  }
+  .memo-doc h2,
+  .deck-doc h2 {
+    font-size: 11pt;
+  }
+  .memo-doc section,
+  .deck-doc > div {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .memo-doc header,
+  .memo-doc footer,
+  .deck-doc header,
+  .deck-doc footer {
+    break-inside: avoid;
+  }
+}
+

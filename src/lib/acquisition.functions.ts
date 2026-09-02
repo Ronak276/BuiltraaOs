@@ -1,0 +1,454 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { MODEL } from "@/lib/ai-model";
+
+const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+
+const ExtractInput = z.object({
+  dealId: z.string().uuid(),
+  storagePath: z.string().min(1),
+  fileName: z.string().min(1),
+});
+
+const EXTRACT_TOOL = {
+  name: "emit_contract_data",
+  description:
+    "Emit the key business terms extracted from a real-estate purchase contract PDF. Use null for any field that is not clearly stated in the document — do not guess.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "purchase_price",
+      "contract_date",
+      "close_date",
+      "buyer",
+      "seller",
+      "title_company",
+      "agent",
+      "earnest_money",
+      "feasibility_period_days",
+      "notable_terms",
+    ],
+    properties: {
+      purchase_price: { type: ["number", "null"], description: "Purchase price in USD." },
+      contract_date: { type: ["string", "null"], description: "ISO date YYYY-MM-DD the contract was signed / effective." },
+      close_date: { type: ["string", "null"], description: "ISO date YYYY-MM-DD scheduled closing." },
+      buyer: { type: ["string", "null"] },
+      seller: { type: ["string", "null"] },
+      title_company: { type: ["string", "null"] },
+      agent: { type: ["string", "null"], description: "Listing or buyer agent name(s) if stated." },
+      earnest_money: { type: ["number", "null"], description: "Earnest money deposit in USD." },
+      feasibility_period_days: { type: ["number", "null"], description: "Inspection / feasibility window in days." },
+      notable_terms: {
+        type: "array",
+        description: "Short bullets of contingencies, seller credits, or unusual provisions.",
+        items: { type: "string" },
+      },
+    },
+  },
+} as const;
+
+export const extractPurchaseContract = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => ExtractInput.parse(input))
+  .handler(async ({ data, context }) => {
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+
+    // Verify deal ownership (RLS will also enforce)
+    const { data: deal, error: dealErr } = await context.supabase
+      .from("deals")
+      .select("id, owner_id, documents")
+      .eq("id", data.dealId)
+      .maybeSingle();
+    if (dealErr) throw new Error(dealErr.message);
+    if (!deal) throw new Error("Deal not found");
+
+    // Download the uploaded contract from storage
+    const { data: file, error: dlErr } = await context.supabase
+      .storage.from("deal-files")
+      .download(data.storagePath);
+    if (dlErr || !file) throw new Error(dlErr?.message || "Could not download contract");
+
+    const buf = new Uint8Array(await file.arrayBuffer());
+    // base64 encode
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < buf.length; i += chunk) {
+      binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+    }
+    const b64 = btoa(binary);
+
+    const res = await fetch(ANTHROPIC_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 4096,
+        system:
+          "You extract business terms from US residential real-estate purchase contracts. Read only the supplied PDF. Do NOT browse the web. Return null for any field that is not explicitly present. Always submit your output via the provided tool.",
+        tools: [EXTRACT_TOOL],
+        tool_choice: { type: "tool", name: EXTRACT_TOOL.name },
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "document",
+                source: { type: "base64", media_type: "application/pdf", data: b64 },
+              },
+              {
+                type: "text",
+                text: "Extract the contract terms from this purchase agreement.",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Anthropic ${res.status}: ${text}`);
+    }
+    const json = (await res.json()) as {
+      content: Array<{ type: string; name?: string; input?: unknown }>;
+    };
+    const toolUse = json.content.find((c) => c.type === "tool_use" && c.name === EXTRACT_TOOL.name);
+    if (!toolUse?.input) throw new Error("Model did not return the expected tool call");
+    const extracted = toolUse.input as {
+      purchase_price: number | null;
+      contract_date: string | null;
+      close_date: string | null;
+      buyer: string | null;
+      seller: string | null;
+      title_company: string | null;
+      agent: string | null;
+      earnest_money: number | null;
+      feasibility_period_days: number | null;
+      notable_terms: string[];
+    };
+
+    // Upsert into deal_acquisition + prefill matching fields
+    const prefill: {
+      deal_id: string;
+      owner_id: string;
+      contract_storage_path: string;
+      contract_file_name: string;
+      ai_extraction: typeof extracted;
+      ai_extracted_at: string;
+      purchase_price?: number;
+      contract_date?: string;
+      tentative_close_date?: string;
+      title_company?: string;
+      listing_agent?: string;
+      feasibility_period_days?: number;
+    } = {
+      deal_id: data.dealId,
+      owner_id: context.userId,
+      contract_storage_path: data.storagePath,
+      contract_file_name: data.fileName,
+      ai_extraction: extracted,
+      ai_extracted_at: new Date().toISOString(),
+    };
+    if (typeof extracted.purchase_price === "number") prefill.purchase_price = extracted.purchase_price;
+    if (extracted.contract_date) prefill.contract_date = extracted.contract_date;
+    if (extracted.close_date) prefill.tentative_close_date = extracted.close_date;
+    if (extracted.title_company) prefill.title_company = extracted.title_company;
+    if (extracted.agent) prefill.listing_agent = extracted.agent;
+    if (typeof extracted.feasibility_period_days === "number") prefill.feasibility_period_days = extracted.feasibility_period_days;
+
+
+    const { error: upsertErr } = await context.supabase
+      .from("deal_acquisition")
+      .upsert(prefill, { onConflict: "deal_id" });
+    if (upsertErr) throw new Error(upsertErr.message);
+
+    // Append to document vault on the deal
+    const existing = Array.isArray(deal.documents) ? (deal.documents as unknown[]) : [];
+    const docEntry = {
+      id: crypto.randomUUID(),
+      name: data.fileName,
+      kind: "purchase_contract",
+      storage_path: data.storagePath,
+      bucket: "deal-files",
+      added_at: new Date().toISOString(),
+    };
+    await context.supabase
+      .from("deals")
+      .update({ documents: [...existing, docEntry] as never })
+      .eq("id", data.dealId);
+
+    return { extracted, storagePath: data.storagePath, fileName: data.fileName };
+  });
+
+
+/* ==================================================================== */
+/*  FINAL SETTLEMENT STATEMENT (ALTA / HUD-1) EXTRACTION + ALLOCATION    */
+/* ==================================================================== */
+
+const SettlementInput = z.object({
+  dealId: z.string().uuid(),
+  storagePath: z.string().min(1),
+  fileName: z.string().min(1),
+});
+
+/** Buckets every settlement line is allocated to. Kept in sync with the underwriting model. */
+export const SETTLEMENT_BUCKETS = [
+  "land_purchase",
+  "acquisition_fee",
+  "taxes",
+  "lender_fees",
+  "insurance",
+  "commissions",
+  "credits",
+  "other",
+] as const;
+
+export type SettlementBucket = (typeof SETTLEMENT_BUCKETS)[number];
+
+export type SettlementLine = {
+  label: string;
+  amount: number;
+  bucket: SettlementBucket;
+  paid_by: "buyer" | "seller" | "shared" | "unknown";
+  note: string | null;
+};
+
+export type SettlementExtraction = {
+  document_type: "alta" | "hud1" | "closing_disclosure" | "other";
+  closing_date: string | null;
+  buyer: string | null;
+  seller: string | null;
+  property_address: string | null;
+  contract_sales_price: number | null;
+  cash_to_close: number | null;
+  lines: SettlementLine[];
+  warnings: string[];
+};
+
+const SETTLEMENT_TOOL = {
+  name: "emit_settlement_statement",
+  description:
+    "Emit every charge and credit from a final ALTA Settlement Statement, HUD-1, or Closing Disclosure, with each line allocated to a development-budget bucket.",
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "document_type",
+      "closing_date",
+      "buyer",
+      "seller",
+      "property_address",
+      "contract_sales_price",
+      "cash_to_close",
+      "lines",
+      "warnings",
+    ],
+    properties: {
+      document_type: { type: "string", enum: ["alta", "hud1", "closing_disclosure", "other"] },
+      closing_date: { type: ["string", "null"], description: "ISO date YYYY-MM-DD of disbursement/closing." },
+      buyer: { type: ["string", "null"] },
+      seller: { type: ["string", "null"] },
+      property_address: { type: ["string", "null"] },
+      contract_sales_price: { type: ["number", "null"], description: "Sales price of the land/property in USD." },
+      cash_to_close: { type: ["number", "null"], description: "Total cash from buyer at closing, USD." },
+      lines: {
+        type: "array",
+        description:
+          "Every itemized charge or credit on the statement. Include only lines with a stated dollar amount. Do not invent lines.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["label", "amount", "bucket", "paid_by", "note"],
+          properties: {
+            label: { type: "string", description: "The line description exactly as printed." },
+            amount: { type: "number", description: "USD. Positive for a charge, negative for a credit to the buyer." },
+            bucket: {
+              type: "string",
+              enum: [...SETTLEMENT_BUCKETS],
+              description:
+                "land_purchase = the sales price of the property itself. acquisition_fee = title, escrow, settlement, closing, recording, survey, legal, endorsements, courier, wire, HOA transfer, diligence. taxes = property/county/city tax prorations, transfer/documentary stamp and intangible taxes. lender_fees = origination, points, underwriting, appraisal, credit report, lender title policy, prepaid interest, mortgage insurance, lender escrow deposits. insurance = hazard/owner's insurance premiums and reserves. commissions = real-estate broker commissions. credits = seller credits and other amounts reducing buyer cash. other = anything that fits none of the above.",
+            },
+            paid_by: { type: "string", enum: ["buyer", "seller", "shared", "unknown"] },
+            note: { type: ["string", "null"], description: "Only when the allocation needs explaining." },
+          },
+        },
+      },
+      warnings: {
+        type: "array",
+        description: "Anything unreadable, ambiguous, or that the user should verify manually.",
+        items: { type: "string" },
+      },
+    },
+  },
+} as const;
+
+const SETTLEMENT_SYSTEM = `You are a real-estate development accountant. You read FINAL closing documents (ALTA Settlement Statement, HUD-1, or Closing Disclosure) for a land or property acquisition and turn them into a clean development-budget cost allocation.
+
+Rules:
+- Read ONLY the supplied PDF. Never browse the web. Never infer amounts that are not printed.
+- Capture the BUYER's side of the statement. Seller-paid lines may be captured with paid_by "seller" but must not be double counted as buyer cost.
+- Every line keeps its printed label. Amounts are plain USD numbers, no symbols or commas.
+- Buyer credits (seller credits, deposits already paid, prorations in the buyer's favor) are negative amounts in the "credits" bucket.
+- The sales price of the property goes to land_purchase exactly once.
+- When a line could belong in two buckets, choose the one a developer would use for underwriting, and explain it in "note".
+- If the document is not a final settlement statement, still extract what you can and say so in "warnings".
+- Always submit your answer through the provided tool.`;
+
+export const extractSettlementStatement = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => SettlementInput.parse(input))
+  .handler(async ({ data, context }) => {
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+
+    const { data: deal, error: dealErr } = await context.supabase
+      .from("deals")
+      .select("id, owner_id, documents")
+      .eq("id", data.dealId)
+      .maybeSingle();
+    if (dealErr) throw new Error(dealErr.message);
+    if (!deal) throw new Error("Deal not found");
+
+    const { data: file, error: dlErr } = await context.supabase
+      .storage.from("deal-files")
+      .download(data.storagePath);
+    if (dlErr || !file) throw new Error(dlErr?.message || "Could not download the closing statement");
+
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < buf.length; i += chunk) {
+      binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+    }
+    const b64 = btoa(binary);
+
+    const res = await fetch(ANTHROPIC_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 8192,
+        system: SETTLEMENT_SYSTEM,
+        tools: [SETTLEMENT_TOOL],
+        tool_choice: { type: "tool", name: SETTLEMENT_TOOL.name },
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } },
+              {
+                type: "text",
+                text: "Extract every charge and credit from this final closing statement and allocate each one to a development-budget bucket.",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Anthropic ${res.status}: ${text}`);
+    }
+    const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };
+    const toolUse = json.content.find((c) => c.type === "tool_use" && c.name === SETTLEMENT_TOOL.name);
+    if (!toolUse?.input) throw new Error("Foreman could not read that closing statement — try a clearer PDF.");
+    const extracted = toolUse.input as SettlementExtraction;
+
+    const allocations = summarizeSettlement(extracted);
+
+    const patch: Record<string, unknown> = {
+      deal_id: data.dealId,
+      owner_id: context.userId,
+      settlement_storage_path: data.storagePath,
+      settlement_file_name: data.fileName,
+      settlement_doc_type: extracted.document_type,
+      settlement_extraction: extracted,
+      settlement_allocations: allocations,
+      settlement_extracted_at: new Date().toISOString(),
+    };
+    if (typeof extracted.contract_sales_price === "number") patch.purchase_price = extracted.contract_sales_price;
+    if (extracted.closing_date) patch.actual_close_date = extracted.closing_date;
+    if (allocations.acquisition_fee > 0) patch.other_acquisition_costs = allocations.acquisition_fee;
+    if (allocations.commissions > 0) patch.commission_fees = allocations.commissions;
+
+    const { error: upsertErr } = await context.supabase
+      .from("deal_acquisition")
+      .upsert(patch as never, { onConflict: "deal_id" });
+    if (upsertErr) throw new Error(upsertErr.message);
+
+    const existing = Array.isArray(deal.documents) ? (deal.documents as unknown[]) : [];
+    await context.supabase
+      .from("deals")
+      .update({
+        documents: [
+          ...existing,
+          {
+            id: crypto.randomUUID(),
+            name: data.fileName,
+            kind: "settlement_statement",
+            storage_path: data.storagePath,
+            bucket: "deal-files",
+            added_at: new Date().toISOString(),
+          },
+        ] as never,
+      })
+      .eq("id", data.dealId);
+
+    return { extracted, allocations, storagePath: data.storagePath, fileName: data.fileName };
+  });
+
+/** Roll the extracted lines up into the buckets the underwriting calculator consumes. */
+export function summarizeSettlement(e: SettlementExtraction) {
+  const totals: Record<SettlementBucket, number> = {
+    land_purchase: 0,
+    acquisition_fee: 0,
+    taxes: 0,
+    lender_fees: 0,
+    insurance: 0,
+    commissions: 0,
+    credits: 0,
+    other: 0,
+  };
+  for (const line of e.lines ?? []) {
+    if (line.paid_by === "seller") continue;
+    const amt = Number(line.amount);
+    if (!Number.isFinite(amt)) continue;
+    const bucket = (SETTLEMENT_BUCKETS as readonly string[]).includes(line.bucket) ? line.bucket : "other";
+    totals[bucket as SettlementBucket] += amt;
+  }
+  if (totals.land_purchase === 0 && typeof e.contract_sales_price === "number") {
+    totals.land_purchase = e.contract_sales_price;
+  }
+  const buyerCost =
+    totals.land_purchase +
+    totals.acquisition_fee +
+    totals.taxes +
+    totals.lender_fees +
+    totals.insurance +
+    totals.commissions +
+    totals.other +
+    totals.credits;
+  return {
+    ...Object.fromEntries(
+      Object.entries(totals).map(([k, v]) => [k, Math.round(v)]),
+    ) as Record<SettlementBucket, number>,
+    total_buyer_cost: Math.round(buyerCost),
+    cash_to_close: typeof e.cash_to_close === "number" ? Math.round(e.cash_to_close) : null,
+    closing_date: e.closing_date ?? null,
+    document_type: e.document_type,
+  };
+}
+
+export type SettlementAllocations = ReturnType<typeof summarizeSettlement>;

@@ -1,0 +1,553 @@
+// Foreman's daily portfolio briefing.
+//
+// Deterministic snapshot gathering + one Claude call per account. All math
+// (days in stage, overdue counts, estimate totals) is computed here so the
+// model reasons over facts instead of recomputing numbers.
+//
+// Server-only: uses the service-role client. Never import from client code.
+import { MODEL } from "@/lib/ai-model";
+
+const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_VERSION = "2023-06-01";
+
+export type BriefingAlert = {
+  severity: "critical" | "warning" | "info";
+  entity_kind: "deal" | "schedule" | "estimate" | "project" | "portfolio";
+  entity_id: string | null;
+  entity_label: string;
+  title: string;
+  detail: string;
+};
+
+export type BriefingAction = {
+  priority: "high" | "medium" | "low";
+  entity_kind: "deal" | "schedule" | "estimate" | "project" | "portfolio";
+  entity_id: string | null;
+  entity_label: string;
+  action: string;
+  why: string;
+};
+
+export type BriefingPayload = {
+  greeting: string;
+  summary: string;
+  alerts: BriefingAlert[];
+  actions: BriefingAction[];
+};
+
+export class AiDeniedError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = "AiDeniedError";
+  }
+}
+
+const BRIEFING_TOOL = {
+  name: "emit_briefing",
+  description: "Emit today's portfolio briefing for this account.",
+  input_schema: {
+    type: "object",
+    properties: {
+      greeting: {
+        type: "string",
+        description:
+          "One or two warm, plain-spoken opening sentences, as if written by a seasoned construction/development partner reviewing the book this morning.",
+      },
+      summary: {
+        type: "string",
+        description:
+          "A 2-4 sentence read on where the portfolio stands today: momentum, money, and the single biggest thing to watch.",
+      },
+      alerts: {
+        type: "array",
+        description:
+          "Specific problems found while reviewing each deal, schedule and estimate. Only include alerts backed by the data provided. Order most urgent first. This is a complete audit — cover every item that warrants a flag. Max 25.",
+        items: {
+          type: "object",
+          properties: {
+            severity: { type: "string", enum: ["critical", "warning", "info"] },
+            entity_kind: {
+              type: "string",
+              enum: ["deal", "schedule", "estimate", "project", "portfolio"],
+            },
+            entity_id: {
+              type: ["string", "null"],
+              description: "The id of the deal/schedule/estimate/project from the snapshot, or null for portfolio-level.",
+            },
+            entity_label: { type: "string", description: "Human name, e.g. the deal address." },
+            title: { type: "string", description: "Short headline, under 80 chars." },
+            detail: {
+              type: "string",
+              description: "1-2 sentences citing the concrete numbers behind the flag.",
+            },
+          },
+          required: ["severity", "entity_kind", "entity_id", "entity_label", "title", "detail"],
+        },
+      },
+      actions: {
+        type: "array",
+        description: "Concrete next steps the team can take today, most important first. Max 15.",
+        items: {
+          type: "object",
+          properties: {
+            priority: { type: "string", enum: ["high", "medium", "low"] },
+            entity_kind: {
+              type: "string",
+              enum: ["deal", "schedule", "estimate", "project", "portfolio"],
+            },
+            entity_id: { type: ["string", "null"] },
+            entity_label: { type: "string" },
+            action: { type: "string", description: "Imperative, specific, one line." },
+            why: { type: "string", description: "One sentence of reasoning." },
+          },
+          required: ["priority", "entity_kind", "entity_id", "entity_label", "action", "why"],
+        },
+      },
+    },
+    required: ["greeting", "summary", "alerts", "actions"],
+  },
+} as const;
+
+const SYSTEM_PROMPT = `You are Foreman, the AI development partner inside BuildOS. Every morning you review the team's entire portfolio — every deal, every schedule, every estimate — and write them a short internal email.
+
+You are given a factual snapshot. Every number in it was computed deterministically; trust it, cite it, and never invent data that is not there.
+
+Review discipline — walk the book item by item:
+- DEALS: how long has it sat in its current stage? Deals parked in Underwriting, Strategy or Feasibility for 5+ days need a go/no-go nudge. Flag missing feasibility fundamentals (zoning code, setbacks, buildable SF, ARV), stalled deals with no update in 14+ days, deals with open or overdue checklist items, and deals marked GO that never converted to a project.
+- SCHEDULES: overdue tasks, inspections gating downstream work, projects trending behind their target completion, schedules with no recent movement.
+- ESTIMATES: drafts left sitting, estimates whose priced total is out of line with the deal's ARV (thin or negative spread), line items with benchmark flags, line items with no vendor assigned.
+- PORTFOLIO: orders in progress, conversion stalls, workload concentration, anything a good partner would raise unprompted.
+
+Tone: direct, human, no filler, no hype, no emoji. Write like a partner who actually walked the jobs. Be specific — name the property and the number. If the portfolio is quiet, say so plainly and keep the alert list short rather than manufacturing concerns.
+
+Completeness: audit the entire book. Only the three most urgent alerts and three highest-priority actions are shown on the dashboard; the rest appear in the downloadable full portfolio review PDF. So order both lists strictly by urgency/priority — the top of each list must be the things that matter most today — but do not truncate the audit yourself.
+
+You MUST respond by calling emit_briefing.`;
+
+const dayDiff = (iso: string | null | undefined) =>
+  iso == null ? null : Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+
+const num = (v: unknown) => (v == null ? 0 : Number(v) || 0);
+
+export type AccountSnapshot = {
+  ownerId: string;
+  companyId: string | null;
+  text: string;
+  stats: Record<string, unknown>;
+  isEmpty: boolean;
+};
+
+/** Build a compact, factual snapshot of one account's whole portfolio. */
+export async function buildAccountSnapshot(
+  supabase: any,
+  ownerId: string,
+): Promise<AccountSnapshot> {
+  const [
+    dealsRes,
+    checklistRes,
+    projectsRes,
+    schedulesRes,
+    scheduleTasksRes,
+    estimatesRes,
+    estimateItemsRes,
+    ordersRes,
+    tasksRes,
+    companyRes,
+  ] = await Promise.all([
+    supabase
+      .from("deals")
+      .select(
+        "id, address, city, state, status, decision, strategy, zoning_code, setbacks_front, max_buildable_sf, arv_estimate, converted_to_project, created_at, updated_at",
+      )
+      .eq("owner_id", ownerId)
+      .order("updated_at", { ascending: false })
+      .limit(120),
+    supabase
+      .from("deal_checklist_items")
+      .select("id, deal_id, title, done, due_date, assignee")
+      .eq("owner_id", ownerId)
+      .eq("done", false)
+      .limit(500),
+    supabase
+      .from("projects")
+      .select("id, name, status, phase, progress_pct, target_completion, contract_value, deal_id, updated_at")
+      .eq("owner_id", ownerId)
+      .limit(120),
+    supabase
+      .from("schedules")
+      .select("id, title, project_id, deal_id, estimate_id, start_date, schedule_type, updated_at")
+      .eq("owner_id", ownerId)
+      .limit(120),
+    supabase
+      .from("schedule_tasks")
+      .select("id, schedule_id, name, phase, status, start_date, end_date, task_type, assignee, vendor_id")
+      .eq("owner_id", ownerId)
+      .limit(2000),
+    supabase
+      .from("estimates")
+      .select("id, name, status, deal_id, project_id, tax_pct, margin_pct, estimate_type, updated_at, created_at")
+      .eq("owner_id", ownerId)
+      .limit(120),
+    supabase
+      .from("estimate_items")
+      .select("estimate_id, quantity, unit_cost, markup_pct, benchmark_flag, vendor_id")
+      .eq("owner_id", ownerId)
+      .limit(4000),
+    supabase
+      .from("orders")
+      .select("id, status, total, deal_id, created_at")
+      .eq("owner_id", ownerId)
+      .limit(200),
+    supabase
+      .from("tasks")
+      .select("id, project_id, title, status, due_date, assignee")
+      .eq("owner_id", ownerId)
+      .neq("status", "done")
+      .limit(500),
+    supabase.from("companies").select("id, name").eq("owner_id", ownerId).maybeSingle(),
+  ]);
+
+  const deals: any[] = dealsRes.data ?? [];
+  const checklist: any[] = checklistRes.data ?? [];
+  const projects: any[] = projectsRes.data ?? [];
+  const schedules: any[] = schedulesRes.data ?? [];
+  const scheduleTasks: any[] = scheduleTasksRes.data ?? [];
+  const estimates: any[] = estimatesRes.data ?? [];
+  const estimateItems: any[] = estimateItemsRes.data ?? [];
+  const orders: any[] = ordersRes.data ?? [];
+  const tasks: any[] = tasksRes.data ?? [];
+
+  const today = new Date().toISOString().slice(0, 10);
+
+  // ---- estimate totals ----
+  const itemsByEstimate = new Map<string, any[]>();
+  for (const it of estimateItems) {
+    const list = itemsByEstimate.get(it.estimate_id) ?? [];
+    list.push(it);
+    itemsByEstimate.set(it.estimate_id, list);
+  }
+  const estimateTotals = new Map<string, { total: number; items: number; flagged: number; noVendor: number }>();
+  for (const est of estimates) {
+    const items = itemsByEstimate.get(est.id) ?? [];
+    const base = items.reduce(
+      (s, it) => s + num(it.quantity) * num(it.unit_cost) * (1 + num(it.markup_pct) / 100),
+      0,
+    );
+    const total = base * (1 + num(est.tax_pct) / 100) * (1 + num(est.margin_pct) / 100);
+    estimateTotals.set(est.id, {
+      total: Math.round(total),
+      items: items.length,
+      flagged: items.filter((i) => i.benchmark_flag).length,
+      noVendor: items.filter((i) => !i.vendor_id).length,
+    });
+  }
+
+  // ---- schedule health ----
+  const tasksBySchedule = new Map<string, any[]>();
+  for (const t of scheduleTasks) {
+    const list = tasksBySchedule.get(t.schedule_id) ?? [];
+    list.push(t);
+    tasksBySchedule.set(t.schedule_id, list);
+  }
+
+  const checklistByDeal = new Map<string, any[]>();
+  for (const c of checklist) {
+    const list = checklistByDeal.get(c.deal_id) ?? [];
+    list.push(c);
+    checklistByDeal.set(c.deal_id, list);
+  }
+
+  const lines: string[] = [];
+  lines.push(`TODAY: ${today}`);
+  lines.push(`COMPANY: ${companyRes.data?.name ?? "(no company profile)"}`);
+  lines.push("");
+
+  lines.push(`=== DEALS (${deals.length}) ===`);
+  if (deals.length === 0) lines.push("(none)");
+  for (const d of deals) {
+    const inStage = dayDiff(d.updated_at);
+    const age = dayDiff(d.created_at);
+    const open = checklistByDeal.get(d.id) ?? [];
+    const overdue = open.filter((c) => c.due_date && c.due_date < today).length;
+    const est = estimates.filter((e) => e.deal_id === d.id);
+    const estTotal = est.reduce((s, e) => s + (estimateTotals.get(e.id)?.total ?? 0), 0);
+    lines.push(
+      [
+        `- id=${d.id}`,
+        `address="${d.address}${d.city ? `, ${d.city}` : ""}${d.state ? `, ${d.state}` : ""}"`,
+        `stage=${d.status}`,
+        `days_since_update=${inStage}`,
+        `deal_age_days=${age}`,
+        `decision=${d.decision ?? "none"}`,
+        `strategy=${d.strategy ?? "none"}`,
+        `zoning=${d.zoning_code ?? "MISSING"}`,
+        `setbacks=${d.setbacks_front == null ? "MISSING" : "present"}`,
+        `max_buildable_sf=${d.max_buildable_sf ?? "MISSING"}`,
+        `arv=${d.arv_estimate ?? "MISSING"}`,
+        `converted_to_project=${d.converted_to_project ? "yes" : "no"}`,
+        `open_checklist_items=${open.length}`,
+        `overdue_checklist_items=${overdue}`,
+        `estimates=${est.length}`,
+        `estimated_cost=${estTotal || "none"}`,
+      ].join(" | "),
+    );
+  }
+  lines.push("");
+
+  lines.push(`=== PROJECTS UNDER MANAGEMENT (${projects.length}) ===`);
+  if (projects.length === 0) lines.push("(none)");
+  for (const p of projects) {
+    const openTasks = tasks.filter((t) => t.project_id === p.id);
+    const overdueTasks = openTasks.filter((t) => t.due_date && t.due_date < today).length;
+    lines.push(
+      [
+        `- id=${p.id}`,
+        `name="${p.name}"`,
+        `status=${p.status}`,
+        `phase=${p.phase}`,
+        `progress_pct=${p.progress_pct}`,
+        `target_completion=${p.target_completion ?? "none"}`,
+        `contract_value=${p.contract_value ?? "none"}`,
+        `days_since_update=${dayDiff(p.updated_at)}`,
+        `open_tasks=${openTasks.length}`,
+        `overdue_tasks=${overdueTasks}`,
+      ].join(" | "),
+    );
+  }
+  lines.push("");
+
+  let totalOverdueScheduleTasks = 0;
+  lines.push(`=== SCHEDULES (${schedules.length}) ===`);
+  if (schedules.length === 0) lines.push("(none)");
+  for (const s of schedules) {
+    const st = tasksBySchedule.get(s.id) ?? [];
+    const done = st.filter((t) => t.status === "done" || t.status === "complete").length;
+    const overdue = st.filter(
+      (t) => t.end_date && t.end_date < today && t.status !== "done" && t.status !== "complete",
+    );
+    totalOverdueScheduleTasks += overdue.length;
+    const lastEnd = st.map((t) => t.end_date).filter(Boolean).sort().slice(-1)[0] ?? "none";
+    const worst = overdue
+      .slice()
+      .sort((a, b) => String(a.end_date).localeCompare(String(b.end_date)))
+      .slice(0, 3)
+      .map((t) => `${t.name} (${t.task_type}, due ${t.end_date})`);
+    const unassigned = st.filter((t) => !t.assignee && !t.vendor_id).length;
+    lines.push(
+      [
+        `- id=${s.id}`,
+        `title="${s.title}"`,
+        `type=${s.schedule_type}`,
+        `project_id=${s.project_id ?? "none"}`,
+        `deal_id=${s.deal_id ?? "none"}`,
+        `start=${s.start_date}`,
+        `last_task_end=${lastEnd}`,
+        `tasks=${st.length}`,
+        `complete=${done}`,
+        `overdue=${overdue.length}`,
+        `unassigned_tasks=${unassigned}`,
+        `days_since_update=${dayDiff(s.updated_at)}`,
+        overdue.length ? `worst_late=[${worst.join("; ")}]` : "",
+      ]
+        .filter(Boolean)
+        .join(" | "),
+    );
+  }
+  lines.push("");
+
+  lines.push(`=== ESTIMATES (${estimates.length}) ===`);
+  if (estimates.length === 0) lines.push("(none)");
+  for (const e of estimates) {
+    const t = estimateTotals.get(e.id);
+    const deal = deals.find((d: any) => d.id === e.deal_id);
+    const arv = deal?.arv_estimate == null ? null : Number(deal.arv_estimate);
+    const spread = arv != null && t ? Math.round(arv - t.total) : null;
+    lines.push(
+      [
+        `- id=${e.id}`,
+        `name="${e.name}"`,
+        `status=${e.status}`,
+        `type=${e.estimate_type}`,
+        `deal_id=${e.deal_id ?? "none"}`,
+        `project_id=${e.project_id ?? "none"}`,
+        `line_items=${t?.items ?? 0}`,
+        `total=${t?.total ?? 0}`,
+        `benchmark_flagged_items=${t?.flagged ?? 0}`,
+        `items_without_vendor=${t?.noVendor ?? 0}`,
+        `deal_arv=${arv ?? "none"}`,
+        `spread_vs_arv=${spread ?? "n/a"}`,
+        `days_since_update=${dayDiff(e.updated_at)}`,
+      ].join(" | "),
+    );
+  }
+  lines.push("");
+
+  const openOrders = orders.filter(
+    (o: any) => !["delivered", "cancelled", "complete"].includes(String(o.status).toLowerCase()),
+  );
+  lines.push(`=== ORDERS ===`);
+  lines.push(`total=${orders.length} | in_progress=${openOrders.length}`);
+  for (const o of openOrders.slice(0, 20)) {
+    lines.push(
+      `- id=${o.id} | status=${o.status} | total=${o.total} | deal_id=${o.deal_id ?? "none"} | age_days=${dayDiff(o.created_at)}`,
+    );
+  }
+
+  const stats = {
+    deals: deals.length,
+    projects: projects.length,
+    schedules: schedules.length,
+    estimates: estimates.length,
+    open_checklist_items: checklist.length,
+    open_project_tasks: tasks.length,
+    overdue_schedule_tasks: totalOverdueScheduleTasks,
+    orders_in_progress: openOrders.length,
+    portfolio_arv: deals.reduce((s: number, d: any) => s + num(d.arv_estimate), 0),
+    estimated_cost: Array.from(estimateTotals.values()).reduce((s, t) => s + t.total, 0),
+  };
+
+  return {
+    ownerId,
+    companyId: companyRes.data?.id ?? null,
+    text: lines.join("\n"),
+    stats,
+    isEmpty: deals.length === 0 && projects.length === 0 && estimates.length === 0 && schedules.length === 0,
+  };
+}
+
+/** One Claude call. Throws AiDeniedError on 402/403/429 so callers can trip the breaker. */
+export async function runBriefingModel(snapshot: AccountSnapshot): Promise<BriefingPayload> {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+
+  const res = await fetch(ANTHROPIC_URL, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": ANTHROPIC_VERSION,
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 8192,
+      system: SYSTEM_PROMPT,
+      tools: [BRIEFING_TOOL],
+      tool_choice: { type: "tool", name: "emit_briefing" },
+      messages: [
+        {
+          role: "user",
+          content: `Here is this morning's portfolio snapshot. Review every deal, schedule and estimate individually, then emit the briefing.\n\n${snapshot.text}`,
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text();
+    if (res.status === 402 || res.status === 403 || res.status === 429) {
+      throw new AiDeniedError(res.status, `Anthropic ${res.status}: ${body.slice(0, 400)}`);
+    }
+    throw new Error(`Anthropic ${res.status}: ${body.slice(0, 400)}`);
+  }
+
+  const json: any = await res.json();
+  const block = (json.content ?? []).find((b: any) => b.type === "tool_use" && b.name === "emit_briefing");
+  if (!block) throw new Error(`Model did not emit a briefing (stop_reason=${json.stop_reason})`);
+  const input = block.input ?? {};
+  return {
+    greeting: String(input.greeting ?? ""),
+    summary: String(input.summary ?? ""),
+    alerts: Array.isArray(input.alerts) ? input.alerts.slice(0, 25) : [],
+    actions: Array.isArray(input.actions) ? input.actions.slice(0, 15) : [],
+  };
+}
+
+/** Eastern-time calendar date, used as the briefing's day key. */
+export function easternDate(d = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+/**
+ * Generate (or regenerate) one account's briefing for a given date.
+ * Idempotent on (owner_id, briefing_date).
+ */
+export async function generateBriefingForOwner(
+  supabase: any,
+  ownerId: string,
+  opts: { date?: string; generatedBy?: "cron" | "manual"; force?: boolean } = {},
+): Promise<{ status: "created" | "skipped" | "failed"; error?: string }> {
+  const date = opts.date ?? easternDate();
+  const generatedBy = opts.generatedBy ?? "cron";
+
+  const { data: existing } = await supabase
+    .from("foreman_briefings")
+    .select("id, status")
+    .eq("owner_id", ownerId)
+    .eq("briefing_date", date)
+    .maybeSingle();
+
+  if (existing && existing.status === "complete" && !opts.force) {
+    return { status: "skipped" };
+  }
+
+  const snapshot = await buildAccountSnapshot(supabase, ownerId);
+
+  const base = {
+    owner_id: ownerId,
+    company_id: snapshot.companyId,
+    briefing_date: date,
+    generated_by: generatedBy,
+    stats: snapshot.stats,
+    model: MODEL,
+  };
+
+  if (snapshot.isEmpty) {
+    const payload: BriefingPayload = {
+      greeting: "Good morning — nothing on the board yet.",
+      summary:
+        "There are no deals, schedules or estimates to review this morning. Add a property and I'll start tracking it here every day.",
+      alerts: [],
+      actions: [],
+    };
+    await upsertBriefing(supabase, { ...base, ...payload, status: "complete", error: null, completed_at: new Date().toISOString() });
+    return { status: "created" };
+  }
+
+  try {
+    const payload = await runBriefingModel(snapshot);
+    await upsertBriefing(supabase, {
+      ...base,
+      ...payload,
+      status: "complete",
+      error: null,
+      completed_at: new Date().toISOString(),
+    });
+    return { status: "created" };
+  } catch (err: any) {
+    await upsertBriefing(supabase, {
+      ...base,
+      greeting: null,
+      summary: null,
+      alerts: [],
+      actions: [],
+      status: "failed",
+      error: String(err?.message ?? err).slice(0, 1000),
+      completed_at: new Date().toISOString(),
+    });
+    throw err;
+  }
+}
+
+async function upsertBriefing(supabase: any, row: Record<string, unknown>) {
+  const { error } = await supabase
+    .from("foreman_briefings")
+    .upsert(row, { onConflict: "owner_id,briefing_date" });
+  if (error) throw new Error(`briefing upsert failed: ${error.message}`);
+}

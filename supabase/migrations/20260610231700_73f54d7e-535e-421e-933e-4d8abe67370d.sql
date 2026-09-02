@@ -1,0 +1,1 @@
+ALTER TABLE public.estimate_items ADD COLUMN IF NOT EXISTS markup_pct NUMERIC(6,2) NOT NULL DEFAULT 0;

@@ -1,0 +1,324 @@
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
+import * as XLSX from "xlsx";
+import logoAsset from "@/assets/buildos-logo.png.asset.json";
+
+// Brand palette (matches --primary indigo family)
+const BRAND_DEEP: [number, number, number] = [40, 48, 110];
+const BRAND: [number, number, number] = [66, 82, 168];
+const INK: [number, number, number] = [24, 26, 34];
+const MUTED: [number, number, number] = [120, 124, 138];
+const RULE: [number, number, number] = [225, 227, 235];
+const ZEBRA: [number, number, number] = [247, 248, 251];
+
+async function loadLogo(): Promise<string | null> {
+  try {
+    const r = await fetch(logoAsset.url);
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    return await new Promise<string>((resolve) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result));
+      fr.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+
+type Item = {
+  description: string | null;
+  details?: string | null;
+  line_type?: string | null;
+  quantity: number | string | null;
+  unit: string | null;
+  unit_cost: number | string | null;
+  markup_pct?: number | string | null;
+  category_name?: string | null;
+  category?: string | null;
+};
+
+type Estimate = {
+  name: string;
+  tax_pct: number | string | null;
+  margin_pct: number | string | null;
+  estimate_type?: string | null;
+  terms_and_conditions?: string | null;
+};
+
+const num = (v: unknown) => Number(v ?? 0);
+const money = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const lineCost = (i: Item) => num(i.quantity) * num(i.unit_cost);
+const lineTotal = (i: Item) => lineCost(i) * (1 + num(i.markup_pct) / 100);
+
+function groupItems(items: Item[], isConstruction: boolean) {
+  const map = new Map<string, Item[]>();
+  for (const it of items) {
+    const k = isConstruction
+      ? (it.category_name as string) ?? "Uncategorized"
+      : (it.category as string) ?? "materials";
+    if (!map.has(k)) map.set(k, []);
+    map.get(k)!.push(it);
+  }
+  return Array.from(map.entries());
+}
+
+function totals(items: Item[], estimate: Estimate) {
+  const subtotal = items.reduce((s, i) => s + lineCost(i), 0);
+  const markedUp = items.reduce((s, i) => s + lineTotal(i), 0);
+  const tax = markedUp * (num(estimate.tax_pct) / 100);
+  const margin = (markedUp + tax) * (num(estimate.margin_pct) / 100);
+  return { subtotal, markedUp, tax, margin, total: markedUp + tax + margin };
+}
+
+export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
+  const isConstruction = estimate.estimate_type === "construction";
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const pageW = doc.internal.pageSize.getWidth();
+  const margin = 48;
+
+  // ===== Branded header =====
+  const logo = await loadLogo();
+  if (logo) {
+    try {
+      doc.addImage(logo, "PNG", margin, margin - 4, 34, 34);
+    } catch {
+      // ignore
+    }
+  }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.setTextColor(...INK);
+  doc.text("BUILDOS", margin + 44, margin + 10);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED);
+  doc.text(
+    isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE",
+    margin + 44,
+    margin + 23,
+  );
+
+  // Right block: estimate title + date
+  const rightX = pageW - margin;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(12);
+  doc.setTextColor(...INK);
+  doc.text(estimate.name || "Estimate", rightX, margin + 6, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED);
+  doc.text(
+    `Generated ${new Date().toLocaleDateString()}  ·  ${items.length} line item${items.length === 1 ? "" : "s"}`,
+    rightX,
+    margin + 21,
+    { align: "right" },
+  );
+
+  // Divider
+  doc.setDrawColor(...RULE);
+  doc.setLineWidth(0.5);
+  doc.line(margin, margin + 38, pageW - margin, margin + 38);
+
+  let y = margin + 58;
+  const groups = groupItems(items, isConstruction);
+
+  for (const [cat, list] of groups) {
+    const catSubtotal = list.reduce((s, i) => s + lineCost(i), 0);
+    // Section header bar (brand indigo)
+    autoTable(doc, {
+      startY: y,
+      head: [[
+        {
+          content: cat.toUpperCase(),
+          colSpan: 6,
+          styles: { halign: "left", fontStyle: "bold" },
+        },
+      ]],
+      body: [],
+      theme: "plain",
+      headStyles: {
+        fillColor: BRAND_DEEP,
+        textColor: [255, 255, 255],
+        fontSize: 9,
+        cellPadding: { top: 6, right: 10, bottom: 6, left: 10 },
+      },
+      margin: { left: margin, right: margin },
+    });
+    autoTable(doc, {
+      startY: (doc as never as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY,
+      head: [["Description", "Qty", "Unit", "Unit Cost", "Markup %", "Total"]],
+      body: list.map((i) => [
+        (i.description ?? "") + (i.details ? `\n${i.details}` : ""),
+        String(num(i.quantity)),
+        i.unit ?? "",
+        money(num(i.unit_cost)),
+        `${num(i.markup_pct)}%`,
+        money(lineTotal(i)),
+      ]),
+      foot: [[
+        { content: "Subtotal", colSpan: 5, styles: { halign: "right", fontStyle: "bold" } },
+        { content: money(catSubtotal), styles: { halign: "right", fontStyle: "bold" } },
+      ]],
+      theme: "striped",
+      styles: {
+        fontSize: 9,
+        cellPadding: { top: 5, right: 6, bottom: 5, left: 6 },
+        textColor: INK,
+        lineColor: RULE,
+        lineWidth: 0.25,
+      },
+      alternateRowStyles: { fillColor: ZEBRA },
+      headStyles: {
+        fillColor: [255, 255, 255],
+        textColor: MUTED,
+        fontStyle: "normal",
+        fontSize: 7.5,
+        cellPadding: { top: 6, right: 6, bottom: 6, left: 6 },
+        lineWidth: { top: 0, bottom: 0.5, left: 0, right: 0 },
+        lineColor: RULE,
+      },
+      footStyles: {
+        fillColor: [255, 255, 255],
+        textColor: INK,
+        fontSize: 9,
+        cellPadding: { top: 6, right: 6, bottom: 6, left: 6 },
+        lineWidth: { top: 0.5, bottom: 0, left: 0, right: 0 },
+        lineColor: RULE,
+      },
+      columnStyles: {
+        0: { cellWidth: pageW - margin * 2 - 60 - 50 - 70 - 60 - 70 },
+        1: { cellWidth: 50, halign: "right" },
+        2: { cellWidth: 50 },
+        3: { cellWidth: 70, halign: "right" },
+        4: { cellWidth: 60, halign: "right" },
+        5: { cellWidth: 70, halign: "right" },
+      },
+      margin: { left: margin, right: margin },
+    });
+    y = (doc as never as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 18;
+  }
+
+  // ===== Totals block =====
+  const t = totals(items, estimate);
+  autoTable(doc, {
+    startY: y + 6,
+    body: [
+      ["Subtotal", money(t.subtotal)],
+      ["Markup", money(t.markedUp - t.subtotal)],
+      [`Tax (${num(estimate.tax_pct)}%)`, money(t.tax)],
+      [`Margin (${num(estimate.margin_pct)}%)`, money(t.margin)],
+      [
+        { content: "GRAND TOTAL", styles: { fontStyle: "bold", fontSize: 12, textColor: BRAND_DEEP } },
+        { content: money(t.total), styles: { fontStyle: "bold", fontSize: 12, halign: "right", textColor: BRAND_DEEP } },
+      ],
+    ],
+    theme: "plain",
+    styles: { fontSize: 10, cellPadding: { top: 4, right: 6, bottom: 4, left: 6 }, textColor: INK },
+    columnStyles: {
+      0: { cellWidth: pageW - margin * 2 - 140 },
+      1: { cellWidth: 140, halign: "right", fontStyle: "bold" },
+    },
+    margin: { left: margin, right: margin },
+    didDrawCell: (data) => {
+      if (data.section === "body" && data.row.index === 4 && data.column.index === 0) {
+        // top rule above grand total
+        const { doc: d, cell } = data;
+        d.setDrawColor(...BRAND);
+        d.setLineWidth(1);
+        d.line(cell.x, cell.y, pageW - margin, cell.y);
+      }
+    },
+  });
+
+  if (estimate.terms_and_conditions) {
+    const finalY = (doc as never as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 26;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(...BRAND_DEEP);
+    doc.text("TERMS & CONDITIONS", margin, finalY);
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.5);
+    doc.line(margin, finalY + 4, pageW - margin, finalY + 4);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...INK);
+    const lines = doc.splitTextToSize(estimate.terms_and_conditions, pageW - margin * 2);
+    doc.text(lines, margin, finalY + 18);
+  }
+
+  // ===== Branded footer on every page =====
+  const pageCount = (doc as unknown as { getNumberOfPages: () => number }).getNumberOfPages();
+  const pageH = doc.internal.pageSize.getHeight();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.5);
+    doc.line(margin, pageH - 36, pageW - margin, pageH - 36);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...MUTED);
+    doc.text("Underwritten on BuildOS.  ·  Project Estimate", margin, pageH - 20);
+    doc.text(`Page ${i} of ${pageCount}`, pageW - margin, pageH - 20, { align: "right" });
+  }
+
+  doc.save(`${(estimate.name || "estimate").replace(/[^a-z0-9-_]+/gi, "_")}.pdf`);
+}
+
+
+export function exportEstimateToExcel(estimate: Estimate, items: Item[]) {
+  const isConstruction = estimate.estimate_type === "construction";
+  const groups = groupItems(items, isConstruction);
+  const rows: (string | number)[][] = [];
+  rows.push([estimate.name || "Estimate"]);
+  rows.push([`Generated ${new Date().toLocaleDateString()}`]);
+  rows.push([]);
+  rows.push(["Category", "Description", "Details", "Type", "Qty", "Unit", "Unit Cost", "Cost Total", "Markup %", "Line Total"]);
+  for (const [cat, list] of groups) {
+    for (const i of list) {
+      rows.push([
+        cat,
+        i.description ?? "",
+        i.details ?? "",
+        i.line_type ?? "",
+        num(i.quantity),
+        i.unit ?? "",
+        num(i.unit_cost),
+        lineCost(i),
+        num(i.markup_pct),
+        lineTotal(i),
+      ]);
+    }
+    const sub = list.reduce((s, i) => s + lineCost(i), 0);
+    const subT = list.reduce((s, i) => s + lineTotal(i), 0);
+    rows.push(["", "", "", "", "", "", `${cat} Subtotal`, sub, "", subT]);
+    rows.push([]);
+  }
+  const t = totals(items, estimate);
+  rows.push([]);
+  rows.push(["", "", "", "", "", "", "", "Subtotal", "", t.subtotal]);
+  rows.push(["", "", "", "", "", "", "", "Markup", "", t.markedUp - t.subtotal]);
+  rows.push(["", "", "", "", "", "", "", `Tax (${num(estimate.tax_pct)}%)`, "", t.tax]);
+  rows.push(["", "", "", "", "", "", "", `Margin (${num(estimate.margin_pct)}%)`, "", t.margin]);
+  rows.push(["", "", "", "", "", "", "", "GRAND TOTAL", "", t.total]);
+  rows.push([]);
+  rows.push(["Underwritten on BuildOS."]);
+
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"] = [
+    { wch: 22 }, { wch: 36 }, { wch: 40 }, { wch: 14 }, { wch: 8 }, { wch: 8 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 14 },
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Estimate");
+
+  if (estimate.terms_and_conditions) {
+    const termsWs = XLSX.utils.aoa_to_sheet(
+      estimate.terms_and_conditions.split("\n").map((l) => [l])
+    );
+    termsWs["!cols"] = [{ wch: 120 }];
+    XLSX.utils.book_append_sheet(wb, termsWs, "Terms");
+  }
+
+  XLSX.writeFile(wb, `${(estimate.name || "estimate").replace(/[^a-z0-9-_]+/gi, "_")}.xlsx`);
+}

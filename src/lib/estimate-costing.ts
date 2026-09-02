@@ -1,0 +1,147 @@
+/**
+ * Cost tracking maths for estimates — the estimated-vs-actual columns that turn
+ * an estimate into a live job budget.
+ *
+ * Definitions (kept deliberately close to how builders read a budget):
+ *  - Estimated        qty × unit cost (the cost basis, before markup/tax/margin)
+ *  - Actual cost      what has actually been spent. Bills are the source of
+ *                     truth; when a line has no bills, the typed actual is used.
+ *  - Actual remaining Estimated − Actual cost
+ *  - Cost to complete what is still expected to be spent. Zero once the line is
+ *                     marked complete; otherwise the typed figure, falling back
+ *                     to whatever is left of the estimate.
+ *  - Projected cost   Actual cost + Cost to complete
+ *  - Projected rem.   Estimated − Projected cost (negative = heading over budget)
+ */
+
+export type CostingItem = {
+  id: string;
+  quantity: number | string | null;
+  unit_cost: number | string | null;
+  actual_cost?: number | string | null;
+  cost_to_complete?: number | string | null;
+  is_complete?: boolean | null;
+};
+
+export type LineCosting = {
+  estimated: number;
+  billsTotal: number;
+  billsCount: number;
+  actual: number;
+  actualRemaining: number;
+  costToComplete: number;
+  projectedCost: number;
+  projectedRemaining: number;
+  isComplete: boolean;
+  /** True when actual cost is rolled up from bills rather than typed in. */
+  actualFromBills: boolean;
+  /** True when actual cost was assumed from the estimate because the line is complete. */
+  actualFromCompletion: boolean;
+};
+
+const num = (v: unknown) => {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export type BillsIndex = Record<string, { total: number; count: number }>;
+
+export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCosting {
+  const estimated = num(item.quantity) * num(item.unit_cost);
+  const bill = bills?.[item.id];
+  const billsTotal = bill?.total ?? 0;
+  const billsCount = bill?.count ?? 0;
+  const actualFromBills = billsCount > 0;
+  const typedActual = num(item.actual_cost);
+  const isComplete = !!item.is_complete;
+
+  // A completed line has been paid for: with no bills and no typed actual, the
+  // estimated cost becomes the actual cost to date.
+  const actualFromCompletion = !actualFromBills && typedActual === 0 && isComplete;
+  const actual = actualFromBills ? billsTotal : actualFromCompletion ? estimated : typedActual;
+
+  const typedCtc = item.cost_to_complete === null || item.cost_to_complete === undefined
+    ? null
+    : num(item.cost_to_complete);
+  const costToComplete = isComplete ? 0 : (typedCtc ?? Math.max(estimated - actual, 0));
+
+  const projectedCost = actual + costToComplete;
+
+  return {
+    estimated,
+    billsTotal,
+    billsCount,
+    actual,
+    actualRemaining: estimated - actual,
+    costToComplete,
+    projectedCost,
+    projectedRemaining: estimated - projectedCost,
+    isComplete,
+    actualFromBills,
+    actualFromCompletion,
+  };
+}
+
+
+export type CostingRollup = {
+  estimated: number;
+  actual: number;
+  costToComplete: number;
+  projectedCost: number;
+  actualRemaining: number;
+  projectedRemaining: number;
+  billsCount: number;
+  completeCount: number;
+  itemCount: number;
+  /** Any real cost activity recorded — used to decide whether to surface the tracking UI. */
+  hasActivity: boolean;
+};
+
+export function rollupCosting(items: CostingItem[], bills?: BillsIndex): CostingRollup {
+  const base: CostingRollup = {
+    estimated: 0,
+    actual: 0,
+    costToComplete: 0,
+    projectedCost: 0,
+    actualRemaining: 0,
+    projectedRemaining: 0,
+    billsCount: 0,
+    completeCount: 0,
+    itemCount: items.length,
+    hasActivity: false,
+  };
+
+  for (const item of items) {
+    const c = deriveLineCosting(item, bills);
+    base.estimated += c.estimated;
+    base.actual += c.actual;
+    base.costToComplete += c.costToComplete;
+    base.projectedCost += c.projectedCost;
+    base.billsCount += c.billsCount;
+    if (c.isComplete) base.completeCount += 1;
+    if (c.actual !== 0 || c.billsCount > 0 || c.isComplete || item.cost_to_complete != null) {
+      base.hasActivity = true;
+    }
+  }
+
+  base.actualRemaining = base.estimated - base.actual;
+  base.projectedRemaining = base.estimated - base.projectedCost;
+  return base;
+}
+
+export function money(value: number, opts: { sign?: boolean } = {}) {
+  const abs = Math.abs(value).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (value < 0) return `-$${abs}`;
+  return opts.sign && value > 0 ? `+$${abs}` : `$${abs}`;
+}
+
+export function moneyShort(value: number) {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
+}

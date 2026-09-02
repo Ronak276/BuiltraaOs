@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.user_company_ids(UUID) FROM PUBLIC, anon, authenticated;

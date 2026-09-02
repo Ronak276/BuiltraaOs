@@ -1,0 +1,156 @@
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
+import { BrandLogo } from "@/components/brand-logo";
+import { DemoBanner } from "@/components/demo-banner";
+import { useIsHomeowner } from "@/hooks/use-user-type";
+
+function useNav() {
+  const isHomeowner = useIsHomeowner();
+  return [
+    { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    isHomeowner
+      ? { to: "/deals", label: "My Property", icon: Home }
+      : { to: "/deals", label: "Portfolio", icon: Target },
+    { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
+    ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList } as const]),
+    { to: "/estimates", label: "Estimates & Budgets", icon: Calculator },
+    ...(isHomeowner ? [] : [{ to: "/vendors", label: "Vendors", icon: Truck } as const]),
+    isHomeowner
+      ? { to: "/marketplace", label: "Services", icon: Store }
+      : { to: "/marketplace", label: "Marketplace", icon: Store },
+    isHomeowner
+      ? { to: "/chat", label: "Your Building Guide", icon: MessageSquare }
+      : { to: "/chat", label: "Foreman", icon: MessageSquare },
+    { to: "/settings", label: "Settings", icon: Settings },
+  ] as const;
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const nav = useNav();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Close mobile drawer on route change
+  useEffect(() => { setMobileOpen(false); }, [pathname]);
+
+  const signOut = async () => {
+    await qc.cancelQueries();
+    qc.clear();
+    await supabase.auth.signOut();
+    navigate({ to: "/auth", replace: true });
+  };
+
+  const NavList = (
+    <>
+      <nav className="flex-1 px-4 space-y-1">
+        {nav.map((item) => {
+          const active = pathname.startsWith(item.to);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors min-h-[44px] ${
+                active
+                  ? "bg-primary/10 text-primary"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent/60"
+              }`}
+            >
+              <Icon className="size-4 shrink-0" />
+              <span className="truncate">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="p-4 border-t border-border">
+        <button
+          onClick={signOut}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm text-muted-foreground hover:text-foreground hover:bg-accent/60 min-h-[44px]"
+        >
+          <LogOut className="size-4 shrink-0" />
+          Sign out
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      <DemoBanner />
+
+      {/* Mobile top bar with hamburger */}
+      <div className="lg:hidden sticky top-0 z-30 h-14 border-b border-border bg-background/90 backdrop-blur-md flex items-center gap-2 px-3">
+        <button
+          onClick={() => setMobileOpen(true)}
+          aria-label="Open navigation"
+          className="size-11 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/60"
+        >
+          <Menu className="size-5" />
+        </button>
+        <BrandLogo height={26} />
+      </div>
+
+      <div className="flex flex-1 min-h-0">
+        {/* Desktop sidebar */}
+        <aside className="hidden lg:flex w-64 border-r border-border flex-col shrink-0 bg-sidebar">
+          <div className="p-6 min-w-0">
+            <BrandLogo height={32} />
+          </div>
+          {NavList}
+        </aside>
+
+        {/* Mobile drawer */}
+        {mobileOpen && (
+          <div className="lg:hidden fixed inset-0 z-50 flex">
+            <div
+              className="absolute inset-0 bg-foreground/40 backdrop-blur-sm"
+              onClick={() => setMobileOpen(false)}
+              aria-hidden
+            />
+            <aside className="relative w-72 max-w-[85vw] bg-sidebar border-r border-border flex flex-col shadow-2xl animate-in slide-in-from-left duration-200">
+              <div className="p-5 flex items-center justify-between">
+                <BrandLogo height={28} />
+                <button
+                  onClick={() => setMobileOpen(false)}
+                  aria-label="Close navigation"
+                  className="size-10 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/60"
+                >
+                  <X className="size-5" />
+                </button>
+              </div>
+              {NavList}
+            </aside>
+          </div>
+        )}
+
+        <main className="flex-1 flex flex-col min-w-0 blueprint-grid">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export function TopBar({ title, action }: { title: string; action?: ReactNode }) {
+  return (
+    <header className="h-14 sm:h-16 border-b border-border flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 backdrop-blur-md bg-background/80 sticky top-0 z-10">
+      <h1 className="font-display font-bold text-base sm:text-lg truncate min-w-0">{title}</h1>
+      <div className="flex items-center gap-2 shrink-0">{action}</div>
+    </header>
+  );
+}
+
+export function PrimaryButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...props}
+      className="brand-gradient text-white font-display font-bold text-sm px-4 py-2.5 rounded-md hover:opacity-95 transition flex items-center gap-2 shadow-sm shadow-primary/20 min-h-[44px]"
+    >
+      <Plus className="size-4" />
+      {children}
+    </button>
+  );
+}

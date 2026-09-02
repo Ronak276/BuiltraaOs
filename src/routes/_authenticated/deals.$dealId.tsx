@@ -1,0 +1,4148 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { DealDocumentVault } from "@/components/deal-document-vault";
+import { PlanSetUpload } from "@/components/plan-set-upload";
+import { TopBar, PrimaryButton } from "@/components/app-shell";
+import { toast } from "sonner";
+import { Fragment, useState, useEffect, useRef, useMemo } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { openForeman } from "@/components/floating-chat";
+import { runFeasibilityStream } from "@/lib/feasibility-client";
+import { OrdersList } from "@/components/orders-list";
+import {
+  MapPin,
+  Ruler,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  Circle,
+  Activity as ActivityIcon,
+  ShoppingBag,
+  ListChecks,
+  FolderOpen,
+  TrendingUp,
+  Info,
+  Plus,
+  Trash2,
+  SkipForward,
+  Loader2,
+  AlertTriangle,
+  Sparkles,
+  Store,
+  ArrowRight,
+  Calculator,
+  CalendarRange,
+  Download,
+  ShieldCheck,
+  ShieldAlert,
+  Pencil,
+} from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { usePipelineStages } from "@/hooks/use-pipeline-stages";
+import { DealFinancialReport } from "@/components/deal-financial-report";
+import { monthsBetween } from "@/lib/deal-budget";
+import {
+  computeUnderwriting,
+  UW_DEFAULTS,
+  FINANCING_TYPES,
+  type UwOverrides,
+  type UwSource,
+
+} from "@/lib/underwriting-model";
+import { exportDevelopmentBudgetPdf } from "@/lib/dev-budget-export";
+import { OwnersRepTierDialog, type OwnersRepTier } from "@/components/owners-rep-tiers";
+import { OwnersRepAgreementDialog } from "@/components/owners-rep-agreement-dialog";
+import { money as fmtMoney } from "@/lib/owners-rep-agreement";
+
+
+import { AttachedEstimates } from "@/components/attached-estimates";
+import { AttachedSchedule } from "@/components/attached-schedule";
+import { autoCreateOrAttachProject } from "@/lib/project-creation.functions";
+import { UnderwritingHub } from "@/components/underwriting-hub";
+import { AcquisitionHub } from "@/components/acquisition-hub";
+import { confirm } from "@/components/confirm-dialog";
+import { useIsHomeowner } from "@/hooks/use-user-type";
+import { useFirstName } from "@/hooks/use-first-name";
+import {
+  WhatYouCanBuildSummary,
+  YourCostEstimateSummary,
+  ReassuranceCards,
+  PlainLanguageFeasibilityCard,
+  PlainLanguageCostCard,
+} from "@/components/landowner-summary";
+import { RequestDesignDialog } from "@/components/request-design-dialog";
+import { ForemanArvChat } from "@/components/foreman-arv-chat";
+import { runArvAndDeliver, FOREMAN_FOLDER_NAME } from "@/lib/arv-run";
+import { deriveBuildableEnvelope } from "@/lib/foreman-feasibility";
+import { DesignRequestStatusCard } from "@/components/design-request-status";
+import { NumericInput } from "@/components/ui/numeric-input";
+import { HoldingDocumentsPanel } from "@/components/holding-documents-panel";
+import { FinancingDocumentsPanel } from "@/components/financing-documents-panel";
+import type { HoldingActualsRecord } from "@/lib/holding-costs.functions";
+import type { FinancingActualsRecord } from "@/lib/financing-docs.functions";
+import {
+  useDealUnderwriting,
+  STRATEGY_PRESETS,
+  readOverrides,
+} from "@/lib/use-deal-underwriting";
+
+
+
+import {
+  setDealLifecycle,
+  ACTIVE_PROJECT_PHASES,
+  DEAL_LIFECYCLE_LABELS,
+  type DealLifecycle,
+} from "@/lib/convert-deal";
+
+
+type CheckoutSearch = { order_id?: string; checkout?: "success" | "cancel" };
+
+export const Route = createFileRoute("/_authenticated/deals/$dealId")({
+  head: () => ({ meta: [{ title: "BuildOS — Deal" }] }),
+  component: DealDetail,
+  validateSearch: (s: Record<string, unknown>): CheckoutSearch => ({
+    order_id: typeof s.order_id === "string" ? s.order_id : undefined,
+    checkout: s.checkout === "success" || s.checkout === "cancel" ? s.checkout : undefined,
+  }),
+});
+
+
+type ServiceRow = {
+  id: string;
+  name: string;
+  base_price: number;
+  price_unit: "flat" | "per_sf";
+  description: string | null;
+  pre_dev_stage: number;
+  is_conditional: boolean;
+  category: string;
+  type: "buildos" | "vendor";
+};
+
+// Pipedrive-style pipeline stages for the chevron bar (customizable per company)
+type PipelineStage = string;
+
+// Pre-development roadmap — friendly 6-step order for first-time builders
+type RoadmapStage = {
+  n: number;
+  title: string;
+  subtitle: string;
+  explainer: string;
+  skippable?: boolean;
+  defaultTasks: string[];
+};
+const ROADMAP_STAGES: RoadmapStage[] = [
+  {
+    n: 1,
+    title: "Feasibility",
+    subtitle: "Can you build something worth it here? Confirm zoning, what fits, and rough numbers.",
+    explainer:
+      "This is your quick gut-check. Before spending real money, we look at what the zoning allows, how big you can build, and whether the deal is likely to make sense financially.",
+    defaultTasks: [
+      "Run Feasibility Lite",
+      "Run Feasibility Enhanced",
+      "Confirm setbacks & zoning corrections",
+      "Confirm utilities",
+      "Confirm environmental factors affecting buildability",
+      "Confirm highest & best use / buildability",
+      "Confirm zoning code issues or limitations",
+    ],
+  },
+  {
+    n: 2,
+    title: "Underwriting & Strategy",
+    subtitle: "Decide what to build and check the numbers work before you commit.",
+    explainer:
+      "Pick a strategy (build & sell, build & hold, renovate) and pressure-test the budget vs. resale value. The goal is a clear go / no-go before any contracts are signed.",
+    defaultTasks: [
+      "Pick your build strategy (sell, hold, or rent)",
+      "Estimate total project cost (land + build + soft costs)",
+      "Confirm projected ROI clears your hurdle",
+      "Identify how you'll fund it (cash, loan, partner)",
+    ],
+  },
+  {
+    n: 3,
+    title: "Acquisition",
+    subtitle: "Get the property under contract, run site diligence, and close.",
+    explainer:
+      "If you don't already own the lot, this is where you negotiate, sign a purchase agreement, and close. During your due-diligence window you also confirm what's actually on the dirt — boundary survey, soils, utilities, and environmental — so there are no surprises before design starts. Skip the purchase steps if the property is already yours.",
+    skippable: true,
+    defaultTasks: [
+      "Make an offer / sign purchase agreement",
+      "Open escrow & order title report",
+      "Order a boundary survey",
+      "Order soils / geotechnical report if flagged",
+      "Confirm no environmental or historic flags",
+      "Close on the property",
+    ],
+  },
+  {
+    n: 4,
+    title: "Design & Engineering",
+    subtitle: "Turn the plan into a permit-ready set of drawings.",
+    explainer:
+      "Your architect and engineers produce a full plan set — floor plans, elevations, structural, energy — detailed enough for the city to review and for a builder to price.",
+    defaultTasks: [
+      "Hire an architect / designer",
+      "Approve schematic design",
+      "Approve design development",
+      "Finalize permit-ready construction documents",
+    ],
+  },
+  {
+    n: 5,
+    title: "Permitting & Approvals",
+    subtitle: "Get your plans approved by the city.",
+    explainer:
+      "Plans go to the city for plan-check. Expect a few rounds of corrections. Once cleared, you'll pay fees and pull a building permit — the green light to start construction.",
+    defaultTasks: [
+      "Submit plans to the building department",
+      "Respond to plan-check corrections",
+      "Pay permit fees",
+      "Pull the building permit",
+    ],
+  },
+  {
+    n: 6,
+    title: "Pre-Construction & Bid-Out",
+    subtitle: "Line up your builder, finalize the budget, and get ready to build.",
+    explainer:
+      "You send the approved plans to qualified general contractors for bids, compare apples-to-apples, sign a construction contract, and lock the final budget and schedule before breaking ground.",
+    defaultTasks: [
+      "Send plans to 3 general contractors for bids",
+      "Compare bids and references",
+      "Sign construction contract",
+      "Confirm financing & schedule a start date",
+    ],
+  },
+];
+
+// Development phases that group the roadmap steps. Purely presentational —
+// the underlying 6 stages and their checklists are unchanged.
+const ROADMAP_GROUPS: { id: string; label: string; blurb: string; stages: number[] }[] = [
+  {
+    id: "acquisition",
+    label: "Acquisition",
+    blurb: "Prove the dirt works and get it under your name.",
+    stages: [1, 2, 3],
+  },
+  {
+    id: "predevelopment",
+    label: "Pre-Development",
+    blurb: "Draw it, get it approved, and price it before you break ground.",
+    stages: [4, 5, 6],
+  },
+];
+
+
+
+const GEO_KEYWORDS = ["soil", "slope", "grade"];
+const ENV_KEYWORDS = ["contamination", "environmental", "older structure"];
+
+function flagsMatch(flags: unknown, keywords: string[]): boolean {
+  if (!Array.isArray(flags)) return false;
+  return flags.some((f) => {
+    const s = typeof f === "string" ? f : typeof f === "object" && f ? JSON.stringify(f) : String(f);
+    const lower = s.toLowerCase();
+    return keywords.some((k) => lower.includes(k));
+  });
+}
+
+function money(n: number) {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+}
+function isOwnersRepService(name: string) {
+  const n = name.toLowerCase();
+  return n.includes("owner") && n.includes("rep");
+}
+function servicePrice(s: ServiceRow) {
+  if (isOwnersRepService(s.name)) return `From ${money(10000)}`;
+  if (s.type === "vendor" && s.base_price === 0) return "Quoted";
+  if (s.price_unit === "per_sf") return `From $${Number(s.base_price).toFixed(2)}/SF`;
+  return money(s.base_price);
+}
+
+
+function DealDetail() {
+  const { dealId } = Route.useParams();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const search = Route.useSearch();
+  const handledOrderRef = useRef<string | null>(null);
+  const isHomeowner = useIsHomeowner();
+
+  const { data: deal, isLoading } = useQuery({
+    queryKey: ["deal", dealId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("deals").select("*").eq("id", dealId).single();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const { data: ownerProfile } = useQuery({
+    queryKey: ["profile", deal?.owner_id],
+    enabled: !!deal?.owner_id,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("display_name")
+        .eq("id", deal!.owner_id)
+        .maybeSingle();
+      if (error) throw error;
+      return data as { display_name: string | null } | null;
+    },
+  });
+
+  const [form, setForm] = useState<Record<string, unknown>>({});
+  const [strategyKey, setStrategyKey] = useState<string>("build_sell");
+  const [subjectPanelOpen, setSubjectPanelOpen] = useState(false);
+  const [arvChatOpen, setArvChatOpen] = useState(false);
+  const [ownersRepService, setOwnersRepService] = useState<ServiceRow | null>(null);
+  const [ownersRepPending, setOwnersRepPending] = useState<{
+    service: ServiceRow;
+    tier: OwnersRepTier;
+    constructionCost: number;
+    summaryLine: string;
+  } | null>(null);
+
+
+  useEffect(() => { if (deal) setForm(deal); }, [deal]);
+
+  // Realtime replaces polling as the source of truth for "did the job
+  // finish" — any writer (this tab's own stream below, another tab, the
+  // chat widget) flips deals.feasibility_data/status and every subscribed
+  // client picks it up immediately, no poll interval needed.
+  useEffect(() => {
+    const channel = supabase
+      .channel(`deal-${dealId}-feasibility`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "deals", filter: `id=eq.${dealId}` },
+        () => qc.invalidateQueries({ queryKey: ["deal", dealId] }),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [dealId, qc]);
+
+  // Deterministic trigger + stale-job recovery: drive a "queued" job
+  // immediately (nothing else has started it yet), or a "running" one only
+  // if it's stuck past STALE_FEASIBILITY_JOB_MS (dropped stream/connection
+  // with nothing left advancing it) — since there's no cron/queue infra
+  // wired up in this repo to sweep stuck jobs proactively, whoever next
+  // opens the deal page is the recovery mechanism.
+  const drivingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deal) return;
+    const job = (deal.feasibility_data as { job?: { status?: string } } | null)?.job;
+    if (job?.status !== "queued" && job?.status !== "running") return;
+    if (job.status === "running") {
+      const updatedAtMs = new Date(deal.updated_at).getTime();
+      // Keep in sync with STALE_FEASIBILITY_JOB_MS in src/lib/foreman-feasibility.ts
+      // (not imported directly — that module is server-only).
+      const STALE_FEASIBILITY_JOB_MS = 5 * 60 * 1000;
+      if (Date.now() - updatedAtMs <= STALE_FEASIBILITY_JOB_MS) return;
+    }
+    if (drivingRef.current === deal.id) return;
+    drivingRef.current = deal.id;
+
+    void runFeasibilityStream(deal.id).finally(() => {
+      drivingRef.current = null;
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+    });
+  }, [deal, dealId, qc]);
+
+  // Handle Stripe Checkout return
+  useEffect(() => {
+    if (!search.order_id || !search.checkout) return;
+    if (handledOrderRef.current === search.order_id) return;
+    handledOrderRef.current = search.order_id;
+    const orderId = search.order_id;
+    const status = search.checkout;
+    (async () => {
+      if (status === "success") {
+        const t = toast.loading("Finalizing your order…");
+        try {
+          const { error } = await supabase.functions.invoke("fulfill-order", { body: { order_id: orderId } });
+          if (error) throw error;
+          toast.success("Payment received — order routed to fulfillment", { id: t });
+          qc.invalidateQueries({ queryKey: ["orders"] });
+          qc.invalidateQueries({ queryKey: ["deal", dealId] });
+        } catch (e) {
+          toast.error(e instanceof Error ? e.message : "Could not finalize order", { id: t });
+        }
+      } else {
+        toast.info("Checkout cancelled");
+        await supabase.from("orders").update({ status: "cancelled" }).eq("id", orderId);
+        qc.invalidateQueries({ queryKey: ["orders"] });
+      }
+      navigate({ to: "/deals/$dealId", params: { dealId }, search: {}, replace: true });
+    })();
+  }, [search.order_id, search.checkout, dealId, navigate, qc]);
+
+
+  const { data: existingProject } = useQuery({
+    queryKey: ["project", "by-deal", dealId],
+    enabled: !!deal,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("projects")
+        .select("id, name")
+        .eq("source_deal_id", dealId)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const { data: dealLinks } = useQuery({
+    queryKey: ["deal", "links", dealId],
+    enabled: !!deal,
+    queryFn: async () => {
+      const [est, sched] = await Promise.all([
+        supabase.from("estimates").select("id").eq("deal_id", dealId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+        supabase.from("schedules").select("id").eq("deal_id", dealId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      return {
+        estimateId: (est.data?.id as string | undefined) ?? null,
+        scheduleId: (sched.data?.id as string | undefined) ?? null,
+      };
+    },
+  });
+
+  const { data: services = [] } = useQuery({
+    queryKey: ["services", "all"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("services")
+        .select("id, name, base_price, price_unit, description, pre_dev_stage, is_conditional, category, type")
+        .order("pre_dev_stage");
+      if (error) throw error;
+      return data as ServiceRow[];
+    },
+  });
+
+  const { data: dealOrders = [] } = useQuery({
+    queryKey: ["orders", "deal", dealId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("id, service_id, status")
+        .eq("deal_id", dealId)
+        .in("status", ["pending_payment", "paid", "Ordered", "In Progress", "Delivered"]);
+      if (error) throw error;
+      return data as Array<{ id: string; service_id: string; status: string }>;
+    },
+  });
+
+  // ====== CHECKLIST: per-step tasks =================================
+  type ChecklistItem = { id: string; deal_id: string; stage: number; title: string; done: boolean; position: number; assignee: string | null; due_date: string | null };
+  const { data: checklist = [] } = useQuery({
+    queryKey: ["deal-checklist", dealId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deal_checklist_items")
+        .select("id, deal_id, stage, title, done, position, assignee, due_date")
+        .eq("deal_id", dealId)
+        .order("stage")
+        .order("position");
+      if (error) throw error;
+      return data as ChecklistItem[];
+    },
+  });
+  const { data: teamMembers = [] } = useQuery({
+    queryKey: ["assignable-team"],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return [] as string[];
+      const { data: memberships } = await supabase.from("company_members").select("company_id");
+      const companyIds = [...new Set((memberships ?? []).map((m) => m.company_id))];
+      const names = new Set<string>();
+      if (companyIds.length) {
+        const { data: peers } = await supabase.from("company_members").select("email").in("company_id", companyIds);
+        for (const pm of peers ?? []) if (pm.email) names.add(pm.email);
+      }
+      if (user.email) names.add(user.email);
+      return [...names].sort();
+    },
+  });
+  const checklistByStage = useMemo(() => {
+    const m = new Map<number, ChecklistItem[]>();
+    for (const it of checklist) {
+      if (!m.has(it.stage)) m.set(it.stage, []);
+      m.get(it.stage)!.push(it);
+    }
+    return m;
+  }, [checklist]);
+
+  // Seed defaults the first time this deal is opened with an empty checklist.
+  // Guarded by a DB count check + unique index (deal_id, stage, title) so
+  // remounts / StrictMode double-invokes can never duplicate rows.
+  const seededRef = useRef(false);
+  useEffect(() => {
+    if (!deal || seededRef.current) return;
+    if (checklist.length > 0) { seededRef.current = true; return; }
+    seededRef.current = true;
+    (async () => {
+      // Re-check on the server right before inserting to avoid races
+      const { count, error: countErr } = await supabase
+        .from("deal_checklist_items")
+        .select("id", { count: "exact", head: true })
+        .eq("deal_id", dealId);
+      if (countErr) { console.warn("checklist count failed:", countErr.message); return; }
+      if ((count ?? 0) > 0) {
+        qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+        return;
+      }
+      const rows = ROADMAP_STAGES.flatMap((s) =>
+        s.defaultTasks.map((title, i) => ({
+          deal_id: dealId,
+          owner_id: deal.owner_id,
+          stage: s.n,
+          title,
+          position: i,
+          done: false,
+        })),
+      );
+      const { error } = await supabase
+        .from("deal_checklist_items")
+        .upsert(rows as never, { onConflict: "deal_id,stage,title", ignoreDuplicates: true });
+      if (error) {
+        console.warn("Failed to seed checklist defaults:", error.message);
+        return;
+      }
+      qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    })();
+  }, [deal, checklist.length, dealId, qc]);
+
+  const addChecklistItem = async (stage: number, title: string) => {
+    if (!deal || !title.trim()) return;
+    const pos = (checklistByStage.get(stage)?.length ?? 0);
+    const { error } = await supabase.from("deal_checklist_items").insert({
+      deal_id: dealId, owner_id: deal.owner_id, stage, title: title.trim(), position: pos, done: false,
+    } as never);
+    if (error) { toast.error(error.message); return; }
+    qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+  };
+  const toggleChecklistItem = async (id: string, done: boolean) => {
+    qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
+      (prev ?? []).map((it) => (it.id === id ? { ...it, done } : it)),
+    );
+    const { error } = await supabase.from("deal_checklist_items").update({ done } as never).eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    }
+  };
+  const updateChecklistTitle = async (id: string, title: string) => {
+    if (!title.trim()) return;
+    const { error } = await supabase.from("deal_checklist_items").update({ title: title.trim() } as never).eq("id", id);
+    if (error) { toast.error(error.message); return; }
+    qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+  };
+  const updateChecklistMeta = async (id: string, patch: { assignee?: string | null; due_date?: string | null }) => {
+    qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
+      (prev ?? []).map((it) => (it.id === id ? { ...it, ...patch } : it)),
+    );
+    const { error } = await supabase.from("deal_checklist_items").update(patch as never).eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+      return;
+    }
+    if (patch.assignee !== undefined) toast.success(patch.assignee ? `Assigned to ${patch.assignee}` : "Owner cleared");
+  };
+  const deleteChecklistItem = async (id: string) => {
+    qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
+      (prev ?? []).filter((it) => it.id !== id),
+    );
+    const { error } = await supabase.from("deal_checklist_items").delete().eq("id", id);
+    if (error) {
+      toast.error(error.message);
+      qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    }
+  };
+  const markStageSkipped = async (stage: number) => {
+    const items = checklistByStage.get(stage) ?? [];
+    for (const it of items) {
+      if (!it.done) await supabase.from("deal_checklist_items").update({ done: true } as never).eq("id", it.id);
+    }
+    qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    toast.success("Step marked complete");
+  };
+
+  if (isLoading || !deal) {
+    return (
+      <>
+        <TopBar title={isHomeowner ? "My Property" : "Deal"} />
+        <div className="p-8 text-sm text-muted-foreground">Loading…</div>
+      </>
+    );
+  }
+
+  const orderedServiceIds = new Set(dealOrders.map((o) => o.service_id));
+  const showGeo = flagsMatch(deal.risk_flags, GEO_KEYWORDS);
+  const showEnv = flagsMatch(deal.risk_flags, ENV_KEYWORDS);
+  const servicesForStage = (n: number) =>
+    services.filter((s) => {
+      if (s.pre_dev_stage !== n) return false;
+      if (!s.is_conditional) return true;
+      if (s.category === "geotech") return showGeo;
+      if (s.category === "environmental") return showEnv;
+      return false;
+    });
+
+  const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+  const num = (v: unknown) => (v === "" || v == null ? null : Number(v));
+
+  const save = async (overrides?: Record<string, unknown>): Promise<void> => {
+    const merged = { ...form, ...(overrides ?? {}) };
+    const { id: _id, created_at: _c, updated_at: _u, owner_id: _o, ...patch } = merged as Record<string, unknown>;
+    const { error } = await supabase.from("deals").update(patch as never).eq("id", dealId);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Saved");
+    qc.invalidateQueries({ queryKey: ["deal", dealId] });
+    qc.invalidateQueries({ queryKey: ["deals"] });
+  };
+
+  const setStage = async (s: PipelineStage) => {
+    set("status", s);
+    await save({ status: s });
+  };
+  const setDecision = async (d: "Go" | "Pass" | "Hold") => {
+    const next = (form.decision as string) === d ? null : d;
+    set("decision", next);
+    await save({ decision: next });
+  };
+
+  const handleOrder = (s: ServiceRow) => {
+    if (isOwnersRepService(s.name)) {
+      setOwnersRepService(s);
+      return;
+    }
+    openForeman({
+      orderContext: {
+        service_id: s.id,
+        service_name: s.name,
+        deal_id: dealId,
+        deal_address: deal.address,
+      },
+    });
+  };
+
+
+  /** Turn this property into an active project, starting in Pre-Construction. */
+  const convert = async () => {
+    if (
+      !(await confirm({
+        title: "Make this an active project?",
+        description:
+          "It moves out of the pipeline and into Pre-Construction in your portfolio. You can move it to Permitting, Under Construction, Disposition or Completed at any time.",
+        confirmLabel: "Activate",
+      }))
+    )
+      return;
+
+    try {
+      await setDealLifecycle(dealId, "preconstruction");
+      toast.success("Now an active project", { description: "Phase set to Pre-Construction." });
+      qc.invalidateQueries({ queryKey: ["project", "by-deal", dealId] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["deals"] });
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't activate this property");
+    }
+  };
+
+  /** Move an already-active project between its single-stage phases. */
+  const changePhase = async (phase: DealLifecycle) => {
+    try {
+      await setDealLifecycle(dealId, phase);
+      toast.success(`Phase set to ${DEAL_LIFECYCLE_LABELS[phase]}`);
+      qc.invalidateQueries({ queryKey: ["deals"] });
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't change the phase");
+    }
+  };
+
+
+  const currentStage = ((form.status as string) ?? "New") as PipelineStage;
+  const decision = (form.decision as string | null) ?? null;
+
+  return (
+    <>
+      <TopBar
+        title={deal.address}
+        action={
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => save()}
+              className="text-xs font-display font-bold px-4 py-2 rounded-md border border-border hover:bg-accent/60"
+            >
+              SAVE
+            </button>
+            {(() => {
+              const d = deal as unknown as {
+                converted_to_project?: boolean | null;
+                project_id?: string | null;
+                lifecycle?: string | null;
+              };
+              const linkedProjectId = d.project_id ?? existingProject?.id ?? null;
+              const phase = (d.lifecycle ?? "pipeline") as DealLifecycle;
+              const isActive = phase !== "pipeline" || d.converted_to_project === true;
+
+              if (isActive) {
+                return (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={phase === "pipeline" ? "construction" : phase}
+                      onChange={(e) => changePhase(e.target.value as DealLifecycle)}
+                      aria-label="Project phase"
+                      className="text-xs font-display font-bold px-3 py-2 rounded-md border border-border bg-card hover:bg-accent/60 focus:outline-none focus:border-primary/50"
+                    >
+                      {ACTIVE_PROJECT_PHASES.map((p) => (
+                        <option key={p} value={p}>
+                          {DEAL_LIFECYCLE_LABELS[p]}
+                        </option>
+                      ))}
+                    </select>
+                    {linkedProjectId && (
+                      <Link
+                        to="/projects/$projectId"
+                        params={{ projectId: linkedProjectId }}
+                        className="text-xs font-display font-bold px-4 py-2 rounded-md border border-border hover:bg-accent/60"
+                      >
+                        View Project →
+                      </Link>
+                    )}
+                  </div>
+                );
+              }
+              if (decision === "Go") {
+                return <PrimaryButton onClick={convert}>MAKE ACTIVE PROJECT</PrimaryButton>;
+              }
+              return null;
+            })()}
+          </div>
+        }
+      />
+
+      <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
+        {/* breadcrumb */}
+        <div className="flex items-center justify-between">
+          <Link to="/deals" className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground hover:text-primary">
+            ← Back to {isHomeowner ? "my property" : "deals"}
+          </Link>
+          <p className="text-[11px] font-mono text-muted-foreground">
+            Created {new Date(deal.created_at).toLocaleDateString(undefined, { dateStyle: "medium" })} by {ownerProfile?.display_name ?? "—"}
+          </p>
+        </div>
+
+        {/* hero: address + location subline */}
+        <div>
+          <h1 className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-foreground">
+            {deal.address}
+          </h1>
+          <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+            <MapPin className="size-4" />
+            <span>
+              {[deal.city, deal.state].filter(Boolean).join(", ") || "Location not set"}
+              {deal.apn ? ` · APN ${deal.apn}` : ""}
+            </span>
+          </div>
+          {isHomeowner && (
+            <p className="mt-3 text-base text-foreground/80 leading-relaxed max-w-2xl">
+              Here's your rebuild journey — six clear steps from where you are today to breaking ground. Take it one step at a time. We'll be right here.
+            </p>
+          )}
+        </div>
+
+        {/* quick shortcuts to generated estimate / schedule */}
+        <div className="flex flex-wrap items-center gap-2">
+          {dealLinks?.estimateId ? (
+            <Link
+              to="/estimates/$estimateId"
+              params={{ estimateId: dealLinks.estimateId }}
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-foreground shadow-sm hover:bg-accent/60"
+            >
+              <Calculator className="size-4" /> View Estimate
+            </Link>
+          ) : (
+            <span
+              title="Available once an estimate has been generated for this deal"
+              className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-muted-foreground/60"
+            >
+              <Calculator className="size-4" /> View Estimate
+            </span>
+          )}
+          {dealLinks?.scheduleId ? (
+            <Link
+              to="/schedules/$scheduleId"
+              params={{ scheduleId: dealLinks.scheduleId }}
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-foreground shadow-sm hover:bg-accent/60"
+            >
+              <CalendarRange className="size-4" /> View Schedule
+            </Link>
+          ) : (
+            <span
+              title="Available once a schedule has been generated for this deal"
+              className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-muted-foreground/60"
+            >
+              <CalendarRange className="size-4" /> View Schedule
+            </span>
+          )}
+        </div>
+
+
+
+        <FeasibilityStatusBanner
+          feasibilityData={deal.feasibility_data as unknown}
+          dealId={dealId}
+          onRerun={() => qc.invalidateQueries({ queryKey: ["deal", dealId] })}
+        />
+
+        <RunFeasibilityButton
+          feasibilityData={deal.feasibility_data as unknown}
+          dealId={dealId}
+          onTriggered={() => qc.invalidateQueries({ queryKey: ["deal", dealId] })}
+        />
+
+
+
+
+        {isHomeowner ? (
+          <LandownerJourney
+            deal={deal}
+            dealId={dealId}
+            currentStatus={(form.status as string) ?? "New"}
+            decision={(form.decision as string | null) ?? null}
+            hasProject={!!existingProject}
+            checklistByStage={checklistByStage}
+            strategyKey={strategyKey}
+            onOpenDetails={() => setSubjectPanelOpen(true)}
+            renderDetails={() => (
+              <div className="space-y-6">
+                <DetailPanel title="Site" icon={<MapPin className="size-3.5" />}>
+                  <DetailRow label="Address" value={
+                    <EditableInput value={form.address} onChange={(v) => set("address", v)} onBlur={() => save()} />
+                  } />
+                  <DetailRow label="City" value={
+                    <EditableInput value={form.city} onChange={(v) => set("city", v)} onBlur={() => save()} />
+                  } />
+                  <DetailRow label="State" value={
+                    <EditableInput value={form.state} onChange={(v) => set("state", v)} onBlur={() => save()} />
+                  } />
+                  <DetailRow label="APN" value={
+                    <EditableInput value={form.apn} onChange={(v) => set("apn", v)} onBlur={() => save()} />
+                  } />
+                  <DetailRow label="Lot Size" value={
+                    <EditableInput value={form.lot_size_sf} onChange={(v) => set("lot_size_sf", num(v))} onBlur={() => save()} type="number" suffix="SF" />
+                  } />
+                </DetailPanel>
+                <ZoningEnvelopePanel deal={deal as Record<string, unknown>} form={form} set={set} save={save} num={num} />
+                <UnderwritingPanel
+                  deal={deal}
+                  form={form}
+                  set={set}
+                  save={save}
+                  num={num}
+                  strategyKey={strategyKey}
+                  setStrategyKey={setStrategyKey}
+                  isHomeowner={isHomeowner}
+                  onRequestBuildDetails={() => setArvChatOpen(true)}
+                />
+                <SubjectProgramPanel
+                  deal={deal}
+                  dealId={dealId}
+                  forceOpen={subjectPanelOpen}
+                  onClose={() => setSubjectPanelOpen(false)}
+                />
+                <ForemanArvChat
+                  open={arvChatOpen}
+                  onOpenChange={setArvChatOpen}
+                  dealId={dealId}
+                  deal={deal as Record<string, unknown>}
+                />
+              </div>
+            )}
+          />
+        ) : null}
+
+
+        {/* STAGE PROGRESS BAR + actions — developers/investors only; landowners get the warm journey above */}
+        {!isHomeowner && (
+          <div className="bg-card border border-border rounded-2xl p-4 lg:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center gap-4">
+            <StageChevronBar current={currentStage} onChange={setStage} isHomeowner={isHomeowner} />
+            <div className="flex items-center gap-2 lg:ml-auto shrink-0">
+              <DecisionPill label="Go" active={decision === "Go"} tone="emerald" onClick={() => setDecision("Go")} />
+              <DecisionPill label="Pass" active={decision === "Pass"} tone="red" onClick={() => setDecision("Pass")} />
+              <DecisionPill label="Hold" active={decision === "Hold"} tone="amber" onClick={() => setDecision("Hold")} />
+              <button
+                onClick={async () => {
+                  if (!(await confirm({ title: "Close deal?", description: `Close & delete "${deal.address}". This cannot be undone.`, confirmLabel: "Close deal", destructive: true }))) return;
+                  const { error } = await supabase.from("deals").delete().eq("id", dealId);
+                  if (error) return toast.error(error.message);
+                  toast.success("Deal closed");
+                  qc.invalidateQueries({ queryKey: ["deals"] });
+                  navigate({ to: "/deals" });
+                }}
+                className="ml-2 text-xs font-display font-bold uppercase tracking-wider px-4 py-2 rounded-lg bg-primary-deep text-primary-foreground hover:opacity-90 transition"
+              >
+                Close Deal
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* MAIN GRID — developers/investors only; landowners see the warm journey above and the Documents/Activity tabs below */}
+        {!isHomeowner && (
+        <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6">
+          {/* LEFT RAIL */}
+          <aside className="space-y-6">
+            <DetailPanel title="Site" icon={<MapPin className="size-3.5" />}>
+              <DetailRow label="Address" value={
+                <EditableInput value={form.address} onChange={(v) => set("address", v)} onBlur={() => save()} />
+              } />
+              <DetailRow label="City" value={
+                <div>
+                  <EditableInput value={form.city} onChange={(v) => set("city", v)} onBlur={() => save()} />
+                  {!form.city && <p className="text-xs text-muted-foreground mt-1">Will be auto-filled after running feasibility</p>}
+                </div>
+              } />
+              <DetailRow label="State" value={
+                <div>
+                  <EditableInput value={form.state} onChange={(v) => set("state", v)} onBlur={() => save()} />
+                  {!form.state && <p className="text-xs text-muted-foreground mt-1">Will be auto-filled after running feasibility</p>}
+                </div>
+              } />
+              <DetailRow label="APN" value={
+                <div>
+                  <EditableInput value={form.apn} onChange={(v) => set("apn", v)} onBlur={() => save()} />
+                  {!form.apn && <p className="text-xs text-muted-foreground mt-1">Will be auto-filled after running feasibility, or enter manually</p>}
+                </div>
+              } />
+              <DetailRow label="Lot Size" value={
+                <EditableInput
+                  value={form.lot_size_sf}
+                  onChange={(v) => set("lot_size_sf", num(v))}
+                  onBlur={() => save()}
+                  type="number"
+                  suffix="SF"
+                />
+              } />
+            </DetailPanel>
+
+            <ZoningEnvelopePanel deal={deal as Record<string, unknown>} form={form} set={set} save={save} num={num} />
+
+
+
+
+            <SubjectProgramPanel
+              deal={deal}
+              dealId={dealId}
+              forceOpen={subjectPanelOpen}
+              onClose={() => setSubjectPanelOpen(false)}
+            />
+
+            <ForemanArvChat
+              open={arvChatOpen}
+              onOpenChange={setArvChatOpen}
+              dealId={dealId}
+              deal={deal as Record<string, unknown>}
+            />
+
+            <OwnersRepTierDialog
+              open={!!ownersRepService}
+              onOpenChange={(v) => !v && setOwnersRepService(null)}
+              defaultConstructionCost={
+                computeBudget(
+                  {
+                    max_buildable_sf: deal.max_buildable_sf ?? null,
+                    arv_estimate: deal.arv_estimate ?? null,
+                    feasibility_data: (form.feasibility_data ?? deal.feasibility_data) as unknown,
+                  },
+                  strategyKey,
+                ).total || null
+              }
+              costSourceLabel="this deal's modeled construction cost"
+              onSelect={({ tier, constructionCost, summaryLine }) => {
+                const s = ownersRepService;
+                setOwnersRepService(null);
+                if (!s) return;
+                setOwnersRepPending({ service: s, tier, constructionCost, summaryLine });
+              }}
+            />
+
+            <OwnersRepAgreementDialog
+              open={!!ownersRepPending}
+              onOpenChange={(v) => !v && setOwnersRepPending(null)}
+              tier={ownersRepPending?.tier ?? null}
+              constructionCost={ownersRepPending?.constructionCost ?? 0}
+              dealId={dealId}
+              serviceId={ownersRepPending?.service.id ?? null}
+              propertyAddress={deal.address}
+              clientName={ownerProfile?.display_name ?? null}
+              onSigned={(agreement) => {
+                const p = ownersRepPending;
+                setOwnersRepPending(null);
+                if (!p) return;
+                openForeman({
+                  orderContext: {
+                    service_id: p.service.id,
+                    service_name: p.service.name,
+                    deal_id: dealId,
+                    deal_address: deal.address,
+                    note: `Selected tier: ${p.summaryLine}\nSigned agreement ID: ${agreement.id} (signed ${new Date(
+                      agreement.signed_at ?? Date.now(),
+                    ).toLocaleString()} by ${agreement.signed_name}). Contracted fee ${fmtMoney(
+                      Number(agreement.fee),
+                    )}; ${fmtMoney(
+                      Number(agreement.mobilization_fee) + Number(agreement.onboarding_fee),
+                    )} due at signing, then ${fmtMoney(Number(agreement.monthly_installment))} × ${
+                      agreement.installment_count
+                    } monthly.`,
+                  },
+                });
+              }}
+            />
+
+          </aside>
+
+
+          {/* RIGHT TABS */}
+          <main>
+            <Tabs defaultValue="roadmap" className="w-full">
+              <TabsList className="flex flex-wrap justify-start bg-card border border-border rounded-xl p-1 h-auto">
+                <TabsTrigger value="roadmap" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ListChecks className="size-3.5" /> Roadmap
+                </TabsTrigger>
+                <TabsTrigger value="estimate" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <Calculator className="size-3.5" /> Estimate
+                </TabsTrigger>
+                <TabsTrigger value="schedule" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <CalendarRange className="size-3.5" /> Project Schedule
+                </TabsTrigger>
+                <TabsTrigger value="underwriting" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <TrendingUp className="size-3.5" /> Underwriting
+                </TabsTrigger>
+                <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ActivityIcon className="size-3.5" /> Deal Financials
+                </TabsTrigger>
+                <TabsTrigger value="services" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ShoppingBag className="size-3.5" /> Services & Orders
+                </TabsTrigger>
+                <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <FolderOpen className="size-3.5" /> Documents
+                </TabsTrigger>
+                <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ActivityIcon className="size-3.5" /> Activity
+                </TabsTrigger>
+              </TabsList>
+
+
+              {/* ROADMAP */}
+              <TabsContent value="roadmap" className="mt-5 space-y-4">
+                <BuildOSServicesPanel
+                  services={services}
+                  orderedServiceIds={orderedServiceIds}
+                  onOrder={handleOrder}
+                />
+                <div className="bg-card border border-border rounded-3xl p-6 lg:p-8 shadow-sm">
+                  <div className="mb-7 max-w-2xl">
+                    <h2 className="font-display font-bold text-xl">
+                      {isHomeowner ? "Your Step-by-Step Plan" : "Your Build Roadmap"}
+                    </h2>
+                    <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
+                      {isHomeowner
+                        ? "Think of this as your honest guide — six clear steps from \"I have a piece of land\" to \"we're breaking ground.\" Tap any step for a plain-English explainer, check tasks off as you go, and add your own."
+                        : "Seven steps from \"I have a piece of land\" to \"we're breaking ground.\" Tap any step for a plain-English explainer, check tasks off as you go, and add your own."}
+                    </p>
+                  </div>
+                  {(() => {
+                    // Derive visual stage state from existing checklist completion (no logic change).
+                    const completion = ROADMAP_STAGES.map((s) => {
+                      const t = checklistByStage.get(s.n) ?? [];
+                      return t.length > 0 && t.every((x) => x.done);
+                    });
+                    const activeIdx = completion.findIndex((c) => !c);
+                    const stageState = (idx: number): "upcoming" | "active" | "complete" =>
+                      completion[idx] ? "complete" : idx === activeIdx ? "active" : "upcoming";
+                    return (
+                  <>
+                  <ol className="relative">
+
+                    {ROADMAP_STAGES.map((stage, idx) => {
+                      const displayStage = isHomeowner
+                        ? {
+                            ...stage,
+                            title:
+                              stage.n === 1
+                                ? "What You Can Build"
+                                : stage.n === 2
+                                ? "Cost & Budget"
+                                : stage.n === 3
+                                ? "Buying the Property"
+                                : stage.n === 6
+                                ? "Get Competitive Quotes"
+                                : stage.title,
+                          }
+                        : stage;
+                      const group = ROADMAP_GROUPS.find((g) => g.stages[0] === stage.n);
+                      const groupDone = group
+                        ? group.stages.every((n) => completion[n - 1])
+                        : false;
+                      return (
+                      <Fragment key={stage.n}>
+                      {group ? (
+                        <li className="relative pl-14 pb-3 list-none">
+                          <div className="flex items-baseline gap-3 flex-wrap">
+                            <span className={`font-display font-bold text-[11px] uppercase tracking-[0.18em] ${groupDone ? "text-emerald-600 dark:text-emerald-400" : "text-primary"}`}>
+                              {group.label}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">{group.blurb}</span>
+                            <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground/70 ml-auto">
+                              {group.stages.filter((n) => completion[n - 1]).length}/{group.stages.length} done
+                            </span>
+                          </div>
+                          <div className="mt-2 h-px bg-border" />
+                        </li>
+                      ) : null}
+                      <RoadmapPhase
+                        stage={displayStage}
+                        stageState={stageState(idx)}
+                        isLast={idx === ROADMAP_STAGES.length - 1}
+                        services={servicesForStage(stage.n)}
+                        orderedServiceIds={orderedServiceIds}
+                        onOrder={handleOrder}
+                        tasks={checklistByStage.get(stage.n) ?? []}
+                        onAddTask={(title) => addChecklistItem(stage.n, title)}
+                        onToggleTask={toggleChecklistItem}
+                        onRenameTask={updateChecklistTitle}
+                        onDeleteTask={deleteChecklistItem}
+                        onUpdateTaskMeta={updateChecklistMeta}
+                        team={teamMembers}
+                        onSkip={() => markStageSkipped(stage.n)}
+                        defaultOpen={false}
+                      >
+                        {stage.n === 2 && deal && !isHomeowner ? (
+                          <UnderwritingHub
+                            deal={{
+                              id: deal.id,
+                              decision: deal.decision ?? null,
+                              proforma_confirmed: !!(deal as { proforma_confirmed?: boolean }).proforma_confirmed,
+                              dev_memo: (deal as { dev_memo?: unknown }).dev_memo ?? null,
+                              pitch_deck: (deal as { pitch_deck?: unknown }).pitch_deck ?? null,
+                              address: deal.address ?? null,
+                              city: deal.city ?? null,
+                              state: deal.state ?? null,
+                              max_buildable_sf: deal.max_buildable_sf ?? null,
+                              subject_program: (deal as { subject_program?: unknown }).subject_program ?? null,
+                              feasibility_data: (deal as { feasibility_data?: unknown }).feasibility_data ?? null,
+                            }}
+                          />
+                        ) : null}
+                        {stage.n === 3 && deal ? (
+                          <AcquisitionHub
+                            dealId={deal.id}
+                            stageServices={servicesForStage(3).map((s) => ({ id: s.id, name: s.name, category: s.category }))}
+                            orderedServiceIds={orderedServiceIds}
+                            onOrder={(s) => {
+                              const full = servicesForStage(3).find((x) => x.id === s.id);
+                              if (full) handleOrder(full);
+                            }}
+                          />
+                        ) : null}
+                        {stage.n === 4 && deal && stageState(idx) === "complete" ? (
+                          <PlanSetUpload dealId={deal.id} />
+                        ) : null}
+
+                      </RoadmapPhase>
+                      </Fragment>
+                      );
+                    })}
+                  </ol>
+
+                  <div className="mt-2 pl-14">
+                    <div className="h-px bg-border" />
+                    <div className="mt-3 flex flex-wrap items-baseline gap-3">
+                      <span className="font-display font-bold text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                        Construction
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        Breaking ground — tracked on the Build Schedule once this deal becomes an active project.
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-baseline gap-3">
+                      <span className="font-display font-bold text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                        Disposition
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        Sell, refinance, or lease up once the certificate of occupancy is in hand.
+                      </span>
+                    </div>
+                  </div>
+                  </>
+                    );
+
+                  })()}
+
+                </div>
+
+                <PermitAICard
+                  deal={deal}
+                  dealId={dealId}
+                  onSaved={() => qc.invalidateQueries({ queryKey: ["deal", dealId] })}
+                />
+              </TabsContent>
+
+              {/* ESTIMATE */}
+              <TabsContent value="estimate" className="mt-5 space-y-4">
+                {dealLinks?.estimateId && (
+                  <div className="flex justify-end">
+                    <Link
+                      to="/estimates/$estimateId"
+                      params={{ estimateId: dealLinks.estimateId }}
+                      className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-foreground shadow-sm hover:bg-accent/60"
+                    >
+                      <Calculator className="size-4" /> Open full estimate
+                    </Link>
+                  </div>
+                )}
+                <AttachedEstimates dealId={dealId} projectId={existingProject?.id ?? null} />
+              </TabsContent>
+
+              {/* PROJECT SCHEDULE */}
+              <TabsContent value="schedule" className="mt-5 space-y-4">
+                {dealLinks?.scheduleId && (
+                  <div className="flex justify-end">
+                    <Link
+                      to="/schedules/$scheduleId"
+                      params={{ scheduleId: dealLinks.scheduleId }}
+                      className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-foreground shadow-sm hover:bg-accent/60"
+                    >
+                      <CalendarRange className="size-4" /> Open full schedule
+                    </Link>
+                  </div>
+                )}
+                <AttachedSchedule dealId={dealId} projectId={existingProject?.id ?? null} />
+              </TabsContent>
+
+              {/* UNDERWRITING */}
+              <TabsContent value="underwriting" className="mt-5 space-y-4">
+                <UnderwritingPanel
+                  deal={deal}
+                  form={form}
+                  set={set}
+                  save={save}
+                  num={num}
+                  strategyKey={strategyKey}
+                  setStrategyKey={setStrategyKey}
+                  isHomeowner={isHomeowner}
+                  onRequestBuildDetails={() => setArvChatOpen(true)}
+                />
+              </TabsContent>
+
+              {/* DEAL FINANCIALS */}
+              <TabsContent value="financials" className="mt-5 space-y-4">
+                {(() => {
+                  const b = computeBudget(
+                    {
+                      max_buildable_sf: deal.max_buildable_sf ?? null,
+                      arv_estimate: deal.arv_estimate ?? null,
+                      feasibility_data: (form.feasibility_data ?? deal.feasibility_data) as unknown,
+                    },
+                    strategyKey,
+                  );
+                  return (
+                    <DealFinancialReport dealId={dealId} arv={b.arv} fallbackConstruction={b.total} />
+                  );
+                })()}
+              </TabsContent>
+
+
+              {/* SERVICES / ORDERS */}
+              <TabsContent value="services" className="mt-5 space-y-6">
+                <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
+                  <h2 className="font-display font-bold text-lg mb-1">Orders</h2>
+                  <p className="text-sm text-muted-foreground mb-5">
+                    Services you've ordered for this deal and their current status.
+                  </p>
+                  <OrdersList dealId={dealId} />
+                </div>
+              </TabsContent>
+
+              {/* DOCUMENTS */}
+              <TabsContent value="documents" className="mt-5">
+                <DealDocumentVault dealId={dealId} legacyDocuments={deal.documents} />
+              </TabsContent>
+
+
+              {/* ACTIVITY */}
+              <TabsContent value="activity" className="mt-5">
+                <ActivityTimeline deal={deal} ownerName={ownerProfile?.display_name ?? null} />
+              </TabsContent>
+            </Tabs>
+          </main>
+        </div>
+        )}
+
+        {isHomeowner && (
+          <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
+            <Tabs defaultValue="documents" className="w-full">
+              <TabsList className="bg-background border border-border rounded-xl p-1 h-auto">
+                <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <FolderOpen className="size-3.5" /> Documents
+                </TabsTrigger>
+                <TabsTrigger value="orders" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ShoppingBag className="size-3.5" /> Orders
+                </TabsTrigger>
+                <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ActivityIcon className="size-3.5" /> Activity
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value="documents" className="mt-5">
+                <DealDocumentVault dealId={dealId} legacyDocuments={deal.documents} />
+              </TabsContent>
+              <TabsContent value="orders" className="mt-5">
+                <OrdersList dealId={dealId} />
+              </TabsContent>
+              <TabsContent value="activity" className="mt-5">
+                <ActivityTimeline deal={deal} ownerName={ownerProfile?.display_name ?? null} />
+              </TabsContent>
+            </Tabs>
+          </div>
+        )}
+
+        {isHomeowner && (
+          <div className="flex justify-center pt-2">
+            <button
+              onClick={async () => {
+                if (!(await confirm({ title: "Remove this property?", description: `Remove "${deal.address}" from your dashboard. This cannot be undone.`, confirmLabel: "Remove property", destructive: true }))) return;
+                const { error } = await supabase.from("deals").delete().eq("id", dealId);
+                if (error) return toast.error(error.message);
+                toast.success("Property removed");
+                qc.invalidateQueries({ queryKey: ["deals"] });
+                navigate({ to: "/deals" });
+              }}
+              className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground hover:text-destructive transition"
+            >
+              Remove this property
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ============================== LANDOWNER JOURNEY ============================== */
+
+
+const LANDOWNER_STEP_BLUEPRINT: { n: number; title: string; helper: string; ctaLabel: string; ctaPrompt: string }[] = [
+  {
+    n: 1,
+    title: "What You Can Build",
+    helper: "We start by figuring out what's actually allowed on your lot — the zoning, the size, and a first read on whether it pencils out. Low-stakes, fast, and the answer shapes everything else.",
+    ctaLabel: "Start your feasibility",
+    ctaPrompt: "Run a feasibility check on my property and walk me through what I can build.",
+  },
+  {
+    n: 2,
+    title: "Cost & Budget",
+    helper: "Now we put real numbers on it — what the build is likely to cost, what it could be worth when done, and whether the gap is worth the effort. No surprises later.",
+    ctaLabel: "Review the numbers with me",
+    ctaPrompt: "Walk me through the cost and budget for my property in plain English.",
+  },
+  {
+    n: 3,
+    title: "Buying the Property",
+    helper: "Skip this step if the land is already yours. Otherwise, this is where we negotiate, run site diligence (survey, soils, utilities), and close — so there are no surprises before design starts.",
+    ctaLabel: "I already own this property",
+    ctaPrompt: "I already own this property — please skip the acquisition steps and continue.",
+  },
+  {
+    n: 4,
+    title: "Design & Engineering",
+    helper: "Time to turn the plan into real drawings. An architect and engineers produce a permit-ready set — detailed enough for the city to review and a builder to price.",
+    ctaLabel: "Request a design",
+    ctaPrompt: "Help me request a design for my property — what should I tell the architect?",
+  },
+  {
+    n: 5,
+    title: "Permitting & Approvals",
+    helper: "Your plans go to the city. Expect a few rounds of corrections — totally normal. Once cleared, you pay fees and pull the building permit. That's the green light.",
+    ctaLabel: "Get permitting help",
+    ctaPrompt: "Help me understand the permitting process for my property and what to expect.",
+  },
+  {
+    n: 6,
+    title: "Get Competitive Quotes",
+    helper: "Now we line up your builder. Send the approved plans to a few qualified general contractors, compare bids apples-to-apples, and lock the final budget and schedule before breaking ground.",
+    ctaLabel: "Request quotes from builders",
+    ctaPrompt: "Help me get competitive quotes from general contractors for my property.",
+  },
+];
+
+type StepStat = { total: number; done: number };
+
+function landownerCurrentStep(opts: {
+  status: string;
+  decision: string | null;
+  hasProject: boolean;
+  stepStats: StepStat[];
+}): number {
+  if (opts.hasProject) return 6;
+  for (let n = 1; n <= 6; n++) {
+    const s = opts.stepStats[n - 1] ?? { total: 0, done: 0 };
+    const hasAny = s.total > 0;
+    const allDone = hasAny && s.done === s.total;
+    if (!allDone) {
+      if (!hasAny) {
+        if (opts.status === "Underwriting" || opts.status === "Strategy") return Math.max(n, 2);
+        if (opts.status === "Feasibility") return Math.max(n, 1);
+        if (opts.status === "Decision" && opts.decision === "Go") return Math.max(n, 4);
+      }
+      return n;
+    }
+  }
+  return 6;
+}
+
+function LandownerJourney({
+  deal,
+  dealId,
+  currentStatus,
+  decision,
+  hasProject,
+  checklistByStage,
+  strategyKey,
+  onOpenDetails,
+  renderDetails,
+}: {
+  deal: {
+    id: string;
+    address: string | null;
+    arv_estimate: number | null;
+    max_buildable_sf?: number | null;
+    subject_program?: unknown;
+    feasibility_data?: unknown;
+  };
+  dealId: string;
+  currentStatus: string;
+  decision: string | null;
+  hasProject: boolean;
+  checklistByStage: ReadonlyMap<number, ReadonlyArray<{ done: boolean }>>;
+  strategyKey: string;
+  onOpenDetails: () => void;
+  renderDetails: () => React.ReactNode;
+}) {
+  const firstName = useFirstName();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [designDialogOpen, setDesignDialogOpen] = useState(false);
+  const stepStats: StepStat[] = Array.from({ length: 6 }, (_, i) => {
+    const items = checklistByStage.get(i + 1) ?? [];
+    return { total: items.length, done: items.filter((it) => it.done).length };
+  });
+  const currentStep = landownerCurrentStep({ status: currentStatus, decision, hasProject, stepStats });
+
+  // Friendly cost numbers driven by the same computeBudget used in the underwriting panel
+  const budget = computeBudget(
+    {
+      max_buildable_sf: deal.max_buildable_sf ?? null,
+      arv_estimate: deal.arv_estimate ?? null,
+      feasibility_data: deal.feasibility_data,
+    },
+    strategyKey,
+  );
+
+  const { data: acquisition } = useQuery({
+    queryKey: ["deal_acquisition", deal.id],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deal_acquisition")
+        .select("purchase_price")
+        .eq("deal_id", deal.id)
+        .maybeSingle();
+      if (error) throw error;
+      return data as { purchase_price: number | null } | null;
+    },
+  });
+  const acqPrice = Number(acquisition?.purchase_price) || 0;
+  const totalCost = acqPrice + budget.total;
+
+  const triggerCta = (step: typeof LANDOWNER_STEP_BLUEPRINT[number]) => {
+    openForeman({
+      prefill: `${step.ctaPrompt} (Property: ${deal.address ?? "my property"}, deal id ${dealId})`,
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Friendly greeting */}
+      <div className="bg-gradient-to-br from-primary/[0.04] via-amber-50/40 to-amber-100/30 dark:via-amber-950/10 dark:to-amber-900/10 border border-amber-200/50 dark:border-amber-800/30 rounded-2xl px-6 py-5">
+        <p className="text-sm text-foreground/85 leading-relaxed">
+          <span className="font-display font-bold text-foreground">Hi {firstName} —</span>{" "}
+          you're on <span className="font-semibold text-amber-700 dark:text-amber-400">Step {currentStep} of 6</span>.{" "}
+          {currentStep === 1
+            ? "Let's start by figuring out what you can build."
+            : currentStep === 6
+            ? "Almost there — let's get builders bidding so you can break ground."
+            : "Here's exactly what's next."}
+        </p>
+      </div>
+
+      {/* Plain-language summary cards — feasibility & cost translated into simple sentences */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <PlainLanguageFeasibilityCard
+          deal={{
+            max_buildable_sf: deal.max_buildable_sf ?? null,
+            subject_program: deal.subject_program,
+            feasibility_data: deal.feasibility_data,
+          }}
+        />
+        <PlainLanguageCostCard
+          totalCost={totalCost}
+          hardCost={budget.hard}
+          softCost={budget.soft}
+          contingency={budget.contingency}
+          acquisition={acqPrice}
+          arv={budget.arv}
+        />
+      </div>
+
+      {/* Horizontal progress tracker */}
+      <div className="bg-card border border-border rounded-2xl px-5 py-6 shadow-sm">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-display font-bold text-base text-foreground">Your rebuild journey</h2>
+          <span className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground">
+            {Math.round(((currentStep - 1) / 6) * 100)}% started
+          </span>
+        </div>
+        <ol className="relative flex items-start justify-between gap-1 sm:gap-2">
+          {LANDOWNER_STEP_BLUEPRINT.map((step, i) => {
+            const isDone = step.n < currentStep;
+            const isActive = step.n === currentStep;
+            return (
+              <li key={step.n} className="relative flex-1 min-w-0 flex flex-col items-center">
+                {i < LANDOWNER_STEP_BLUEPRINT.length - 1 && (
+                  <div
+                    className={`absolute top-4 left-[calc(50%+18px)] right-[calc(-50%+18px)] h-0.5 ${
+                      step.n < currentStep ? "bg-amber-400" : "bg-border"
+                    }`}
+                    aria-hidden
+                  />
+                )}
+                <a
+                  href={`#step-${step.n}`}
+                  className={`relative z-10 size-9 rounded-full flex items-center justify-center text-xs font-display font-bold transition shrink-0 ${
+                    isActive
+                      ? "bg-amber-400 text-[hsl(220_50%_12%)] ring-4 ring-amber-200/60 dark:ring-amber-500/20"
+                      : isDone
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-background border-2 border-border text-muted-foreground"
+                  }`}
+                >
+                  {isDone ? <CheckCircle2 className="size-4" /> : step.n}
+                </a>
+                <div className="mt-2.5 text-center px-1 hidden sm:block">
+                  <div
+                    className={`text-[10.5px] font-display font-bold uppercase tracking-wider leading-tight ${
+                      isActive ? "text-amber-700 dark:text-amber-400" : isDone ? "text-foreground/70" : "text-muted-foreground"
+                    }`}
+                  >
+                    {step.title}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+
+      {/* Reassurance — flat fees, open-book financials, site cameras */}
+      <ReassuranceCards />
+
+      {/* Vertical timeline — one CTA per step */}
+      <ol className="space-y-3">
+        {LANDOWNER_STEP_BLUEPRINT.map((step) => {
+          const isDone = step.n < currentStep;
+          const isActive = step.n === currentStep;
+          const isUpcoming = step.n > currentStep;
+          return (
+            <li key={step.n} id={`step-${step.n}`} className="scroll-mt-24">
+              <div
+                className={`rounded-2xl border transition overflow-hidden ${
+                  isActive
+                    ? "bg-card border-amber-300/70 dark:border-amber-700/50 shadow-md shadow-amber-200/30 dark:shadow-none"
+                    : isDone
+                    ? "bg-card/60 border-border"
+                    : "bg-card/40 border-border/60"
+                }`}
+              >
+                <div className="flex items-start gap-4 p-5">
+                  <div
+                    className={`size-10 rounded-full flex items-center justify-center font-display font-bold text-sm shrink-0 ${
+                      isActive
+                        ? "bg-amber-400 text-[hsl(220_50%_12%)]"
+                        : isDone
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-background border border-border text-muted-foreground"
+                    }`}
+                  >
+                    {isDone ? <CheckCircle2 className="size-5" /> : step.n}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3
+                        className={`font-display font-bold text-base ${
+                          isUpcoming ? "text-muted-foreground" : "text-foreground"
+                        }`}
+                      >
+                        {step.title}
+                      </h3>
+                      {isActive && (
+                        <span className="text-[10px] font-display font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-400 text-[hsl(220_50%_12%)]">
+                          You're here
+                        </span>
+                      )}
+                      {isDone && (
+                        <span className="text-[10px] font-display font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-primary/10 text-primary">
+                          Done
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`mt-2 text-sm leading-relaxed ${
+                        isUpcoming ? "text-muted-foreground/80" : "text-foreground/75"
+                      }`}
+                    >
+                      {step.helper}
+                    </p>
+                    {((isActive || isDone) || step.n === 4) && (
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        {step.n === 4 ? (
+                          <button
+                            onClick={() => setDesignDialogOpen(true)}
+                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-display font-bold transition shadow-sm ${
+                              isActive
+                                ? "bg-amber-400 text-[hsl(220_50%_12%)] hover:bg-amber-300 shadow-amber-200/40 dark:shadow-none"
+                                : "bg-background border border-border text-foreground/80 hover:border-primary/40 hover:text-primary"
+                            }`}
+                          >
+                            Request a design
+                            <span aria-hidden>→</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => triggerCta(step)}
+                            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-display font-bold transition shadow-sm ${
+                              isActive
+                                ? "bg-amber-400 text-[hsl(220_50%_12%)] hover:bg-amber-300 shadow-amber-200/40 dark:shadow-none"
+                                : "bg-background border border-border text-foreground/80 hover:border-primary/40 hover:text-primary"
+                            }`}
+                          >
+                            {step.ctaLabel}
+                            <span aria-hidden>→</span>
+                          </button>
+                        )}
+                        {step.n === 4 && (
+                          <button
+                            onClick={() => triggerCta(step)}
+                            className="text-xs font-mono uppercase tracking-widest text-muted-foreground hover:text-primary"
+                          >
+                            or ask the guide first
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {(isActive || isDone) && step.n === 1 && (
+                      <WhatYouCanBuildSummary
+                        deal={{
+                          max_buildable_sf: deal.max_buildable_sf ?? null,
+                          arv_estimate: deal.arv_estimate ?? null,
+                          subject_program: deal.subject_program,
+                          feasibility_data: deal.feasibility_data,
+                        }}
+                        estCost={totalCost}
+                      />
+                    )}
+                    {(isActive || isDone) && step.n === 2 && (
+                      <YourCostEstimateSummary
+                        totalCost={totalCost}
+                        hardCost={budget.hard}
+                        softCost={budget.soft}
+                        contingency={budget.contingency}
+                        acquisition={acqPrice}
+                      />
+                    )}
+                    {step.n === 4 && <DesignRequestStatusCard dealId={dealId} />}
+                    {isUpcoming && step.n !== 4 && (
+                      <p className="mt-3 text-xs text-muted-foreground/80 italic">
+                        Unlocks after step {step.n - 1}.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      {/* Property details — collapsible disclosure */}
+      <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="w-full bg-card border border-border rounded-2xl px-5 py-4 flex items-center justify-between hover:border-primary/40 transition text-left"
+          >
+            <div>
+              <div className="font-display font-bold text-sm">Property details</div>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Zoning, lot size, buildable envelope, cost & budget. Optional — for when you want to dig in.
+              </p>
+            </div>
+            {detailsOpen ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-4">
+          {renderDetails()}
+          <div className="mt-3 text-right">
+            <button
+              onClick={onOpenDetails}
+              className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground hover:text-primary"
+            >
+              Edit build details →
+            </button>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+
+      <RequestDesignDialog
+        open={designDialogOpen}
+        onOpenChange={setDesignDialogOpen}
+        dealId={dealId}
+      />
+    </div>
+  );
+}
+
+/* ============================== STAGE CHEVRON BAR ============================== */
+
+
+function StageChevronBar({ current, onChange, isHomeowner }: { current: PipelineStage; onChange: (s: PipelineStage) => void; isHomeowner?: boolean }) {
+  const STAGE_LABELS_LANDOWNER: Record<string, string> = {
+    New: "New",
+    Feasibility: "What You Can Build",
+    Strategy: "Cost & Budget",
+    Underwriting: "Cost & Budget",
+    Decision: "Is this worth doing?",
+  };
+  const { names } = usePipelineStages();
+  const stages = names.includes(current) ? names : [...names, current];
+  const currentIdx = stages.indexOf(current);
+  return (
+    <div className="flex items-stretch w-full overflow-x-auto rounded-lg border border-border bg-background">
+      {stages.map((stage, i) => {
+        const done = i < currentIdx;
+        const active = i === currentIdx;
+        return (
+          <button
+            key={stage}
+            onClick={() => onChange(stage)}
+            className={`relative flex-1 min-w-[110px] px-4 py-2.5 text-xs font-display font-bold uppercase tracking-wider transition
+              ${active ? "bg-primary text-primary-foreground" : done ? "bg-primary/10 text-primary" : "bg-transparent text-muted-foreground hover:bg-accent/40"}
+              ${i === 0 ? "" : "pl-7"}
+              ${i === stages.length - 1 ? "" : "pr-7"}
+            `}
+            style={{
+              clipPath:
+                i === 0
+                  ? "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)"
+                  : i === stages.length - 1
+                  ? "polygon(0 0, 100% 0, 100% 100%, 0 100%, 14px 50%)"
+                  : "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%)",
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {done && <CheckCircle2 className="size-3.5" />}
+              {isHomeowner ? STAGE_LABELS_LANDOWNER[stage] ?? stage : stage}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function DecisionPill({
+  label,
+  active,
+  tone,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  tone: "emerald" | "red" | "amber";
+  onClick: () => void;
+}) {
+  const toneActive =
+    tone === "emerald"
+      ? "bg-emerald-500 text-white border-emerald-500"
+      : tone === "red"
+      ? "bg-red-500 text-white border-red-500"
+      : "bg-amber-500 text-white border-amber-500";
+  const toneIdle =
+    tone === "emerald"
+      ? "text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10"
+      : tone === "red"
+      ? "text-red-600 border-red-500/30 hover:bg-red-500/10"
+      : "text-amber-600 border-amber-500/30 hover:bg-amber-500/10";
+  return (
+    <button
+      onClick={onClick}
+      className={`text-xs font-display font-bold uppercase tracking-wider px-3.5 py-2 rounded-lg border transition ${
+        active ? toneActive : `bg-background ${toneIdle}`
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+/* ============================== LEFT RAIL PANELS ============================== */
+
+/* ======================= ZONING & ENVELOPE (editable) ======================= */
+
+/**
+ * Every zoning/envelope field Foreman fills is user-overridable. Editing a
+ * setback, lot dimension, or coverage cap re-derives max width/depth/buildable
+ * with the SAME deterministic math the feasibility pass uses
+ * (deriveBuildableEnvelope), so a corrected input flows straight through to the
+ * envelope — and the underwriting budget that reads off it.
+ */
+function ZoningEnvelopePanel({
+  deal,
+  form,
+  set,
+  save,
+  num,
+}: {
+  deal: Record<string, unknown>;
+  form: Record<string, unknown>;
+  set: (k: string, v: unknown) => void;
+  save: (overrides?: Record<string, unknown>) => Promise<void>;
+  num: (v: string) => number | null;
+}) {
+  const fd = (form.feasibility_data ?? {}) as Record<string, unknown>;
+  const county = (fd.county_property_data ?? {}) as Record<string, unknown>;
+  const lotWidth = county.lot_width_ft ?? null;
+  const lotDepth = county.lot_depth_ft ?? null;
+  const coverage = fd.max_lot_coverage_pct ?? null;
+
+  const n = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === "") return null;
+    const x = Number(v);
+    return Number.isFinite(x) ? x : null;
+  };
+
+  /** Write a lot-dimension / coverage override into feasibility_data. */
+  const setFd = (patch: { lot_width_ft?: unknown; lot_depth_ft?: unknown; coverage?: unknown }) => {
+    const nextCounty = { ...county };
+    if ("lot_width_ft" in patch) nextCounty.lot_width_ft = patch.lot_width_ft;
+    if ("lot_depth_ft" in patch) nextCounty.lot_depth_ft = patch.lot_depth_ft;
+    const nextFd: Record<string, unknown> = { ...fd, county_property_data: nextCounty };
+    if ("coverage" in patch) nextFd.max_lot_coverage_pct = patch.coverage;
+    set("feasibility_data", nextFd);
+    return nextFd;
+  };
+
+  /** Re-derive the envelope from the current (possibly just-edited) inputs. */
+  const recalc = async (overrideFd?: Record<string, unknown>) => {
+    const nextFd = overrideFd ?? fd;
+    const nextCounty = (nextFd.county_property_data ?? {}) as Record<string, unknown>;
+    const env = deriveBuildableEnvelope({
+      lotWidth: n(nextCounty.lot_width_ft),
+      lotDepth: n(nextCounty.lot_depth_ft),
+      lotSize: n(form.lot_size_sf),
+      front: n(form.setbacks_front),
+      side: n(form.setbacks_side),
+      rear: n(form.setbacks_rear),
+      coveragePct: n(nextFd.max_lot_coverage_pct),
+    });
+
+    const stamped: Record<string, unknown> = {
+      ...nextFd,
+      envelope_recalc: {
+        ...env.debug,
+        source: "user_override",
+        recalculated_at: new Date().toISOString(),
+      },
+    };
+
+    if (env.max_width_ft === null && env.max_depth_ft === null && env.max_buildable_sf === null) {
+      set("feasibility_data", stamped);
+      await save({ feasibility_data: stamped });
+      toast.info("Add lot width and depth to re-derive the buildable envelope.");
+      return;
+    }
+
+    const patch: Record<string, unknown> = { feasibility_data: stamped };
+    if (env.max_width_ft !== null) { set("max_width_ft", env.max_width_ft); patch.max_width_ft = env.max_width_ft; }
+    if (env.max_depth_ft !== null) { set("max_depth_ft", env.max_depth_ft); patch.max_depth_ft = env.max_depth_ft; }
+    if (env.max_buildable_sf !== null) { set("max_buildable_sf", env.max_buildable_sf); patch.max_buildable_sf = env.max_buildable_sf; }
+    set("feasibility_data", stamped);
+    await save(patch);
+    toast.success("Envelope recalculated from your inputs.");
+  };
+
+  return (
+    <DetailPanel title="Zoning & Envelope" icon={<Ruler className="size-3.5" />}>
+      <div className="flex items-center justify-between gap-3 pb-3 border-b border-border/60">
+        <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Zoning</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-display font-bold shrink-0">
+            {(form.zoning_code as string) || "—"}
+          </span>
+          <EditableInput
+            value={form.zoning_code}
+            onChange={(v) => set("zoning_code", v)}
+            onBlur={() => void save()}
+            compact
+          />
+        </div>
+      </div>
+
+      {(deal.zoning_summary as string | null) && (
+        <p className="text-xs text-muted-foreground leading-relaxed py-2">{deal.zoning_summary as string}</p>
+      )}
+
+      <SetbackDiagram
+        front={Number(form.setbacks_front) || 0}
+        side={Number(form.setbacks_side) || 0}
+        rear={Number(form.setbacks_rear) || 0}
+      />
+
+      <DetailRow label="Front Setback" value={
+        <EditableInput value={form.setbacks_front} onChange={(v) => set("setbacks_front", num(v))} onBlur={() => void recalc()} type="number" suffix="ft" />
+      } />
+      <DetailRow label="Side Setback" value={
+        <EditableInput value={form.setbacks_side} onChange={(v) => set("setbacks_side", num(v))} onBlur={() => void recalc()} type="number" suffix="ft" />
+      } />
+      <DetailRow label="Rear Setback" value={
+        <EditableInput value={form.setbacks_rear} onChange={(v) => set("setbacks_rear", num(v))} onBlur={() => void recalc()} type="number" suffix="ft" />
+      } />
+
+      <div className="pt-1 border-t border-border/60" />
+
+      <DetailRow label="Lot Width × Depth" value={
+        <div className="flex items-center gap-1.5 justify-end">
+          <EditableInput
+            value={lotWidth}
+            onChange={(v) => setFd({ lot_width_ft: num(v) })}
+            onBlur={() => void recalc(((form.feasibility_data ?? {}) as Record<string, unknown>))}
+            type="number"
+            compact
+          />
+          <span className="text-muted-foreground">×</span>
+          <EditableInput
+            value={lotDepth}
+            onChange={(v) => setFd({ lot_depth_ft: num(v) })}
+            onBlur={() => void recalc(((form.feasibility_data ?? {}) as Record<string, unknown>))}
+            type="number"
+            compact
+            suffix="ft"
+          />
+        </div>
+      } />
+      <DetailRow label="Max Lot Coverage" value={
+        <EditableInput
+          value={coverage}
+          onChange={(v) => setFd({ coverage: num(v) })}
+          onBlur={() => void recalc(((form.feasibility_data ?? {}) as Record<string, unknown>))}
+          type="number"
+          suffix="%"
+        />
+      } />
+      <DetailRow label="Max Height" value={
+        <EditableInput value={form.max_height_ft} onChange={(v) => set("max_height_ft", num(v))} onBlur={() => void save()} type="number" suffix="ft" />
+      } />
+      <DetailRow label="Max Width × Depth" value={
+        <div className="flex items-center gap-1.5 justify-end">
+          <EditableInput value={form.max_width_ft} onChange={(v) => set("max_width_ft", num(v))} onBlur={() => void save()} type="number" compact />
+          <span className="text-muted-foreground">×</span>
+          <EditableInput value={form.max_depth_ft} onChange={(v) => set("max_depth_ft", num(v))} onBlur={() => void save()} type="number" compact suffix="ft" />
+        </div>
+      } />
+      <DetailRow label="Max Buildable" value={
+        <EditableInput value={form.max_buildable_sf} onChange={(v) => set("max_buildable_sf", num(v))} onBlur={() => void save()} type="number" suffix="SF" />
+      } />
+
+      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+        <span className="text-[10px] text-muted-foreground leading-tight">
+          Edit any input and the envelope re-derives automatically.
+        </span>
+        <button
+          type="button"
+          onClick={() => void recalc(((form.feasibility_data ?? {}) as Record<string, unknown>))}
+          className="shrink-0 text-[10px] font-mono uppercase tracking-widest text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+        >
+          Recalculate
+        </button>
+      </div>
+    </DetailPanel>
+  );
+}
+
+function DetailPanel({ title, icon, children }: { title: string; icon?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
+      <header className="px-5 py-3 border-b border-border/60 flex items-center gap-2 bg-muted/30">
+        {icon && <span className="text-muted-foreground">{icon}</span>}
+        <h3 className="font-display font-bold text-[11px] uppercase tracking-widest text-foreground/70">{title}</h3>
+      </header>
+      <div className="p-5 space-y-3">{children}</div>
+    </section>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 min-h-[32px]">
+      <span className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground shrink-0">{label}</span>
+      <div className="text-sm font-medium text-foreground text-right min-w-0 flex-1">{value}</div>
+    </div>
+  );
+}
+
+function EditableInput({
+  value,
+  onChange,
+  onBlur,
+  type = "text",
+  suffix,
+  compact,
+}: {
+  value: unknown;
+  onChange: (v: string) => void;
+  onBlur?: () => void;
+  type?: string;
+  suffix?: string;
+  compact?: boolean;
+}) {
+  const cls = `${compact ? "w-14" : "w-full"} bg-transparent border-0 border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5 text-sm font-medium text-right tabular-nums text-foreground`;
+  return (
+    <span className="inline-flex items-center gap-1 justify-end w-full">
+      {type === "number" ? (
+        <NumericInput
+          value={(value as string | number | null | undefined) ?? ""}
+          onCommit={(plain: string) => {
+            onChange(plain);
+            // let the parent state update land before the save/recalc handler reads it
+            if (onBlur) setTimeout(() => onBlur(), 0);
+          }}
+          className={cls}
+        />
+      ) : (
+        <input
+          type={type}
+          value={(value as string | number | null | undefined) ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+          className={cls}
+        />
+      )}
+      {suffix && <span className="text-[10px] font-mono uppercase text-muted-foreground">{suffix}</span>}
+    </span>
+  );
+}
+
+function SetbackDiagram({ front, side, rear }: { front: number; side: number; rear: number }) {
+  const max = Math.max(front, side, rear, 10);
+  const pad = Math.min(28, (max > 0 ? 28 : 0));
+  return (
+    <div className="py-3">
+      <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Setbacks (top-down)</div>
+      <div className="relative aspect-[4/3] w-full rounded-lg bg-muted/40 border border-dashed border-border overflow-hidden">
+        <div
+          className="absolute bg-primary/20 border-2 border-primary/60 rounded-sm"
+          style={{
+            top: `${pad}%`,
+            left: `${pad}%`,
+            right: `${pad}%`,
+            bottom: `${pad}%`,
+          }}
+        />
+        <span className="absolute top-1.5 left-1/2 -translate-x-1/2 text-[10px] font-mono text-muted-foreground">
+          Front {front || "—"}′
+        </span>
+        <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[10px] font-mono text-muted-foreground">
+          Rear {rear || "—"}′
+        </span>
+        <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground rotate-[-90deg] origin-left translate-x-2">
+          Side {side || "—"}′
+        </span>
+      </div>
+    </div>
+  );
+}
+
+
+
+function computeBudget(
+  deal: { max_buildable_sf: number | null; arv_estimate: number | null; feasibility_data: unknown },
+  strategyKey: string,
+) {
+  const preset = STRATEGY_PRESETS.find((p) => p.id === strategyKey) ?? STRATEGY_PRESETS[0];
+  const fd = (deal.feasibility_data ?? {}) as Record<string, unknown>;
+  const envelope = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
+  const ov = readOverrides(deal.feasibility_data);
+  const bldgSf =
+    ov.buildable_sf != null && ov.buildable_sf !== ("" as unknown as number)
+      ? Number(ov.buildable_sf)
+      : Number(deal.max_buildable_sf) || Number(envelope.max_buildable_sf) || 0;
+  const hardPerSf = ov.hard_per_sf != null ? Number(ov.hard_per_sf) : preset.hardPerSf;
+  const arv = Math.round((Number(deal.arv_estimate) || 0) * preset.arvMult);
+  const hard =
+    ov.hard_cost != null
+      ? Math.round(Number(ov.hard_cost))
+      : bldgSf > 0
+      ? Math.round(bldgSf * hardPerSf)
+      : Math.round(arv * 0.55);
+  const soft = ov.soft_cost != null ? Math.round(Number(ov.soft_cost)) : Math.round(hard * preset.softPct);
+  const contingency =
+    ov.contingency != null ? Math.round(Number(ov.contingency)) : Math.round((hard + soft) * 0.05);
+  const total = hard + soft + contingency;
+  return { bldgSf, hard, soft, contingency, total, arv, hardPerSf, overrides: ov };
+}
+
+
+function SourceChip({ source }: { source: "override" | "verified" | "assumed" }) {
+  const map = {
+    verified: {
+      label: "Verified · ALTA",
+      cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700",
+      Icon: ShieldCheck,
+    },
+    override: { label: "Manual entry", cls: "border-border bg-muted text-muted-foreground", Icon: Pencil },
+    assumed: {
+      label: "Assumption",
+      cls: "border-accent-amber/40 bg-accent-amber/10 text-accent-amber",
+      Icon: ShieldAlert,
+    },
+  } as const;
+  const { label, cls, Icon } = map[source];
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider ${cls}`}
+    >
+      <Icon className="size-2.5" />
+      {label}
+    </span>
+  );
+}
+
+/** Budget-table status: is this line backed by a document yet, or still modeled? */
+function VerificationChip({ source }: { source: UwSource }) {
+  const map = {
+    verified: {
+      label: "Verified",
+      cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700",
+      Icon: ShieldCheck,
+    },
+    override: { label: "Entered", cls: "border-border bg-muted text-muted-foreground", Icon: Pencil },
+    assumed: {
+      label: "Pending",
+      cls: "border-accent-amber/40 bg-accent-amber/10 text-accent-amber",
+      Icon: ShieldAlert,
+    },
+  } as const;
+  const { label, cls, Icon } = map[source];
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wider ${cls}`}
+      title={
+        source === "verified"
+          ? "Backed by an uploaded document Foreman read."
+          : source === "override"
+            ? "You entered this number by hand — no document backing it yet."
+            : "Modeled assumption. Pending verification against a real document."
+      }
+    >
+      <Icon className="size-2.5" />
+      {label}
+    </span>
+  );
+}
+
+function UwLine({
+
+  label,
+  hint,
+  source,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  source?: "override" | "verified" | "assumed";
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-1.5">
+      <div className="min-w-0">
+        <div className="text-sm text-muted-foreground flex items-center gap-2 flex-wrap">
+          {label}
+          {source ? <SourceChip source={source} /> : null}
+        </div>
+        {hint ? <div className="text-[11px] text-muted-foreground/80 leading-snug mt-0.5">{hint}</div> : null}
+      </div>
+      <div className="shrink-0 text-right">{children}</div>
+    </div>
+  );
+}
+
+function UnderwritingPanel({
+  deal,
+  form,
+  set,
+  save,
+  num,
+  strategyKey,
+  setStrategyKey,
+  isHomeowner,
+  onRequestBuildDetails,
+}: {
+  deal: {
+    id: string;
+    address?: string;
+    city?: string | null;
+    state?: string | null;
+    max_buildable_sf: number | null;
+    arv_estimate: number | null;
+    feasibility_data: unknown;
+    arv_status?: string | null;
+    arv_assumptions?: unknown;
+  };
+  form: Record<string, unknown>;
+  set: (k: string, v: unknown) => void;
+  save: (overrides?: Record<string, unknown>) => Promise<void>;
+  num: (v: unknown) => number | null;
+  strategyKey: string;
+  setStrategyKey: (k: string) => void;
+  isHomeowner?: boolean;
+  onRequestBuildDetails?: () => void;
+}) {
+  const qc = useQueryClient();
+  const feasibilityData = (form.feasibility_data ?? deal.feasibility_data) as unknown;
+  const overrides = readOverrides(feasibilityData);
+  const preset = STRATEGY_PRESETS.find((p) => p.id === strategyKey) ?? STRATEGY_PRESETS[0];
+  const [exporting, setExporting] = useState(false);
+
+  const applyOverride = (key: keyof UwOverrides, raw: string, persist: boolean) => {
+    const value = raw === "" ? null : Number(raw);
+    const fdObj = (feasibilityData ?? {}) as Record<string, unknown>;
+    const nextFd = {
+      ...fdObj,
+      underwriting_overrides: {
+        ...readOverrides(feasibilityData),
+        [key]: Number.isFinite(value as number) ? value : null,
+      },
+    };
+    set("feasibility_data", nextFd);
+    if (persist) void save({ feasibility_data: nextFd });
+  };
+
+  const applyRawOverride = (key: keyof UwOverrides, value: string | null) => {
+    const fdObj = (feasibilityData ?? {}) as Record<string, unknown>;
+    const nextFd = {
+      ...fdObj,
+      underwriting_overrides: { ...readOverrides(feasibilityData), [key]: value },
+    };
+    set("feasibility_data", nextFd);
+    void save({ feasibility_data: nextFd });
+  };
+
+  // All underwriting inputs + results come from one shared hook so the
+  // Underwriting tab and the Deal Financials tab always agree.
+  const [localAcq, setLocalAcq] = useState<number | "" | null>(null);
+  const {
+    acquisition,
+    estimateFacts,
+    scheduleMonths,
+    envelopeSf,
+    arv,
+    landFromDb,
+    actuals,
+    settlementVerified,
+    settlementRequired,
+    holdingRecord,
+    financingRecord,
+    uw,
+  } = useDealUnderwriting({
+    dealId: deal.id,
+    feasibilityData,
+    maxBuildableSf:
+      ((form.max_buildable_sf as number | null) ?? deal.max_buildable_sf) as number | null,
+    arvEstimate: ((form.arv_estimate as number | null) ?? deal.arv_estimate) as number | null,
+    strategyKey,
+    landOverride: localAcq,
+  });
+
+  useEffect(() => {
+    setLocalAcq(acquisition?.purchase_price ?? "");
+  }, [acquisition?.purchase_price]);
+
+
+
+  const saveAcq = async () => {
+    const next = localAcq === "" || localAcq == null ? null : Number(localAcq);
+    if (next === (acquisition?.purchase_price ?? null)) return;
+    const { data: u } = await supabase.auth.getUser();
+    if (!u.user) return;
+    const { error } = await supabase
+      .from("deal_acquisition")
+      .upsert(
+        { deal_id: deal.id, owner_id: u.user.id, purchase_price: next } as never,
+        { onConflict: "deal_id" },
+      );
+    if (error) { toast.error(error.message); return; }
+    qc.invalidateQueries({ queryKey: ["deal_acquisition", deal.id] });
+    toast.success("Land cost saved");
+  };
+
+  const hasOverrides = Object.values(overrides ?? {}).some((v) => v !== null && v !== undefined && v !== "");
+  const propertyLine = [deal.address, [deal.city, deal.state].filter(Boolean).join(", ")]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <section className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
+      <header className="px-5 py-3 border-b border-border/60 flex items-center justify-between gap-3 bg-muted/30">
+        <div className="flex items-center gap-2">
+          <TrendingUp className="size-3.5 text-muted-foreground" />
+          <h3 className="font-display font-bold text-[11px] uppercase tracking-widest text-foreground/70">
+            {isHomeowner ? "Cost & Budget" : "Underwriting Calculator"}
+          </h3>
+        </div>
+        {!isHomeowner && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            disabled={exporting}
+            onClick={async () => {
+              setExporting(true);
+              try {
+                await exportDevelopmentBudgetPdf(uw, {
+                  propertyLine: propertyLine || (deal.address ?? "Development Budget"),
+                  strategyLabel: preset.label,
+                  estimateName: estimateFacts?.name ?? null,
+                });
+                toast.success("Development budget downloaded");
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : "Could not create the PDF");
+              } finally {
+                setExporting(false);
+              }
+            }}
+          >
+            {exporting ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Download className="size-3.5 mr-1.5" />}
+            Development Budget PDF
+          </Button>
+        )}
+      </header>
+
+      {/* Strategy toggle */}
+      <div className="px-5 pt-4">
+        <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Strategy</div>
+        <div className="grid grid-cols-3 gap-1 p-1 bg-muted/50 rounded-lg">
+          {STRATEGY_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => setStrategyKey(p.id)}
+              className={`text-[11px] font-display font-bold uppercase tracking-wider px-2 py-1.5 rounded-md transition ${
+                strategyKey === p.id
+                  ? "bg-card text-primary shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="p-5 space-y-5">
+        {/* ---------- Verification banner ---------- */}
+        <div
+          className={`rounded-xl border p-3 flex items-start gap-2 text-xs ${
+            settlementVerified
+              ? "border-emerald-500/40 bg-emerald-500/5 text-emerald-700"
+              : settlementRequired
+              ? "border-red-500/40 bg-red-500/5 text-red-700"
+              : "border-accent-amber/40 bg-accent-amber/5 text-accent-amber"
+          }`}
+        >
+          {settlementVerified ? (
+            <ShieldCheck className="size-4 mt-0.5 shrink-0" />
+          ) : (
+            <ShieldAlert className="size-4 mt-0.5 shrink-0" />
+          )}
+          <div>
+            <div className="font-display font-bold text-[11px] uppercase tracking-wider">
+              {settlementVerified
+                ? "Verified development budget"
+                : settlementRequired
+                ? "Unverified — final closing statement missing"
+                : "Working off assumptions"}
+            </div>
+            <div className="mt-0.5 leading-snug">
+              {settlementVerified
+                ? `Acquisition costs come from the recorded ${(acquisition?.settlement_doc_type ?? "ALTA").toUpperCase()} closing statement${
+                    acquisition?.settlement_file_name ? ` (${acquisition.settlement_file_name})` : ""
+                  }. Every other line is still modeled.`
+                : settlementRequired
+                ? "This property has closed but no final ALTA or HUD has been uploaded, so acquisition costs here are estimates. Upload it in the Acquisition step to verify this budget."
+                : "No closing statement yet — acquisition costs are modeled. They become verified once the final ALTA or HUD is uploaded at closing."}
+            </div>
+          </div>
+        </div>
+
+        {/* ---------- Program ---------- */}
+        <div className="rounded-xl border border-border bg-background p-4">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Program</div>
+          <UwLine
+            label={isHomeowner ? "What zoning allows" : "Buildable SF (zoning envelope)"}
+            hint="Maximum footprint allowed by the setbacks, height and coverage on this parcel."
+          >
+            <EditableInput
+              value={overrides.buildable_sf ?? (envelopeSf || "")}
+              onChange={(v) => applyOverride("buildable_sf", v, true)}
+              type="number"
+              suffix="SF"
+            />
+          </UwLine>
+          <UwLine
+            label={isHomeowner ? "Home size you're building" : "SF being built (per estimate)"}
+            hint={
+              estimateFacts?.livingSf
+                ? `Living SF from "${estimateFacts.name}"${
+                    estimateFacts.lanai || estimateFacts.porch
+                      ? ` · plus ${(estimateFacts.lanai + estimateFacts.porch).toLocaleString("en-US")} SF lanai & porch`
+                      : ""
+                  }. This is what the project cost is built from.`
+                : "No estimate yet — generate one and this fills in automatically, or enter it here."
+            }
+          >
+            <EditableInput
+              value={overrides.built_sf ?? (estimateFacts?.livingSf || "")}
+              onChange={(v) => applyOverride("built_sf", v, true)}
+              type="number"
+              suffix="SF"
+            />
+          </UwLine>
+        </div>
+
+        {/* ---------- Acquisition ---------- */}
+        <div className="rounded-xl border border-border bg-background p-4">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Acquisition</div>
+          <UwLine
+            label={isHomeowner ? "What you paid for the land" : "Acquisition cost of land only"}
+            hint="Purchase price of the dirt. Nothing else."
+            source={uw.sources.land}
+          >
+            <EditableInput
+              value={localAcq ?? ""}
+              onChange={(v) => setLocalAcq(v === "" ? "" : Number(v))}
+              onBlur={saveAcq}
+              type="number"
+              suffix="$"
+            />
+          </UwLine>
+          <UwLine
+            label="Acquisition costs (closing)"
+            source={uw.sources.acqFee}
+            hint={`Title, survey, legal, recording and diligence paid at closing — costs you incur, not a fee you charge. Defaults to ${UW_DEFAULTS.acqFeePct}% of the land price.`}
+
+          >
+            <EditableInput
+              value={overrides.acq_fee ?? uw.acqFee}
+              onChange={(v) => applyOverride("acq_fee", v, true)}
+              type="number"
+              suffix="$"
+            />
+          </UwLine>
+          <div className="flex items-center justify-between border-t border-border/60 pt-2 mt-1 text-sm font-semibold">
+            <span>Total acquisition</span>
+            <span className="font-mono tabular-nums">{money(uw.acquisitionTotal)}</span>
+          </div>
+        </div>
+
+        {/* ---------- Construction ---------- */}
+        <div className="rounded-xl border border-border bg-background p-4">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Construction</div>
+          <UwLine label="Cost per SF" hint="Only used when there's no estimate to price from.">
+            <EditableInput
+              value={overrides.hard_per_sf ?? uw.hardPerSf}
+              onChange={(v) => applyOverride("hard_per_sf", v, true)}
+              type="number"
+              suffix="$/SF"
+            />
+          </UwLine>
+          <UwLine
+            label="Hard cost"
+            hint={
+              uw.hardFromEstimate
+                ? `Pulled from "${estimateFacts?.name}" — the estimate you generated.`
+                : "Modeled from SF × cost per SF until an estimate exists."
+            }
+          >
+            <EditableInput
+              value={overrides.hard_cost ?? uw.hard}
+              onChange={(v) => applyOverride("hard_cost", v, true)}
+              type="number"
+              suffix="$"
+            />
+          </UwLine>
+          <UwLine label="Soft cost" hint="Design, engineering, permits, impact fees, insurance during the build.">
+            <EditableInput
+              value={overrides.soft_cost ?? uw.soft}
+              onChange={(v) => applyOverride("soft_cost", v, true)}
+              type="number"
+              suffix="$"
+            />
+          </UwLine>
+          <UwLine label={`Contingency (${uw.contingencyPct}%)`} hint="Buffer on hard + soft cost for the unknowns.">
+            <div className="flex items-center gap-2 justify-end">
+              <EditableInput
+                value={overrides.contingency_pct ?? uw.contingencyPct}
+                onChange={(v) => applyOverride("contingency_pct", v, true)}
+                type="number"
+                suffix="%"
+              />
+              <EditableInput
+                value={overrides.contingency ?? uw.contingency}
+                onChange={(v) => applyOverride("contingency", v, true)}
+                type="number"
+                suffix="$"
+              />
+            </div>
+          </UwLine>
+          <div className="flex items-center justify-between border-t border-border/60 pt-2 mt-1 text-sm font-semibold">
+            <span>Total construction</span>
+            <span className="font-mono tabular-nums">{money(uw.constructionTotal)}</span>
+          </div>
+        </div>
+
+        {/* ---------- Carry ---------- */}
+        {!isHomeowner && (
+          <div className="rounded-xl border border-border bg-background p-4">
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">
+              Holding &amp; Financing
+            </div>
+            <UwLine
+              label="Project duration"
+              source={overrides.months != null && overrides.months !== ("" as never) ? "override" : undefined}
+              hint={
+                overrides.months != null && overrides.months !== ("" as never)
+                  ? "Your duration — every carry cost below is recalculated across it. Clear the field to go back to the schedule."
+                  : scheduleMonths
+                  ? "Taken from the project schedule. Type a different number to override it."
+                  : `No schedule yet — assuming ${UW_DEFAULTS.months} months.`
+              }
+            >
+              <EditableInput
+                value={overrides.months ?? Number(uw.months.toFixed(1))}
+                onChange={(v) => applyOverride("months", v, true)}
+                type="number"
+                suffix="mo"
+              />
+            </UwLine>
+
+            {/* Carry drivers — assumptions until a document backs them */}
+            <UwLine
+              label="Property taxes (annual)"
+              source={uw.sources.taxes}
+              hint={`${money(Math.round(uw.taxesAnnual / 12))}/mo × ${uw.months.toFixed(1)} mo = ${money(
+                uw.holdingBreakdown.taxes,
+              )} carried.`}
+            >
+              <EditableInput
+                value={overrides.property_tax_annual ?? Math.round(uw.taxesAnnual)}
+                onChange={(v) => applyOverride("property_tax_annual", v, true)}
+                type="number"
+                suffix="$/yr"
+              />
+            </UwLine>
+            <UwLine
+              label="Utilities (monthly)"
+              source={uw.sources.utilities}
+              hint={`${money(uw.holdingBreakdown.utilities)} across the hold.`}
+            >
+              <EditableInput
+                value={overrides.utilities_monthly ?? Math.round(uw.utilitiesMonthly)}
+                onChange={(v) => applyOverride("utilities_monthly", v, true)}
+                type="number"
+                suffix="$/mo"
+              />
+            </UwLine>
+            <UwLine
+              label="Property insurance (monthly)"
+              source={uw.sources.insurance}
+              hint={`${money(uw.holdingBreakdown.insurance)} across the hold.`}
+            >
+              <EditableInput
+                value={overrides.insurance_monthly ?? Math.round(uw.insuranceMonthly)}
+                onChange={(v) => applyOverride("insurance_monthly", v, true)}
+                type="number"
+                suffix="$/mo"
+              />
+            </UwLine>
+            <UwLine
+              label="Builder's risk"
+              source={uw.sources.buildersRisk}
+              hint={
+                uw.buildersRiskInEstimate > 0
+                  ? `${money(uw.buildersRiskInEstimate)} is already carried in the construction estimate, so it is not added again here. Enter a premium only if you carry it outside the build budget.`
+                  : "One-time premium for the policy term. Upload the policy below and Foreman fills this in."
+              }
+            >
+              <EditableInput
+                value={overrides.builders_risk ?? uw.buildersRisk}
+                onChange={(v) => applyOverride("builders_risk", v, true)}
+                type="number"
+                suffix="$"
+              />
+            </UwLine>
+            {uw.holdingBreakdown.closingTaxProration > 0 && (
+              <UwLine label="Tax proration at closing" source="verified" hint="From the recorded closing statement.">
+                <span className="text-sm font-medium font-mono tabular-nums">
+                  {money(uw.holdingBreakdown.closingTaxProration)}
+                </span>
+              </UwLine>
+            )}
+            <UwLine
+              label="Total holding cost"
+              source={uw.sources.holding}
+              hint={
+                overrides.holding_cost != null && overrides.holding_cost !== ("" as never)
+                  ? "Fixed by you — clear this field to let it recalculate from the drivers above."
+                  : `Taxes, utilities, insurance and builder's risk across ${uw.months.toFixed(1)} months.`
+              }
+            >
+              <EditableInput
+                value={overrides.holding_cost ?? uw.holding}
+                onChange={(v) => applyOverride("holding_cost", v, true)}
+                type="number"
+                suffix="$"
+              />
+            </UwLine>
+
+            <HoldingDocumentsPanel dealId={deal.id} record={holdingRecord} />
+
+
+            <div className="py-2">
+              <div className="text-sm text-muted-foreground mb-1.5">How is this project financed?</div>
+              <select
+                value={uw.financingType}
+                onChange={(e) => applyRawOverride("financing_type", e.target.value)}
+                className="w-full h-9 rounded-md border border-input bg-transparent px-3 text-sm"
+              >
+                {FINANCING_TYPES.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">LTC</div>
+                <EditableInput
+                  value={overrides.ltc_pct ?? uw.ltcPct}
+                  onChange={(v) => applyOverride("ltc_pct", v, true)}
+                  type="number"
+                  suffix="%"
+                />
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Rate</div>
+                <EditableInput
+                  value={overrides.rate_pct ?? uw.ratePct}
+                  onChange={(v) => applyOverride("rate_pct", v, true)}
+                  type="number"
+                  suffix="%"
+                />
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Points</div>
+                <EditableInput
+                  value={overrides.points_pct ?? uw.pointsPct}
+                  onChange={(v) => applyOverride("points_pct", v, true)}
+                  type="number"
+                  suffix="%"
+                />
+              </div>
+            </div>
+
+            {/* Did the loan buy the land too? Interest then runs from day one. */}
+            <label className="mt-3 flex items-start gap-2 rounded-lg border border-border/70 bg-muted/20 p-2.5 cursor-pointer">
+              <Checkbox
+                checked={uw.landFinanced}
+                onCheckedChange={(c) => applyRawOverride("land_financed", c === true ? "1" : "0")}
+                className="mt-0.5"
+              />
+              <span className="min-w-0">
+                <span className="text-sm font-medium block">The loan also paid for the land</span>
+                <span className="text-[11px] text-muted-foreground leading-snug block">
+                  {uw.landFinanced
+                    ? `${money(uw.landLoan)} drawn at closing and carried the full ${uw.months.toFixed(
+                        1,
+                      )} months — ${money(uw.financingBreakdown.landInterest)} of interest before a single draw.`
+                    : "Off: only construction draws accrue interest, ramping to the average balance below."}
+                </span>
+              </span>
+            </label>
+
+            {uw.landFinanced && (
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                    Land funded
+                  </div>
+                  <EditableInput
+                    value={overrides.land_ltv_pct ?? uw.landLtvPct}
+                    onChange={(v) => applyOverride("land_ltv_pct", v, true)}
+                    type="number"
+                    suffix="%"
+                  />
+                </div>
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                    Avg draw balance
+                  </div>
+                  <EditableInput
+                    value={overrides.avg_outstanding_pct ?? uw.avgOutstandingPct}
+                    onChange={(v) => applyOverride("avg_outstanding_pct", v, true)}
+                    type="number"
+                    suffix="%"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                  Loan term
+                </div>
+                <EditableInput
+                  value={overrides.loan_term_months ?? Number(uw.termMonths.toFixed(1))}
+                  onChange={(v) => applyOverride("loan_term_months", v, true)}
+                  type="number"
+                  suffix="mo"
+                />
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                  Default rate
+                </div>
+                <EditableInput
+                  value={overrides.default_rate_pct ?? uw.defaultRatePct}
+                  onChange={(v) => applyOverride("default_rate_pct", v, true)}
+                  type="number"
+                  suffix="%"
+                />
+              </div>
+            </div>
+
+            {uw.overageMonths > 0 ? (
+              <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-500 leading-snug">
+                The {uw.months.toFixed(1)}-month hold runs {uw.overageMonths.toFixed(1)} months past the{" "}
+                {uw.termMonths.toFixed(1)}-month term — {money(uw.financingBreakdown.defaultInterest)} of default
+                interest at {uw.defaultRatePct}% is included below.
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-muted-foreground leading-snug">
+                The hold fits inside the term, so no default interest is charged. Shorten the term or lengthen the
+                schedule to see the exposure.
+              </p>
+            )}
+
+            <div className="grid grid-cols-3 gap-2 mt-2">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                  Ext. fee
+                </div>
+                <EditableInput
+                  value={overrides.extension_fee_pct ?? uw.extensionFeePct}
+                  onChange={(v) => applyOverride("extension_fee_pct", v, true)}
+                  type="number"
+                  suffix="%"
+                />
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                  Extensions
+                </div>
+                <EditableInput
+                  value={overrides.extension_count ?? uw.extensionCount}
+                  onChange={(v) => applyOverride("extension_count", v, true)}
+                  type="number"
+                />
+              </div>
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                  Other fees
+                </div>
+                <EditableInput
+                  value={overrides.other_lender_fees ?? uw.otherLenderFees}
+                  onChange={(v) => applyOverride("other_lender_fees", v, true)}
+                  type="number"
+                  suffix="$"
+                />
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-lg border border-border/70 bg-muted/20 p-3 space-y-1 text-[11px]">
+              <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1.5">
+                {money(uw.loan)} total debt
+              </div>
+              {[
+                ["Land interest", uw.financingBreakdown.landInterest],
+                ["Construction interest", uw.financingBreakdown.constructionInterest],
+                ["Default interest", uw.financingBreakdown.defaultInterest],
+                [`Origination (${uw.pointsPct} pts)`, uw.financingBreakdown.originationFees],
+                ["Extension fees", uw.financingBreakdown.extensionFees],
+                ["Other lender fees", uw.financingBreakdown.otherLenderFees],
+                ["Lender fees at closing", uw.financingBreakdown.verifiedLenderFees],
+              ]
+                .filter(([, v]) => Number(v) > 0)
+                .map(([label, v]) => (
+                  <div key={String(label)} className="flex justify-between text-muted-foreground">
+                    <span>{label}</span>
+                    <span className="font-mono tabular-nums">{money(Number(v))}</span>
+                  </div>
+                ))}
+            </div>
+
+            <UwLine
+              label="Financing cost"
+              source={uw.sources.financing}
+              hint={
+                overrides.financing_cost != null && overrides.financing_cost !== ("" as never)
+                  ? "Fixed by you — clear this field to let it recalculate from the loan terms above."
+                  : `${money(uw.loan)} of debt across ${uw.months.toFixed(1)} months at ${uw.ratePct}%.`
+              }
+            >
+              <EditableInput
+                value={overrides.financing_cost ?? uw.financing}
+                onChange={(v) => applyOverride("financing_cost", v, true)}
+                type="number"
+                suffix="$"
+              />
+            </UwLine>
+
+            <FinancingDocumentsPanel dealId={deal.id} record={financingRecord} />
+
+          </div>
+        )}
+
+        {/* ---------- Disposition ---------- */}
+        {!isHomeowner && (
+          <div className="rounded-xl border border-border bg-background p-4">
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Disposition</div>
+            <UwLine
+              label={`Sales cost (${uw.salesPct}% of ARV)`}
+              hint="Broker commission and seller-side closing costs at the sale."
+            >
+              <div className="flex items-center gap-2 justify-end">
+                <EditableInput
+                  value={overrides.sales_pct ?? uw.salesPct}
+                  onChange={(v) => applyOverride("sales_pct", v, true)}
+                  type="number"
+                  suffix="%"
+                />
+                <EditableInput
+                  value={overrides.sales_cost ?? uw.sales}
+                  onChange={(v) => applyOverride("sales_cost", v, true)}
+                  type="number"
+                  suffix="$"
+                />
+              </div>
+            </UwLine>
+          </div>
+        )}
+
+        {hasOverrides && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                const fdObj = (feasibilityData ?? {}) as Record<string, unknown>;
+                const nextFd = { ...fdObj, underwriting_overrides: {} };
+                set("feasibility_data", nextFd);
+                void save({ feasibility_data: nextFd });
+              }}
+              className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+            >
+              Reset to calculated
+            </button>
+          </div>
+        )}
+
+        {/* ---------- Development budget ---------- */}
+        {(() => {
+          const rows: [string, number, UwSource][] = [
+            ["Land (land only)", uw.land, uw.sources.land],
+            ["Acquisition costs (closing)", uw.acqFee, uw.sources.acqFee],
+            ["Hard cost", uw.hard, uw.sources.hard],
+            ["Soft cost", uw.soft, uw.sources.soft],
+            ["Contingency", uw.contingency, uw.sources.contingency],
+            ...(!isHomeowner
+              ? ([
+                  ["Holding cost", uw.holding, uw.sources.holding],
+                  ["Financing cost", uw.financing, uw.sources.financing],
+                  ["Sales cost", uw.sales, uw.sources.sales],
+                ] as [string, number, UwSource][])
+              : []),
+          ];
+          const verified = rows.filter(([, , s]) => s === "verified").length;
+
+          return (
+            <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-3 mb-1">
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
+                  Development Budget
+                </div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
+                  {verified} of {rows.length} verified
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground/90 leading-snug pb-1">
+                Every line starts as an assumption and turns verified once a real document backs it — the closing
+                statement, loan agreement, tax and utility bills, insurance policies. When they all read verified, this
+                is the project P&L.
+              </p>
+              <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1.5 items-center">
+                <div className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground/70">Line item</div>
+                <div className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground/70 text-right">
+                  Amount
+                </div>
+                <div className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground/70 text-right">
+                  Status
+                </div>
+                {rows.map(([label, value, source]) => (
+                  <Fragment key={label}>
+                    <span className="text-sm text-muted-foreground">{label}</span>
+                    <span className="text-sm font-mono tabular-nums text-right">{money(Number(value))}</span>
+                    <span className="text-right">
+                      <VerificationChip source={source} />
+                    </span>
+                  </Fragment>
+                ))}
+                <span className="col-span-3 border-t border-border/60 pt-0.5" />
+                <span className="text-sm font-bold">
+                  {isHomeowner ? "Total cost to build" : "Total development cost"}
+                </span>
+                <span className="text-sm font-bold font-mono tabular-nums text-right">{money(uw.totalCost)}</span>
+                <span />
+              </div>
+              {uw.builtSf > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
+                  <span>Hard $/SF · all-in $/SF</span>
+                  <span className="font-mono tabular-nums">
+                    {money(Math.round(uw.hardPerSfActual))} · {money(Math.round(uw.allInPerSf))}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+
+        <ArvDisclosure
+          arvStatus={(deal.arv_status as string | null | undefined) ?? null}
+          arvAssumptions={deal.arv_assumptions}
+          onRequestBuildDetails={onRequestBuildDetails}
+        />
+
+        {(() => {
+          const arvStatus = (deal.arv_status as string | null | undefined) ?? null;
+          const arvLabel = isHomeowner ? "Estimated Home Value When Done" : "ARV";
+
+          if (arvStatus === "deferred") {
+            return (
+              <DetailRow
+                label={arvLabel}
+                value={
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-muted-foreground italic">—</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => onRequestBuildDetails?.()}
+                    >
+                      Run ARV
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => onRequestBuildDetails?.()}
+                      className="text-xs text-primary underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      Add property details
+                    </button>
+                  </div>
+                }
+              />
+            );
+          }
+
+          return (
+            <DetailRow
+              label={arvLabel}
+              value={
+                <div className="flex items-center gap-2">
+                  <EditableInput
+                    value={form.arv_estimate}
+                    onChange={(v) => set("arv_estimate", num(v))}
+                    onBlur={() => save()}
+                    type="number"
+                    suffix="$"
+                  />
+                  {arvStatus === "verified" && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 text-[10px] font-display font-bold uppercase tracking-wider">
+                      <CheckCircle2 className="size-3" />
+                      Verified
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => onRequestBuildDetails?.()}
+                  >
+                    Re-run ARV
+                  </Button>
+                </div>
+              }
+            />
+          );
+        })()}
+
+        {/* Pro-forma return metrics — hidden for landowners */}
+        {!isHomeowner && (
+          <div className="mt-4 rounded-xl p-4 bg-gradient-to-br from-primary/10 via-primary/5 to-accent-amber/10 border border-primary/20">
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Projected ROI</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className={`font-display font-bold text-4xl ${uw.roi >= 15 ? "text-emerald-600" : uw.roi >= 0 ? "text-accent-amber" : "text-red-500"}`}>
+                {uw.roi.toFixed(1)}%
+              </span>
+              <span className="text-xs font-mono text-muted-foreground">
+                {uw.profit >= 0 ? "+" : ""}{money(uw.profit)}
+              </span>
+            </div>
+            <div className="mt-1 text-[11px] text-muted-foreground">
+              Margin on ARV {uw.margin.toFixed(1)}% · ARV {money(uw.arv)}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+
+/* ============================== ROADMAP PHASE ============================== */
+
+type ChecklistTask = { id: string; title: string; done: boolean; assignee: string | null; due_date: string | null };
+
+function RoadmapPhase({
+  stage,
+  stageState = "upcoming",
+  isLast,
+  services,
+  orderedServiceIds,
+  onOrder,
+  tasks,
+  onAddTask,
+  onToggleTask,
+  onRenameTask,
+  onDeleteTask,
+  onUpdateTaskMeta,
+  team,
+  onSkip,
+  defaultOpen,
+  children,
+}: {
+  stage: RoadmapStage;
+  stageState?: "upcoming" | "active" | "complete";
+  isLast: boolean;
+  services: ServiceRow[];
+  orderedServiceIds: Set<string>;
+  onOrder: (s: ServiceRow) => void;
+  tasks: ChecklistTask[];
+  onAddTask: (title: string) => void | Promise<void>;
+  onToggleTask: (id: string, done: boolean) => void | Promise<void>;
+  onRenameTask: (id: string, title: string) => void | Promise<void>;
+  onDeleteTask: (id: string) => void | Promise<void>;
+  onUpdateTaskMeta: (id: string, patch: { assignee?: string | null; due_date?: string | null }) => void | Promise<void>;
+  team: string[];
+  onSkip: () => void | Promise<void>;
+  defaultOpen?: boolean;
+  children?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(!!defaultOpen);
+  const [newTask, setNewTask] = useState("");
+  const doneCount = tasks.filter((t) => t.done).length;
+
+  const isComplete = stageState === "complete";
+  const isActive = stageState === "active";
+  const isUpcoming = stageState === "upcoming";
+
+  const bubbleClass = isComplete
+    ? "bg-emerald-500 text-white shadow-[0_0_0_4px_theme(colors.emerald.500/15%)]"
+    : isActive
+    ? "bg-primary text-primary-foreground shadow-[0_0_0_4px_theme(colors.primary/15%)] animate-[pulse_2.4s_ease-in-out_infinite]"
+    : "bg-muted text-muted-foreground border border-border";
+
+  const cardClass = isComplete
+    ? "border-emerald-500/25 bg-emerald-500/[0.03]"
+    : isActive
+    ? "border-primary/40 bg-primary/[0.04] shadow-sm"
+    : open
+    ? "border-border bg-muted/20"
+    : "border-transparent hover:bg-muted/30";
+
+  const connectorClass = isComplete ? "bg-emerald-500/60" : isActive ? "bg-primary/30" : "bg-border";
+
+  return (
+    <li className="relative pl-14 pb-6 last:pb-0">
+      {/* connecting line */}
+      {!isLast && (
+        <span className={`absolute left-[19px] top-12 bottom-0 w-px ${connectorClass}`} aria-hidden />
+      )}
+
+      {/* step number bubble */}
+      <span
+        className={`absolute left-0 top-1 size-10 rounded-full flex items-center justify-center font-display font-bold text-sm ring-4 ring-card transition ${bubbleClass}`}
+      >
+        {isComplete ? (
+          <CheckCircle2 className="size-5" />
+        ) : isActive ? (
+          <Sparkles className="size-4" />
+        ) : (
+          <span className={isUpcoming ? "opacity-60" : ""}>{stage.n}</span>
+        )}
+      </span>
+
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <div className={`rounded-2xl border transition ${cardClass}`}>
+          <CollapsibleTrigger className="w-full flex items-center gap-3 p-3 text-left">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`font-display font-semibold text-[15px] ${isUpcoming ? "text-muted-foreground" : "text-foreground"}`}>{stage.title}</span>
+                {isActive && (
+                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">
+                    In Progress
+                  </span>
+                )}
+                {isComplete && (
+                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                    Complete
+                  </span>
+                )}
+                {isUpcoming && (
+                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                    Upcoming
+                  </span>
+                )}
+                <Popover>
+                  <PopoverTrigger
+                    onClick={(e) => e.stopPropagation()}
+                    className="size-5 inline-flex items-center justify-center rounded-full text-muted-foreground hover:text-primary hover:bg-primary/10 transition"
+                    aria-label={`What is ${stage.title}?`}
+                  >
+                    <Info className="size-3.5" />
+                  </PopoverTrigger>
+                  <PopoverContent
+                    side="top"
+                    align="start"
+                    className="max-w-xs text-sm leading-relaxed bg-card border-border"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="font-display font-bold text-xs uppercase tracking-wider text-primary mb-1.5">
+                      {stage.title}
+                    </div>
+                    <p className="text-foreground/80">{stage.explainer}</p>
+                  </PopoverContent>
+                </Popover>
+                {stage.skippable && (
+                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber-deep border border-accent-amber/30">
+                    Skippable
+                  </span>
+                )}
+              </div>
+              <div className="text-[13px] text-muted-foreground mt-0.5 leading-snug">{stage.subtitle}</div>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {tasks.length > 0 && (
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  {doneCount}/{tasks.length}
+                </span>
+              )}
+              {open ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
+            </div>
+          </CollapsibleTrigger>
+
+          <CollapsibleContent>
+            <div className="px-4 pb-5 pt-1 space-y-5">
+              {children}
+              {/* TASKS */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Tasks</div>
+                  {stage.skippable && !isComplete && (
+                    <button
+                      onClick={onSkip}
+                      className="inline-flex items-center gap-1 text-[10px] font-display font-bold uppercase tracking-wider text-muted-foreground hover:text-primary transition"
+                    >
+                      <SkipForward className="size-3" /> I already own this
+                    </button>
+                  )}
+                </div>
+                <ul className="space-y-1">
+                  {tasks.length === 0 && (
+                    <li className="text-xs text-muted-foreground italic py-1">No tasks yet — add your first one below.</li>
+                  )}
+                  {tasks.map((t) => (
+                    <TaskRow
+                      key={t.id}
+                      task={t}
+                      onToggle={(done) => onToggleTask(t.id, done)}
+                      onRename={(title) => onRenameTask(t.id, title)}
+                      onDelete={() => onDeleteTask(t.id)}
+                      onUpdateMeta={(patch) => onUpdateTaskMeta(t.id, patch)}
+                      team={team}
+                    />
+                  ))}
+                </ul>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newTask.trim()) return;
+                    void onAddTask(newTask);
+                    setNewTask("");
+                  }}
+                  className="mt-2 flex items-center gap-2"
+                >
+                  <Plus className="size-3.5 text-muted-foreground" />
+                  <input
+                    value={newTask}
+                    onChange={(e) => setNewTask(e.target.value)}
+                    placeholder="Add a task…"
+                    className="flex-1 bg-transparent border-0 border-b border-transparent focus:border-primary focus:outline-none text-sm py-1 placeholder:text-muted-foreground/60"
+                  />
+                  {newTask.trim() && (
+                    <button
+                      type="submit"
+                      className="text-[10px] font-display font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-primary text-primary-foreground hover:opacity-90"
+                    >
+                      Add
+                    </button>
+                  )}
+                </form>
+              </div>
+
+              {/* AVAILABLE SERVICES */}
+              {services.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">
+                    Need help? Order a service
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {services.map((s) => {
+                      const ordered = orderedServiceIds.has(s.id);
+                      const isFullFeasibility = s.category === "feasibility" && /full feasibility/i.test(s.name);
+
+                      if (isFullFeasibility) {
+                        return (
+                          <div
+                            key={s.id}
+                            className={`w-full rounded-xl border p-4 transition ${
+                              ordered
+                                ? "bg-emerald-500/5 border-emerald-500/30"
+                                : "bg-card border-border hover:border-primary/40"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3 flex-wrap">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-display font-bold text-sm text-foreground">{s.name}</span>
+                                  <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
+                                    {servicePrice(s)}
+                                  </span>
+                                  {ordered && (
+                                    <span className="text-[10px] font-display font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700">
+                                      In Progress
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
+                                  A senior underwriter-grade review of this property, covering:
+                                </p>
+                                <ul className="mt-2 space-y-1 text-xs text-foreground/85">
+                                  <li className="flex gap-2">
+                                    <span className="text-primary shrink-0">•</span>
+                                    Zoning &amp; entitlement pathway analysis
+                                  </li>
+                                  <li className="flex gap-2">
+                                    <span className="text-primary shrink-0">•</span>
+                                    Buildable envelope &amp; density options
+                                  </li>
+                                  <li className="flex gap-2">
+                                    <span className="text-primary shrink-0">•</span>
+                                    ARV &amp; comparable sales
+                                  </li>
+                                  <li className="flex gap-2">
+                                    <span className="text-primary shrink-0">•</span>
+                                    Preliminary cost framing
+                                  </li>
+                                  <li className="flex gap-2">
+                                    <span className="text-primary shrink-0">•</span>
+                                    Risk &amp; mitigants assessment with a HOLD/GO recommendation
+                                  </li>
+                                </ul>
+                                <p className="mt-3 text-[11px] font-mono text-muted-foreground">
+                                  Delivered to your team within 48 hours, pending municipal cooperation.
+                                </p>
+                              </div>
+                              {!ordered && (
+                                <button
+                                  onClick={() => onOrder(s)}
+                                  className="shrink-0 text-[10px] font-display font-bold uppercase tracking-wider px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:opacity-90"
+                                >
+                                  Order Report
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={s.id}
+                          className={`flex items-center gap-3 px-3 py-2 rounded-full border transition ${
+                            ordered
+                              ? "bg-emerald-500/5 border-emerald-500/30"
+                              : "bg-card border-border hover:border-primary/40"
+                          }`}
+                        >
+                          {ordered ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <Circle className="size-3.5 text-muted-foreground" />}
+                          <span className="text-xs font-medium">{s.name}</span>
+                          <span className="text-xs font-mono text-muted-foreground">{servicePrice(s)}</span>
+                          {ordered ? (
+                            <span className="text-[10px] font-display font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700">
+                              In Progress
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => onOrder(s)}
+                              className="text-[10px] font-display font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-primary text-primary-foreground hover:opacity-90"
+                            >
+                              Order
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-1 text-xs text-muted-foreground">
+                Need something else?{" "}
+                <Link
+                  to="/marketplace"
+                  className="inline-flex items-center gap-1 font-display font-bold uppercase tracking-wider text-[11px] text-primary hover:underline"
+                >
+                  Browse the Marketplace <ArrowRight className="size-3.5" />
+                </Link>
+              </div>
+            </div>
+          </CollapsibleContent>
+        </div>
+      </Collapsible>
+    </li>
+  );
+}
+
+/** All BuildOS first-party services — compact bar + slide-over with the full set. */
+function BuildOSServicesPanel({
+  services,
+  orderedServiceIds,
+  onOrder,
+}: {
+  services: ServiceRow[];
+  orderedServiceIds: Set<string>;
+  onOrder: (s: ServiceRow) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const buildos = services.filter((s) => s.type === "buildos");
+  if (!buildos.length) return null;
+
+  const orderedCount = buildos.filter((s) => orderedServiceIds.has(s.id)).length;
+  const sorted = [...buildos].sort(
+    (a, b) => Number(orderedServiceIds.has(b.id)) - Number(orderedServiceIds.has(a.id)),
+  );
+
+  return (
+    <>
+      <button
+        onClick={() => setOpen(true)}
+        className="w-full bg-card border border-border rounded-2xl px-4 py-3 shadow-sm hover:border-primary/40 transition grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 text-left"
+      >
+        <span className="size-8 shrink-0 rounded-xl bg-primary/10 text-primary flex items-center justify-center ring-1 ring-primary/20">
+          <Sparkles className="size-4" />
+        </span>
+        <span className="min-w-0">
+          <span className="block font-display font-bold text-sm text-foreground">BuildOS Services</span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {buildos.map((s) => s.name).join(" · ")}
+          </span>
+        </span>
+        <span className="flex items-center gap-2 shrink-0">
+          {orderedCount > 0 && (
+            <span className="hidden sm:inline text-[10px] font-display font-bold uppercase tracking-wider px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+              {orderedCount} ordered
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 text-[11px] font-display font-bold uppercase tracking-wider text-primary">
+            View all <ArrowRight className="size-3.5" />
+          </span>
+        </span>
+      </button>
+
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="right" className="w-full sm:max-w-md flex flex-col gap-0 p-0">
+          <SheetHeader className="p-6 pb-4 border-b border-border">
+            <SheetTitle className="font-display font-bold text-lg">Order a BuildOS service</SheetTitle>
+            <SheetDescription className="text-sm leading-relaxed">
+              Order any of these for this property — Foreman walks you through it right here, no marketplace trip required.
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            {sorted.map((s) => {
+              const ordered = orderedServiceIds.has(s.id);
+              return (
+                <div
+                  key={s.id}
+                  className={`rounded-2xl border p-4 flex flex-col gap-2 ${
+                    ordered ? "bg-emerald-500/5 border-emerald-500/30" : "bg-background border-border"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-display font-bold text-sm text-foreground leading-tight">{s.name}</span>
+                    <span className="text-xs font-mono font-semibold text-foreground shrink-0">{servicePrice(s)}</span>
+                  </div>
+                  {s.description && (
+                    <p className="text-xs text-muted-foreground leading-relaxed">{s.description}</p>
+                  )}
+                  {ordered ? (
+                    <span className="inline-flex w-fit items-center gap-1.5 text-[10px] font-display font-bold uppercase tracking-wider px-2 py-1 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="size-3" /> Ordered
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setOpen(false);
+                        onOrder(s);
+                      }}
+                      className="w-full text-[10px] font-display font-bold uppercase tracking-wider px-3 py-2 rounded-md bg-primary text-primary-foreground hover:opacity-90"
+                    >
+                      Order with Foreman
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="border-t border-border p-5">
+            <Link
+              to="/marketplace"
+              className="inline-flex items-center gap-1 text-[11px] font-display font-bold uppercase tracking-wider text-primary hover:underline"
+            >
+              Browse Marketplace <ArrowRight className="size-3.5" />
+            </Link>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}
+
+
+
+
+function TaskRow({
+  task,
+  onToggle,
+  onRename,
+  onDelete,
+  onUpdateMeta,
+  team,
+}: {
+  task: ChecklistTask;
+  onToggle: (done: boolean) => void | Promise<void>;
+  onRename: (title: string) => void | Promise<void>;
+  onDelete: () => void | Promise<void>;
+  onUpdateMeta: (patch: { assignee?: string | null; due_date?: string | null }) => void | Promise<void>;
+  team: string[];
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task.title);
+  useEffect(() => setDraft(task.title), [task.title]);
+
+  const commit = () => {
+    setEditing(false);
+    if (draft.trim() && draft.trim() !== task.title) void onRename(draft);
+    else setDraft(task.title);
+  };
+
+  return (
+    <li className="group flex items-center gap-2.5 py-1">
+      <button
+        onClick={() => onToggle(!task.done)}
+        className={`size-4 rounded-full border flex items-center justify-center shrink-0 transition ${
+          task.done
+            ? "bg-emerald-500 border-emerald-500 text-white"
+            : "border-muted-foreground/40 hover:border-primary"
+        }`}
+        aria-label={task.done ? "Mark incomplete" : "Mark complete"}
+      >
+        {task.done && <CheckCircle2 className="size-3" />}
+      </button>
+      {editing ? (
+        <input
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") { setDraft(task.title); setEditing(false); }
+          }}
+          className="flex-1 bg-transparent border-b border-primary text-sm py-0.5 focus:outline-none"
+        />
+      ) : (
+        <button
+          onDoubleClick={() => setEditing(true)}
+          onClick={() => setEditing(true)}
+          className={`flex-1 text-left text-sm py-0.5 truncate ${task.done ? "line-through text-muted-foreground" : "text-foreground"}`}
+        >
+          {task.title}
+        </button>
+      )}
+      <Select
+        value={task.assignee ?? "__unassigned"}
+        onValueChange={(v) => void onUpdateMeta({ assignee: v === "__unassigned" ? null : v })}
+      >
+        <SelectTrigger className="h-7 w-[150px] text-xs shrink-0">
+          <SelectValue placeholder="Unassigned" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__unassigned">Unassigned</SelectItem>
+          {team.map((m) => (
+            <SelectItem key={m} value={m}>{m}</SelectItem>
+          ))}
+          {task.assignee && !team.includes(task.assignee) && (
+            <SelectItem value={task.assignee}>{task.assignee}</SelectItem>
+          )}
+        </SelectContent>
+      </Select>
+      <input
+        type="date"
+        value={task.due_date ?? ""}
+        onChange={(e) => void onUpdateMeta({ due_date: e.target.value || null })}
+        className="h-7 shrink-0 rounded-md border border-border bg-background px-2 text-xs text-muted-foreground tabular-nums"
+        aria-label="Due date"
+      />
+      <button
+        onClick={async () => { if (await confirm({ title: "Delete task?", confirmLabel: "Delete", destructive: true })) void onDelete(); }}
+        className="opacity-0 group-hover:opacity-100 transition text-muted-foreground hover:text-red-500 shrink-0"
+        aria-label="Delete task"
+      >
+        <Trash2 className="size-3.5" />
+      </button>
+
+    </li>
+  );
+}
+
+
+
+/* ============================== PERMIT AI CARD ============================== */
+
+type PermitCheck = { item: string; status: "Pass" | "Flag" | "Unknown"; note: string };
+type PermitResult = {
+  revision_probability_pct: number;
+  risk_level: "Low" | "Medium" | "High";
+  compliance_checks: PermitCheck[];
+  likely_correction_items: string[];
+  summary: string;
+};
+function riskColor(risk: PermitResult["risk_level"]) {
+  if (risk === "Low") return "text-emerald-500";
+  if (risk === "Medium") return "text-amber-500";
+  return "text-red-500";
+}
+
+function PermitAICard({
+  deal,
+  dealId,
+  onSaved,
+}: {
+  deal: { strategy: string | null; zoning_code: string | null; city: string | null; state: string | null; address: string; permit_ai_result: unknown };
+  dealId: string;
+  onSaved: () => void;
+}) {
+  const [running, setRunning] = useState(false);
+  const strategy = deal.strategy?.trim();
+  if (!strategy) return null;
+  const result = (deal.permit_ai_result as PermitResult | null) ?? null;
+
+  const run = async () => {
+    setRunning(true);
+    try {
+      const jurisdiction = [deal.city, deal.state].filter(Boolean).join(", ");
+      const plan_summary = `Address ${deal.address}; strategy: ${strategy}`;
+      const { data, error } = await supabase.functions.invoke("permit-ai", {
+        body: { zoning_code: deal.zoning_code, strategy, jurisdiction, plan_summary },
+      });
+      if (error) throw error;
+      const { error: upErr } = await supabase.from("deals").update({ permit_ai_result: data as never }).eq("id", dealId);
+      if (upErr) throw upErr;
+      toast.success("Permit AI check complete");
+      onSaved();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Permit check failed");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="font-display font-bold text-lg">Permit AI Check</h2>
+        <Button onClick={run} disabled={running} size="sm">
+          {running ? "Running…" : result ? "Re-run Check" : "Run Permit Check"}
+        </Button>
+      </div>
+      {!result ? (
+        <p className="text-sm text-muted-foreground">
+          Run an AI compliance pre-check against typical zoning and building-code requirements for your strategy.
+        </p>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex items-baseline gap-4">
+            <div className={`font-display font-bold text-5xl ${riskColor(result.risk_level)}`}>
+              {Math.round(result.revision_probability_pct)}%
+            </div>
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Revision Probability</div>
+              <div className={`text-sm font-semibold ${riskColor(result.risk_level)}`}>{result.risk_level} Risk</div>
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Compliance Checks</div>
+            <ul className="space-y-2">
+              {result.compliance_checks.map((c, i) => (
+                <li key={i} className="flex items-start gap-3 text-sm">
+                  <span className={`shrink-0 inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                    c.status === "Pass" ? "bg-emerald-500/15 text-emerald-500"
+                    : c.status === "Flag" ? "bg-amber-500/15 text-amber-500"
+                    : "bg-muted text-muted-foreground"
+                  }`}>{c.status}</span>
+                  <div>
+                    <div className="font-medium">{c.item}</div>
+                    <div className="text-xs text-muted-foreground">{c.note}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {result.likely_correction_items.length > 0 && (
+            <div>
+              <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Likely Correction Items</div>
+              <ul className="list-disc pl-5 space-y-1 text-sm text-foreground">
+                {result.likely_correction_items.map((it, i) => <li key={i}>{it}</li>)}
+              </ul>
+            </div>
+          )}
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">Summary</div>
+            <p className="text-sm text-muted-foreground leading-relaxed">{result.summary}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================== ACTIVITY TIMELINE ============================== */
+
+function ActivityTimeline({
+  deal,
+  ownerName,
+}: {
+  deal: { created_at: string; updated_at: string; status: string; decision: string | null };
+  ownerName: string | null;
+}) {
+  const events = [
+    { ts: deal.created_at, title: "Deal created", detail: `Added by ${ownerName ?? "—"}`, tone: "primary" as const },
+    { ts: deal.updated_at, title: `Stage: ${deal.status}`, detail: deal.decision ? `Decision marked ${deal.decision}` : "Updated", tone: "amber" as const },
+  ].sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
+
+  return (
+    <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
+      <h2 className="font-display font-bold text-lg mb-1">Activity</h2>
+      <p className="text-sm text-muted-foreground mb-6">A timeline of changes and notes on this deal.</p>
+      <ol className="space-y-5">
+        {events.map((e, i) => (
+          <li key={i} className="flex gap-4">
+            <div className="flex flex-col items-center">
+              <div className={`size-2.5 rounded-full mt-1.5 ${e.tone === "primary" ? "bg-primary" : "bg-accent-amber"}`} />
+              {i < events.length - 1 && <div className="w-px flex-1 bg-border mt-1" />}
+            </div>
+            <div className="flex-1 pb-2">
+              <div className="text-sm font-semibold text-foreground">{e.title}</div>
+              <div className="text-xs text-muted-foreground mt-0.5">{e.detail}</div>
+              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground mt-1">
+                {new Date(e.ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/* ============================== SUBJECT PROGRAM PANEL ============================== */
+
+type ProductTypeOpt = "SFD" | "townhome" | "condo" | "duplex" | "multifamily" | "ADU";
+type FinishLevelOpt = "basic" | "standard" | "premium" | "luxury";
+
+const PRODUCT_TYPE_OPTIONS: { value: ProductTypeOpt; label: string }[] = [
+  { value: "SFD", label: "Single-Family Detached" },
+  { value: "townhome", label: "Townhome" },
+  { value: "condo", label: "Condo" },
+  { value: "duplex", label: "Duplex" },
+  { value: "multifamily", label: "Multifamily" },
+  { value: "ADU", label: "ADU" },
+];
+
+const FINISH_LEVEL_OPTIONS: { value: FinishLevelOpt; label: string }[] = [
+  { value: "basic", label: "Basic" },
+  { value: "standard", label: "Standard" },
+  { value: "premium", label: "Premium" },
+  { value: "luxury", label: "Luxury" },
+];
+
+function SubjectProgramPanel({
+  deal,
+  dealId,
+  forceOpen = false,
+  onClose,
+}: {
+  deal: Record<string, unknown>;
+  dealId: string;
+  forceOpen?: boolean;
+  onClose?: () => void;
+}) {
+  const qc = useQueryClient();
+  const arvStatus = (deal.arv_status as string | null | undefined) ?? null;
+  const [dismissed, setDismissed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [productType, setProductType] = useState<ProductTypeOpt | "">("");
+  const [livingSf, setLivingSf] = useState<string>("");
+  const [bedrooms, setBedrooms] = useState<string>("");
+  const [bathrooms, setBathrooms] = useState<string>("");
+  const [stories, setStories] = useState<string>("");
+  const [hasPool, setHasPool] = useState(false);
+  const [finishLevel, setFinishLevel] = useState<FinishLevelOpt | "">("");
+  const [grossSf, setGrossSf] = useState<string>("");
+
+  // Visibility: by default hide once ARV is computed; forceOpen overrides for
+  // the "Enter build details" CTA in the preliminary-ARV disclosure.
+  const defaultVisible = arvStatus === null || arvStatus === "deferred";
+  if (!forceOpen && !defaultVisible) return null;
+  if (!forceOpen && dismissed) return null;
+
+  const userField = <T,>(value: T | null) =>
+    value === null || value === undefined || (typeof value === "string" && value === "")
+      ? { value: null, source: "user_provided" as const }
+      : { value, source: "user_provided" as const };
+
+  const toNum = (s: string): number | null => {
+    if (s.trim() === "") return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const canSave =
+    productType !== "" &&
+    toNum(livingSf) !== null &&
+    toNum(bedrooms) !== null &&
+    toNum(bathrooms) !== null;
+
+  const handleSave = async () => {
+    if (!canSave || submitting) return;
+    setSubmitting(true);
+    try {
+      const subject_program = {
+        product_type: userField<ProductTypeOpt>(productType ? (productType as ProductTypeOpt) : null),
+        finished_living_sf: userField<number>(toNum(livingSf)),
+        gross_construction_sf: userField<number>(toNum(grossSf)),
+        bedrooms: userField<number>(toNum(bedrooms)),
+        bathrooms: userField<number>(toNum(bathrooms)),
+        stories: userField<number>(toNum(stories)),
+        has_pool: userField<boolean>(hasPool),
+        finish_level: userField<FinishLevelOpt>(finishLevel ? (finishLevel as FinishLevelOpt) : null),
+        lot_size_sf: { value: null, source: "user_provided" as const },
+        other_amenities: { value: null, source: "user_provided" as const },
+      };
+
+      const { error } = await supabase
+        .from("deals")
+        .update({ subject_program, arv_status: "ready" } as never)
+        .eq("id", dealId);
+      if (error) throw error;
+
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+
+      // Platform ARV (tier "b"): web-grounded comps pass, then Foreman files
+      // the written report in the deal's Foreman Deliverables folder.
+      toast.info("Foreman is pulling comparable sales — this takes a minute.");
+      const { result, fileName } = await runArvAndDeliver(dealId);
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+      toast.success(
+        fileName
+          ? `ARV set at $${result.arv_estimate.toLocaleString()} — report filed in Documents under "${FOREMAN_FOLDER_NAME}".`
+          : `ARV set at $${result.arv_estimate.toLocaleString()}.`,
+      );
+      onClose?.();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not run the ARV pass");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section className="bg-card border border-primary/30 rounded-2xl shadow-sm overflow-hidden">
+      <header className="px-5 py-3 border-b border-border/60 bg-primary/5">
+        <h3 className="font-display font-bold text-sm text-foreground">
+          Enter build details for an accurate ARV
+        </h3>
+        <p className="text-xs text-muted-foreground mt-1">
+          Tell us what you plan to build. This ensures ARV reflects your actual project, not assumptions.
+        </p>
+      </header>
+
+      <div className="p-5 space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="sp-product-type">Product Type</Label>
+          <Select value={productType} onValueChange={(v) => setProductType(v as ProductTypeOpt)}>
+            <SelectTrigger id="sp-product-type">
+              <SelectValue placeholder="Select product type" />
+            </SelectTrigger>
+            <SelectContent>
+              {PRODUCT_TYPE_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="sp-living-sf">Finished Living SF</Label>
+            <Input id="sp-living-sf" type="number" inputMode="numeric" value={livingSf} onChange={(e) => setLivingSf(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="sp-gross-sf">Gross Construction SF</Label>
+            <Input id="sp-gross-sf" type="number" inputMode="numeric" value={grossSf} onChange={(e) => setGrossSf(e.target.value)} placeholder="Optional" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="sp-beds">Bedrooms</Label>
+            <Input id="sp-beds" type="number" inputMode="numeric" value={bedrooms} onChange={(e) => setBedrooms(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="sp-baths">Bathrooms</Label>
+            <Input id="sp-baths" type="number" inputMode="decimal" step="0.5" value={bathrooms} onChange={(e) => setBathrooms(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="sp-stories">Stories</Label>
+            <Input id="sp-stories" type="number" inputMode="numeric" value={stories} onChange={(e) => setStories(e.target.value)} placeholder="Optional" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="sp-finish">Finish Level</Label>
+            <Select value={finishLevel} onValueChange={(v) => setFinishLevel(v as FinishLevelOpt)}>
+              <SelectTrigger id="sp-finish">
+                <SelectValue placeholder="Optional" />
+              </SelectTrigger>
+              <SelectContent>
+                {FINISH_LEVEL_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Checkbox id="sp-pool" checked={hasPool} onCheckedChange={(c) => setHasPool(c === true)} />
+          <Label htmlFor="sp-pool" className="cursor-pointer">Has Pool</Label>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
+          <Button variant="ghost" size="sm" onClick={() => { setDismissed(true); onClose?.(); }} disabled={submitting}>
+            Skip for now
+          </Button>
+          <Button size="sm" onClick={handleSave} disabled={!canSave || submitting}>
+            {submitting ? "Saving…" : "Save & Run ARV"}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ============================== ARV DISCLOSURE ============================== */
+
+const ARV_FIELD_LABELS: Record<string, string> = {
+  product_type: "Product type",
+  finished_living_sf: "Finished living SF",
+  gross_construction_sf: "Gross construction SF",
+  bedrooms: "Bedrooms",
+  bathrooms: "Bathrooms",
+  stories: "Stories",
+  has_pool: "Has pool",
+  finish_level: "Finish level",
+  lot_size_sf: "Lot size SF",
+  other_amenities: "Other amenities",
+};
+
+const ARV_SOURCE_LABELS: Record<string, string> = {
+  public_record: "county record",
+  zoning_assumption: "assumed from zoning",
+  model_default: "assumed",
+};
+
+function formatArvValue(v: unknown): string {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "—";
+  if (typeof v === "number") return v.toLocaleString();
+  return String(v);
+}
+
+type ArvAssumption = { field: string; value: unknown; source: string };
+
+function ArvDisclosure({
+  arvStatus,
+  arvAssumptions,
+  onRequestBuildDetails,
+}: {
+  arvStatus: string | null;
+  arvAssumptions: unknown;
+  onRequestBuildDetails?: () => void;
+}) {
+  if (arvStatus !== "preliminary") return null;
+
+  const list: ArvAssumption[] = Array.isArray(arvAssumptions)
+    ? (arvAssumptions as ArvAssumption[]).filter(
+        (a) => a && typeof a === "object" && a.source !== "user_provided",
+      )
+    : [];
+
+  return (
+    <div className="rounded-xl border border-accent-amber/40 bg-accent-amber/10 p-4 my-2">
+      <div className="font-display font-bold text-sm text-foreground">
+        Preliminary ARV — based on assumptions
+      </div>
+      <div className="text-xs text-muted-foreground mt-1">We estimated this value using:</div>
+      {list.length > 0 ? (
+        <ul className="mt-2 space-y-1 text-xs text-foreground/90">
+          {list.map((a, i) => (
+            <li key={`${a.field}-${i}`} className="flex gap-1.5">
+              <span className="text-muted-foreground">•</span>
+              <span>
+                <span className="font-medium">{ARV_FIELD_LABELS[a.field] ?? a.field}:</span>{" "}
+                {formatArvValue(a.value)}{" "}
+                <span className="text-muted-foreground">
+                  ({ARV_SOURCE_LABELS[a.source] ?? a.source})
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground italic">No assumption details recorded.</p>
+      )}
+      <p className="text-xs text-muted-foreground mt-3">
+        For a verified ARV, enter your planned build details and re-run.
+      </p>
+      <div className="mt-3">
+        <Button size="sm" variant="outline" onClick={() => onRequestBuildDetails?.()}>
+          Enter build details
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function FeasibilityStatusBanner({
+  feasibilityData,
+  dealId,
+  onRerun,
+}: {
+  feasibilityData: unknown;
+  dealId: string;
+  onRerun: () => void;
+}) {
+  const [isRerunning, setIsRerunning] = useState(false);
+  if (!feasibilityData || typeof feasibilityData !== "object") return null;
+  const job = (feasibilityData as { job?: { status?: string; error?: string } }).job;
+  const status = job?.status;
+
+  if (status === "queued" || status === "running") {
+    return (
+      <Alert className="border-sky-500/40 bg-sky-500/10 text-sky-100">
+        <Loader2 className="size-4 animate-spin" />
+        <AlertTitle className="text-sky-200">
+          {status === "queued" ? "Feasibility queued" : "Feasibility running"}
+        </AlertTitle>
+        <AlertDescription className="text-sky-100/80">
+          {status === "queued"
+            ? "Feasibility analysis is queued and will start shortly…"
+            : "Feasibility analysis is running — this takes a moment…"}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  if (status === "error") {
+    const handleRerun = async () => {
+      setIsRerunning(true);
+      await rerunFeasibility(dealId);
+      setIsRerunning(false);
+      onRerun();
+    };
+
+    return (
+      <Alert variant="destructive">
+        <AlertTriangle className="size-4" />
+        <AlertTitle>Feasibility analysis failed</AlertTitle>
+        <AlertDescription>
+          <div className="flex items-center gap-3 mt-2">
+            <Button size="sm" variant="outline" onClick={handleRerun} disabled={isRerunning}>
+              {isRerunning && <Loader2 className="size-4 animate-spin mr-2" />}
+              Re-run Feasibility
+            </Button>
+          </div>
+          {job?.error && (
+            <p className="mt-2 text-xs text-muted-foreground">{job.error}</p>
+          )}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  return null;
+}
+
+function RunFeasibilityButton({
+  feasibilityData,
+  dealId,
+  onTriggered,
+}: {
+  feasibilityData: unknown;
+  dealId: string;
+  onTriggered: () => void;
+}) {
+  const [isRunning, setIsRunning] = useState(false);
+  const job =
+    feasibilityData && typeof feasibilityData === "object"
+      ? (feasibilityData as { job?: { status?: string } }).job
+      : undefined;
+  const status = job?.status;
+
+  if (status === "queued" || status === "running" || isRunning) {
+    return (
+      <Button size="sm" variant="outline" disabled>
+        <Loader2 className="size-4 animate-spin mr-2" />
+        Running...
+      </Button>
+    );
+  }
+
+  if (feasibilityData && status !== "error" && status !== "complete" && status !== undefined) {
+    return null;
+  }
+
+  const run = async () => {
+    setIsRunning(true);
+    await rerunFeasibility(dealId);
+    setIsRunning(false);
+    onTriggered();
+  };
+
+  return (
+    <Button size="sm" variant="outline" onClick={run}>
+      Run Feasibility
+    </Button>
+  );
+}
+
+// Deterministic (non-LLM) trigger — opens /api/feasibility/stream and reads
+// it to completion so the caller can invalidate its cache immediately after.
+// Realtime (subscribed in DealDetail) picks up the same update independent
+// of this call, so other open tabs stay in sync too.
+async function rerunFeasibility(dealId: string) {
+  const result = await runFeasibilityStream(dealId);
+  if (result.type === "error") {
+    toast.error("Feasibility failed", { description: result.error });
+  }
+}
+

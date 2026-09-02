@@ -1,0 +1,929 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { TopBar } from "@/components/app-shell";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Plus } from "lucide-react";
+import { DailyLogChat } from "@/components/daily-log-chat";
+import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
+import {
+  Calendar,
+  FileText,
+  Camera,
+  Upload,
+  Trash2,
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  Clock,
+} from "lucide-react";
+
+export const Route = createFileRoute("/_authenticated/projects/$projectId")({
+  head: () => ({ meta: [{ title: "BuildOS — Project" }] }),
+  component: ProjectDetail,
+});
+
+
+// ---------- types ----------
+type ProjectRow = {
+  id: string;
+  name: string;
+  address: string | null;
+  current_phase: string | null;
+  status: string | null;
+  property_type: string | null;
+  finished_living_sf: number | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  contract_value: number | null;
+  start_date: string | null;
+  target_completion: string | null;
+  photo_url: string | null;
+  deal_id: string | null;
+  estimate_id: string | null;
+  source_deal_id: string | null;
+  project_manager: string | null;
+  superintendent: string | null;
+  coordinator: string | null;
+  team_subs: Array<{ trade: string; contact: string; status: string }> | null;
+};
+type ScheduleTask = {
+  id: string;
+  schedule_id: string;
+  name: string;
+  phase: string | null;
+  task_type: string | null;
+  status: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  assignee?: string | null;
+};
+
+const PHASES = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"] as const;
+const STATUSES = ["Active", "On Hold", "Complete"] as const;
+
+// ---------- utils ----------
+const money = (n: number | null | undefined) =>
+  n == null ? "—" : `$${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const fmtDate = (d: string | null | undefined) =>
+  d ? new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString() : "—";
+
+function statusBadgeClass(status: string | null) {
+  switch (status) {
+    case "Complete":
+      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
+    case "On Hold":
+      return "bg-amber-500/15 text-amber-300 border-amber-500/40";
+    default:
+      return "bg-sky-500/15 text-sky-300 border-sky-500/40";
+  }
+}
+
+function ComingSoon({ title, blurb }: { title: string; blurb?: string }) {
+  return (
+    <section className="bg-card border border-border p-6">
+      <div className="flex items-center justify-between">
+        <h3 className="font-display font-bold text-sm uppercase tracking-widest">{title}</h3>
+        <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground border border-border px-2 py-0.5">
+          Coming soon
+        </span>
+      </div>
+      {blurb && <p className="text-xs text-muted-foreground mt-2 max-w-xl">{blurb}</p>}
+    </section>
+  );
+}
+
+function SectionHeader({ title, right }: { title: string; right?: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between border-b border-border pb-3 mb-4">
+      <h3 className="font-display font-bold text-sm uppercase tracking-widest">{title}</h3>
+      {right}
+    </div>
+  );
+}
+
+function ProjectDailyLogs({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const [open, setOpen] = useState(false);
+  const { data: logs = [], isLoading } = useDailyLogs({ projectId, limit: 10 });
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader
+        title="Daily Logs"
+        right={
+          <div className="flex items-center gap-2">
+            <Link to="/daily-logs" className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground hover:text-foreground">
+              All logs
+            </Link>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus className="size-4" /> New log
+            </Button>
+          </div>
+        }
+      />
+      <DailyLogFeed
+        logs={logs}
+        isLoading={isLoading}
+        compact
+        emptyTitle="No logs on this project yet"
+        emptyBody="Start the day's log and Foreman will ask follow-up questions about whatever you reported — field work, design, permitting or approvals."
+      />
+      <DailyLogChat
+        open={open}
+        onOpenChange={setOpen}
+        presetJob={{ kind: "project", id: projectId, label: projectName }}
+      />
+    </section>
+  );
+}
+
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">{label}</div>
+      <div className="text-sm font-medium mt-0.5">{value}</div>
+    </div>
+  );
+}
+
+function ProjectDetail() {
+  const { projectId } = Route.useParams();
+  const qc = useQueryClient();
+
+  const { data: project, isLoading } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("projects").select("*").eq("id", projectId).single();
+      if (error) throw error;
+      return data as unknown as ProjectRow;
+    },
+  });
+
+  // Linked schedule (via schedules.project_id)
+  const { data: schedule } = useQuery({
+    queryKey: ["project", projectId, "schedule"],
+    enabled: !!project,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedules")
+        .select("id, title, start_date, created_at")
+        .eq("project_id", projectId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const { data: scheduleTasks = [] } = useQuery({
+    queryKey: ["project", projectId, "schedule_tasks", schedule?.id ?? null],
+    enabled: !!schedule?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedule_tasks")
+        .select("id, schedule_id, name, phase, task_type, status, start_date, end_date")
+        .eq("schedule_id", schedule!.id)
+        .order("start_date", { ascending: true });
+      if (error) throw error;
+      return (data ?? []) as unknown as ScheduleTask[];
+    },
+  });
+
+  // Linked estimate
+  const { data: linkedEstimate } = useQuery({
+    queryKey: ["project", projectId, "estimate", project?.estimate_id ?? null],
+    enabled: !!project?.estimate_id,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("estimates")
+        .select("id, name, params, tax_pct, margin_pct")
+        .eq("id", project!.estimate_id!)
+        .maybeSingle();
+      return data;
+    },
+  });
+
+  // Linked deal (deal_id preferred, fallback source_deal_id)
+  const dealId = project?.deal_id ?? project?.source_deal_id ?? null;
+  const { data: linkedDeal } = useQuery({
+    queryKey: ["project", projectId, "deal", dealId],
+    enabled: !!dealId,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("deals")
+        .select("id, address, city, state, feasibility_data")
+        .eq("id", dealId!)
+        .maybeSingle();
+      return data as { id: string; address: string | null; city: string | null; state: string | null; feasibility_data: unknown } | null;
+    },
+  });
+
+  // Documents (files in deal-files bucket under projects/<projectId>/)
+  const { data: docs = [], refetch: refetchDocs } = useQuery({
+    queryKey: ["project", projectId, "docs"],
+    queryFn: async () => {
+      const { data, error } = await supabase.storage
+        .from("deal-files")
+        .list(`projects/${projectId}`, { limit: 100, sortBy: { column: "created_at", order: "desc" } });
+      if (error) return [];
+      return data ?? [];
+    },
+  });
+
+  if (isLoading || !project) {
+    return (
+      <>
+        <TopBar title="Project" />
+        <div className="p-8 text-sm text-muted-foreground">Loading…</div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <TopBar title={project.name || "Project"} />
+      <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
+        <SectionA project={project} qc={qc} />
+        {schedule ? (
+          <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} />
+        ) : (
+          <section className="bg-card border border-border p-6">
+            <SectionHeader title="Schedule Snapshot" />
+            <div className="text-xs text-muted-foreground">
+              No schedule linked yet. Generate a schedule from the linked estimate to see phase progress and upcoming tasks here.
+            </div>
+          </section>
+        )}
+        <SectionC project={project} estimate={linkedEstimate} />
+        <ComingSoon title="Section D — Permits & Approvals" blurb="Permit tracker, expirations, and inspections scheduling will appear here." />
+        <SectionE schedule={schedule} tasks={scheduleTasks} />
+        <SectionF project={project} qc={qc} />
+        <ComingSoon title="Section G — Risk & Issues" />
+        <ProjectDailyLogs projectId={project.id} projectName={project.name || "this project"} />
+        <SectionI
+          project={project}
+          dealId={dealId}
+          deal={linkedDeal ?? null}
+          estimateId={project.estimate_id ?? linkedEstimate?.id ?? null}
+          scheduleId={schedule?.id ?? null}
+          docs={docs}
+          onDocsChange={refetchDocs}
+        />
+        <ComingSoon title="Section J — Closeout" />
+      </div>
+    </>
+  );
+}
+
+// ============================================================
+// SECTION A — Project Header
+// ============================================================
+function SectionA({ project, qc }: { project: ProjectRow; qc: ReturnType<typeof useQueryClient> }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const update = async (patch: Partial<ProjectRow>) => {
+    const { error } = await supabase.from("projects").update(patch as never).eq("id", project.id);
+    if (error) return toast.error(error.message);
+    qc.invalidateQueries({ queryKey: ["project", project.id] });
+  };
+
+  const uploadPhoto = async (file: File) => {
+    setUploading(true);
+    try {
+      const path = `projects/${project.id}/cover-${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      const { error: upErr } = await supabase.storage.from("deal-files").upload(path, file, { upsert: true });
+      if (upErr) throw upErr;
+      const { data: signed } = await supabase.storage.from("deal-files").createSignedUrl(path, 60 * 60 * 24 * 365);
+      const url = signed?.signedUrl ?? null;
+      await update({ photo_url: url });
+      toast.success("Photo uploaded");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <section className="sticky top-0 z-20 bg-background/95 backdrop-blur border border-border">
+      <div className="p-6 flex flex-col lg:flex-row gap-6">
+        {/* Photo */}
+        <div className="shrink-0">
+          <div className="relative size-32 bg-muted/40 border border-border flex items-center justify-center overflow-hidden">
+            {project.photo_url ? (
+              <img src={project.photo_url} alt={project.name} className="size-full object-cover" />
+            ) : (
+              <Camera className="size-8 text-muted-foreground" />
+            )}
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) uploadPhoto(f);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2 w-full text-[10px] font-mono uppercase"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+          >
+            <Upload className="size-3 mr-1" /> {uploading ? "Uploading…" : "Upload photo"}
+          </Button>
+        </div>
+
+        {/* Header content */}
+        <div className="flex-1 min-w-0 space-y-4">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="min-w-0">
+              <h1 className="font-display font-bold text-2xl truncate">{project.name}</h1>
+              <p className="text-sm text-muted-foreground truncate">{project.address ?? "No address on file"}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Select value={project.current_phase ?? "Pre-Construction"} onValueChange={(v) => update({ current_phase: v })}>
+                <SelectTrigger className="w-[180px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PHASES.map((p) => (
+                    <SelectItem key={p} value={p}>{p}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={project.status ?? "Active"} onValueChange={(v) => update({ status: v })}>
+                <SelectTrigger className="w-[130px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUSES.map((s) => (
+                    <SelectItem key={s} value={s}>{s}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Badge variant="outline" className={`uppercase tracking-widest text-[10px] ${statusBadgeClass(project.status)}`}>
+                {project.status ?? "Active"}
+              </Badge>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+            <Stat label="Type" value={project.property_type ?? "—"} />
+            <Stat label="Finished SF" value={project.finished_living_sf?.toLocaleString() ?? "—"} />
+            <Stat
+              label="Beds / Baths"
+              value={`${project.bedrooms ?? "—"} / ${project.bathrooms ?? "—"}`}
+            />
+            <Stat label="Contract" value={<span className="font-mono">{money(project.contract_value)}</span>} />
+            <Stat label="Start" value={fmtDate(project.start_date)} />
+            <Stat label="Target Complete" value={fmtDate(project.target_completion)} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ============================================================
+// SECTION B — Schedule Snapshot
+// ============================================================
+function SectionB({
+  project,
+  scheduleId,
+  tasks,
+}: {
+  project: ProjectRow;
+  scheduleId: string;
+  tasks: ScheduleTask[];
+}) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const phaseStats = useMemo(() => {
+    const map = new Map<string, { total: number; done: number }>();
+    for (const p of PHASES) map.set(p, { total: 0, done: 0 });
+    for (const t of tasks) {
+      const phaseKey = normalizePhase(t.phase);
+      if (!phaseKey) continue;
+      const s = map.get(phaseKey)!;
+      s.total += 1;
+      if ((t.status ?? "").toLowerCase() === "done" || (t.status ?? "").toLowerCase() === "complete") s.done += 1;
+    }
+    return map;
+  }, [tasks]);
+
+  const upcoming = useMemo(() => {
+    return tasks
+      .filter((t) => t.start_date && new Date(t.start_date) >= today && (t.status ?? "").toLowerCase() !== "done")
+      .slice(0, 5);
+  }, [tasks]);
+
+  const overdue = useMemo(() => {
+    return tasks.filter((t) => {
+      const status = (t.status ?? "").toLowerCase();
+      if (status === "done" || status === "complete") return false;
+      if (!t.end_date) return false;
+      return new Date(t.end_date) < today;
+    });
+  }, [tasks]);
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader
+        title="Schedule Snapshot"
+        right={
+          <Link
+            to="/schedules/$scheduleId"
+            params={{ scheduleId }}
+            className="text-[10px] font-mono uppercase text-accent-yellow hover:underline inline-flex items-center gap-1"
+          >
+            Open full schedule <ExternalLink className="size-3" />
+          </Link>
+        }
+      />
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+        {PHASES.map((p) => {
+          const s = phaseStats.get(p)!;
+          const pct = s.total === 0 ? 0 : Math.round((s.done / s.total) * 100);
+          const isCurrent = (project.current_phase ?? "Pre-Construction") === p;
+          return (
+            <div key={p} className={`border p-3 ${isCurrent ? "border-accent-yellow/60 bg-accent-yellow/5" : "border-border"}`}>
+              <div className="text-[10px] font-mono uppercase text-muted-foreground">{p}</div>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-sm font-medium">{pct}%</span>
+                <span className="text-[10px] text-muted-foreground font-mono">{s.done}/{s.total}</span>
+              </div>
+              <div className="h-1.5 bg-muted/40 mt-2 overflow-hidden">
+                <div className="h-full bg-accent-yellow" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
+          <div className="text-[10px] font-mono uppercase text-muted-foreground mb-2">Next 5 tasks</div>
+          {upcoming.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No upcoming tasks.</p>
+          ) : (
+            <ul className="space-y-2">
+              {upcoming.map((t) => (
+                <li key={t.id} className="flex items-center justify-between text-sm border-b border-border/60 pb-2">
+                  <span className="truncate">
+                    {t.name}
+                    <span className="ml-2 text-xs text-muted-foreground">{t.assignee ?? "Unassigned"}</span>
+                  </span>
+                  <span className="text-xs text-muted-foreground font-mono shrink-0 ml-3 inline-flex items-center gap-1">
+                    <Clock className="size-3" />
+                    {fmtDate(t.start_date)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <div className="text-[10px] font-mono uppercase text-muted-foreground mb-2 flex items-center gap-2">
+            Overdue
+            {overdue.length > 0 && <span className="text-rose-400">({overdue.length})</span>}
+          </div>
+          {overdue.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Nothing overdue. </p>
+          ) : (
+            <ul className="space-y-2">
+              {overdue.slice(0, 5).map((t) => (
+                <li key={t.id} className="flex items-center justify-between text-sm border-b border-border/60 pb-2 text-rose-300">
+                  <span className="truncate flex items-center gap-2">
+                    <AlertTriangle className="size-3.5 shrink-0" /> {t.name}
+                    <span className="text-xs text-muted-foreground">{t.assignee ?? "Unassigned"}</span>
+                  </span>
+                  <span className="text-xs font-mono shrink-0 ml-3">due {fmtDate(t.end_date)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function normalizePhase(raw: string | null): typeof PHASES[number] | null {
+  if (!raw) return null;
+  const r = raw.toLowerCase();
+  if (r.includes("pre")) return "Pre-Construction";
+  if (r.includes("horiz") || r.includes("site")) return "Horizontal";
+  if (r.includes("vert") || r.includes("build")) return "Vertical";
+  if (r.includes("close") || r.includes("finish")) return "Closeout";
+  return null;
+}
+
+// ============================================================
+// SECTION C — Budget & Finance (MVP)
+// ============================================================
+function SectionC({ project, estimate }: { project: ProjectRow; estimate: unknown }) {
+  const params = (estimate as { params?: Record<string, unknown> } | null | undefined)?.params ?? {};
+  const buildCost =
+    asNum((params as Record<string, unknown>).total_cost) ??
+    asNum((params as Record<string, unknown>).totalCost) ??
+    null;
+  const marginPct = asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader title="Budget & Finance" />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+        <Stat label="Contract Value" value={<span className="font-mono">{money(project.contract_value)}</span>} />
+        <Stat label="Build Cost (est.)" value={<span className="font-mono">{money(buildCost)}</span>} />
+        <Stat label="Margin" value={marginPct == null ? "—" : `${marginPct}%`} />
+        <Stat
+          label="Linked Estimate"
+          value={
+            project.estimate_id ? (
+              <Link to="/estimates/$estimateId" params={{ estimateId: project.estimate_id }} className="text-accent-yellow hover:underline inline-flex items-center gap-1">
+                Open <ExternalLink className="size-3" />
+              </Link>
+            ) : (
+              "—"
+            )
+          }
+        />
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
+        <SubCard title="Committed / Actual / Remaining" />
+        <SubCard title="Draw Schedule Status" />
+        <SubCard title="Change Orders" />
+      </div>
+    </section>
+  );
+}
+
+function asNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function SubCard({ title }: { title: string }) {
+  return (
+    <div className="border border-border p-4">
+      <div className="flex items-center justify-between">
+        <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">{title}</div>
+        <span className="text-[10px] font-mono uppercase text-muted-foreground border border-border px-2 py-0.5">Soon</span>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// SECTION E — Inspections
+// ============================================================
+function SectionE({
+  schedule,
+  tasks,
+}: {
+  schedule: { id: string } | null | undefined;
+  tasks: ScheduleTask[];
+}) {
+  if (!schedule) {
+    return (
+      <section className="bg-card border border-border p-6">
+        <SectionHeader title="Inspections" />
+        <p className="text-xs text-muted-foreground">Link a schedule to track inspections.</p>
+      </section>
+    );
+  }
+
+  const inspectionTasks = tasks.filter((t) => (t.task_type ?? "").toLowerCase() === "inspection");
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const upcoming = inspectionTasks.filter((t) => {
+    const s = (t.status ?? "").toLowerCase();
+    return s !== "passed" && s !== "failed" && s !== "done" && t.start_date && new Date(t.start_date) >= today;
+  });
+  const passed = inspectionTasks.filter((t) => ["passed", "done", "complete"].includes((t.status ?? "").toLowerCase()));
+  const failed = inspectionTasks.filter((t) => (t.status ?? "").toLowerCase() === "failed");
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader title="Inspections" />
+      {inspectionTasks.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No inspection tasks in this schedule yet.</p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <InspectionList title="Upcoming" icon={<Calendar className="size-3.5" />} tone="default" items={upcoming} />
+          <InspectionList title="Passed" icon={<CheckCircle2 className="size-3.5 text-emerald-400" />} tone="ok" items={passed} />
+          <InspectionList title="Failed" icon={<AlertTriangle className="size-3.5 text-rose-400" />} tone="bad" items={failed} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function InspectionList({
+  title,
+  icon,
+  tone,
+  items,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  tone: "default" | "ok" | "bad";
+  items: ScheduleTask[];
+}) {
+  const color = tone === "ok" ? "text-emerald-300" : tone === "bad" ? "text-rose-300" : "";
+  return (
+    <div>
+      <div className={`text-[10px] font-mono uppercase tracking-widest mb-2 inline-flex items-center gap-1 ${color}`}>
+        {icon} {title} ({items.length})
+      </div>
+      {items.length === 0 ? (
+        <p className="text-xs text-muted-foreground">None</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {items.slice(0, 5).map((t) => (
+            <li key={t.id} className="text-sm flex items-center justify-between border-b border-border/60 pb-1.5">
+              <span className="truncate">
+                {t.name}
+                <span className="ml-2 text-xs text-muted-foreground">{t.assignee ?? "Unassigned"}</span>
+              </span>
+              <span className="text-xs text-muted-foreground font-mono shrink-0 ml-2">{fmtDate(t.start_date)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// SECTION F — Team & Subcontractors
+// ============================================================
+function SectionF({ project, qc }: { project: ProjectRow; qc: ReturnType<typeof useQueryClient> }) {
+  const update = async (patch: Partial<ProjectRow>) => {
+    const { error } = await supabase.from("projects").update(patch as never).eq("id", project.id);
+    if (error) return toast.error(error.message);
+    qc.invalidateQueries({ queryKey: ["project", project.id] });
+  };
+
+  const subs = project.team_subs ?? [];
+
+  const setSubs = (next: typeof subs) => update({ team_subs: next });
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader title="Team & Subcontractors" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <BlurInput label="Project Manager" defaultValue={project.project_manager ?? ""} onCommit={(v) => update({ project_manager: v || null })} />
+        <BlurInput label="Superintendent" defaultValue={project.superintendent ?? ""} onCommit={(v) => update({ superintendent: v || null })} />
+        <BlurInput label="Coordinator" defaultValue={project.coordinator ?? ""} onCommit={(v) => update({ coordinator: v || null })} />
+      </div>
+
+      <div className="border border-border">
+        <div className="grid grid-cols-12 px-3 py-2 text-[10px] font-mono uppercase text-muted-foreground border-b border-border bg-muted/20">
+          <div className="col-span-4">Trade</div>
+          <div className="col-span-4">Contact</div>
+          <div className="col-span-3">Status</div>
+          <div className="col-span-1" />
+        </div>
+        {subs.length === 0 && (
+          <div className="px-3 py-4 text-xs text-muted-foreground">No subs added yet.</div>
+        )}
+        {subs.map((s, i) => (
+          <div key={i} className="grid grid-cols-12 gap-2 items-center px-3 py-2 border-b border-border/60">
+            <BlurInput
+              compact
+              className="col-span-4"
+              defaultValue={s.trade}
+              onCommit={(v) => setSubs(subs.map((x, idx) => (idx === i ? { ...x, trade: v } : x)))}
+            />
+            <BlurInput
+              compact
+              className="col-span-4"
+              defaultValue={s.contact}
+              onCommit={(v) => setSubs(subs.map((x, idx) => (idx === i ? { ...x, contact: v } : x)))}
+            />
+            <BlurInput
+              compact
+              className="col-span-3"
+              defaultValue={s.status}
+              onCommit={(v) => setSubs(subs.map((x, idx) => (idx === i ? { ...x, status: v } : x)))}
+            />
+            <button
+              className="col-span-1 text-muted-foreground hover:text-rose-400 justify-self-end"
+              onClick={() => setSubs(subs.filter((_, idx) => idx !== i))}
+              aria-label="Remove sub"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-3 text-[10px] font-mono uppercase"
+        onClick={() => setSubs([...subs, { trade: "", contact: "", status: "Bidding" }])}
+      >
+        + Add sub
+      </Button>
+    </section>
+  );
+}
+
+function BlurInput({
+  label,
+  defaultValue,
+  onCommit,
+  className,
+  compact,
+}: {
+  label?: string;
+  defaultValue: string;
+  onCommit: (v: string) => void;
+  className?: string;
+  compact?: boolean;
+}) {
+  const [val, setVal] = useState(defaultValue);
+  useEffect(() => setVal(defaultValue), [defaultValue]);
+  return (
+    <div className={className}>
+      {label && <div className="text-[10px] font-mono uppercase text-muted-foreground mb-1">{label}</div>}
+      <Input
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        onBlur={() => {
+          if (val !== defaultValue) onCommit(val);
+        }}
+        className={compact ? "h-8 text-xs" : ""}
+      />
+    </div>
+  );
+}
+
+// ============================================================
+// SECTION I — Documents
+// ============================================================
+function SectionI({
+  project,
+  dealId,
+  deal,
+  estimateId,
+  scheduleId,
+  docs,
+  onDocsChange,
+}: {
+  project: ProjectRow;
+  dealId: string | null;
+  deal: { id: string; address: string | null; feasibility_data: unknown } | null;
+  estimateId: string | null;
+  scheduleId: string | null;
+  docs: Array<{ name: string }>;
+  onDocsChange: () => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const permitStatus = useMemo(() => {
+    const f = (deal?.feasibility_data ?? {}) as Record<string, unknown>;
+    const p = (f.permit_status ?? f.permits ?? null) as string | null;
+    return p || "Unknown";
+  }, [deal]);
+
+  const upload = async (file: File) => {
+    setUploading(true);
+    try {
+      const path = `projects/${project.id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      const { error } = await supabase.storage.from("deal-files").upload(path, file, { upsert: false });
+      if (error) throw error;
+      toast.success("Uploaded");
+      onDocsChange();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const openDoc = async (name: string) => {
+    const { data } = await supabase.storage
+      .from("deal-files")
+      .createSignedUrl(`projects/${project.id}/${name}`, 60 * 60);
+    if (data?.signedUrl) window.open(data.signedUrl, "_blank");
+  };
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader
+        title="Documents"
+        right={
+          <span className="text-[10px] font-mono uppercase">
+            Permit: <span className="text-accent-yellow">{permitStatus}</span>
+          </span>
+        }
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <LinkedCard
+          label="Estimate"
+          to={estimateId ? "/estimates/$estimateId" : null}
+          params={estimateId ? { estimateId } : undefined}
+          value={estimateId ? "Open estimate" : "Not linked"}
+        />
+        <LinkedCard
+          label="Schedule"
+          to={scheduleId ? "/schedules/$scheduleId" : null}
+          params={scheduleId ? { scheduleId } : undefined}
+          value={scheduleId ? "Open schedule" : "Not linked"}
+        />
+        <LinkedCard
+          label="Deal"
+          to={dealId ? "/deals/$dealId" : null}
+          params={dealId ? { dealId } : undefined}
+          value={dealId ? (deal?.address ?? "Open deal") : "Not linked"}
+        />
+      </div>
+
+      <div className="border border-dashed border-border p-4 flex items-center justify-between gap-4">
+        <div className="text-xs text-muted-foreground">
+          Upload plans, permits, contracts (PDF, images, docs).
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) upload(f);
+            e.target.value = "";
+          }}
+        />
+        <Button variant="outline" size="sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
+          <Upload className="size-3.5 mr-1" /> {uploading ? "Uploading…" : "Upload file"}
+        </Button>
+      </div>
+
+      {docs.length > 0 && (
+        <ul className="mt-4 divide-y divide-border/60 border border-border">
+          {docs.map((d) => (
+            <li key={d.name} className="flex items-center justify-between px-3 py-2 text-sm">
+              <span className="inline-flex items-center gap-2 truncate">
+                <FileText className="size-3.5 text-muted-foreground" /> {d.name}
+              </span>
+              <button onClick={() => openDoc(d.name)} className="text-[10px] font-mono uppercase text-accent-yellow hover:underline">
+                Open
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function LinkedCard({
+  label,
+  to,
+  params,
+  value,
+}: {
+  label: string;
+  to: string | null;
+  params?: Record<string, string>;
+  value: string;
+}) {
+  const body = (
+    <div className="border border-border p-4 h-full flex flex-col justify-between">
+      <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">{label}</div>
+      <div className="text-sm mt-2 inline-flex items-center gap-1">
+        {value}
+        {to && <ExternalLink className="size-3" />}
+      </div>
+    </div>
+  );
+  if (!to) return body;
+  const LinkAny = Link as unknown as React.FC<{ to: string; params?: Record<string, string>; children: React.ReactNode }>;
+  return <LinkAny to={to} params={params}>{body}</LinkAny>;
+}

@@ -1,0 +1,257 @@
+/**
+ * Single source of truth for a deal's underwriting numbers.
+ *
+ * Both the Underwriting tab and the Deal Financials tab read from this hook so
+ * the two views can never drift: same query keys (shared react-query cache),
+ * same inputs, same `computeUnderwriting` result. Any change to acquisition,
+ * the linked estimate, the schedule, holding/financing documents or manual
+ * overrides propagates to every consumer.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { computeUnderwriting, type UwOverrides } from "@/lib/underwriting-model";
+import { monthsBetween } from "@/lib/deal-budget";
+import { rollupCosting, type CostingItem } from "@/lib/estimate-costing";
+import type { HoldingActualsRecord } from "@/lib/holding-costs.functions";
+import type { FinancingActualsRecord } from "@/lib/financing-docs.functions";
+
+export const STRATEGY_PRESETS: {
+  id: string;
+  label: string;
+  hardPerSf: number;
+  softPct: number;
+  arvMult: number;
+}[] = [
+  { id: "build_sell", label: "Build & Sell", hardPerSf: 250, softPct: 0.15, arvMult: 1.0 },
+  { id: "build_hold", label: "Build & Hold", hardPerSf: 265, softPct: 0.18, arvMult: 0.95 },
+  { id: "renovate", label: "Renovate", hardPerSf: 160, softPct: 0.12, arvMult: 0.85 },
+];
+
+export function readOverrides(feasibility_data: unknown): UwOverrides {
+  const fd = (feasibility_data ?? {}) as Record<string, unknown>;
+  return (fd.underwriting_overrides ?? {}) as UwOverrides;
+}
+
+export type DealAcquisitionRow = {
+  id: string;
+  purchase_price: number | null;
+  status: string | null;
+  actual_close_date: string | null;
+  settlement_allocations: Record<string, number | string | null> | null;
+  settlement_extracted_at: string | null;
+  settlement_doc_type: string | null;
+  settlement_file_name: string | null;
+} | null;
+
+export function useDealUnderwriting({
+  dealId,
+  feasibilityData,
+  maxBuildableSf,
+  arvEstimate,
+  strategyKey,
+  landOverride,
+}: {
+  dealId: string;
+  feasibilityData: unknown;
+  maxBuildableSf: number | null;
+  arvEstimate: number | null;
+  strategyKey: string;
+  /** Locally-edited purchase price (Underwriting tab input) before it is saved. */
+  landOverride?: number | "" | null;
+}) {
+  const preset = STRATEGY_PRESETS.find((p) => p.id === strategyKey) ?? STRATEGY_PRESETS[0];
+  const overrides = readOverrides(feasibilityData);
+
+  // Source of truth for the land price is deal_acquisition (Acquisition stage
+  // of the build roadmap: contract uploader / ALTA extraction / manual entry).
+  const { data: acquisition } = useQuery({
+    queryKey: ["deal_acquisition", dealId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deal_acquisition")
+        .select(
+          "id, purchase_price, status, actual_close_date, settlement_allocations, settlement_extracted_at, settlement_doc_type, settlement_file_name",
+        )
+        .eq("deal_id", dealId)
+        .maybeSingle();
+      if (error) throw error;
+      return data as DealAcquisitionRow;
+    },
+  });
+
+  /** SF actually being built + hard/soft split + live cost tracking, from the linked estimate. */
+  const { data: estimateFacts } = useQuery({
+    queryKey: ["deal_uw_estimate", dealId],
+    queryFn: async () => {
+      const { data: est, error } = await supabase
+        .from("estimates")
+        .select("id, name, params")
+        .eq("deal_id", dealId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      if (!est) return null;
+
+      const { data: items, error: itemsErr } = await supabase
+        .from("estimate_items")
+        .select(
+          "id, quantity, unit_cost, markup_pct, category_name, actual_cost, cost_to_complete, is_complete",
+        )
+        .eq("estimate_id", est.id);
+      if (itemsErr) throw itemsErr;
+
+      let hard = 0;
+      let soft = 0;
+      for (const it of items ?? []) {
+        const base = (Number(it.quantity) || 0) * (Number(it.unit_cost) || 0);
+        const line = base * (1 + (Number(it.markup_pct) || 0) / 100);
+        if (/soft/i.test(String(it.category_name ?? ""))) soft += line;
+        else hard += line;
+      }
+
+      const params = (est.params ?? {}) as Record<string, unknown>;
+      const livingSf = Number(params.total_sf) || 0;
+      const lanai = Number(params.lanai_sf) || 0;
+      const porch = Number(params.front_porch_sf) || 0;
+
+      return {
+        estimateId: est.id as string,
+        name: est.name as string,
+        livingSf,
+        lanai,
+        porch,
+        hard: Math.round(hard),
+        soft: Math.round(soft),
+        /** actual-to-date / cost-to-complete / projected final cost */
+        roll: rollupCosting((items ?? []) as CostingItem[]),
+      };
+    },
+  });
+
+  /** Build duration from the linked project schedule, when one exists. */
+  const { data: scheduleMonths } = useQuery({
+    queryKey: ["deal_uw_schedule", dealId],
+    queryFn: async () => {
+      const { data: sched, error } = await supabase
+        .from("schedules")
+        .select("id, start_date")
+        .eq("deal_id", dealId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      if (!sched) return null;
+      const { data: tasks } = await supabase
+        .from("schedule_tasks")
+        .select("start_date, end_date")
+        .eq("schedule_id", sched.id);
+      const starts = (tasks ?? []).map((t) => t.start_date).filter(Boolean).sort();
+      const ends = (tasks ?? []).map((t) => t.end_date).filter(Boolean).sort();
+      return monthsBetween(
+        (starts[0] as string | undefined) ?? (sched.start_date as string | null),
+        (ends[ends.length - 1] as string | undefined) ?? null,
+      );
+    },
+  });
+
+  const fd = (feasibilityData ?? {}) as Record<string, unknown>;
+  const envelope = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
+  const envelopeSf = Number(maxBuildableSf) || Number(envelope.max_buildable_sf) || 0;
+  const arv = Math.round((Number(arvEstimate) || 0) * preset.arvMult);
+  const landFromDb = Number(
+    (landOverride === "" || landOverride == null ? null : landOverride) ??
+      acquisition?.purchase_price ??
+      0,
+  );
+
+  const alloc = (acquisition?.settlement_allocations ?? null) as Record<string, number> | null;
+  const settlementVerified = !!acquisition?.settlement_extracted_at && !!alloc;
+  const actuals = useMemo(
+    () =>
+      settlementVerified
+        ? {
+            land: Number(alloc?.land_purchase) || null,
+            acqFee:
+              (Number(alloc?.acquisition_fee) || 0) +
+                (Number(alloc?.commissions) || 0) +
+                (Number(alloc?.other) || 0) || null,
+            taxes: Number(alloc?.taxes) || null,
+            lenderFees: Number(alloc?.lender_fees) || null,
+            source: (acquisition?.settlement_doc_type ?? "alta") as string,
+            closingDate: acquisition?.actual_close_date ?? null,
+          }
+        : null,
+    [settlementVerified, alloc, acquisition?.settlement_doc_type, acquisition?.actual_close_date],
+  );
+
+  const settlementRequired =
+    !settlementVerified &&
+    ((acquisition?.status ?? "") === "closed" || !!acquisition?.actual_close_date);
+
+  const holdingRecord = useMemo(
+    () => (fd.holding_actuals as HoldingActualsRecord | null | undefined) ?? null,
+    [fd],
+  );
+  const financingRecord = useMemo(
+    () => (fd.financing_actuals as FinancingActualsRecord | null | undefined) ?? null,
+    [fd],
+  );
+
+  const uw = useMemo(
+    () =>
+      computeUnderwriting({
+        envelopeSf,
+        estimateSf: estimateFacts?.livingSf ?? 0,
+        estimateHardCost: estimateFacts?.hard ?? 0,
+        presetHardPerSf: preset.hardPerSf,
+        presetSoftPct: preset.softPct,
+        landCost: landFromDb,
+        arv,
+        scheduleMonths: scheduleMonths ?? null,
+        overrides,
+        actuals,
+        holdingActuals: holdingRecord,
+        financingActuals: financingRecord,
+      }),
+    [
+      envelopeSf,
+      estimateFacts,
+      preset,
+      landFromDb,
+      arv,
+      scheduleMonths,
+      overrides,
+      actuals,
+      holdingRecord,
+      financingRecord,
+    ],
+  );
+
+  return {
+    preset,
+    overrides,
+    acquisition,
+    estimateFacts,
+    scheduleMonths: scheduleMonths ?? null,
+    envelopeSf,
+    arv,
+    landFromDb,
+    actuals,
+    settlementVerified,
+    settlementRequired,
+    holdingRecord,
+    financingRecord,
+    uw,
+  };
+}
+
+/** Local purchase-price editing state kept in sync with the DB value. */
+export function useLocalAcquisitionPrice(purchasePrice: number | null | undefined) {
+  const [localAcq, setLocalAcq] = useState<number | "" | null>(null);
+  useEffect(() => {
+    setLocalAcq(purchasePrice ?? "");
+  }, [purchasePrice]);
+  return [localAcq, setLocalAcq] as const;
+}

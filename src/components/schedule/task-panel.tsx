@@ -1,0 +1,690 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import { VendorPicker } from "@/components/vendor-picker";
+import { useAssignableTeam } from "@/hooks/use-assignable-team";
+import { useCompanyVendors } from "@/hooks/use-company-vendors";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import {
+  addDays, daysBetween, fmtDate, todayISO, wouldCycle,
+} from "@/lib/schedule-graph";
+import {
+  Plus, Trash2, Paperclip, MessageSquare, Flag, ArrowRight, ArrowLeft,
+  Loader2, Send, Download, CheckCircle2,
+} from "lucide-react";
+import type { ScheduleTask, TaskLink, ScheduleCategory } from "@/lib/schedule-types";
+import { TASK_TYPE_META, TASK_TYPES } from "@/lib/schedule-types";
+
+type ChecklistItem = { id: string; text: string; done: boolean };
+
+export function TaskPanel({
+  task,
+  tasks,
+  links,
+  categories,
+  scheduleId,
+  ownerId,
+  onClose,
+  onPatch,
+  onDatesChanged,
+  onDelete,
+}: {
+  task: ScheduleTask | null;
+  tasks: ScheduleTask[];
+  links: TaskLink[];
+  categories: ScheduleCategory[];
+  scheduleId: string;
+  ownerId: string;
+  onClose: () => void;
+  onPatch: (id: string, patch: Partial<ScheduleTask>) => Promise<void>;
+  onDatesChanged: (id: string, patch: { start_date?: string; duration_days?: number; end_date?: string }) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  const qc = useQueryClient();
+  const team = useAssignableTeam();
+  const { data: vendors = [] } = useCompanyVendors();
+
+  const t = task;
+  const checklist: ChecklistItem[] = useMemo(
+    () => (Array.isArray(t?.checklist) ? (t!.checklist as unknown as ChecklistItem[]) : []),
+    [t],
+  );
+
+  const predecessors = useMemo(
+    () => links.filter((l) => l.successor_id === t?.id),
+    [links, t],
+  );
+  const successors = useMemo(
+    () => links.filter((l) => l.predecessor_id === t?.id),
+    [links, t],
+  );
+  const taskName = (id: string) => tasks.find((x) => x.id === id)?.name ?? "—";
+
+  const variance =
+    t?.baseline_end ? daysBetween(t.baseline_end, t.actual_end || t.end_date) : null;
+
+  // ---- dependency mutations ----
+  const addLink = async (dir: "before" | "after", otherId: string) => {
+    if (!t) return;
+    const predecessor_id = dir === "before" ? otherId : t.id;
+    const successor_id = dir === "before" ? t.id : otherId;
+    if (wouldCycle(links, predecessor_id, successor_id)) {
+      toast.error("That would create a circular dependency");
+      return;
+    }
+    const { error } = await supabase.from("schedule_task_links").insert({
+      owner_id: ownerId, schedule_id: scheduleId, predecessor_id, successor_id,
+    } as never);
+    if (error) return toast.error(error.message);
+    qc.invalidateQueries({ queryKey: ["schedule_task_links", scheduleId] });
+    // Re-flow the chain from the predecessor.
+    await onDatesChanged(predecessor_id, {});
+  };
+
+  const removeLink = async (id: string) => {
+    const { error } = await supabase.from("schedule_task_links").delete().eq("id", id);
+    if (error) return toast.error(error.message);
+    qc.invalidateQueries({ queryKey: ["schedule_task_links", scheduleId] });
+  };
+
+  if (!t) return null;
+
+  const setChecklist = (next: ChecklistItem[]) =>
+    onPatch(t.id, { checklist: next as never });
+
+  return (
+    <Sheet open={!!t} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="w-full sm:max-w-xl p-0 overflow-y-auto">
+        <SheetTitle className="sr-only">{t?.name ?? "Task details"}</SheetTitle>
+        {/* Header */}
+        <div className="px-5 pt-5 pb-4 border-b border-border sticky top-0 bg-background z-10">
+          <div className="flex items-center gap-2 mb-2">
+            <span
+              className={cn(
+                "text-[10px] font-mono uppercase border rounded px-1.5 py-0.5",
+                TASK_TYPE_META[t.task_type]?.chipClass,
+              )}
+            >
+              {TASK_TYPE_META[t.task_type]?.label}
+            </span>
+            {variance != null && (
+              <span
+                className={cn(
+                  "text-[10px] font-mono uppercase border rounded px-1.5 py-0.5",
+                  variance > 0
+                    ? "border-red-500/40 bg-red-500/10 text-red-500"
+                    : variance < 0
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600"
+                    : "border-border text-muted-foreground",
+                )}
+              >
+                {variance > 0 ? `${variance}d behind baseline` : variance < 0 ? `${-variance}d ahead` : "On baseline"}
+              </span>
+            )}
+            <button
+              onClick={() => { onDelete(t.id); onClose(); }}
+              className="ml-auto text-muted-foreground hover:text-destructive"
+              aria-label="Delete task"
+            >
+              <Trash2 className="size-4" />
+            </button>
+          </div>
+          <Input
+            key={`name-${t.id}`}
+            defaultValue={t.name}
+            onBlur={(e) => e.currentTarget.value !== t.name && onPatch(t.id, { name: e.currentTarget.value })}
+            className="h-10 text-base font-display font-bold border-transparent hover:border-border focus:border-border px-0 focus:px-3"
+          />
+        </div>
+
+        <div className="p-5 space-y-6">
+          <Field label="Description">
+            <Textarea
+              key={`desc-${t.id}`}
+              defaultValue={t.description ?? ""}
+              placeholder="What happens in this task?"
+              rows={3}
+              onBlur={(e) =>
+                e.currentTarget.value !== (t.description ?? "") &&
+                onPatch(t.id, { description: e.currentTarget.value })
+              }
+            />
+          </Field>
+
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Task type">
+              <Select value={t.task_type} onValueChange={(v) => onPatch(t.id, { task_type: v as ScheduleTask["task_type"] })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {TASK_TYPES.map((k) => (
+                    <SelectItem key={k} value={k}>{TASK_TYPE_META[k].label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Cost code">
+              <Input
+                key={`cc-${t.id}`}
+                defaultValue={t.cost_code ?? ""}
+                placeholder="e.g. 03-300 Concrete"
+                onBlur={(e) =>
+                  e.currentTarget.value !== (t.cost_code ?? "") && onPatch(t.id, { cost_code: e.currentTarget.value })
+                }
+                className="h-9 text-xs"
+              />
+            </Field>
+          </div>
+
+          <Field label="Category">
+            <Select
+              value={t.category_id ?? "__none"}
+              onValueChange={(v) => onPatch(t.id, { category_id: v === "__none" ? null : v })}
+            >
+              <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Uncategorized" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none">Uncategorized ({t.phase})</SelectItem>
+                {categories.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          {/* ---------------- Dates ---------------- */}
+          <Group title="Dates">
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Start">
+                <Input
+                  type="date"
+                  value={t.start_date}
+                  onChange={(e) => onDatesChanged(t.id, { start_date: e.target.value })}
+                  className="h-9 text-xs"
+                />
+              </Field>
+              <Field label="Finish">
+                <Input
+                  type="date"
+                  value={t.end_date}
+                  onChange={(e) => onDatesChanged(t.id, { end_date: e.target.value })}
+                  className="h-9 text-xs"
+                />
+              </Field>
+            </div>
+            <div className="flex items-center justify-between rounded border border-border px-3 py-2">
+              <span className="text-xs text-muted-foreground">Duration (auto-calculated)</span>
+              <span className="font-mono text-sm tabular-nums">
+                {Math.max(1, daysBetween(t.start_date, t.end_date) + 1)} days
+              </span>
+            </div>
+
+            <ConfirmRow
+              label="Confirm it actually started"
+              checked={t.start_confirmed}
+              date={t.actual_start}
+              fallback={t.start_date}
+              onToggle={(on) =>
+                onPatch(t.id, { start_confirmed: on, actual_start: on ? t.actual_start || t.start_date : null })
+              }
+              onDate={(d) => onPatch(t.id, { actual_start: d })}
+            />
+            <ConfirmRow
+              label="Confirm it actually finished"
+              checked={t.end_confirmed}
+              date={t.actual_end}
+              fallback={t.end_date}
+              onToggle={(on) =>
+                onPatch(t.id, {
+                  end_confirmed: on,
+                  actual_end: on ? t.actual_end || t.end_date : null,
+                  status: on ? "Completed" : t.status,
+                })
+              }
+              onDate={(d) => onPatch(t.id, { actual_end: d })}
+            />
+
+            <Field label="Repeats">
+              <Select value={t.repeat_rule || "none"} onValueChange={(v) => onPatch(t.id, { repeat_rule: v })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Does not repeat</SelectItem>
+                  <SelectItem value="daily">Daily</SelectItem>
+                  <SelectItem value="weekly">Weekly</SelectItem>
+                  <SelectItem value="biweekly">Every two weeks</SelectItem>
+                  <SelectItem value="monthly">Monthly</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          </Group>
+
+          {/* ---------------- Baseline ---------------- */}
+          <Group title="Baseline">
+            <div className="rounded border border-border p-3 space-y-3">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Flag className="size-3.5" />
+                {t.baseline_start && t.baseline_end ? (
+                  <span>
+                    Baseline: {fmtDate(t.baseline_start)} – {fmtDate(t.baseline_end)}
+                  </span>
+                ) : (
+                  <span>No baseline set for this task.</span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  type="date"
+                  value={t.baseline_start ?? ""}
+                  onChange={(e) => onPatch(t.id, { baseline_start: e.target.value || null })}
+                  className="h-9 text-xs"
+                />
+                <Input
+                  type="date"
+                  value={t.baseline_end ?? ""}
+                  onChange={(e) => onPatch(t.id, { baseline_end: e.target.value || null })}
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onPatch(t.id, { baseline_start: t.start_date, baseline_end: t.end_date })}
+                >
+                  Set from current dates
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const dur = Math.max(1, daysBetween(t.start_date, t.end_date));
+                    onPatch(t.id, { baseline_start: todayISO(), baseline_end: addDays(todayISO(), dur) });
+                  }}
+                >
+                  Set from today
+                </Button>
+                {(t.baseline_start || t.baseline_end) && (
+                  <Button size="sm" variant="ghost" onClick={() => onPatch(t.id, { baseline_start: null, baseline_end: null })}>
+                    Clear
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Group>
+
+          {/* ---------------- Assignee ---------------- */}
+          <Group title="Assigned to">
+            <Select
+              value={t.assignee_kind || "unassigned"}
+              onValueChange={(v) =>
+                onPatch(t.id, {
+                  assignee_kind: v,
+                  ...(v === "vendor" ? { assignee: null } : { vendor_id: null }),
+                })
+              }
+            >
+              <SelectTrigger className="h-9 text-xs w-[200px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unassigned">Unassigned</SelectItem>
+                <SelectItem value="member">Company team member</SelectItem>
+                <SelectItem value="vendor">Vendor / subcontractor</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {t.assignee_kind === "vendor" ? (
+              <VendorPicker value={t.vendor_id ?? null} onChange={(id) => onPatch(t.id, { vendor_id: id })} />
+            ) : t.assignee_kind === "member" ? (
+              <Select value={t.assignee ?? ""} onValueChange={(v) => onPatch(t.id, { assignee: v })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Pick a team member" /></SelectTrigger>
+                <SelectContent>
+                  {team.length === 0 && <SelectItem value="__none" disabled>No team members yet</SelectItem>}
+                  {team.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            ) : null}
+
+            {t.assignee_kind === "vendor" && t.vendor_id && (
+              <p className="text-[11px] text-muted-foreground">
+                {vendors.find((v) => v.id === t.vendor_id)?.category ?? "Vendor"} · from your vendor directory
+              </p>
+            )}
+          </Group>
+
+          {/* ---------------- Checklist ---------------- */}
+          <Group title={`Checklist${checklist.length ? ` (${checklist.filter((c) => c.done).length}/${checklist.length})` : ""}`}>
+            <div className="space-y-1.5">
+              {checklist.map((c, i) => (
+                <div key={c.id} className="flex items-center gap-2">
+                  <Checkbox
+                    checked={c.done}
+                    onCheckedChange={(v) => {
+                      const next = [...checklist];
+                      next[i] = { ...c, done: !!v };
+                      setChecklist(next);
+                    }}
+                  />
+                  <Input
+                    defaultValue={c.text}
+                    onBlur={(e) => {
+                      if (e.currentTarget.value === c.text) return;
+                      const next = [...checklist];
+                      next[i] = { ...c, text: e.currentTarget.value };
+                      setChecklist(next);
+                    }}
+                    className={cn("h-8 text-xs", c.done && "line-through text-muted-foreground")}
+                  />
+                  <button
+                    onClick={() => setChecklist(checklist.filter((x) => x.id !== c.id))}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setChecklist([...checklist, { id: crypto.randomUUID(), text: "", done: false }])
+              }
+            >
+              <Plus className="size-3.5 mr-1.5" /> Add checklist item
+            </Button>
+          </Group>
+
+          {/* ---------------- Dependencies ---------------- */}
+          <Group title="Dependencies">
+            <DependencyList
+              icon={<ArrowLeft className="size-3" />}
+              title="Before this task"
+              rows={predecessors.map((l) => ({ id: l.id, label: taskName(l.predecessor_id) }))}
+              options={tasks.filter(
+                (x) => x.id !== t.id && !predecessors.some((l) => l.predecessor_id === x.id),
+              )}
+              onAdd={(id) => addLink("before", id)}
+              onRemove={removeLink}
+            />
+            <DependencyList
+              icon={<ArrowRight className="size-3" />}
+              title="After this task"
+              rows={successors.map((l) => ({ id: l.id, label: taskName(l.successor_id) }))}
+              options={tasks.filter(
+                (x) => x.id !== t.id && !successors.some((l) => l.successor_id === x.id),
+              )}
+              onAdd={(id) => addLink("after", id)}
+              onRemove={removeLink}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Moving this task's finish date automatically pushes everything linked after it, and the whole schedule
+              re-flows.
+            </p>
+          </Group>
+
+          <TaskFiles taskId={t.id} ownerId={ownerId} />
+          <TaskComments taskId={t.id} ownerId={ownerId} />
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+// ---------------------------------------------------------------- helpers
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3">
+      <div className="text-[10px] font-mono uppercase tracking-widest text-accent-yellow border-b border-border pb-1.5">
+        {title}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ConfirmRow({
+  label, checked, date, fallback, onToggle, onDate,
+}: {
+  label: string;
+  checked: boolean;
+  date: string | null | undefined;
+  fallback: string;
+  onToggle: (on: boolean) => void;
+  onDate: (d: string) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded border border-border px-3 py-2">
+      <div className="flex items-center gap-2 min-w-0">
+        <Switch checked={checked} onCheckedChange={onToggle} />
+        <span className="text-xs text-muted-foreground truncate">{label}</span>
+      </div>
+      {checked && (
+        <Input
+          type="date"
+          value={date ?? fallback}
+          onChange={(e) => onDate(e.target.value)}
+          className="h-8 w-[140px] text-xs"
+        />
+      )}
+    </div>
+  );
+}
+
+function DependencyList({
+  icon, title, rows, options, onAdd, onRemove,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  rows: { id: string; label: string }[];
+  options: ScheduleTask[];
+  onAdd: (taskId: string) => void;
+  onRemove: (linkId: string) => void;
+}) {
+  return (
+    <div className="rounded border border-border p-3 space-y-2">
+      <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
+        {icon} {title}
+      </div>
+      {rows.length === 0 && <div className="text-xs text-muted-foreground">None</div>}
+      {rows.map((r) => (
+        <div key={r.id} className="flex items-center justify-between gap-2 text-xs">
+          <span className="truncate">{r.label}</span>
+          <button onClick={() => onRemove(r.id)} className="text-muted-foreground hover:text-destructive shrink-0">
+            <Trash2 className="size-3" />
+          </button>
+        </div>
+      ))}
+      <Select value="" onValueChange={onAdd}>
+        <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Link a task…" /></SelectTrigger>
+        <SelectContent>
+          {options.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function TaskFiles({ taskId, ownerId }: { taskId: string; ownerId: string }) {
+  const qc = useQueryClient();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const { data: files = [] } = useQuery({
+    queryKey: ["schedule_task_files", taskId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedule_task_files").select("*").eq("task_id", taskId).order("created_at");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const upload = async (file: File) => {
+    setBusy(true);
+    try {
+      const path = `${ownerId}/schedule-tasks/${taskId}/${Date.now()}-${file.name}`;
+      const { error } = await supabase.storage.from("deal-files").upload(path, file);
+      if (error) throw error;
+      const { error: insErr } = await supabase.from("schedule_task_files").insert({
+        owner_id: ownerId, task_id: taskId, storage_path: path,
+        file_name: file.name, mime_type: file.type, size_bytes: file.size,
+      } as never);
+      if (insErr) throw insErr;
+      qc.invalidateQueries({ queryKey: ["schedule_task_files", taskId] });
+      toast.success("File attached");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const open = async (path: string) => {
+    const { data } = await supabase.storage.from("deal-files").createSignedUrl(path, 60);
+    if (data?.signedUrl) window.open(data.signedUrl, "_blank");
+  };
+
+  return (
+    <Group title="Files">
+      <div className="space-y-1.5">
+        {files.map((f) => (
+          <div key={f.id} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-1.5 text-xs">
+            <span className="truncate flex items-center gap-2">
+              <Paperclip className="size-3 text-muted-foreground shrink-0" /> {f.file_name}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button onClick={() => open(f.storage_path)} className="text-primary hover:underline">
+                <Download className="size-3" />
+              </button>
+              <button
+                onClick={async () => {
+                  await supabase.from("schedule_task_files").delete().eq("id", f.id);
+                  qc.invalidateQueries({ queryKey: ["schedule_task_files", taskId] });
+                }}
+                className="text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+          </div>
+        ))}
+        {files.length === 0 && <div className="text-xs text-muted-foreground">No files attached.</div>}
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); }}
+      />
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}>
+        {busy ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Paperclip className="size-3.5 mr-1.5" />}
+        Attach file
+      </Button>
+    </Group>
+  );
+}
+
+function TaskComments({ taskId, ownerId }: { taskId: string; ownerId: string }) {
+  const qc = useQueryClient();
+  const team = useAssignableTeam();
+  const [body, setBody] = useState("");
+  const [mention, setMention] = useState<string>("");
+  const [me, setMe] = useState<{ id: string; email: string | null } | null>(null);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) =>
+      setMe(data.user ? { id: data.user.id, email: data.user.email ?? null } : null),
+    );
+  }, []);
+
+  const { data: comments = [] } = useQuery({
+    queryKey: ["schedule_task_comments", taskId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("schedule_task_comments").select("*").eq("task_id", taskId).order("created_at");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const send = async () => {
+    if (!body.trim() || !me) return;
+    const { error } = await supabase.from("schedule_task_comments").insert({
+      owner_id: ownerId,
+      task_id: taskId,
+      author_id: me.id,
+      author_name: me.email,
+      body: body.trim(),
+      mentioned_email: mention || null,
+    } as never);
+    if (error) return toast.error(error.message);
+    setBody("");
+    qc.invalidateQueries({ queryKey: ["schedule_task_comments", taskId] });
+  };
+
+  return (
+    <Group title="Messages">
+      <div className="space-y-2">
+        {comments.map((c) => (
+          <div key={c.id} className="rounded border border-border p-3">
+            <div className="flex items-center gap-2 text-[10px] font-mono uppercase text-muted-foreground mb-1">
+              <MessageSquare className="size-3" />
+              {c.author_name ?? "Someone"}
+              <span>· {new Date(c.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+            </div>
+            {c.mentioned_email && (
+              <div className="text-[11px] text-accent-yellow mb-1">@{c.mentioned_email}</div>
+            )}
+            <div className="text-xs whitespace-pre-wrap">{c.body}</div>
+          </div>
+        ))}
+        {comments.length === 0 && (
+          <div className="text-xs text-muted-foreground">
+            No messages yet. Ask a teammate about this task — for example, when materials are getting ordered.
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <Select value={mention} onValueChange={setMention}>
+          <SelectTrigger className="h-8 text-xs w-[240px]">
+            <SelectValue placeholder="Message someone (optional)" />
+          </SelectTrigger>
+          <SelectContent>
+            {team.map((m) => <SelectItem key={m} value={m}>@{m}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          rows={2}
+          placeholder="Write a message about this task…"
+          className="text-xs"
+        />
+        <Button size="sm" onClick={send} disabled={!body.trim()}>
+          <Send className="size-3.5 mr-1.5" /> Post message
+        </Button>
+      </div>
+    </Group>
+  );
+}
+
+export { CheckCircle2 };

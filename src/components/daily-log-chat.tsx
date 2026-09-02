@@ -1,0 +1,658 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  Building2,
+  CalendarDays,
+  CheckCircle2,
+  ClipboardList,
+  Loader2,
+  Paperclip,
+  Search,
+  Send,
+  Target,
+  X,
+} from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { supabase } from "@/integrations/supabase/client";
+import { draftDailyLog } from "@/lib/daily-logs.functions";
+
+const BUCKET = "daily-log-files";
+const MAX_FILES = 4;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+export type DailyLogJob = { kind: "project" | "deal"; id: string; label: string };
+
+type Bubble = { id: string; role: "foreman" | "user"; text: string };
+type Attachment = { name: string; mediaType: string; dataBase64: string; size: number; file: File };
+type Question = { field: string; question: string; suggestions: string[] };
+type SuggestedTask = { title: string; assignee: string | null; due_date: string | null };
+type Step = "pick-job" | "date" | "note" | "questions" | "review" | "saving" | "done";
+
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const s = String(r.result ?? "");
+      resolve(s.slice(s.indexOf(",") + 1));
+    };
+    r.onerror = () => reject(new Error("Could not read that file."));
+    r.readAsDataURL(file);
+  });
+}
+
+function prettyDate(iso: string) {
+  const d = new Date(`${iso}T00:00:00`);
+  return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+}
+
+export function DailyLogChat({
+  open,
+  onOpenChange,
+  presetJob,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  /** Pre-selected job when opened from a project page. */
+  presetJob?: DailyLogJob | null;
+  onSaved?: (logId: string) => void;
+}) {
+  const qc = useQueryClient();
+  const [bubbles, setBubbles] = useState<Bubble[]>([]);
+  const [step, setStep] = useState<Step>("pick-job");
+  const [job, setJob] = useState<DailyLogJob | null>(null);
+  const [jobSearch, setJobSearch] = useState("");
+  const [logDate, setLogDate] = useState(todayIso());
+  const [notes, setNotes] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [qIndex, setQIndex] = useState(0);
+  const [round, setRound] = useState(0);
+  const [draftNote, setDraftNote] = useState("");
+  const [structured, setStructured] = useState<Record<string, string | string[] | null>>({});
+  const [suggestedTask, setSuggestedTask] = useState<SuggestedTask | null>(null);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [makeTask, setMakeTask] = useState(false);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const say = (text: string) =>
+    setBubbles((b) => [...b, { id: crypto.randomUUID(), role: "foreman", text }]);
+  const echo = (text: string) =>
+    setBubbles((b) => [...b, { id: crypto.randomUUID(), role: "user", text }]);
+
+  useEffect(() => {
+    if (!open) return;
+    setJob(presetJob ?? null);
+    setJobSearch("");
+    setLogDate(todayIso());
+    setNotes([]);
+    setAnswers({});
+    setAttachments([]);
+    setQuestions([]);
+    setQIndex(0);
+    setRound(0);
+    setDraftNote("");
+    setStructured({});
+    setSuggestedTask(null);
+    setTaskTitle("");
+    setMakeTask(false);
+    setInput("");
+    setBusy(false);
+    if (presetJob) {
+      setStep("note");
+      setBubbles([
+        {
+          id: crypto.randomUUID(),
+          role: "foreman",
+          text: `Daily log for ${presetJob.label}, ${prettyDate(todayIso())}. Tell me how the day went — type it however you want, or attach photos and I'll read them. I'll ask about anything you leave out.`,
+        },
+      ]);
+    } else {
+      setStep("pick-job");
+      setBubbles([
+        {
+          id: crypto.randomUUID(),
+          role: "foreman",
+          text: "Let's write today's log. Which job is it for?",
+        },
+      ]);
+    }
+  }, [open, presetJob]);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [bubbles, step, questions, qIndex]);
+
+  useEffect(() => {
+    if (step === "note" || step === "questions") {
+      const t = setTimeout(() => inputRef.current?.focus(), 80);
+      return () => clearTimeout(t);
+    }
+  }, [step, qIndex]);
+
+  /* ------------------------------ jobs ------------------------------ */
+
+  const { data: projects = [] } = useQuery({
+    queryKey: ["daily-log-projects"],
+    enabled: open && !presetJob,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("projects")
+        .select("id, name, current_phase")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const { data: deals = [] } = useQuery({
+    queryKey: ["daily-log-deals"],
+    enabled: open && !presetJob,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deals")
+        .select("id, address, city, state")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  const jobOptions = useMemo<DailyLogJob[]>(() => {
+    const q = jobSearch.trim().toLowerCase();
+    const list: DailyLogJob[] = [
+      ...projects.map((p) => ({ kind: "project" as const, id: p.id, label: p.name })),
+      ...deals.map((d) => ({
+        kind: "deal" as const,
+        id: d.id,
+        label: [d.address, d.city, d.state].filter(Boolean).join(", ") || "Untitled deal",
+      })),
+    ];
+    return q ? list.filter((j) => j.label.toLowerCase().includes(q)) : list;
+  }, [projects, deals, jobSearch]);
+
+  /* ---------------------------- attachments ---------------------------- */
+
+  const addFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const room = MAX_FILES - attachments.length;
+    const picked = Array.from(files).slice(0, Math.max(0, room));
+    if (!picked.length) {
+      toast.error(`You can attach up to ${MAX_FILES} files per log.`);
+      return;
+    }
+    for (const file of picked) {
+      if (file.size > MAX_FILE_BYTES) {
+        toast.error(`${file.name} is over 20MB.`);
+        continue;
+      }
+      try {
+        const dataBase64 = await fileToBase64(file);
+        setAttachments((a) => [
+          ...a,
+          { name: file.name, mediaType: file.type || "application/octet-stream", dataBase64, size: file.size, file },
+        ]);
+      } catch {
+        toast.error(`Couldn't read ${file.name}.`);
+      }
+    }
+  };
+
+  /* ------------------------------ drafting ------------------------------ */
+
+  const runDraft = async (nextNotes: string[], nextAnswers: Record<string, string>, nextRound: number) => {
+    setBusy(true);
+    try {
+      const res = await draftDailyLog({
+        data: {
+          projectId: job?.kind === "project" ? job.id : null,
+          dealId: job?.kind === "deal" ? job.id : null,
+          logDate,
+          notes: nextNotes.length ? nextNotes : ["(no written note — see attachments)"],
+          answers: nextAnswers,
+          attachments: attachments.map((a) => ({
+            name: a.name,
+            mediaType: a.mediaType,
+            dataBase64: a.dataBase64,
+          })),
+          round: nextRound,
+        },
+      });
+
+      setDraftNote(res.composedNote);
+      setStructured(res.structured as Record<string, string | string[] | null>);
+      setSuggestedTask(res.suggestedTask ?? null);
+      if (res.suggestedTask) setTaskTitle(res.suggestedTask.title);
+
+      if (res.complete) {
+        setQuestions([]);
+        say("That covers it. Here's the log — edit anything before you post it.");
+        if (res.suggestedTask && job?.kind === "project") {
+          say(`Want a task for this too — "${res.suggestedTask.title}"?`);
+        }
+        setStep("review");
+      } else {
+        setQuestions(res.questions);
+        setQIndex(0);
+        setRound(nextRound + 1);
+        say(res.questions[0].question);
+        setStep("questions");
+      }
+    } catch (err) {
+      say(err instanceof Error ? err.message : "Something went wrong. Try sending that again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitNote = async () => {
+    const text = input.trim();
+    if (!text && attachments.length === 0) return;
+    if (text) echo(text);
+    if (attachments.length) echo(`📎 ${attachments.map((a) => a.name).join(", ")}`);
+    setInput("");
+    const nextNotes = text ? [...notes, text] : notes;
+    setNotes(nextNotes);
+    say("Reading that…");
+    await runDraft(nextNotes, answers, round);
+  };
+
+  const submitAnswer = async (value: string) => {
+    const text = value.trim();
+    if (!text) return;
+    const q = questions[qIndex];
+    if (!q) return;
+    echo(text);
+    setInput("");
+    const nextAnswers = { ...answers, [q.field]: text };
+    setAnswers(nextAnswers);
+
+    if (qIndex + 1 < questions.length) {
+      setQIndex(qIndex + 1);
+      say(questions[qIndex + 1].question);
+      return;
+    }
+    say("Got it — putting the log together…");
+    await runDraft(notes, nextAnswers, round);
+  };
+
+  /* ------------------------------- saving ------------------------------- */
+
+  const save = async () => {
+    if (!draftNote.trim()) {
+      toast.error("The log is empty.");
+      return;
+    }
+    setStep("saving");
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      const user = auth.user;
+      if (!user) throw new Error("You're signed out — sign in again to post this log.");
+
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("full_name, display_name")
+        .eq("id", user.id)
+        .maybeSingle();
+      const authorName =
+        profile?.full_name?.trim() ||
+        profile?.display_name?.trim() ||
+        user.email?.split("@")[0] ||
+        "Team member";
+
+      const { data: created, error } = await supabase
+        .from("daily_logs")
+        .insert({
+          owner_id: user.id,
+          project_id: job?.kind === "project" ? job.id : null,
+          deal_id: job?.kind === "deal" ? job.id : null,
+          log_date: logDate,
+          author_name: authorName,
+          notes: draftNote.trim(),
+          structured,
+          status: "posted",
+        })
+        .select("id")
+        .single();
+      if (error) throw new Error(error.message);
+
+      for (const a of attachments) {
+        const safeName = a.name.replace(/[^\w.\-]+/g, "_");
+        const path = `${user.id}/${created.id}/${crypto.randomUUID()}-${safeName}`;
+        const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, a.file, {
+          contentType: a.mediaType,
+          upsert: false,
+        });
+        if (upErr) {
+          toast.error(`Couldn't upload ${a.name}: ${upErr.message}`);
+          continue;
+        }
+        const { error: rowErr } = await supabase.from("daily_log_files").insert({
+          log_id: created.id,
+          owner_id: user.id,
+          storage_path: path,
+          file_name: a.name,
+          mime_type: a.mediaType,
+          size_bytes: a.size,
+        });
+        if (rowErr) toast.error(`Saved ${a.name}, but couldn't link it: ${rowErr.message}`);
+      }
+
+      if (makeTask && suggestedTask && job?.kind === "project" && taskTitle.trim()) {
+        const { error: taskErr } = await supabase.from("tasks").insert({
+          owner_id: user.id,
+          project_id: job.id,
+          title: taskTitle.trim(),
+          status: "open",
+          assignee: suggestedTask.assignee,
+          due_date: suggestedTask.due_date,
+        });
+        if (taskErr) toast.error(`Log posted, but the task didn't save: ${taskErr.message}`);
+        else await qc.invalidateQueries({ queryKey: ["tasks"] });
+      }
+
+      await qc.invalidateQueries({ queryKey: ["daily-logs"] });
+      toast.success("Daily log posted");
+      setStep("done");
+      onSaved?.(created.id);
+      setTimeout(() => onOpenChange(false), 700);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't post the log");
+      setStep("review");
+    }
+  };
+
+  /* ------------------------------- render ------------------------------- */
+
+  const currentQuestion = questions[qIndex];
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent className="max-w-2xl p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-5 py-4 border-b border-border">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <ClipboardList className="size-4 text-primary" />
+            New daily log
+            {job && (
+              <span className="ml-1 truncate text-xs font-normal text-muted-foreground">
+                · {job.label}
+              </span>
+            )}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div ref={scrollRef} className="max-h-[52vh] overflow-y-auto px-5 py-4 space-y-3">
+          {bubbles.map((b) => (
+            <div key={b.id} className={b.role === "user" ? "flex justify-end" : "flex"}>
+              <div
+                className={
+                  b.role === "user"
+                    ? "max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground"
+                    : "max-w-[90%] text-sm leading-relaxed text-foreground"
+                }
+              >
+                {b.text}
+              </div>
+            </div>
+          ))}
+          {busy && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> Foreman is thinking…
+            </div>
+          )}
+        </div>
+
+        {/* Job picker */}
+        {step === "pick-job" && (
+          <div className="border-t border-border p-4 space-y-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+              <input
+                autoFocus
+                value={jobSearch}
+                onChange={(e) => setJobSearch(e.target.value)}
+                placeholder="Search projects and deals…"
+                className="w-full rounded-lg border border-border bg-card py-2.5 pl-9 pr-3 text-sm focus:border-primary/50 focus:outline-none"
+              />
+            </div>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+              {jobOptions.map((j) => (
+                <button
+                  key={`${j.kind}-${j.id}`}
+                  onClick={() => {
+                    setJob(j);
+                    echo(j.label);
+                    say(`Got it. What date is this log for?`);
+                    setStep("date");
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left transition hover:border-primary/40"
+                >
+                  {j.kind === "project" ? (
+                    <Building2 className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Target className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="flex-1 truncate text-sm font-medium">{j.label}</span>
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground">
+                    {j.kind}
+                  </span>
+                </button>
+              ))}
+              {jobOptions.length === 0 && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  No jobs match that.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Date */}
+        {step === "date" && (
+          <div className="border-t border-border p-4 flex flex-wrap items-center gap-2">
+            <CalendarDays className="size-4 text-muted-foreground" />
+            <input
+              type="date"
+              value={logDate}
+              onChange={(e) => setLogDate(e.target.value)}
+              className="rounded-lg border border-border bg-card px-3 py-2 text-sm focus:border-primary/50 focus:outline-none"
+            />
+            <button
+              onClick={() => {
+                echo(prettyDate(logDate));
+                say(
+                  "Tell me how the day went — type it however you want, or attach photos and I'll read them. I'll ask about anything you leave out.",
+                );
+                setStep("note");
+              }}
+              className="ml-auto rounded-lg bg-primary px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90"
+            >
+              Continue
+            </button>
+          </div>
+        )}
+
+        {/* Note + questions composer */}
+        {(step === "note" || step === "questions") && (
+          <div className="border-t border-border p-4 space-y-3">
+            {step === "questions" && currentQuestion?.suggestions?.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {currentQuestion.suggestions.map((s) => (
+                  <button
+                    key={s}
+                    disabled={busy}
+                    onClick={() => void submitAnswer(s)}
+                    className="rounded-full border border-border bg-card px-3 py-1.5 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {attachments.map((a, i) => (
+                  <span
+                    key={`${a.name}-${i}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs"
+                  >
+                    <Paperclip className="size-3" />
+                    <span className="max-w-[160px] truncate">{a.name}</span>
+                    <button
+                      onClick={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+                      aria-label={`Remove ${a.name}`}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept="image/*,application/pdf"
+                className="hidden"
+                onChange={(e) => {
+                  void addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                onClick={() => fileRef.current?.click()}
+                disabled={busy}
+                aria-label="Attach photos or documents"
+                className="mb-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:text-foreground disabled:opacity-50"
+              >
+                <Paperclip className="size-4" />
+              </button>
+              <textarea
+                ref={inputRef}
+                rows={step === "note" ? 3 : 2}
+                value={input}
+                disabled={busy}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void (step === "note" ? submitNote() : submitAnswer(input));
+                  }
+                }}
+                placeholder={
+                  step === "note"
+                    ? "Crew poured the garage slab, inspection passed, waiting on windows…"
+                    : "Type your answer…"
+                }
+                className="flex-1 resize-none rounded-lg border border-border bg-card px-3 py-2.5 text-sm focus:border-primary/50 focus:outline-none disabled:opacity-60"
+              />
+              <button
+                onClick={() => void (step === "note" ? submitNote() : submitAnswer(input))}
+                disabled={busy || (!input.trim() && !(step === "note" && attachments.length > 0))}
+                aria-label="Send"
+                className="mb-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40"
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Review */}
+        {(step === "review" || step === "saving") && (
+          <div className="border-t border-border p-4 space-y-3">
+            <label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+              Log for {prettyDate(logDate)}
+            </label>
+            <textarea
+              rows={9}
+              value={draftNote}
+              onChange={(e) => setDraftNote(e.target.value)}
+              disabled={step === "saving"}
+              className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2.5 text-sm leading-relaxed focus:border-primary/50 focus:outline-none disabled:opacity-60"
+            />
+            {suggestedTask && job?.kind === "project" && (
+              <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
+                <label className="flex items-center gap-2 text-xs font-medium">
+                  <input
+                    type="checkbox"
+                    checked={makeTask}
+                    disabled={step === "saving"}
+                    onChange={(e) => setMakeTask(e.target.checked)}
+                    className="size-3.5 accent-[hsl(var(--primary))]"
+                  />
+                  Also create a follow-up task
+                </label>
+                {makeTask && (
+                  <div className="space-y-2">
+                    <input
+                      value={taskTitle}
+                      onChange={(e) => setTaskTitle(e.target.value)}
+                      disabled={step === "saving"}
+                      className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus:border-primary/50 focus:outline-none"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      {suggestedTask.assignee ? `Assigned to ${suggestedTask.assignee}` : "Unassigned"}
+                      {suggestedTask.due_date ? ` · due ${suggestedTask.due_date}` : ""}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {attachments.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {attachments.length} attachment{attachments.length > 1 ? "s" : ""} will be saved with this log.
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setStep("note")}
+                disabled={step === "saving"}
+                className="rounded-lg border border-border px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground disabled:opacity-50"
+              >
+                Add more
+              </button>
+              <button
+                onClick={() => void save()}
+                disabled={step === "saving"}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+              >
+                {step === "saving" ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" /> Posting…
+                  </>
+                ) : (
+                  "Post log"
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === "done" && (
+          <div className="flex items-center gap-2 border-t border-border p-5 text-sm text-emerald-600">
+            <CheckCircle2 className="size-4" /> Log posted.
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
