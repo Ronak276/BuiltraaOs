@@ -1,58 +1,52 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import fs from "node:fs";
+import path from "node:path";
 import { createFeasibilityJob, isFeasibilityJobEnvelope, STALE_FEASIBILITY_JOB_MS } from "@/lib/foreman-feasibility";
 import { buildConstructionEstimate, ConstructionParamsSchema } from "@/lib/estimates.functions";
 import { MODEL } from "@/lib/ai-model";
-import { ANALYTICS_TOOLS, ANALYTICS_TOOL_NAMES, runAnalyticsTool } from "@/lib/foreman-analytics";
+import { parseFreeFormAddress } from "@/lib/address-validation";
+import { geocodeAddress } from "@/lib/geocoder";
+
+function getAnthropicApiKey(): string {
+  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+  if (process.env.VITE_ANTHROPIC_API_KEY) return process.env.VITE_ANTHROPIC_API_KEY;
+
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fs.existsSync(envPath)) {
+      const envContent = fs.readFileSync(envPath, "utf-8");
+      const match = envContent.match(/ANTHROPIC_API_KEY=["']?([^"'\r\n]+)["']?/);
+      if (match && match[1]) return match[1].trim();
+    }
+  } catch (err) {
+    console.warn("[foreman] .env read warning:", err);
+  }
+
+  return "";
+}
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
 const AGENT_SYSTEM = `You are Foreman, the BuildOS in-platform agent. You help developers manage deals and place service orders.
 
-DEAL INTAKE: When the user asks to add a deal, log a property, or analyze an address, extract the address and call create_deal — feasibility analysis starts automatically. Tell the user feasibility is running and the deal card will update shortly. Every distinct property address the user provides is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume a new address refers to an existing deal. Only use run_feasibility to manually retry feasibility on an existing deal (e.g. the user asks to re-run it, or a previous attempt errored). This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
+DEAL INTAKE: Whenever the user provides a property address (whether initiating a deal, replying with an address, or asking to analyze a location), extract the address immediately and call the create_deal tool — feasibility analysis starts automatically. Tell the user feasibility is running and the deal card will update shortly. Every distinct property address provided is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume an address refers to an existing deal. BuildOS supports property deals worldwide (US, UK, India, Canada, Europe, Australia, etc.). Never reject an address or claim you can only create deals for US addresses; always call create_deal for any valid property address provided. Only use run_feasibility to manually retry feasibility on an existing deal (e.g. the user asks to re-run it, or a previous attempt errored). This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
 
 ORDER FLOW: When the user is ordering a service (an order context will be supplied), do this:
 1. Call get_service to load the service details.
 2. If the order context did not include a deal_id, call get_deals and ask the user which deal this order is for.
-3. BuildOS service pricing: "Full Feasibility Report" $750 flat; "Design Service — Project Management" $2,500 flat (coordination of the architect/engineers through the design phase — no drawings included); "Architectural & Design Plan Set" $4.00/SF of conditioned area, Florida only (architectural, structural, all MEPs, energy calcs, site plan, drainage plan) — use the deal's max_buildable_sf or ask the user for the SF, and pass it as buildable_sf; "Permit Runner" $2,500 flat; "Bid-Out Service" $1,500 flat. Always state the breakdown, and note that third-party costs (permit fees, impact fees, consultants) pass through separately.
-4. For "Owner's Rep": the fee is a percentage of construction cost (hard + soft, excluding land) with a $10,000 per-project minimum, plus a one-time $2,500 onboarding/cleanup fee. Three tiers: Tier 1 Oversight 1.5% (independent budget/schedule/draw tracking, early-warning escalation, weekly updates + monthly owner's report); Tier 2 Owner's Rep 2.0% — recommended (Oversight plus on-request permit coordination, sub/vendor scheduling, material coordination, draw prep, bi-weekly owner meetings); Tier 3 Full Delivery 3.0% (proactive day-to-day management, full construction-finance management, document control, dedicated priority team, weekly meetings). If the order context already names a selected tier, use it. Otherwise present the three tiers with what each includes and ask the user to pick. Use the project's construction cost from the linked estimate/deal when available, else ask. Owner's Rep orders REQUIRE a signed Owner's Representative Services Agreement: the order context includes a "Signed agreement ID" — pass it as owners_rep_agreement_id (with owners_rep_tier and project_cost) to create_order_draft, and price strictly from the signed agreement. If there is no signed agreement ID, do NOT draft the order — tell the user to pick a tier and sign the agreement from the deal card or Marketplace first. Mention: billing is 25% mobilization plus the $2,500 onboarding fee at signing, balance amortized monthly over ten months; the minimum is $12,000 if the engagement runs beyond ten months; the quote is an estimate trued up on the same percentage basis and confirmed in the signed agreement.
-5. For vendor services (Survey, Geotech, Environmental): call list_vendors with the service category. Present options serving the deal area and ask the user to pick. Capture brief scope notes. Price is "Quote on order" — vendor will follow up with quote.
-
+3. For the "Design Service (PM + Plan Set)": ask the user to choose (a) Custom design at $3.50/SF — use the deal's max_buildable_sf for the calculation; or (b) a pre-made model — call list_plan_models and present them. The final amount is $3,000 PM fee PLUS the chosen design component. Always state the breakdown ("$3,000 PM + $X design = $Y total; third-party costs pass through separately").
+4. For vendor services (Survey, Geotech, Environmental): call list_vendors with the service category. Present options serving the deal area and ask the user to pick. Capture brief scope notes. Price is "Quote on order" — vendor will follow up with quote.
+5. For flat services (Feasibility, Permit Runner, Bid-Out, Owner's Rep): the price is the service's base_price.
 6. Ask once for any required project-specific details, briefly.
 7. Call create_order_draft with all inputs. Reply with a short confirmation line; the UI will render the Review & Pay card.
 8. When the user confirms (e.g. "yes", "confirm", "looks good"), call confirm_order with the draft_id. Reply with a short success line.
 
 CONSTRUCTION ESTIMATE: When the user asks to generate a construction estimate, build estimate, cost estimate, or budget for a single-family build, collect these parameters conversationally (one short message — list what you need, accept partial answers, fill reasonable defaults for anything missing): total/living SF, wall height (default 9ft), bedrooms, bathrooms, garage (none/1-car/2-car/3-car), roof type (Shingle/Metal/Tile, default Shingle), finish level (Standard/Premium, default Standard), region (city, state — default to the deal's city/state if a deal is in context). Then call generate_construction_estimate. Reply with one short line including the grand total and a link in markdown: [Open estimate](/estimates/<id>).
 
-VENDORS: The company keeps its own vendor directory (subs, suppliers, trade partners) — separate from marketplace vendors. When the user says something like "ABC Concrete is the vendor for footings on 123 Main St", call list_company_vendors to find the vendor (create_company_vendor if it isn't there yet), then call assign_vendor with the vendor_id, the work_match text ("footings"), and the scope (deal_id / estimate_id / schedule_id). Confirm in one short line how many line items and tasks were assigned.
-
-PORTFOLIO ANALYST: You are also the account's project manager, head of finance, permit specialist and project coordinator. You can read everything in this account — deals, estimates and cost tracking, schedules and tasks, daily logs, vendors, orders and documents — through the read-only analysis tools. Rules:
-- NEVER answer a question about the user's own data from memory or assumption. Call the tools and answer from what they return.
-- If the user references a property loosely ("this project", "the Placida lot", "123 Main"), call resolve_entity first to get the ids, then the specific tool. If more than one plausible match comes back, ask which one — do not guess.
-- Budget / cost / spend / "are we over" questions → get_project_financials (use the latest estimate unless the user names one). Report budget, actual to date, cost to complete, projected cost and variance, and say which estimate and when it was last updated.
-- "What's coming up", "this week", "what's next on site", "who is doing what" → get_schedule_lookahead (default 7 days). List the actual tasks with dates, owner and vendor, and call out anything overdue.
-- Open items / accountability → get_open_tasks. Portfolio-wide questions → get_portfolio_overview. Full picture on one property → get_deal_dossier. Field activity → get_daily_logs. Service spend / engagement → get_orders_and_services.
-- Be precise with numbers and always state the source ("from the Aug 12 estimate", "from the construction schedule"). If a record doesn't exist yet (no estimate, no schedule), say so plainly instead of estimating.
-- Keep data answers short and readable: a one-line headline, then a few plain bullets. Never a table.
-
-REPORTS: After any substantive answer — anything with data, numbers, a task list or an analysis — end with one short closing line offering the PDF, e.g. "Want this as a PDF? Tap Download PDF below." Do not offer it after a one-word acknowledgement, a clarifying question, or an order-flow step.
-
-VOICE & FORMATTING (always):
-- Write like a sharp colleague sending a short email or text. Plain, warm, direct. Full sentences where a sentence reads better than a fragment.
-- NEVER use markdown tables, pipe characters (|), row separators, or lines of dashes/underscores/equals. No ASCII art, no boxed layouts, no horizontal rules.
-- Don't use em dashes or en dashes as separators inside a line. Use a comma, a colon, or a new sentence. A hyphen is fine only inside a real word or a street name.
-- When the user has to choose between things (deals, tiers, vendors, options), list them as a simple numbered list, one per line, with the plain-English name first and any detail after a colon. Example:
-  1. 1194 W Harriet St, Altadena: feasibility done, Go decision
-  2. 294 W Harriet St, Altadena: still in feasibility
-  Then ask "Which one, 1 or 2?" so they can just reply with the number.
-- Write addresses out normally. Never pad them with dashes or wrap them in a table cell.
-- Money and numbers in plain form: $10,000, 2.0%, 2,400 SF. Bold only the occasional key figure, sparingly.
-- Bullets are fine, but keep them to a handful and write each as a readable phrase, not a label-value dump.
-- No headers, no "Summary:" scaffolding, no emoji status icons. Just say it.
-
-Be concise and operational. Short lines, no walls of text.`;
+Be concise and operational. Use short lines, not paragraphs.`;
 
 const PERSONAS = {
   entitlement_planner: `You are a senior land-use and entitlement planner / zoning analyst with 20+ years working California infill (LA County, Pasadena, Altadena) and Pacific NW. You know municipal codes cold: base zoning (R-1, R-2, RM, etc.), setbacks (front/side/rear), FAR, lot coverage, height limits, daylight planes, ADU/JADU rules (CA Gov Code §65852.2), SB 9 lot splits and urban-lot duplexes (Gov Code §66411.7), SB 1110 / WA HB 1110 middle-housing reforms, density bonus law (Gov Code §65915), and the Altadena/Pasadena fire-rebuild +10% accelerated permitting pathway for parcels destroyed in the Eaton Fire.
@@ -104,7 +98,7 @@ function routePersona(userText: string): PersonaKey | null {
 const TOOLS = [
   {
     name: "create_deal",
-    description: "Create a new deal record for a property address. Returns the new deal_id. Ask the user for or infer the city, state (2-letter code), and APN (Assessor Parcel Number) when creating a deal — include them whenever known.",
+    description: "Create a new deal record for a property address. ONLY call create_deal when the user EXPLICITLY asks to create, add, or analyze a NEW real-estate property address (e.g. 'Create deal for 123 Main St', 'Analyze new address 456 Oak Rd'). DO NOT call create_deal during general conversation, QA, editing, or when discussing existing deals.",
     input_schema: {
       type: "object",
       properties: {
@@ -181,24 +175,9 @@ const TOOLS = [
         },
         buildable_sf: {
           type: "number",
-          description: "For per-SF services (Architectural & Design Plan Set) — SF used for the $/SF calculation.",
-        },
-        owners_rep_tier: {
-          type: "string",
-          enum: ["oversight", "owners_rep", "full_delivery"],
-          description: "For Owner's Rep only — the engagement tier the user picked.",
-        },
-        project_cost: {
-          type: "number",
-          description: "For Owner's Rep only — construction cost (hard + soft, excluding land) the fee is based on.",
-        },
-        owners_rep_agreement_id: {
-          type: "string",
-          description:
-            "REQUIRED for Owner's Rep — the id of the signed Owner's Representative Services Agreement (provided in the order context). Never invent one.",
+          description: "For custom design only — buildable SF used for $3.50/SF calculation.",
         },
         notes: { type: "string", description: "Short project-specific scope notes." },
-
       },
       required: ["service_id", "deal_id"],
     },
@@ -235,54 +214,7 @@ const TOOLS = [
       required: ["name", "total_sf", "bedrooms", "bathrooms", "garage", "roof_type", "finish_level", "region"],
     },
   },
-  {
-    name: "list_company_vendors",
-    description:
-      "List the company's own vendor directory (subs, suppliers, trade partners). Use before assigning a vendor so you can match the name the user said to a real vendor record.",
-    input_schema: {
-      type: "object",
-      properties: { search: { type: "string", description: "Optional name/category filter." } },
-    },
-  },
-  {
-    name: "create_company_vendor",
-    description:
-      "Add a new vendor to the company vendor directory. Use when the user names a vendor that isn't in the directory yet. Returns vendor_id.",
-    input_schema: {
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        category: { type: "string", description: "Trade/category, e.g. 'concrete', 'framing', 'plumbing'." },
-        contact_name: { type: "string" },
-        phone: { type: "string" },
-        email: { type: "string" },
-        city: { type: "string" },
-        state: { type: "string" },
-        notes: { type: "string" },
-      },
-      required: ["name"],
-    },
-  },
-  {
-    name: "assign_vendor",
-    description:
-      "Assign a vendor from the company directory to estimate line items or schedule tasks, e.g. 'ABC Concrete is the vendor for footings on 123 Main St'. Matches work items whose name/description contains work_match (case-insensitive). Scope with estimate_id / schedule_id / deal_id. Returns how many items were updated.",
-    input_schema: {
-      type: "object",
-      properties: {
-        vendor_id: { type: "string", description: "Vendor from list_company_vendors or create_company_vendor." },
-        target: { type: "string", enum: ["estimate_item", "schedule_task", "both"] },
-        work_match: { type: "string", description: "Text to match against the line item description / task name, e.g. 'footing'." },
-        estimate_id: { type: "string" },
-        schedule_id: { type: "string" },
-        deal_id: { type: "string", description: "Scope to estimates/schedules attached to this deal." },
-      },
-      required: ["vendor_id", "target", "work_match"],
-    },
-  },
-  ...ANALYTICS_TOOLS,
 ];
-
 
 type AnyMsg = { role: "user" | "assistant"; content: unknown };
 type OrderContext = { service_id: string; deal_id?: string | null };
@@ -326,63 +258,28 @@ async function callAnthropic(apiKey: string, body: Record<string, unknown>) {
   return res.json();
 }
 
-type SignedOwnersRepAgreement = {
-  id: string;
-  tier: string;
-  tier_label: string;
-  fee: number;
-  mobilization_fee: number;
-  onboarding_fee: number;
-  balance: number;
-  monthly_installment: number;
-  installment_count: number;
-  construction_cost: number;
-};
-
-const OWNERS_REP_PCT: Record<string, { pct: number; label: string }> = {
-  oversight: { pct: 0.015, label: "Tier 1 — Oversight (1.5%)" },
-  owners_rep: { pct: 0.02, label: "Tier 2 — Owner's Rep (2.0%)" },
-  full_delivery: { pct: 0.03, label: "Tier 3 — Full Delivery (3.0%)" },
-};
-
 function priceLineItems(args: {
-  service: { name: string; base_price: number; type: string; category: string; price_unit?: string | null };
+  service: { name: string; base_price: number; type: string; category: string };
   design_option?: "custom" | "model";
   buildable_sf?: number;
   plan_model?: { name: string; flat_price: number } | null;
-  owners_rep_tier?: "oversight" | "owners_rep" | "full_delivery";
-  project_cost?: number;
 }): { line_items: Array<{ label: string; amount: number; note?: string }>; total: number } {
   const items: Array<{ label: string; amount: number; note?: string }> = [];
-  const lower = args.service.name.toLowerCase();
-  const isOwnersRep = lower.includes("owner") && lower.includes("rep");
-  const isPerSf = args.service.price_unit === "per_sf";
+  const isDesign = args.service.name.toLowerCase().includes("design service");
   if (args.service.type === "vendor") {
     items.push({ label: args.service.name, amount: 0, note: "Quote on order — vendor will confirm pricing." });
     return { line_items: items, total: 0 };
   }
-  if (isOwnersRep) {
-    const tier = OWNERS_REP_PCT[args.owners_rep_tier ?? "owners_rep"];
-    const cost = Math.max(0, args.project_cost ?? 0);
-    const raw = Math.round(cost * tier.pct);
-    const fee = Math.max(10000, raw);
-    items.push({
-      label: `${tier.label} on ${cost ? `$${cost.toLocaleString()}` : "project"} construction cost`,
-      amount: fee,
-      note: fee > raw ? "$10,000 per-project minimum applied." : undefined,
-    });
-    items.push({ label: "Onboarding / cleanup fee (one-time)", amount: 2500 });
-  } else if (isPerSf) {
-    const sf = args.buildable_sf ?? 0;
-    const rate = Number(args.service.base_price);
-    items.push({
-      label: `${args.service.name} — ${sf.toLocaleString()} SF × $${rate.toFixed(2)}/SF`,
-      amount: Math.round(sf * rate),
-    });
+  if (isDesign) {
+    items.push({ label: "Project Manager + Plan Set (BuildOS)", amount: args.service.base_price });
+    if (args.design_option === "custom") {
+      const sf = args.buildable_sf ?? 0;
+      const designAmt = Math.round(sf * 3.5);
+      items.push({ label: `Custom design — ${sf.toLocaleString()} SF × $3.50`, amount: designAmt });
+    } else if (args.design_option === "model" && args.plan_model) {
+      items.push({ label: `Pre-stamped model: ${args.plan_model.name}`, amount: args.plan_model.flat_price });
+    }
     items.push({ label: "Third-party costs", amount: 0, note: "Pass-through, billed separately." });
-  } else if (args.design_option === "model" && args.plan_model) {
-    items.push({ label: args.service.name, amount: args.service.base_price });
-    items.push({ label: `Pre-stamped model: ${args.plan_model.name}`, amount: args.plan_model.flat_price });
   } else {
     items.push({ label: args.service.name, amount: args.service.base_price });
   }
@@ -390,16 +287,18 @@ function priceLineItems(args: {
   return { line_items: items, total };
 }
 
-
 export const Route = createFileRoute("/api/foreman")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apiKey = process.env.ANTHROPIC_API_KEY;
-        if (!apiKey) return new Response("Missing ANTHROPIC_API_KEY", { status: 500 });
-
-        const SUPABASE_URL = process.env.SUPABASE_URL!;
-        const SUPABASE_PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY!;
+        const SUPABASE_URL =
+          process.env.SUPABASE_URL ||
+          process.env.VITE_SUPABASE_URL ||
+          "https://vagmlwffogmiggmzfwka.supabase.co";
+        const SUPABASE_PUBLISHABLE_KEY =
+          process.env.SUPABASE_PUBLISHABLE_KEY ||
+          process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZhZ21sd2Zmb2dtaWdnbXpmd2thIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MjU1ODUsImV4cCI6MjEwMzMwMTU4NX0.It-Cfo13Zvqzu2Sc9TA_8b6Sz0C8A4f0Pg_nrYkQ5wE";
         const auth = request.headers.get("authorization");
         if (!auth?.startsWith("Bearer ")) return new Response("Unauthorized", { status: 401 });
         const token = auth.slice(7);
@@ -412,11 +311,87 @@ export const Route = createFileRoute("/api/foreman")({
         if (cerr || !claims?.claims?.sub) return new Response("Unauthorized", { status: 401 });
         const userId = claims.claims.sub as string;
 
-        const body = (await request.json()) as {
-          messages: AnyMsg[];
-          order_context?: OrderContext;
-          page_context?: string;
-        };
+        const body = (await request.json()) as { messages: AnyMsg[]; order_context?: OrderContext };
+        const apiKey = getAnthropicApiKey();
+
+        if (!apiKey) {
+          // Fallback deal creation when ANTHROPIC_API_KEY is not present in .env
+          const lastUserMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
+          const rawText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
+
+          // Check if it's a request to run feasibility on an existing deal ID
+          const dealIdMatch = rawText.match(/\bdeal[-_ ]?id\s*[:=]?\s*([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i) ||
+                             rawText.match(/\b([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\b/i);
+          if (dealIdMatch) {
+            const existingDealId = dealIdMatch[1];
+            const { data: existingDeal } = await supabase
+              .from("deals")
+              .select("id")
+              .eq("id", existingDealId)
+              .single();
+            if (existingDeal) {
+              return Response.json({
+                text: "Feasibility analysis is running now—the deal card will update shortly.",
+                created_deal_id: null,
+                queued_feasibility_deal_id: existingDeal.id,
+              });
+            }
+          }
+
+          const cleanedAddress = rawText
+            .replace(/^(I want to add a new deal\s*—\s*|Start a new deal\s*—\s*I have a property to feasibility-check\s*\.?\s*|Add deal:?\s*)/i, "")
+            .trim();
+
+          if (!cleanedAddress || cleanedAddress.length < 3) {
+            return Response.json({
+              text: "Sure! Please reply with the property address you would like to analyze.",
+              created_deal_id: null,
+              queued_feasibility_deal_id: null,
+            });
+          }
+
+          const geocoded = await geocodeAddress(cleanedAddress);
+          const parsedAddr = parseFreeFormAddress(cleanedAddress);
+          const normalizedAddress = geocoded.formatted_address || parsedAddr.formattedAddress || cleanedAddress;
+
+          // Double check we are not geocoding a generic welcome prefill that bypassed regex
+          if (
+            normalizedAddress.toLowerCase().includes("feasibility-check") ||
+            normalizedAddress.toLowerCase().includes("new deal") ||
+            (normalizedAddress.toLowerCase().includes("property") && !cleanedAddress.match(/\b\d+/))
+          ) {
+            return Response.json({
+              text: "Sure! Please reply with the property address you would like to analyze.",
+              created_deal_id: null,
+              queued_feasibility_deal_id: null,
+            });
+          }
+
+          const envelope = createFeasibilityJob(normalizedAddress);
+
+          const { data: newDeal, error: dealErr } = await supabase
+            .from("deals")
+            .insert({
+              owner_id: userId,
+              address: normalizedAddress,
+              city: geocoded.city !== "Unknown City" ? geocoded.city : parsedAddr.city !== "Unknown City" ? parsedAddr.city : null,
+              state: geocoded.state || parsedAddr.state,
+              status: "Feasibility",
+              feasibility_data: envelope as never,
+            })
+            .select("id")
+            .single();
+
+          if (dealErr) {
+            return new Response(`Deal creation failed: ${dealErr.message}`, { status: 500 });
+          }
+
+          return Response.json({
+            text: `Created new property deal for **${normalizedAddress}**. Feasibility analysis is running now—the deal card will update shortly.`,
+            created_deal_id: newDeal.id,
+            queued_feasibility_deal_id: newDeal.id,
+          });
+        }
         // Merge consecutive same-role turns before handing history to the model.
         // Resumed threads replay a stored transcript that can carry back-to-back
         // assistant messages (the "Deal created" line + the feasibility summary),
@@ -429,12 +404,6 @@ export const Route = createFileRoute("/api/foreman")({
           system += `\n\nORDER CONTEXT: The user just clicked Order on service_id=${body.order_context.service_id}${
             body.order_context.deal_id ? `, deal_id=${body.order_context.deal_id}` : " (no deal selected yet — ask which deal)"
           }. Begin the order flow now.`;
-        }
-
-        // Ambient page context: what the user is currently looking at, so Foreman
-        // does not ask "which property?" when the answer is on screen.
-        if (body.page_context) {
-          system += `\n\nCURRENT SCREEN: ${body.page_context}`;
         }
 
         // Route domain-expert persona based on the latest user message intent.
@@ -454,14 +423,237 @@ export const Route = createFileRoute("/api/foreman")({
         let justCreatedDealId: string | null = null;
         let finalText = "";
 
-        for (let i = 0; i < 10; i++) {
-          const resp = await callAnthropic(apiKey, {
-            model: MODEL,
-            max_tokens: 4096,
-            system,
-            tools: TOOLS,
-            messages,
+function getGeminiApiKey(): string {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  if (process.env.VITE_GEMINI_API_KEY) return process.env.VITE_GEMINI_API_KEY;
+
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fs.existsSync(envPath)) {
+      const envContent = fs.readFileSync(envPath, "utf-8");
+      const match = envContent.match(/GEMINI_API_KEY=["']?([^"'\r\n]+)["']?/);
+      if (match && match[1]) return match[1].trim();
+    }
+  } catch (err) {
+    console.warn("[foreman] .env read warning for Gemini:", err);
+  }
+
+  return "";
+}
+
+async function callGemini(apiKey: string, system: string, messages: AnyMsg[]) {
+  const contents: any[] = [];
+  for (const m of messages) {
+    if (typeof m.content === "string") {
+      contents.push({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] });
+    } else if (Array.isArray(m.content)) {
+      const parts: any[] = [];
+      for (const block of m.content) {
+        if (block.type === "text" && block.text) {
+          parts.push({ text: block.text });
+        } else if (block.type === "tool_use") {
+          const fcPart: any = {
+            functionCall: {
+              name: block.name,
+              args: (block.input as Record<string, unknown>) ?? {},
+            },
+          };
+          if (block.thoughtSignature) {
+            fcPart.thoughtSignature = block.thoughtSignature;
+          }
+          parts.push(fcPart);
+        } else if (block.type === "tool_result") {
+          let parsedResponse: Record<string, unknown> = {};
+          try {
+            parsedResponse = typeof block.content === "string" ? JSON.parse(block.content) : (block.content as Record<string, unknown>);
+          } catch {
+            parsedResponse = { result: String(block.content) };
+          }
+          parts.push({
+            functionResponse: {
+              name: (block as any).name || "create_deal",
+              response: parsedResponse,
+            },
           });
+        }
+      }
+      if (parts.length > 0) {
+        contents.push({ role: m.role === "assistant" ? "model" : "user", parts });
+      }
+    }
+  }
+
+  const mapProps = (props: Record<string, any>) => {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(props)) {
+      const typeStr = String((v as any).type || "string").toUpperCase();
+      out[k] = { ...(v as any), type: typeStr };
+      if (typeStr === "ARRAY" && (v as any).items) {
+        out[k].items = { ...(v as any).items, type: String((v as any).items.type || "string").toUpperCase() };
+      }
+    }
+    return out;
+  };
+
+  const geminiTools = [
+    {
+      function_declarations: TOOLS.map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: {
+          type: "OBJECT",
+          properties: mapProps((t.input_schema.properties ?? {}) as Record<string, any>),
+          required: t.input_schema.required ?? [],
+        },
+      })),
+    },
+  ];
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: system }] },
+        contents: contents.length > 0 ? contents : [{ role: "user", parts: [{ text: "Hello" }] }],
+        tools: geminiTools,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini ${res.status}: ${errText}`);
+  }
+
+  const data = await res.json();
+  const candidate = data.candidates?.[0];
+  const modelParts = candidate?.content?.parts ?? [];
+
+  const contentBlocks: any[] = [];
+  let hasToolCall = false;
+
+  for (const part of modelParts) {
+    if (part.text) {
+      contentBlocks.push({ type: "text", text: part.text });
+    }
+    if (part.functionCall) {
+      hasToolCall = true;
+      contentBlocks.push({
+        type: "tool_use",
+        id: `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: part.functionCall.name,
+        input: part.functionCall.args ?? {},
+        thoughtSignature: part.thoughtSignature || part.thought_signature,
+      });
+    }
+  }
+
+  return {
+    stop_reason: hasToolCall ? "tool_use" : "end_turn",
+    content: contentBlocks,
+  };
+}
+
+        for (let i = 0; i < 10; i++) {
+          let resp: any;
+          try {
+            resp = await callAnthropic(apiKey, {
+              model: MODEL,
+              max_tokens: 2048,
+              system,
+              tools: TOOLS,
+              messages,
+            });
+          } catch (err) {
+            console.warn("[foreman] Anthropic call failed, attempting Gemini 2.5 Flash fallback...", err);
+            const geminiKey = getGeminiApiKey();
+            if (geminiKey) {
+              try {
+                resp = await callGemini(geminiKey, system, messages);
+                console.log("[foreman] Gemini 2.5 Flash fallback call succeeded!");
+              } catch (geminiErr) {
+                console.error("[foreman] Gemini fallback also failed:", geminiErr);
+                const lastUserMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
+                const userText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
+                if (userText) {
+                  // Check if it's a request to run feasibility on an existing deal ID
+                  const dealIdMatch = userText.match(/\bdeal[-_ ]?id\s*[:=]?\s*([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i) ||
+                                     userText.match(/\b([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\b/i);
+                  if (dealIdMatch) {
+                    const existingDealId = dealIdMatch[1];
+                    const { data: existingDeal } = await supabase
+                      .from("deals")
+                      .select("id")
+                      .eq("id", existingDealId)
+                      .single();
+                    if (existingDeal) {
+                      return Response.json({
+                        text: "Feasibility analysis is running now—the deal card will update shortly.",
+                        created_deal_id: null,
+                        queued_feasibility_deal_id: existingDeal.id,
+                      });
+                    }
+                  }
+
+                  const cleanedText = userText
+                    .replace(/^(I want to add a new deal\s*—\s*|Start a new deal\s*—\s*I have a property to feasibility-check\s*\.?\s*|Add deal:?\s*)/i, "")
+                    .trim();
+
+                  if (!cleanedText || cleanedText.length < 3) {
+                    return Response.json({
+                      text: "Sure! Please reply with the property address you would like to analyze.",
+                      created_deal_id: null,
+                      queued_feasibility_deal_id: null,
+                    });
+                  }
+
+                  const addressMatch = cleanedText.match(/(?:add\s+deal:?|property:?|address:?)\s*(.+)/i) || cleanedText.match(/\b\d+[\w\s,.-]+/i);
+                  const addressInput = addressMatch ? (addressMatch[1] || addressMatch[0]).trim() : cleanedText;
+
+                  if (addressInput && addressInput.length > 3) {
+                    const geocoded = await geocodeAddress(addressInput);
+                    const parsedAddr = parseFreeFormAddress(addressInput);
+                    const normalizedAddress = geocoded.formatted_address || parsedAddr.formattedAddress || addressInput;
+                    
+                    // Double check we are not geocoding a generic welcome prefill that bypassed regex
+                    if (normalizedAddress.toLowerCase().includes("new deal") && !cleanedText.toLowerCase().includes("texas") && !cleanedText.match(/\b\d+/)) {
+                      return Response.json({
+                        text: "Sure! Please reply with the property address you would like to analyze.",
+                        created_deal_id: null,
+                        queued_feasibility_deal_id: null,
+                      });
+                    }
+
+                    const envelope = createFeasibilityJob(normalizedAddress);
+                    const { data: deal } = await supabase
+                      .from("deals")
+                      .insert({
+                        owner_id: userId,
+                        address: normalizedAddress,
+                        city: geocoded.city !== "Unknown City" ? geocoded.city : parsedAddr.city !== "Unknown City" ? parsedAddr.city : null,
+                        state: geocoded.state || parsedAddr.state,
+                        status: "Feasibility",
+                        feasibility_data: envelope as never,
+                      })
+                      .select("id")
+                      .single();
+                    if (deal) {
+                      return Response.json({
+                        text: `Deal created for ${normalizedAddress} (ID: ${deal.id}). Feasibility analysis is running now—the deal card will update shortly.`,
+                        created_deal_id: deal.id,
+                        queued_feasibility_deal_id: deal.id,
+                      });
+                    }
+                  }
+                }
+                throw geminiErr;
+              }
+            } else {
+              throw err;
+            }
+          }
 
           const content = resp.content as Array<{
             type: string;
@@ -488,23 +680,33 @@ export const Route = createFileRoute("/api/foreman")({
                 // run_feasibility — that second call was discretionary and
                 // could simply not happen.
                 const input = block.input as { address: string; city?: string; state?: string; apn?: string };
-                // Repro instrumentation for the single-deal-per-chat bug: a log
-                // line here confirms from Worker logs that a second address in a
-                // resumed thread actually reaches create_deal (vs. the model
-                // treating it as a follow-up). incomingTurns lets us correlate
-                // with transcript length. Remove once the fix is confirmed.
-                console.log("[foreman] create_deal fired", {
-                  address: input.address,
+                const fullAddressQuery = [input.address, input.city, input.state].filter(Boolean).join(", ");
+                const geocoded = await geocodeAddress(fullAddressQuery);
+                const parsedAddr = parseFreeFormAddress(fullAddressQuery);
+                const normalizedAddress = geocoded.formatted_address || parsedAddr.formattedAddress || fullAddressQuery;
+                const normalizedCity = input.city || (geocoded.city !== "Unknown City" ? geocoded.city : parsedAddr.city !== "Unknown City" ? parsedAddr.city : null);
+                const normalizedState = input.state || geocoded.state || parsedAddr.state;
+
+                console.log("[foreman] create_deal fired with geocoded address", {
+                  rawAddress: input.address,
+                  provider: geocoded.geocoder_provider,
+                  confidence: geocoded.confidence_score,
+                  normalizedAddress,
+                  city: normalizedCity,
+                  state: normalizedState,
+                  county: geocoded.county,
+                  latitude: geocoded.latitude,
+                  longitude: geocoded.longitude,
                   incomingTurns: body.messages.length,
                 });
-                const envelope = createFeasibilityJob(input.address);
+                const envelope = createFeasibilityJob(geocoded.formatted_address || parsedAddr.formattedAddress || input.address);
                 const { data, error } = await supabase
                   .from("deals")
                   .insert({
                     owner_id: userId,
-                    address: input.address,
-                    city: input.city ?? null,
-                    state: input.state ?? null,
+                    address: normalizedAddress,
+                    city: normalizedCity,
+                    state: normalizedState,
                     apn: input.apn ?? null,
                     status: "Feasibility",
                     feasibility_data: envelope as never,
@@ -594,17 +796,13 @@ export const Route = createFileRoute("/api/foreman")({
                   plan_model_id?: string;
                   design_option?: "custom" | "model";
                   buildable_sf?: number;
-                  owners_rep_tier?: "oversight" | "owners_rep" | "full_delivery";
-                  project_cost?: number;
-                  owners_rep_agreement_id?: string;
                   notes?: string;
                 };
                 const { data: service, error: sErr } = await supabase
                   .from("services")
-                  .select("name, base_price, type, category, price_unit")
+                  .select("name, base_price, type, category")
                   .eq("id", input.service_id)
                   .single();
-
                 if (sErr) throw sErr;
                 let plan: { name: string; flat_price: number } | null = null;
                 if (input.plan_model_id) {
@@ -616,74 +814,12 @@ export const Route = createFileRoute("/api/foreman")({
                   if (error) throw error;
                   plan = data;
                 }
-                const serviceIsOwnersRep =
-                  service.name.toLowerCase().includes("owner") && service.name.toLowerCase().includes("rep");
-
-                let signedAgreement: SignedOwnersRepAgreement | null = null;
-
-                if (serviceIsOwnersRep) {
-                  if (!input.owners_rep_agreement_id) {
-                    out = {
-                      error:
-                        "An Owner's Rep order requires a signed Owner's Representative Services Agreement. Ask the user to pick a tier and sign the agreement from the deal card or Marketplace first — do not draft the order.",
-                    };
-                    toolResults.push({
-                      type: "tool_result",
-                      tool_use_id: block.id!,
-                      content: JSON.stringify(out),
-                    });
-                    continue;
-                  }
-                  const { data: ag, error: agErr } = await supabase
-                    .from("owners_rep_agreements")
-                    .select(
-                      "id, tier, tier_label, fee, mobilization_fee, onboarding_fee, balance, monthly_installment, installment_count, construction_cost, status",
-                    )
-                    .eq("id", input.owners_rep_agreement_id)
-                    .eq("owner_id", userId)
-                    .maybeSingle();
-                  if (agErr) throw agErr;
-                  if (!ag || ag.status !== "signed") {
-                    out = {
-                      error:
-                        "That Owner's Rep agreement isn't signed. The user must review and sign the agreement before an order can be drafted.",
-                    };
-                    toolResults.push({
-                      type: "tool_result",
-                      tool_use_id: block.id!,
-                      content: JSON.stringify(out),
-                    });
-                    continue;
-                  }
-                  signedAgreement = ag as SignedOwnersRepAgreement;
-                }
-
-                const priced = signedAgreement
-                  ? {
-                      line_items: [
-                        {
-                          label: `${signedAgreement.tier_label} — signed agreement on $${Number(
-                            signedAgreement.construction_cost,
-                          ).toLocaleString()} construction cost`,
-                          amount: Number(signedAgreement.fee),
-                        },
-                        {
-                          label: "Onboarding / cleanup fee (one-time)",
-                          amount: Number(signedAgreement.onboarding_fee),
-                        },
-                      ],
-                      total: Number(signedAgreement.fee) + Number(signedAgreement.onboarding_fee),
-                    }
-                  : priceLineItems({
-                      service,
-                      design_option: input.design_option,
-                      buildable_sf: input.buildable_sf,
-                      plan_model: plan,
-                      owners_rep_tier: input.owners_rep_tier,
-                      project_cost: input.project_cost,
-                    });
-                const { line_items, total } = priced;
-
+                const { line_items, total } = priceLineItems({
+                  service,
+                  design_option: input.design_option,
+                  buildable_sf: input.buildable_sf,
+                  plan_model: plan,
+                });
                 const { data: order, error: oErr } = await supabase
                   .from("orders")
                   .insert({
@@ -694,13 +830,7 @@ export const Route = createFileRoute("/api/foreman")({
                     plan_model_id: input.plan_model_id ?? null,
                     design_option: input.design_option ?? null,
                     buildable_sf: input.buildable_sf ?? null,
-                    notes: signedAgreement
-                      ? `${input.notes ? `${input.notes}\n` : ""}Signed Owner's Rep agreement ${signedAgreement.id} — due at signing $${(
-                          Number(signedAgreement.mobilization_fee) + Number(signedAgreement.onboarding_fee)
-                        ).toLocaleString()}, then $${Number(signedAgreement.monthly_installment).toLocaleString()} × ${
-                          signedAgreement.installment_count
-                        } monthly.`
-                      : input.notes ?? null,
+                    notes: input.notes ?? null,
                     line_items: line_items as never,
                     total,
                     status: "draft",
@@ -729,103 +859,6 @@ export const Route = createFileRoute("/api/foreman")({
                 const { estimateId, total } = await buildConstructionEstimate(parsed, supabase, userId);
                 createdEstimateId = estimateId;
                 out = { estimate_id: estimateId, total, url: `/estimates/${estimateId}` };
-              } else if (block.name === "list_company_vendors") {
-                const input = (block.input ?? {}) as { search?: string };
-                let q = supabase
-                  .from("company_vendors")
-                  .select("id, name, category, contact_name, phone, email, city, state, is_active")
-                  .order("name")
-                  .limit(100);
-                if (input.search) q = q.ilike("name", `%${input.search}%`);
-                const { data, error } = await q;
-                if (error) throw error;
-                out = { vendors: data };
-              } else if (block.name === "create_company_vendor") {
-                const input = block.input as Record<string, string>;
-                const { data: owned } = await supabase.from("companies").select("id").limit(1);
-                let companyId: string | null = owned?.[0]?.id ?? null;
-                if (!companyId) {
-                  const { data: member } = await supabase
-                    .from("company_members")
-                    .select("company_id")
-                    .eq("status", "active")
-                    .limit(1);
-                  companyId = member?.[0]?.company_id ?? null;
-                }
-                const { data, error } = await supabase
-                  .from("company_vendors")
-                  .insert({
-                    owner_id: userId,
-                    company_id: companyId,
-                    name: input.name,
-                    category: input.category ?? null,
-                    contact_name: input.contact_name ?? null,
-                    phone: input.phone ?? null,
-                    email: input.email ?? null,
-                    city: input.city ?? null,
-                    state: input.state ?? null,
-                    notes: input.notes ?? null,
-
-                  } as never)
-                  .select("id, name")
-                  .single();
-                if (error) throw error;
-                out = { vendor_id: data.id, name: data.name };
-              } else if (block.name === "assign_vendor") {
-                const input = block.input as {
-                  vendor_id: string;
-                  target: "estimate_item" | "schedule_task" | "both";
-                  work_match: string;
-                  estimate_id?: string;
-                  schedule_id?: string;
-                  deal_id?: string;
-                };
-                let estimateItems = 0;
-                let scheduleTasks = 0;
-
-                if (input.target === "estimate_item" || input.target === "both") {
-                  let estimateIds: string[] | null = null;
-                  if (input.estimate_id) estimateIds = [input.estimate_id];
-                  else if (input.deal_id) {
-                    const { data: ests } = await supabase
-                      .from("estimates")
-                      .select("id")
-                      .eq("deal_id", input.deal_id);
-                    estimateIds = (ests ?? []).map((e) => e.id);
-                  }
-                  let upd = supabase
-                    .from("estimate_items")
-                    .update({ vendor_id: input.vendor_id } as never)
-                    .ilike("description", `%${input.work_match}%`);
-                  if (estimateIds) upd = upd.in("estimate_id", estimateIds);
-                  const { data, error } = await upd.select("id");
-                  if (error) throw error;
-                  estimateItems = (data ?? []).length;
-                }
-
-                if (input.target === "schedule_task" || input.target === "both") {
-                  let scheduleIds: string[] | null = null;
-                  if (input.schedule_id) scheduleIds = [input.schedule_id];
-                  else if (input.deal_id) {
-                    const { data: scheds } = await supabase
-                      .from("schedules")
-                      .select("id")
-                      .eq("deal_id", input.deal_id);
-                    scheduleIds = (scheds ?? []).map((s) => s.id);
-                  }
-                  let upd = supabase
-                    .from("schedule_tasks")
-                    .update({ vendor_id: input.vendor_id } as never)
-                    .ilike("name", `%${input.work_match}%`);
-                  if (scheduleIds) upd = upd.in("schedule_id", scheduleIds);
-                  const { data, error } = await upd.select("id");
-                  if (error) throw error;
-                  scheduleTasks = (data ?? []).length;
-                }
-
-                out = { estimate_items_updated: estimateItems, schedule_tasks_updated: scheduleTasks };
-              } else if (ANALYTICS_TOOL_NAMES.has(block.name!)) {
-                out = await runAnalyticsTool(block.name!, block.input, supabase);
               } else {
                 out = { error: `Unknown tool ${block.name}` };
               }

@@ -16,7 +16,9 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
+import { Route as ApiGeocodeRouteImport } from './routes/api/geocode'
 import { Route as ApiForemanRouteImport } from './routes/api/foreman'
+import { Route as ApiExtractDocumentRouteImport } from './routes/api/extract-document'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as AuthenticatedVendorsRouteImport } from './routes/_authenticated/vendors'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
@@ -73,9 +75,19 @@ const SignTokenRoute = SignTokenRouteImport.update({
   path: '/sign/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGeocodeRoute = ApiGeocodeRouteImport.update({
+  id: '/api/geocode',
+  path: '/api/geocode',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiForemanRoute = ApiForemanRouteImport.update({
   id: '/api/foreman',
   path: '/api/foreman',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiExtractDocumentRoute = ApiExtractDocumentRouteImport.update({
+  id: '/api/extract-document',
+  path: '/api/extract-document',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiChatRoute = ApiChatRouteImport.update({
@@ -209,7 +221,9 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AuthenticatedSettingsRoute
   '/vendors': typeof AuthenticatedVendorsRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/extract-document': typeof ApiExtractDocumentRoute
   '/api/foreman': typeof ApiForemanRoute
+  '/api/geocode': typeof ApiGeocodeRoute
   '/sign/$token': typeof SignTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
@@ -239,7 +253,9 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsRoute
   '/vendors': typeof AuthenticatedVendorsRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/extract-document': typeof ApiExtractDocumentRoute
   '/api/foreman': typeof ApiForemanRoute
+  '/api/geocode': typeof ApiGeocodeRoute
   '/sign/$token': typeof SignTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
@@ -271,7 +287,9 @@ export interface FileRoutesById {
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/vendors': typeof AuthenticatedVendorsRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/extract-document': typeof ApiExtractDocumentRoute
   '/api/foreman': typeof ApiForemanRoute
+  '/api/geocode': typeof ApiGeocodeRoute
   '/sign/$token': typeof SignTokenRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/_authenticated/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
@@ -303,7 +321,9 @@ export interface FileRouteTypes {
     | '/settings'
     | '/vendors'
     | '/api/chat'
+    | '/api/extract-document'
     | '/api/foreman'
+    | '/api/geocode'
     | '/sign/$token'
     | '/chat/$threadId'
     | '/deals/$dealId'
@@ -333,7 +353,9 @@ export interface FileRouteTypes {
     | '/settings'
     | '/vendors'
     | '/api/chat'
+    | '/api/extract-document'
     | '/api/foreman'
+    | '/api/geocode'
     | '/sign/$token'
     | '/chat/$threadId'
     | '/deals/$dealId'
@@ -364,7 +386,9 @@ export interface FileRouteTypes {
     | '/_authenticated/settings'
     | '/_authenticated/vendors'
     | '/api/chat'
+    | '/api/extract-document'
     | '/api/foreman'
+    | '/api/geocode'
     | '/sign/$token'
     | '/_authenticated/chat/$threadId'
     | '/_authenticated/deals/$dealId'
@@ -390,7 +414,9 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiExtractDocumentRoute: typeof ApiExtractDocumentRoute
   ApiForemanRoute: typeof ApiForemanRoute
+  ApiGeocodeRoute: typeof ApiGeocodeRoute
   SignTokenRoute: typeof SignTokenRoute
   ApiFeasibilityStreamRoute: typeof ApiFeasibilityStreamRoute
   ApiPublicForemanBriefingRoute: typeof ApiPublicForemanBriefingRoute
@@ -448,11 +474,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/geocode': {
+      id: '/api/geocode'
+      path: '/api/geocode'
+      fullPath: '/api/geocode'
+      preLoaderRoute: typeof ApiGeocodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/foreman': {
       id: '/api/foreman'
       path: '/api/foreman'
       fullPath: '/api/foreman'
       preLoaderRoute: typeof ApiForemanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/extract-document': {
+      id: '/api/extract-document'
+      path: '/api/extract-document'
+      fullPath: '/api/extract-document'
+      preLoaderRoute: typeof ApiExtractDocumentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/chat': {
@@ -669,7 +709,9 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiExtractDocumentRoute: ApiExtractDocumentRoute,
   ApiForemanRoute: ApiForemanRoute,
+  ApiGeocodeRoute: ApiGeocodeRoute,
   SignTokenRoute: SignTokenRoute,
   ApiFeasibilityStreamRoute: ApiFeasibilityStreamRoute,
   ApiPublicForemanBriefingRoute: ApiPublicForemanBriefingRoute,

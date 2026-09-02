@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { openForeman } from "@/components/floating-chat";
+import { DocumentUploadModal } from "@/components/document-upload-modal";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -28,9 +28,6 @@ import {
   Rocket,
   X,
 } from "lucide-react";
-import { usePipelineStages } from "@/hooks/use-pipeline-stages";
-import { useLiveData } from "@/hooks/use-live-data";
-import { ForemanBriefingSection } from "@/components/foreman-briefing";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "BuildOS — Dashboard" }] }),
@@ -38,7 +35,8 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 });
 
 
-type PipelineStage = string;
+const PIPELINE_STAGES = ["New", "Feasibility", "Strategy", "Underwriting", "Decision"] as const;
+type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
 type DealRow = {
   id: string;
@@ -47,7 +45,6 @@ type DealRow = {
   status: PipelineStage;
   decision: string | null;
   arv_estimate: number | null;
-  converted_to_project: boolean | null;
   updated_at: string;
   created_at: string;
 };
@@ -64,27 +61,9 @@ type ProjectRow = {
 };
 
 type EstimateRow = { id: string; name: string; status: string; created_at: string };
-type EstimateFinancialRow = {
-  id: string;
-  status: string;
-  project_id: string | null;
-  deal_id: string | null;
-  tax_pct: number | null;
-  margin_pct: number | null;
-  estimate_type: string | null;
-};
-type EstimateItemRow = {
-  estimate_id: string;
-  quantity: number | null;
-  unit_cost: number | null;
-  markup_pct: number | null;
-};
-type ScheduleHealthRow = { schedule_id: string; status: string; end_date: string | null };
 type OrderRow = { id: string; status: string };
-type TaskRow = { id: string; project_id: string; title: string; status: string; due_date: string | null; assignee: string | null; created_at: string };
-type ChecklistRow = { id: string; deal_id: string; title: string; done: boolean; stage: number; assignee: string | null; due_date: string | null; created_at: string };
-type ScheduleMetaRow = { id: string; title: string; project_id: string | null; estimate_id: string | null; deal_id: string | null };
-type ScheduleTaskRow = { id: string; schedule_id: string; name: string; status: string; end_date: string | null; assignee: string | null; created_at: string };
+type TaskRow = { id: string; project_id: string; title: string; status: string; due_date: string | null };
+type ChecklistRow = { id: string; deal_id: string; title: string; done: boolean; stage: number };
 
 const money = (n: number | null | undefined) =>
   n == null
@@ -105,33 +84,13 @@ const moneyCompact = (n: number | null | undefined) => {
 };
 
 
-type TaskCategory = "Deal" | "Project" | "Estimate";
-
-type UnifiedTask = {
-  id: string;
-  source: "task" | "checklist" | "schedule";
-  rowId: string;
-  title: string;
-  contextLabel: string;
-  contextKind: TaskCategory;
-  contextHref?: { to: string; params: Record<string, string> };
-  assignee: string | null;
-  created: Date;
-  due: Date | null;
-};
-
 const daysSince = (iso: string) =>
   Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
 
 function Dashboard() {
   const navigate = useNavigate();
-  const { names: PIPELINE_STAGES } = usePipelineStages();
+  const qc = useQueryClient();
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
-
-  // Everything on the dashboard stays live as data changes elsewhere in the
-  // platform. The Foreman daily briefing is excluded — it is generated once a
-  // day (or manually) and must not refetch on every row change.
-  useLiveData({ exclude: ["foreman-briefing", "foreman-briefings"] });
 
   const { data: profile } = useQuery({
     queryKey: ["profile-dashboard"],
@@ -166,7 +125,7 @@ function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("deals")
-        .select("id, address, city, status, decision, arv_estimate, converted_to_project, updated_at, created_at")
+        .select("id, address, city, status, decision, arv_estimate, updated_at, created_at")
         .order("updated_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as DealRow[];
@@ -182,18 +141,6 @@ function Dashboard() {
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as ProjectRow[];
-    },
-  });
-
-  const { data: scheduledProjectIds = [] } = useQuery({
-    queryKey: ["schedules-project-ids"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("schedules")
-        .select("project_id")
-        .not("project_id", "is", null);
-      if (error) throw error;
-      return [...new Set((data ?? []).map((s) => s.project_id as string))];
     },
   });
 
@@ -223,7 +170,7 @@ function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("tasks")
-        .select("id, project_id, title, status, due_date, assignee, created_at")
+        .select("id, project_id, title, status, due_date")
         .neq("status", "done")
         .order("due_date", { ascending: true, nullsFirst: false });
       if (error) throw error;
@@ -236,192 +183,25 @@ function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("deal_checklist_items")
-        .select("id, deal_id, title, done, stage, assignee, due_date, created_at")
+        .select("id, deal_id, title, done, stage")
         .eq("done", false)
         .order("created_at", { ascending: true })
-        .limit(500);
+        .limit(80);
       if (error) throw error;
       return (data ?? []) as ChecklistRow[];
     },
   });
 
-  // Schedules (used to attribute schedule tasks to a project / estimate / deal)
-  const { data: scheduleMeta = [] } = useQuery({
-    queryKey: ["dash-schedule-meta"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("schedules")
-        .select("id, title, project_id, estimate_id, deal_id");
-      if (error) throw error;
-      return (data ?? []) as ScheduleMetaRow[];
-    },
-  });
-
-  // ===== Reporting layer data =====
-  const { data: estimateFinancials = [] } = useQuery({
-    queryKey: ["dash-estimate-financials"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("estimates")
-        .select("id, status, project_id, deal_id, tax_pct, margin_pct, estimate_type");
-      if (error) throw error;
-      return (data ?? []) as EstimateFinancialRow[];
-    },
-  });
-
-  const { data: estimateItems = [] } = useQuery({
-    queryKey: ["dash-estimate-items"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("estimate_items")
-        .select("estimate_id, quantity, unit_cost, markup_pct")
-        .limit(5000);
-      if (error) throw error;
-      return (data ?? []) as EstimateItemRow[];
-    },
-  });
-
-  const { data: allScheduleTasks = [] } = useQuery({
-    queryKey: ["dash-schedule-health"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("schedule_tasks")
-        .select("schedule_id, status, end_date")
-        .limit(5000);
-      if (error) throw error;
-      return (data ?? []) as ScheduleHealthRow[];
-    },
-  });
-
-
-  // Team members available to assign work to (company owner + active/pending members)
-  const { data: teamMembers = [] } = useQuery({
-    queryKey: ["assignable-team"],
-    queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return [] as string[];
-      const { data: memberships } = await supabase
-        .from("company_members")
-        .select("company_id");
-      const companyIds = [...new Set((memberships ?? []).map((m) => m.company_id))];
-      const names = new Set<string>();
-      if (companyIds.length) {
-        const { data: peers } = await supabase
-          .from("company_members")
-          .select("email")
-          .in("company_id", companyIds);
-        for (const p of peers ?? []) if (p.email) names.add(p.email);
-      }
-      if (user.email) names.add(user.email);
-      return [...names].sort();
-    },
-  });
-
-  // Projects under construction = any project with a schedule tied to it
-  const constructionProjects = useMemo(() => {
-    const ids = new Set(scheduledProjectIds);
-    return projects.filter((p) => ids.has(p.id));
-  }, [projects, scheduledProjectIds]);
-
   // ============= KPIs =============
   const kpis = useMemo(() => {
     const inPipeline = deals.filter((d) => !(d.status === "Decision" && d.decision != null)).length;
     const readyForDecision = deals.filter((d) => d.status === "Decision" && d.decision == null).length;
-    const activeProjects = constructionProjects.length;
+    const activeProjects = projects.filter((p) => p.status === "active").length;
     const openEstimates = estimates.filter((e) => e.status !== "approved" && e.status !== "archived").length;
     const pipelineValue = deals.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
     const ordersInProgress = orders.filter((o) => o.status === "in_progress" || o.status === "processing" || o.status === "paid").length;
     return { inPipeline, readyForDecision, activeProjects, openEstimates, pipelineValue, ordersInProgress };
-  }, [deals, constructionProjects, estimates, orders]);
-
-  // ============= Reporting metrics =============
-  const estimateTotals = useMemo(() => {
-    const byEstimate = new Map<string, number>();
-    for (const it of estimateItems) {
-      const qty = Number(it.quantity) || 0;
-      const cost = Number(it.unit_cost) || 0;
-      const markup = Number(it.markup_pct) || 0;
-      byEstimate.set(
-        it.estimate_id,
-        (byEstimate.get(it.estimate_id) ?? 0) + qty * cost * (1 + markup / 100),
-      );
-    }
-    const totals = new Map<string, number>();
-    for (const e of estimateFinancials) {
-      const markedUp = byEstimate.get(e.id) ?? 0;
-      const tax = markedUp * ((Number(e.tax_pct) || 0) / 100);
-      const margin = (markedUp + tax) * ((Number(e.margin_pct) || 0) / 100);
-      totals.set(e.id, markedUp + tax + margin);
-    }
-    return totals;
-  }, [estimateItems, estimateFinancials]);
-
-  const constructionValue = useMemo(() => {
-    const constructionIds = new Set(constructionProjects.map((p) => p.id));
-    let underConstruction = 0;
-    let preConstruction = 0;
-    let estimatesCounted = 0;
-    for (const e of estimateFinancials) {
-      if (e.status === "archived") continue;
-      const total = estimateTotals.get(e.id) ?? 0;
-      if (total <= 0) continue;
-      estimatesCounted += 1;
-      if (e.project_id && constructionIds.has(e.project_id)) underConstruction += total;
-      else preConstruction += total;
-    }
-    return {
-      underConstruction,
-      preConstruction,
-      total: underConstruction + preConstruction,
-      estimatesCounted,
-    };
-  }, [estimateFinancials, estimateTotals, constructionProjects]);
-
-  const scheduleHealth = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const done = (s: string) => ["done", "complete", "completed"].includes((s ?? "").toLowerCase());
-
-    const overdueBySchedule = new Map<string, number>();
-    const totalBySchedule = new Map<string, number>();
-    for (const t of allScheduleTasks) {
-      totalBySchedule.set(t.schedule_id, (totalBySchedule.get(t.schedule_id) ?? 0) + 1);
-      if (done(t.status)) continue;
-      if (!t.end_date) continue;
-      if (new Date(t.end_date + "T00:00:00") < today) {
-        overdueBySchedule.set(t.schedule_id, (overdueBySchedule.get(t.schedule_id) ?? 0) + 1);
-      }
-    }
-
-    const rows = constructionProjects.map((p) => {
-      const scheds = scheduleMeta.filter((s) => s.project_id === p.id);
-      const overdue = scheds.reduce((n, s) => n + (overdueBySchedule.get(s.id) ?? 0), 0);
-      return { project: p, overdue, behind: overdue > 0 };
-    });
-    const behind = rows.filter((r) => r.behind);
-    return {
-      rows,
-      behindCount: behind.length,
-      onTrackCount: rows.length - behind.length,
-      totalOverdueTasks: rows.reduce((n, r) => n + r.overdue, 0),
-    };
-  }, [allScheduleTasks, constructionProjects, scheduleMeta]);
-
-  const portfolioHealth = useMemo(() => {
-    const stalled = deals.filter(
-      (d) => daysSince(d.updated_at) > 30 && !(d.status === "Decision" && d.decision != null),
-    ).length;
-    const decided = deals.filter((d) => d.decision != null);
-    const go = decided.filter((d) => (d.decision ?? "").toLowerCase().includes("go")
-      && !(d.decision ?? "").toLowerCase().includes("hold")).length;
-    const hold = decided.length - go;
-    const converted = deals.filter((d) => d.converted_to_project).length;
-    const conversionRate = deals.length ? Math.round((converted / deals.length) * 100) : 0;
-    const avgAge = deals.length
-      ? Math.round(deals.reduce((s, d) => s + daysSince(d.created_at), 0) / deals.length)
-      : 0;
-    return { stalled, go, hold, decidedCount: decided.length, converted, conversionRate, avgAge };
-  }, [deals]);
+  }, [deals, projects, estimates, orders]);
 
   // ============= Pipeline grouping =============
   const dealsByStage = useMemo(() => {
@@ -429,48 +209,42 @@ function Dashboard() {
     for (const s of PIPELINE_STAGES) map.set(s, []);
     for (const d of deals) map.get(d.status)?.push(d);
     return map;
-  }, [deals, PIPELINE_STAGES]);
+  }, [deals]);
 
   // ============= Tasks: merge deal-checklist + project tasks =============
   const dealById = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals]);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
+  type UnifiedTask = {
+    id: string;
+    title: string;
+    contextLabel: string;
+    contextHref?: { to: string; params: Record<string, string> };
+    due: Date | null;
+  };
+
   const allTasks: UnifiedTask[] = useMemo(() => {
-    // Only surface checklist items whose deal still exists — a deleted deal's
-    // to-dos must disappear from the dashboard immediately.
-    const a: UnifiedTask[] = checklist.filter((c) => dealById.has(c.deal_id)).map((c) => {
+    const a: UnifiedTask[] = checklist.map((c) => {
       const d = dealById.get(c.deal_id);
       return {
         id: `c-${c.id}`,
-        source: "checklist" as const,
-        rowId: c.id,
         title: c.title,
         contextLabel: d?.address ?? "Deal",
-        contextKind: "Deal" as const,
         contextHref: d ? { to: "/deals/$dealId", params: { dealId: d.id } } : undefined,
-        assignee: c.assignee,
-        created: new Date(c.created_at),
-        due: c.due_date ? new Date(c.due_date + "T00:00:00") : null,
+        due: null,
       };
     });
-    const b: UnifiedTask[] = tasks.filter((t) => projectById.has(t.project_id)).map((t) => {
+    const b: UnifiedTask[] = tasks.map((t) => {
       const p = projectById.get(t.project_id);
       return {
         id: `t-${t.id}`,
-        source: "task" as const,
-        rowId: t.id,
         title: t.title,
         contextLabel: p?.name ?? "Project",
-        contextKind: "Project" as const,
         contextHref: p ? { to: "/projects/$projectId", params: { projectId: p.id } } : undefined,
-        assignee: t.assignee,
-        created: new Date(t.created_at),
         due: t.due_date ? new Date(t.due_date + "T00:00:00") : null,
       };
     });
-    // NOTE: schedule_tasks are deliberately excluded — they are build-schedule
-    // action items owned by their schedule, not portfolio to-dos.
-    return [...b, ...a];
+    return [...b, ...a].slice(0, 12);
   }, [checklist, tasks, dealById, projectById]);
 
   const newProject = async () => {
@@ -483,11 +257,24 @@ function Dashboard() {
   };
 
   const newDeal = () => openForeman({ prefill: "Start a new deal — I have a property to feasibility-check." });
-  const newEstimate = () => navigate({ to: "/estimates", search: { new: "construction" } });
-  const newSchedule = () => navigate({ to: "/schedules", search: { new: "1" } });
+  const newEstimate = () => navigate({ to: "/estimates" });
+  const newSchedule = () => toast.message("Open a project to create a schedule");
   const generateFeasibility = () => openForeman({ prefill: "Generate a feasibility report for one of my deals." });
 
-  const uploadDoc = () => navigate({ to: "/deals" });
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+
+  const uploadDoc = () => {
+    if (deals.length === 0) {
+      toast.message("Add your first property first! Documents attach directly to property vaults.", {
+        action: {
+          label: "+ Add Property",
+          onClick: () => newDeal(),
+        },
+      });
+      return;
+    }
+    setUploadModalOpen(true);
+  };
   const createTask = () => newProject();
 
   // ============ Setup progress ============
@@ -519,8 +306,8 @@ function Dashboard() {
   );
   const executionKpis = (
     <>
-      <KpiCard label="Projects Under Construction" value={kpis.activeProjects} icon={Hammer} accent />
-      <KpiCard label="Open Tasks" value={allTasks.length} icon={ClipboardList} />
+      <KpiCard label="Active Projects" value={kpis.activeProjects} icon={Hammer} accent />
+      <KpiCard label="Open Tasks" value={tasks.length} icon={ClipboardList} />
       <KpiCard label="Orders In Progress" value={kpis.ordersInProgress} icon={ShoppingBag} />
     </>
   );
@@ -528,226 +315,97 @@ function Dashboard() {
     <KpiCard label="Open Estimates" value={kpis.openEstimates} icon={FileText} />
   );
 
-  const reportingSection = (
-    <section key="reporting" className="space-y-4">
+  const pipelineSection = (
+    <section key="pipeline">
       <SectionHeader
-        title="Portfolio Reporting"
-        subtitle="High-level view of where the portfolio sits, what it's worth, and what's slipping."
-        cta={{ label: "View portfolio", to: "/deals" }}
+        title="Pipeline Snapshot"
+        subtitle="Where every deal sits and what's stalling."
+        cta={{ label: "View all deals", to: "/deals" }}
       />
-
-      {/* Stage distribution */}
-      <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-        <div className="flex items-baseline justify-between mb-4 gap-3 flex-wrap">
-          <h3 className="font-display font-bold text-sm">Deals by Stage</h3>
-          <span className="text-[11px] text-muted-foreground">
-            {deals.length} {deals.length === 1 ? "deal" : "deals"} tracked
-          </span>
-        </div>
-        {deals.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-4">
-            No deals yet. Once you add a property, you'll see how many sit in each stage here.
-          </p>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {PIPELINE_STAGES.map((stage) => {
-                const list = dealsByStage.get(stage) ?? [];
-                const value = list.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
-                return (
-                  <Link
-                    key={stage}
-                    to="/deals"
-                    className="rounded-xl border border-border/60 bg-background p-3 hover:border-primary/40 hover:shadow-sm transition group"
-                  >
-                    <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground truncate">
-                      {stage}
-                    </div>
-                    <div className="mt-1 text-2xl font-display font-bold group-hover:text-primary">
+      <div className="overflow-x-auto -mx-2 px-2 pb-2">
+        <div className="grid grid-flow-col auto-cols-[minmax(220px,1fr)] gap-3 min-w-full">
+          {PIPELINE_STAGES.map((stage) => {
+            const list = dealsByStage.get(stage) ?? [];
+            const total = list.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
+            return (
+              <div key={stage} className="bg-card border border-border rounded-2xl overflow-hidden flex flex-col shadow-sm">
+                <div className="px-4 pt-4 pb-3 border-b border-border/60">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <h3 className="font-display font-bold text-sm">{stage}</h3>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded">
                       {list.length}
+                    </span>
+                  </div>
+                  {isPro && <div className="text-[10px] font-mono text-muted-foreground">{money(total)} total</div>}
+                </div>
+                <div className="p-2 space-y-2 flex-1 min-h-[120px]">
+                  {list.slice(0, 3).map((d) => {
+                    const age = daysSince(d.updated_at);
+                    const ageTone =
+                      age > 30 ? "bg-red-500/15 text-red-600"
+                      : age > 14 ? "bg-accent-amber/15 text-accent-amber"
+                      : "bg-muted text-muted-foreground";
+                    return (
+                      <Link
+                        key={d.id}
+                        to="/deals/$dealId"
+                        params={{ dealId: d.id }}
+                        className="block p-3 rounded-xl border border-border/60 bg-background hover:border-primary/40 hover:shadow-sm transition group"
+                      >
+                        <div className="text-sm font-medium truncate group-hover:text-primary">{d.address}</div>
+                        <div className="mt-1 flex items-center justify-between gap-2">
+                          {isPro ? (
+                            <span className="font-mono text-xs text-muted-foreground">{money(d.arv_estimate)}</span>
+                          ) : (
+                            <span />
+                          )}
+                          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${ageTone}`}>
+                            {age}d
+                          </span>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                  {list.length === 0 && (
+                    <div className="text-[11px] text-muted-foreground text-center py-6 px-2 leading-relaxed">
+                      No deals in this stage yet. As you move deals through your pipeline, they'll land here.
                     </div>
-                    {isPro && (
-                      <div className="text-[10px] font-mono text-muted-foreground mt-0.5">
-                        {value > 0 ? moneyCompact(value) : "—"}
-                      </div>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-            {/* Distribution bar */}
-            <div className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-muted">
-              {PIPELINE_STAGES.map((stage, i) => {
-                const n = (dealsByStage.get(stage) ?? []).length;
-                if (!n) return null;
-                const pct = (n / Math.max(deals.length, 1)) * 100;
-                const tones = ["bg-primary", "bg-accent-amber", "bg-emerald-500", "bg-sky-500", "bg-violet-500", "bg-rose-500"];
-                return (
-                  <div
-                    key={stage}
-                    title={`${stage}: ${n}`}
-                    style={{ width: `${pct}%` }}
-                    className={tones[i % tones.length]}
-                  />
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Construction pipeline value */}
-        {isPro && (
-          <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-            <div className="flex items-center gap-2 mb-3">
-              <DollarSign className="size-4 text-accent-amber" />
-              <h3 className="font-display font-bold text-sm">Construction Pipeline Value</h3>
-            </div>
-            <div className="font-mono text-3xl font-bold tracking-tight">
-              {constructionValue.total > 0 ? moneyCompact(constructionValue.total) : "—"}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-1">
-              Across {constructionValue.estimatesCounted} priced{" "}
-              {constructionValue.estimatesCounted === 1 ? "estimate" : "estimates"}.
-            </p>
-            <div className="mt-4 space-y-2">
-              <ReportRow
-                label="Under construction"
-                value={moneyCompact(constructionValue.underConstruction)}
-              />
-              <ReportRow
-                label="Pre-construction (estimated)"
-                value={moneyCompact(constructionValue.preConstruction)}
-              />
-              <ReportRow
-                label="Pipeline ARV (all deals)"
-                value={moneyCompact(kpis.pipelineValue)}
-              />
-            </div>
-            {constructionValue.total === 0 && (
-              <p className="text-[11px] text-muted-foreground mt-3 leading-relaxed">
-                Build an estimate with line items and its value will roll up here.
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* Schedule health */}
-        <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center gap-2 mb-3">
-            <Hammer className="size-4 text-primary" />
-            <h3 className="font-display font-bold text-sm">Schedule Health</h3>
-          </div>
-          <div className="flex items-end gap-4">
-            <div>
-              <div className="font-mono text-3xl font-bold tracking-tight">{scheduleHealth.rows.length}</div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-                Under construction
+                  )}
+                  {list.length > 3 && (
+                    <Link
+                      to="/deals"
+                      className="block text-center text-[10px] font-mono uppercase tracking-wider text-primary hover:underline pt-1"
+                    >
+                      + {list.length - 3} more
+                    </Link>
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="flex gap-2 pb-1">
-              <span className="text-[11px] font-mono px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-600">
-                {scheduleHealth.onTrackCount} on schedule
-              </span>
-              <span
-                className={`text-[11px] font-mono px-2 py-1 rounded-lg ${
-                  scheduleHealth.behindCount > 0
-                    ? "bg-red-500/15 text-red-600"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
-                {scheduleHealth.behindCount} behind
-              </span>
-            </div>
-          </div>
-          <div className="mt-4 space-y-1.5">
-            {scheduleHealth.rows.slice(0, 5).map((r) => (
-              <Link
-                key={r.project.id}
-                to="/projects/$projectId"
-                params={{ projectId: r.project.id }}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background px-3 py-2 hover:border-primary/40 transition group"
-              >
-                <span className="text-xs truncate group-hover:text-primary">{r.project.name}</span>
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
-                    r.behind ? "bg-red-500/15 text-red-600" : "bg-emerald-500/15 text-emerald-600"
-                  }`}
-                >
-                  {r.behind ? `${r.overdue} late` : "On track"}
-                </span>
-              </Link>
-            ))}
-            {scheduleHealth.rows.length === 0 && (
-              <p className="text-[11px] text-muted-foreground leading-relaxed py-2">
-                Nothing under construction yet. Once a project has a schedule, its on-time status shows here.
-              </p>
-            )}
-            {scheduleHealth.rows.length > 5 && (
-              <Link
-                to="/schedules"
-                className="block text-center text-[10px] font-mono uppercase tracking-wider text-primary hover:underline pt-1"
-              >
-                + {scheduleHealth.rows.length - 5} more
-              </Link>
-            )}
-          </div>
-        </div>
-
-        {/* Portfolio health */}
-        <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center gap-2 mb-3">
-            <Compass className="size-4 text-accent-amber" />
-            <h3 className="font-display font-bold text-sm">Portfolio Health</h3>
-          </div>
-          <div className="space-y-2">
-            <ReportRow
-              label="Stalled deals (no activity 30d+)"
-              value={String(portfolioHealth.stalled)}
-              tone={portfolioHealth.stalled > 0 ? "warn" : "default"}
-            />
-            <ReportRow label="Ready for decision" value={String(kpis.readyForDecision)} />
-            <ReportRow
-              label="Decisions made (GO / HOLD)"
-              value={`${portfolioHealth.go} / ${portfolioHealth.hold}`}
-            />
-            <ReportRow
-              label="Deals converted to projects"
-              value={`${portfolioHealth.converted} (${portfolioHealth.conversionRate}%)`}
-            />
-            <ReportRow label="Average deal age" value={`${portfolioHealth.avgAge}d`} />
-            <ReportRow
-              label="Overdue construction tasks"
-              value={String(scheduleHealth.totalOverdueTasks)}
-              tone={scheduleHealth.totalOverdueTasks > 0 ? "warn" : "default"}
-            />
-            <ReportRow label="Orders in progress" value={String(kpis.ordersInProgress)} />
-          </div>
+            );
+          })}
         </div>
       </div>
     </section>
   );
 
-
   const projectsSection = (
     <section key="projects">
       <SectionHeader
-        title="Projects Under Construction"
-        subtitle="Every project with a schedule tied to it."
+        title="Active Projects"
+        subtitle="Construction work in motion."
         cta={{ label: "View all projects", to: "/projects" }}
       />
-      {constructionProjects.length === 0 ? (
+      {projects.length === 0 ? (
         <div className="bg-card border border-dashed border-border rounded-2xl p-10 text-center shadow-sm">
           <Hammer className="size-8 text-muted-foreground mx-auto mb-3" />
           <p className="text-sm text-muted-foreground">
-            Once a project has a schedule built for it, it'll show up here as under construction.
+            When a deal goes to construction, it'll show up here as a project.
           </p>
         </div>
       ) : (
         <div className="overflow-x-auto -mx-2 px-2 pb-2">
           <div className="grid grid-flow-col auto-cols-[minmax(280px,1fr)] gap-4">
-            {constructionProjects.slice(0, 8).map((p, i) => (
+            {projects.slice(0, 8).map((p, i) => (
               <ProjectStripCard key={p.id} project={p} accentIdx={i} />
             ))}
           </div>
@@ -759,7 +417,7 @@ function Dashboard() {
   const tasksSection = (
     <section key="tasks" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div className="lg:col-span-2">
-        <TodayTasks tasks={allTasks} team={teamMembers} onCreate={createTask} />
+        <TodayTasks tasks={allTasks} onCreate={createTask} />
       </div>
       <div>
         <QuickCreate
@@ -775,12 +433,10 @@ function Dashboard() {
   );
 
   // Persona ordering: developer leads with pipeline; builder leads with projects+tasks
-  const briefingSection = <ForemanBriefingSection key="briefing" />;
-
   const orderedSections =
     persona === "builder"
-      ? [briefingSection, projectsSection, tasksSection, reportingSection]
-      : [briefingSection, reportingSection, tasksSection, projectsSection];
+      ? [projectsSection, tasksSection, pipelineSection]
+      : [pipelineSection, tasksSection, projectsSection];
 
   const orderedKpis =
     persona === "builder" ? (
@@ -828,7 +484,7 @@ function Dashboard() {
         ) : isFirstTime ? (
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2">
-              <TodayTasks tasks={allTasks} team={teamMembers} onCreate={createTask} />
+              <TodayTasks tasks={allTasks} onCreate={createTask} />
             </div>
             <div>
               <QuickCreate
@@ -846,22 +502,13 @@ function Dashboard() {
           orderedSections
         )}
       </div>
+      <DocumentUploadModal
+        open={uploadModalOpen}
+        onOpenChange={setUploadModalOpen}
+        dealId={deals[0]?.id}
+        onSuccess={() => qc.invalidateQueries({ queryKey: ["deals-dashboard"] })}
+      />
     </>
-  );
-}
-
-function ReportRow({ label, value, tone = "default" }: { label: string; value: string; tone?: "default" | "warn" }) {
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-border/40 pb-1.5 last:border-0 last:pb-0">
-      <span className="text-xs text-muted-foreground leading-snug">{label}</span>
-      <span
-        className={`font-mono text-sm font-semibold shrink-0 ${
-          tone === "warn" ? "text-accent-amber" : ""
-        }`}
-      >
-        {value}
-      </span>
-    </div>
   );
 }
 
@@ -1082,70 +729,29 @@ function SectionHeader({
 /* ============ TODAY / TASKS ============ */
 function TodayTasks({
   tasks,
-  team,
   onCreate,
 }: {
-  tasks: UnifiedTask[];
-  team: string[];
+  tasks: { id: string; title: string; contextLabel: string; contextHref?: { to: string; params: Record<string, string> }; due: Date | null }[];
   onCreate: () => void;
 }) {
-  const qc = useQueryClient();
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+  const [activeDay, setActiveDay] = useState(0);
 
-  const [filter, setFilter] = useState<"all" | TaskCategory>("all");
-
-  const counts = useMemo(
-    () => ({
-      all: tasks.length,
-      Deal: tasks.filter((t) => t.contextKind === "Deal").length,
-      Project: tasks.filter((t) => t.contextKind === "Project").length,
-      Estimate: tasks.filter((t) => t.contextKind === "Estimate").length,
-    }),
-    [tasks],
-  );
-
-  const visible = useMemo(
-    () => (filter === "all" ? tasks : tasks.filter((t) => t.contextKind === filter)),
-    [tasks, filter],
-  );
-
-  const assign = async (t: UnifiedTask, value: string) => {
-    const assignee = value === "__unassigned" ? null : value;
-    const table =
-      t.source === "task" ? "tasks" : t.source === "schedule" ? "schedule_tasks" : "deal_checklist_items";
-    const { error } = await supabase.from(table).update({ assignee }).eq("id", t.rowId);
-    if (error) {
-      toast.error("Couldn't update the owner. Please try again.");
-      return;
-    }
-    toast.success(assignee ? `Assigned to ${assignee}` : "Owner cleared");
-    qc.invalidateQueries({ queryKey: ["tasks-all"] });
-    qc.invalidateQueries({ queryKey: ["dash-checklist"] });
-    qc.invalidateQueries({ queryKey: ["dash-schedule-tasks"] });
-  };
-
-  const fmtDate = (d: Date) =>
-    d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-  const filterTabs: { key: "all" | TaskCategory; label: string }[] = [
-    { key: "all", label: "All" },
-    { key: "Deal", label: "Deals" },
-    { key: "Project", label: "Construction" },
-    { key: "Estimate", label: "Estimates" },
-  ];
-
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(today);
+    d.setDate(d.getDate() + i);
+    return d;
+  });
 
   return (
     <div className="bg-card border border-border rounded-2xl overflow-hidden h-full flex flex-col">
-      <div className="p-5 border-b border-border/60 flex items-center justify-between gap-3 flex-wrap">
+      <div className="p-5 border-b border-border/60 flex items-center justify-between">
         <div>
           <h2 className="font-display font-bold text-lg flex items-center gap-2">
-            <ClipboardList className="size-4 text-primary" /> To-Dos
+            <ClipboardList className="size-4 text-primary" /> Today's To-Do
           </h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Roadmap tasks, DD tests, and project work — with owner, project and due date.
-          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">Roadmap tasks, DD tests, and project work — all in one queue.</p>
         </div>
         <button
           onClick={onCreate}
@@ -1155,128 +761,84 @@ function TodayTasks({
         </button>
       </div>
 
-      <div className="px-5 py-3 border-b border-border/60 flex items-center gap-1.5 flex-wrap">
-        {filterTabs.map((tab) => {
-          const active = filter === tab.key;
-          return (
-            <button
-              key={tab.key}
-              onClick={() => setFilter(tab.key)}
-              className={`px-3 py-1.5 rounded-full text-[11px] font-mono uppercase tracking-wider transition border ${
-                active
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "bg-muted/40 text-muted-foreground border-transparent hover:bg-muted"
-              }`}
-            >
-              {tab.label} <span className="tabular-nums opacity-70">{counts[tab.key]}</span>
-            </button>
-          );
-        })}
+      {/* Week date-strip */}
+      <div className="px-5 py-3 border-b border-border/60 bg-muted/30">
+        <div className="grid grid-cols-7 gap-1.5">
+          {days.map((d, i) => {
+            const isToday = i === 0;
+            const isActive = i === activeDay;
+            return (
+              <button
+                key={i}
+                onClick={() => setActiveDay(i)}
+                className={`flex flex-col items-center py-2 rounded-lg text-center transition border ${
+                  isActive
+                    ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                    : "bg-card text-foreground border-border/60 hover:border-primary/40"
+                }`}
+              >
+                <span className="text-[9px] font-mono uppercase tracking-widest opacity-80">
+                  {d.toLocaleDateString(undefined, { weekday: "short" })}
+                </span>
+                <span className="text-base font-display font-bold leading-none mt-1">{d.getDate()}</span>
+                {isToday && <span className={`mt-1 size-1 rounded-full ${isActive ? "bg-accent-amber" : "bg-primary"}`} />}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {visible.length === 0 ? (
-        <div className="p-10 text-center text-sm text-muted-foreground">
-          <Sparkles className="size-6 mx-auto mb-2 text-accent-amber/60" />
-          <div className="font-medium text-foreground mb-1">
-            {tasks.length === 0 ? "Nothing due right now." : "No to-dos in this category."}
-          </div>
-          <div className="text-xs leading-relaxed max-w-xs mx-auto">
-            Tasks you create on deals, estimates and construction schedules will show up here with their owner and due date.
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 overflow-auto max-h-[520px]">
-          <table className="w-full text-left text-sm min-w-[820px]">
-            <thead className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground bg-muted/30 sticky top-0 z-10">
-              <tr>
-                <th className="px-5 py-2.5 font-medium">Task</th>
-                <th className="px-3 py-2.5 font-medium">Project / Deal</th>
-                <th className="px-3 py-2.5 font-medium">Owner</th>
-                <th className="px-3 py-2.5 font-medium whitespace-nowrap">Created</th>
-                <th className="px-3 py-2.5 font-medium whitespace-nowrap">Due</th>
-                <th className="px-5 py-2.5 font-medium text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {visible.map((t) => {
-                const daysOut = t.due
-                  ? Math.ceil((t.due.getTime() - today.getTime()) / 86_400_000)
-                  : null;
-                const tone =
-                  daysOut == null ? "bg-muted text-muted-foreground"
-                  : daysOut < 0 ? "bg-red-500/15 text-red-600"
-                  : daysOut <= 2 ? "bg-accent-amber/15 text-accent-amber"
-                  : "bg-emerald-500/10 text-emerald-600";
-                const statusLabel =
-                  daysOut == null ? "No due date"
-                  : daysOut < 0 ? `${Math.abs(daysOut)}d overdue`
-                  : daysOut === 0 ? "Due today"
-                  : `Due in ${daysOut}d`;
-                return (
-                  <tr key={t.id} className="hover:bg-muted/30 transition align-middle">
-                    <td className="px-5 py-3 max-w-[280px]">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="size-3.5 rounded-full border-2 border-muted-foreground/30 shrink-0" />
-                        <span className="font-medium text-foreground truncate">{t.title}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-3 max-w-[200px]">
-                      {t.contextHref ? (
-                        <Link
-                          to={t.contextHref.to}
-                          params={t.contextHref.params}
-                          className="block truncate text-primary hover:underline"
-                        >
-                          {t.contextLabel}
-                        </Link>
-                      ) : (
-                        <span className="block truncate text-muted-foreground">{t.contextLabel}</span>
-                      )}
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-                        {t.contextKind}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3">
-                      <Select
-                        value={t.assignee ?? "__unassigned"}
-                        onValueChange={(v) => assign(t, v)}
-                      >
-                        <SelectTrigger className="h-8 w-[170px] text-xs">
-                          <SelectValue placeholder="Unassigned" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__unassigned">Unassigned</SelectItem>
-                          {team.map((m) => (
-                            <SelectItem key={m} value={m}>
-                              {m}
-                            </SelectItem>
-                          ))}
-                          {t.assignee && !team.includes(t.assignee) && (
-                            <SelectItem value={t.assignee}>{t.assignee}</SelectItem>
-                          )}
-                        </SelectContent>
-                      </Select>
-                    </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-                      {fmtDate(t.created)}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-                      {t.due ? fmtDate(t.due) : "—"}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <span
-                        className={`inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded ${tone}`}
-                      >
-                        {statusLabel}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {/* List */}
+      <ul className="flex-1 divide-y divide-border/60 max-h-[420px] overflow-y-auto">
+        {tasks.length === 0 ? (
+          <li className="p-10 text-center text-sm text-muted-foreground">
+            <Sparkles className="size-6 mx-auto mb-2 text-accent-amber/60" />
+            <div className="font-medium text-foreground mb-1">Nothing due right now.</div>
+            <div className="text-xs leading-relaxed max-w-xs mx-auto">
+              Tasks you create on deals and projects will show up here, sorted by day.
+            </div>
+          </li>
+        ) : (
+          tasks.map((t) => {
+            const daysOut = t.due ? Math.ceil((t.due.getTime() - today.getTime()) / 86_400_000) : null;
+            const tone =
+              daysOut == null ? "bg-muted text-muted-foreground"
+              : daysOut < 0 ? "bg-red-500/15 text-red-600"
+              : daysOut <= 2 ? "bg-accent-amber/15 text-accent-amber"
+              : "bg-emerald-500/10 text-emerald-600";
+            const dueLabel =
+              daysOut == null ? "No due date"
+              : daysOut < 0 ? `${Math.abs(daysOut)}d overdue`
+              : daysOut === 0 ? "Due today"
+              : `Due in ${daysOut}d`;
+            const Body = (
+              <div className="flex items-center gap-3 px-5 py-3 hover:bg-muted/30 transition">
+                <div className="size-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-foreground truncate">{t.title}</div>
+                  <div className="text-[11px] font-mono text-muted-foreground truncate">
+                    {t.contextLabel}
+                  </div>
+                </div>
+                <span className={`shrink-0 text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded ${tone}`}>
+                  {dueLabel}
+                </span>
+              </div>
+            );
+            return (
+              <li key={t.id}>
+                {t.contextHref ? (
+                  <Link to={t.contextHref.to} params={t.contextHref.params} className="block">
+                    {Body}
+                  </Link>
+                ) : (
+                  Body
+                )}
+              </li>
+            );
+          })
+        )}
+      </ul>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { getGreeting } from "@/lib/utils";
 import { useIsHomeowner } from "@/hooks/use-user-type";
 import { runFeasibilityStream } from "@/lib/feasibility-client";
 import { validateAddressInMessage } from "@/lib/address-validation";
+import { geocodeAddress } from "@/lib/geocoder";
 import { promoteDraftAndCheckout } from "@/lib/payments.functions";
 import { getStripeEnvironment } from "@/lib/stripe";
 import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
@@ -143,6 +144,7 @@ export function FloatingChat() {
   };
 
   useEffect(() => {
+    (window as any).geocodeAddress = geocodeAddress;
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent).detail as OpenPayload | undefined;
       setOpen(true);
