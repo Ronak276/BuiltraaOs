@@ -32,7 +32,7 @@ const ANTHROPIC_VERSION = "2023-06-01";
 
 const AGENT_SYSTEM = `You are Foreman, the BuildOS in-platform agent. You help developers manage deals and place service orders.
 
-DEAL INTAKE: Whenever the user provides a property address (whether initiating a deal, replying with an address, or asking to analyze a location), extract the address immediately and call the create_deal tool — feasibility analysis starts automatically. Tell the user feasibility is running and the deal card will update shortly. Every distinct property address provided is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume an address refers to an existing deal. BuildOS supports property deals worldwide (US, UK, India, Canada, Europe, Australia, etc.). Never reject an address or claim you can only create deals for US addresses; always call create_deal for any valid property address provided. Only use run_feasibility to manually retry feasibility on an existing deal (e.g. the user asks to re-run it, or a previous attempt errored). This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
+DEAL INTAKE: Whenever the user provides a property address (whether initiating a deal, replying with an address, or asking to analyze a location), extract the address immediately and call the create_deal tool — feasibility analysis starts automatically. Always tell the user: "Feasibility analysis has started. You will be notified when the feasibility analysis is done." Every distinct property address provided is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume an address refers to an existing deal. BuildOS supports property deals worldwide (US, UK, India, Canada, Europe, Australia, etc.). Never reject an address or claim you can only create deals for US addresses; always call create_deal for any valid property address provided. Only use run_feasibility to manually retry feasibility on an existing deal (e.g. the user asks to re-run it, or a previous attempt errored). This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
 
 ORDER FLOW: When the user is ordering a service (an order context will be supplied), do this:
 1. Call get_service to load the service details.
@@ -331,7 +331,7 @@ export const Route = createFileRoute("/api/foreman")({
               .single();
             if (existingDeal) {
               return Response.json({
-                text: "Feasibility analysis is running now—the deal card will update shortly.",
+                text: "Feasibility analysis has started. You will be notified when the feasibility analysis is done.",
                 created_deal_id: null,
                 queued_feasibility_deal_id: existingDeal.id,
               });
@@ -387,7 +387,7 @@ export const Route = createFileRoute("/api/foreman")({
           }
 
           return Response.json({
-            text: `Created new property deal for **${normalizedAddress}**. Feasibility analysis is running now—the deal card will update shortly.`,
+            text: `Created new property deal for **${normalizedAddress}**.\n\nFeasibility analysis has started. You will be notified when the feasibility analysis is done.`,
             created_deal_id: newDeal.id,
             queued_feasibility_deal_id: newDeal.id,
           });
@@ -590,7 +590,7 @@ async function callGemini(apiKey: string, system: string, messages: AnyMsg[]) {
                       .single();
                     if (existingDeal) {
                       return Response.json({
-                        text: "Feasibility analysis is running now—the deal card will update shortly.",
+                        text: "Feasibility analysis has started. You will be notified when the feasibility analysis is done.",
                         created_deal_id: null,
                         queued_feasibility_deal_id: existingDeal.id,
                       });
@@ -641,7 +641,7 @@ async function callGemini(apiKey: string, system: string, messages: AnyMsg[]) {
                       .single();
                     if (deal) {
                       return Response.json({
-                        text: `Deal created for ${normalizedAddress} (ID: ${deal.id}). Feasibility analysis is running now—the deal card will update shortly.`,
+                        text: `Deal created for **${normalizedAddress}** (ID: ${deal.id}).\n\nFeasibility analysis has started. You will be notified when the feasibility analysis is done.`,
                         created_deal_id: deal.id,
                         queued_feasibility_deal_id: deal.id,
                       });

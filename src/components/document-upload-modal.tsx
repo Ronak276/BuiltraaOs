@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useRef, useState, useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -20,11 +20,18 @@ import {
   Plus,
   CheckCircle2,
   AlertTriangle,
+  Folder,
+  Sparkles,
+  Building2,
 } from "lucide-react";
 import {
   uploadDealDocument,
+  autoDetectDocumentFolder,
+  DEFAULT_DOCUMENT_FOLDERS,
   type ConstructionDocCategory,
 } from "@/lib/documents.functions";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
 
 const CATEGORIES: ConstructionDocCategory[] = [
   "Blueprints & Plans",
@@ -39,22 +46,62 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dealId?: string;
+  targetFolder?: string;
+  availableFolders?: string[];
   onSuccess?: () => void;
 };
 
 export function DocumentUploadModal({
   open,
   onOpenChange,
-  dealId,
+  dealId: initialDealId,
+  targetFolder: initialFolder,
+  availableFolders = [],
   onSuccess,
 }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [category, setCategory] =
-    useState<ConstructionDocCategory>("Blueprints & Plans");
+  const [selectedDealId, setSelectedDealId] = useState<string>(initialDealId || "");
+  const [selectedFolder, setSelectedFolder] = useState<string>(initialFolder || "auto");
+  const [category, setCategory] = useState<ConstructionDocCategory>("Blueprints & Plans");
   const [isUploading, setIsUploading] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [uploadStatuses, setUploadStatuses] = useState<Record<string, "idle" | "uploading" | "success" | "error">>({});
+
+  // Synchronize when opened with a specific deal or folder
+  useEffect(() => {
+    if (initialDealId) setSelectedDealId(initialDealId);
+    if (initialFolder) setSelectedFolder(initialFolder);
+    else setSelectedFolder("auto");
+  }, [initialDealId, initialFolder, open]);
+
+  // Fetch deals if no initial deal was provided (e.g. global dashboard upload)
+  const { data: deals = [] } = useQuery({
+    queryKey: ["deals-for-upload"],
+    enabled: open && !initialDealId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deals")
+        .select("id, address, city, state")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
+  // Auto-select first deal if opened without one
+  useEffect(() => {
+    if (!selectedDealId && deals.length > 0) {
+      setSelectedDealId(deals[0].id);
+    }
+  }, [deals, selectedDealId]);
+
+  const allFolderOptions = Array.from(
+    new Set([
+      ...DEFAULT_DOCUMENT_FOLDERS,
+      ...availableFolders,
+    ])
+  );
 
   const handleFilesAdded = (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return;
@@ -93,14 +140,15 @@ export function DocumentUploadModal({
       toast.error("Please select at least one document to upload.");
       return;
     }
-    if (!dealId) {
-      toast.error("No target property selected. Please select a property.");
+    const targetDealId = initialDealId || selectedDealId;
+    if (!targetDealId) {
+      toast.error("Please select a property for these documents.");
       return;
     }
 
     setIsUploading(true);
     let successCount = 0;
-    
+
     // Initialize all statuses to idle
     const initialStatuses: Record<string, "idle" | "uploading" | "success" | "error"> = {};
     selectedFiles.forEach((file) => {
@@ -112,10 +160,16 @@ export function DocumentUploadModal({
       const key = file.name + file.size;
       setUploadStatuses((prev) => ({ ...prev, [key]: "uploading" }));
       try {
+        const destFolder =
+          selectedFolder !== "auto"
+            ? selectedFolder
+            : autoDetectDocumentFolder(file.name, category);
+
         await uploadDealDocument({
           file,
-          dealId,
+          dealId: targetDealId,
           category,
+          folder: destFolder,
         });
         setUploadStatuses((prev) => ({ ...prev, [key]: "success" }));
         successCount++;
@@ -134,18 +188,15 @@ export function DocumentUploadModal({
           ? `Uploaded "${selectedFiles[0].name}" successfully!`
           : `Uploaded ${successCount} documents successfully!`
       );
-      // Wait a brief moment to show success states before closing
       setTimeout(() => {
         setSelectedFiles([]);
         setUploadStatuses({});
         onOpenChange(false);
         if (onSuccess) onSuccess();
-      }, 1000);
+      }, 900);
     } else {
       if (successCount > 0) {
-        toast.warning(`Uploaded ${successCount}/${selectedFiles.length} documents. Some failed.`);
-      } else {
-        toast.error("All document uploads failed.");
+        toast.warning(`Uploaded ${successCount}/${selectedFiles.length} documents.`);
       }
       if (onSuccess) onSuccess();
     }
@@ -162,18 +213,18 @@ export function DocumentUploadModal({
   function getFileIcon(fileName: string) {
     const ext = fileName.split(".").pop()?.toLowerCase();
     if (ext === "dwg" || ext === "dxf" || ext === "rvt" || ext === "ifc") {
-      return <Layers className="size-6 text-amber-500 shrink-0" />;
+      return <Layers className="size-5 text-amber-500 shrink-0" />;
     }
     if (ext === "xlsx" || ext === "xls" || ext === "csv") {
-      return <FileSpreadsheet className="size-6 text-emerald-500 shrink-0" />;
+      return <FileSpreadsheet className="size-5 text-emerald-500 shrink-0" />;
     }
     if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "webp") {
-      return <ImageIcon className="size-6 text-blue-500 shrink-0" />;
+      return <ImageIcon className="size-5 text-blue-500 shrink-0" />;
     }
     if (ext === "zip" || ext === "7z") {
-      return <FolderArchive className="size-6 text-purple-500 shrink-0" />;
+      return <FolderArchive className="size-5 text-purple-500 shrink-0" />;
     }
-    return <FileText className="size-6 text-primary shrink-0" />;
+    return <FileText className="size-5 text-primary shrink-0" />;
   }
 
   return (
@@ -181,12 +232,32 @@ export function DocumentUploadModal({
       <DialogContent className="sm:max-w-lg rounded-2xl p-6 bg-card border border-border shadow-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
-            <Upload className="size-5 text-primary" /> Upload Construction Documents
+            <Upload className="size-5 text-primary" /> Upload Documents
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Select single or multiple construction files (PDF, CAD .dwg, Blueprints, Photos, Excel, ZIP) to attach to this property.
+            Upload blueprints, invoices, estimates, permits, or contracts. They will be auto-classified and organized into the appropriate property folders.
           </DialogDescription>
         </DialogHeader>
+
+        {/* Property Selector (when opened from global dashboard) */}
+        {!initialDealId && deals.length > 0 && (
+          <div className="space-y-1.5 bg-muted/30 p-3 rounded-xl border border-border">
+            <label className="text-xs font-semibold text-foreground flex items-center gap-1.5 uppercase tracking-wider">
+              <Building2 className="size-3.5 text-primary" /> Select Property / Deal
+            </label>
+            <select
+              value={selectedDealId}
+              onChange={(e) => setSelectedDealId(e.target.value)}
+              className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+            >
+              {deals.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.address} {[d.city, d.state].filter(Boolean).join(", ")}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* File Drag-and-Drop Area */}
         <div
@@ -216,15 +287,15 @@ export function DocumentUploadModal({
               <Upload className="size-5" />
             </div>
             <div className="text-sm font-medium text-foreground">
-              Click to browse or drop single or multiple construction files here
+              Click to browse or drop files here
             </div>
             <div className="text-[11px] text-muted-foreground">
-              Accepts CAD (.dwg/.dxf), PDF, Drawings, Photos, Excel, ZIP & Docs (Select multiple files supported)
+              Accepts CAD (.dwg/.dxf), PDF, Drawings, Photos, Excel, ZIP &amp; Word docs
             </div>
           </div>
         </div>
 
-        {/* Selected Files List */}
+        {/* Selected Files List with Auto-Folder Detection Preview */}
         {selectedFiles.length > 0 && (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold text-foreground uppercase tracking-wider">
@@ -237,91 +308,81 @@ export function DocumentUploadModal({
                 <Plus className="size-3" /> Add more files
               </button>
             </div>
-            <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
-              {selectedFiles.map((file, idx) => (
-                <div
-                  key={file.name + idx}
-                  className="flex items-center gap-3 px-3 py-2 rounded-xl border border-border bg-background text-left hover:border-primary/40 transition"
-                >
-                  {getFileIcon(file.name)}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-foreground truncate">
-                      {file.name}
+            <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+              {selectedFiles.map((file, idx) => {
+                const detected = autoDetectDocumentFolder(file.name, category);
+                const targetFolderDisplay =
+                  selectedFolder !== "auto" ? selectedFolder : detected;
+                return (
+                  <div
+                    key={file.name + idx}
+                    className="flex items-center gap-3 px-3 py-2 rounded-xl border border-border bg-background text-left hover:border-primary/40 transition"
+                  >
+                    {getFileIcon(file.name)}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-semibold text-foreground truncate">
+                        {file.name}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground flex items-center gap-2 mt-0.5">
+                        <span>{formatBytes(file.size)}</span>
+                        <span className="inline-flex items-center gap-1 text-primary/80 font-medium">
+                          <Folder className="size-3" /> {targetFolderDisplay}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-[10px] text-muted-foreground">
-                      {formatBytes(file.size)}
-                    </div>
+                    {uploadStatuses[file.name + file.size] === "uploading" && (
+                      <Loader2 className="size-4 animate-spin text-primary shrink-0" />
+                    )}
+                    {uploadStatuses[file.name + file.size] === "success" && (
+                      <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
+                    )}
+                    {uploadStatuses[file.name + file.size] === "error" && (
+                      <AlertTriangle className="size-4 text-destructive shrink-0" />
+                    )}
+                    {(!uploadStatuses[file.name + file.size] || uploadStatuses[file.name + file.size] === "idle") && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-6 rounded-full text-muted-foreground hover:text-destructive shrink-0"
+                        disabled={isUploading}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveFile(idx);
+                        }}
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    )}
                   </div>
-                  {uploadStatuses[file.name + file.size] === "uploading" && (
-                    <Loader2 className="size-4 animate-spin text-primary shrink-0" />
-                  )}
-                  {uploadStatuses[file.name + file.size] === "success" && (
-                    <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                  )}
-                  {uploadStatuses[file.name + file.size] === "error" && (
-                    <AlertTriangle className="size-4 text-destructive shrink-0" />
-                  )}
-                  {(!uploadStatuses[file.name + file.size] || uploadStatuses[file.name + file.size] === "idle") && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-6 rounded-full text-muted-foreground hover:text-destructive shrink-0"
-                      disabled={isUploading}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveFile(idx);
-                      }}
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Supported Types Badges */}
-        <div className="flex flex-wrap gap-1.5 justify-center py-1">
-          <span className="px-2 py-0.5 rounded-md bg-muted text-[10px] font-mono text-muted-foreground">
-            📐 CAD / DWG
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-muted text-[10px] font-mono text-muted-foreground">
-            📄 PDF Plans
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-muted text-[10px] font-mono text-muted-foreground">
-            🖼️ Photos
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-muted text-[10px] font-mono text-muted-foreground">
-            📊 Excel / CSV
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-muted text-[10px] font-mono text-muted-foreground">
-            📦 ZIP
-          </span>
-        </div>
-
-        {/* Category Tag Selector */}
+        {/* Target Folder Selector */}
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-foreground uppercase tracking-wider">
-            Document Category
+          <label className="text-xs font-semibold text-foreground flex items-center justify-between uppercase tracking-wider">
+            <span>Destination Folder</span>
+            {selectedFolder === "auto" && (
+              <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold lowercase flex items-center gap-1">
+                <Sparkles className="size-3" /> AI auto-organize
+              </span>
+            )}
           </label>
-          <div className="grid grid-cols-2 gap-2">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`text-xs px-3 py-2 rounded-lg border text-left font-medium transition-all ${
-                  category === cat
-                    ? "border-primary bg-primary/10 text-primary font-semibold shadow-xs"
-                    : "border-border bg-card text-muted-foreground hover:border-border hover:bg-accent/40"
-                }`}
-              >
-                {cat}
-              </button>
+          <select
+            value={selectedFolder}
+            onChange={(e) => setSelectedFolder(e.target.value)}
+            className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary/20"
+          >
+            <option value="auto">✨ Auto-organize by type (Bills, Quotes, Plans, Contracts...)</option>
+            {allFolderOptions.map((f) => (
+              <option key={f} value={f}>
+                📁 {f}
+              </option>
             ))}
-          </div>
+          </select>
         </div>
 
         {/* Actions */}

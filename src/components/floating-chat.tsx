@@ -3,7 +3,7 @@ import { MessageSquare, X, Send, ShoppingCart, CheckCircle2, Sparkles, Building2
 import { Link } from "@tanstack/react-router";
 import { usePageContext } from "@/lib/page-context";
 import { useQueryClient } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useFirstName } from "@/hooks/use-first-name";
@@ -115,7 +115,10 @@ export function FloatingChat() {
   const pollFeasibility = async (dealId: string) => {
     setPendingFeasibility({ dealId, state: "queued" });
     setStatus("tools");
-    setStatusLabel("Starting feasibility…");
+    setStatusLabel("Feasibility analysis in progress…");
+    toast.info("Feasibility analysis started", {
+      description: "You will be notified when the feasibility analysis is done.",
+    });
 
     const result = await runFeasibilityStream(dealId, (event) => {
       if (event.type === "status") {
@@ -130,6 +133,9 @@ export function FloatingChat() {
     setStatus("idle");
 
     if (result.type === "complete") {
+      toast.success("Feasibility analysis complete!", {
+        description: "Zoning and development standards have been analyzed.",
+      });
       if (result.summary) {
         setMessages((m) => [...m, { id: crypto.randomUUID(), role: "assistant", text: result.summary ?? "" }]);
         if (threadId) void persistChatMessage(threadId, "assistant", result.summary);
@@ -494,9 +500,7 @@ export function FloatingChat() {
                   <div className="space-y-2 max-w-[85%]">
                     {m.text && (
                       <div className="bg-secondary/70 text-foreground px-4 py-2.5 rounded-2xl rounded-bl-md shadow-sm ring-1 ring-border/50">
-                        <div className="prose prose-sm max-w-none text-foreground prose-p:my-1 prose-headings:my-1.5 text-sm leading-snug">
-                          <ReactMarkdown>{m.text}</ReactMarkdown>
-                        </div>
+                        <ChatMarkdown content={m.text} />
                       </div>
                     )}
                     {m.text && isReportable(m.text) && (
@@ -586,11 +590,21 @@ export function FloatingChat() {
             ))}
             {(isLoading || pendingFeasibility) && (
               <div className="flex justify-start">
-                <div className="bg-secondary/70 ring-1 ring-border/50 px-4 py-2.5 rounded-2xl rounded-bl-md shadow-sm flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-primary/60 animate-bounce [animation-delay:-0.3s]" />
-                  <span className="size-1.5 rounded-full bg-primary/60 animate-bounce [animation-delay:-0.15s]" />
-                  <span className="size-1.5 rounded-full bg-primary/60 animate-bounce" />
-                  <span className="text-xs text-muted-foreground ml-1.5">{statusLabel}</span>
+                <div className="bg-secondary/80 ring-1 ring-primary/20 px-4 py-3 rounded-2xl rounded-bl-md shadow-sm max-w-[85%] space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1">
+                      <span className="size-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
+                      <span className="size-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
+                      <span className="size-1.5 rounded-full bg-primary animate-bounce" />
+                    </span>
+                    <span className="text-xs font-semibold text-foreground">{statusLabel}</span>
+                  </div>
+                  {pendingFeasibility && (
+                    <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 border-t border-border/50 pt-1.5">
+                      <span className="size-1.5 rounded-full bg-emerald-500 shrink-0 shadow-[0_0_6px_theme(colors.emerald.500)]" />
+                      <span>Running in background — you will be notified once done.</span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

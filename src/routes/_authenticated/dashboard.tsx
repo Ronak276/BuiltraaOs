@@ -5,7 +5,7 @@ import { TopBar } from "@/components/app-shell";
 import { openForeman } from "@/components/floating-chat";
 import { DocumentUploadModal } from "@/components/document-upload-modal";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { toast } from "sonner";
 import {
   Briefcase,
@@ -131,6 +131,22 @@ function Dashboard() {
       return (data ?? []) as DealRow[];
     },
   });
+
+  useEffect(() => {
+    const channel = supabase
+      .channel("deals-dashboard-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "deals" },
+        () => {
+          void qc.invalidateQueries({ queryKey: ["deals"] });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [qc]);
 
   const { data: projects = [], isLoading: projectsLoading } = useQuery({
     queryKey: ["projects"],
@@ -505,8 +521,11 @@ function Dashboard() {
       <DocumentUploadModal
         open={uploadModalOpen}
         onOpenChange={setUploadModalOpen}
-        dealId={deals[0]?.id}
-        onSuccess={() => qc.invalidateQueries({ queryKey: ["deals-dashboard"] })}
+        dealId={deals.length === 1 ? deals[0]?.id : undefined}
+        onSuccess={() => {
+          qc.invalidateQueries({ queryKey: ["deals"] });
+          qc.invalidateQueries({ queryKey: ["deals-dashboard"] });
+        }}
       />
     </>
   );

@@ -602,14 +602,43 @@ export function buildInitialFeasibilityDealPatch(
   };
 }
 
+function formatDescriptionAsPoints(raw: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  if (raw.includes("\n- ") || raw.includes("\n* ")) return [raw];
+
+  // Split on sentence boundaries
+  const cleaned = raw.replace(/\r\n/g, "\n").trim();
+  const sentences = cleaned
+    .replace(/([.?!])\s+(?=[A-Z0-9])/g, "$1\n")
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (sentences.length <= 1) {
+    return [`- ${sentences[0]}`];
+  }
+
+  const out: string[] = [];
+  for (const s of sentences) {
+    const lower = s.toLowerCase();
+    if (lower.includes("unincorporated") || lower.includes("authority") || lower.includes("jurisdiction") || lower.includes("county")) {
+      out.push(`- **Jurisdiction & Authority:** ${s}`);
+    } else if (lower.includes("code includes") || lower.includes("districts") || lower.includes("residential") || lower.includes("zoning district")) {
+      out.push(`- **Applicable Districts:** ${s}`);
+    } else if (lower.includes("could not be verified") || lower.includes("without access") || lower.includes("pending") || lower.includes("appraiser") || lower.includes("gis")) {
+      out.push(`- **Verification Status:** ⚠️ ${s}`);
+    } else {
+      out.push(`- ${s}`);
+    }
+  }
+  return out;
+}
+
 // Composes the user-facing result message (Foreman chat bubble + deal-page
-// toast — both render this string verbatim). Hard rule: only fields that
-// were actually found appear; no sentinels and no "not found" lists ever
-// reach the user. The unverified case leads with the model's plain-language
-// zoning_description, which explains what was checked and why it came up
-// short.
+// toast — both render this string verbatim). Structured as clean bullet points.
 export function formatFeasibilitySummary(feas: Record<string, unknown>) {
   const setbacks = (feas.setbacks ?? {}) as Record<string, unknown>;
+  const county = (feas.county_property_data ?? {}) as Record<string, unknown>;
   const types = (feas.permitted_property_types as string[]) ?? [];
   const zoningCode = cleanZoningCode(feas.zoning_code);
   const description = typeof feas.zoning_description === "string" && feas.zoning_description.trim()
@@ -618,51 +647,127 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>) {
   const sourceUrl = typeof feas.zoning_source_url === "string" && feas.zoning_source_url.trim()
     ? feas.zoning_source_url.trim()
     : null;
+  const parcelId = typeof feas.parcel_id === "string" && feas.parcel_id.trim() ? feas.parcel_id.trim() : null;
+  const confidence = typeof feas.zoning_confidence === "string" ? feas.zoning_confidence : null;
 
   if (!zoningCode) {
-    return [
-      description ??
-        "I couldn't verify this parcel's zoning from official sources on this pass. You can re-run feasibility from the deal page, or our team can verify it manually.",
-      sourceUrl ? `Closest source found: ${sourceUrl}` : null,
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const lines: string[] = [
+      "### ⚠️ Feasibility & Zoning Summary",
+      "",
+    ];
+    if (description) {
+      lines.push("#### 📌 Findings & Status");
+      lines.push(...formatDescriptionAsPoints(description));
+    } else {
+      lines.push("- **Status:** ⚠️ Exact parcel zoning could not be verified automatically on this pass.");
+      lines.push("- **Next Step:** You can re-run feasibility or verify county GIS / property appraiser records.");
+    }
+    if (parcelId) {
+      lines.push("", `📌 **Parcel ID (APN):** \`${parcelId}\``);
+    }
+    if (sourceUrl) {
+      const displayUrl = sourceUrl.length > 55 ? `${sourceUrl.slice(0, 52)}...` : sourceUrl;
+      lines.push("", `🔗 **Source Reference:** [${displayUrl}](${sourceUrl})`);
+    }
+    return lines.join("\n");
   }
 
   const dim = (value: unknown, suffix = "′") => {
     const n = cleanDimension(value);
     return n === null ? null : `${n}${suffix}`;
   };
+
   const setbackParts = [
-    dim(setbacks.front) && `${dim(setbacks.front)} front`,
-    dim(setbacks.side) && `${dim(setbacks.side)} side`,
-    dim(setbacks.rear) && `${dim(setbacks.rear)} rear`,
+    dim(setbacks.front) && `**${dim(setbacks.front)}** Front`,
+    dim(setbacks.side) && `**${dim(setbacks.side)}** Side`,
+    dim(setbacks.rear) && `**${dim(setbacks.rear)}** Rear`,
   ].filter(Boolean) as string[];
-  const parcelId = typeof feas.parcel_id === "string" && feas.parcel_id.trim() ? feas.parcel_id.trim() : null;
-  const confidence = typeof feas.zoning_confidence === "string" ? feas.zoning_confidence : null;
 
-  const dimensionLine = [
-    setbackParts.length ? `Setbacks: ${setbackParts.join(" / ")}` : null,
-    dim(feas.max_height_ft) ? `Height limit: ${dim(feas.max_height_ft)}` : null,
-    cleanDimension(feas.max_lot_coverage_pct) !== null
-      ? `Lot coverage: up to ${cleanDimension(feas.max_lot_coverage_pct)}%`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const lotDims = [
+    dim(county.lot_width_ft) && `${dim(county.lot_width_ft)} W`,
+    dim(county.lot_depth_ft) && `${dim(county.lot_depth_ft)} D`,
+  ].filter(Boolean) as string[];
 
-  return [
-    description ? `Zoned ${zoningCode} — ${description}` : `Zoned ${zoningCode}.`,
-    dimensionLine || null,
-    types.length ? `Permitted: ${types.join(", ")}` : null,
-    parcelId ? `Parcel ID: ${parcelId}` : null,
-    confidence && confidence !== "high"
-      ? `Confidence is ${confidence} on this pass — some standards couldn't be confirmed from the code text yet.`
-      : null,
-    sourceUrl ? `Source: ${sourceUrl}` : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const lines: string[] = [];
+
+  // Title
+  lines.push("### 📋 Feasibility Analysis & Zoning Report");
+  lines.push("");
+
+  // Zoning District & Description
+  lines.push(`**Zoning District:** \`${zoningCode}\``);
+  if (description) {
+    lines.push("");
+    lines.push("#### 📝 Overview & Standards");
+    lines.push(...formatDescriptionAsPoints(description));
+  }
+
+  // Development Standards & Envelope
+  const envelopeItems: string[] = [];
+  if (setbackParts.length) {
+    envelopeItems.push(`- **Setbacks:** ${setbackParts.join(" · ")}`);
+  }
+  if (dim(feas.max_height_ft)) {
+    envelopeItems.push(`- **Max Height:** **${dim(feas.max_height_ft)}**`);
+  }
+  if (cleanDimension(feas.max_lot_coverage_pct) !== null) {
+    envelopeItems.push(`- **Lot Coverage:** Up to **${cleanDimension(feas.max_lot_coverage_pct)}%**`);
+  }
+  if (cleanDimension(feas.max_buildable_sf) !== null) {
+    envelopeItems.push(`- **Max Buildable Area:** **${Number(feas.max_buildable_sf).toLocaleString()} SF**`);
+  }
+  if (cleanDimension(county.lot_size_sf) !== null) {
+    const lotSizeStr = `${Number(county.lot_size_sf).toLocaleString()} SF`;
+    const dimsStr = lotDims.length ? ` (${lotDims.join(" × ")})` : "";
+    envelopeItems.push(`- **Lot Size:** **${lotSizeStr}**${dimsStr}`);
+  }
+
+  if (envelopeItems.length > 0) {
+    lines.push("");
+    lines.push("#### 📐 Development Standards & Envelope");
+    lines.push(...envelopeItems);
+  }
+
+  // Permitted Property Types
+  if (types.length > 0) {
+    lines.push("");
+    lines.push("#### 🏗️ Permitted Uses");
+    lines.push(...types.map((t) => `- ${t}`));
+  }
+
+  // Parcel & Verification Details
+  const parcelItems: string[] = [];
+  if (parcelId) {
+    parcelItems.push(`- **Parcel ID (APN):** \`${parcelId}\``);
+  }
+  if (feas.future_land_use && typeof feas.future_land_use === "string") {
+    parcelItems.push(`- **Future Land Use:** ${feas.future_land_use}`);
+  }
+  if (confidence) {
+    const confLower = confidence.toLowerCase();
+    const confBadge =
+      confLower === "high" || confLower === "verified"
+        ? "🟢 High (Official Records Verified)"
+        : confLower === "medium"
+        ? "🟡 Medium (Preliminary Verification)"
+        : "🟠 Low (Preliminary / Standards need confirmation)";
+    parcelItems.push(`- **Confidence Level:** ${confBadge}`);
+  }
+
+  if (parcelItems.length > 0) {
+    lines.push("");
+    lines.push("#### 📌 Parcel & Verification Details");
+    lines.push(...parcelItems);
+  }
+
+  // Source URL
+  if (sourceUrl) {
+    lines.push("");
+    const displayUrl = sourceUrl.length > 60 ? `${sourceUrl.slice(0, 57)}...` : sourceUrl;
+    lines.push(`🔗 **Source:** [${displayUrl}](${sourceUrl})`);
+  }
+
+  return lines.join("\n");
 }
 
 export type StaleJobCheckable = { feasibility_data: unknown; updated_at: string };

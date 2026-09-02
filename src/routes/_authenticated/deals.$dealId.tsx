@@ -16,7 +16,23 @@ import { runFeasibilityStream } from "@/lib/feasibility-client";
 import { OrdersList } from "@/components/orders-list";
 import { DocumentUploadModal } from "@/components/document-upload-modal";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
-import { deleteDealDocument } from "@/lib/documents.functions";
+import {
+  deleteDealDocument,
+  createDealCustomFolder,
+  deleteDealCustomFolder,
+  moveDealDocumentToFolder,
+  DEFAULT_DOCUMENT_FOLDERS,
+  autoDetectDocumentFolder,
+  getDealCustomFolders,
+} from "@/lib/documents.functions";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import {
   FileText,
   MapPin,
@@ -28,7 +44,12 @@ import {
   Activity as ActivityIcon,
   ShoppingBag,
   ListChecks,
+  Folder,
+  FolderPlus,
   FolderOpen,
+  FolderInput,
+  ChevronLeft,
+  Search,
   TrendingUp,
   Info,
   Plus,
@@ -46,6 +67,7 @@ import {
   Image as ImageIcon,
   FolderArchive,
   RefreshCw,
+  X,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -2379,7 +2401,7 @@ function PermitAICard({
   );
 }
 
-/* ============================== DOCUMENT VAULT ============================== */
+/* ============================== DOCUMENT VAULT WITH FOLDERS ============================== */
 
 type DocItem = {
   id: string;
@@ -2389,16 +2411,76 @@ type DocItem = {
   size?: number;
   type?: string;
   category?: string;
+  folder?: string;
   storage_path?: string;
 };
 
-function DocumentVault({ deal, onDocsChange }: { deal: { id: string; documents: unknown }; onDocsChange?: () => void }) {
-  const docs = Array.isArray(deal.documents) ? (deal.documents as DocItem[]) : [];
+const FOLDER_COLOR_MAP: Record<string, { bg: string; text: string; ring: string }> = {
+  "Building Plans": { bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", ring: "ring-blue-500/20" },
+  "Bills & Invoices": { bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", ring: "ring-amber-500/20" },
+  "Paid Bills & Receipts": { bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", ring: "ring-emerald-500/20" },
+  "Vendor Quotes & Estimates": { bg: "bg-violet-500/10", text: "text-violet-600 dark:text-violet-400", ring: "ring-violet-500/20" },
+  "Contracts & Legal": { bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", ring: "ring-indigo-500/20" },
+  "Permits & Compliance": { bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", ring: "ring-rose-500/20" },
+  "Surveys & Environmental": { bg: "bg-teal-500/10", text: "text-teal-600 dark:text-teal-400", ring: "ring-teal-500/20" },
+};
+
+const SUGGESTED_FOLDERS = [
+  "Building Plans",
+  "Bills & Invoices",
+  "Paid Bills & Receipts",
+  "Vendor Quotes & Estimates",
+  "Contracts & Legal",
+  "Permits & Compliance",
+  "Surveys & Environmental",
+  "Job Photos & Daily Logs",
+];
+
+function DocumentVault({
+  deal,
+  onDocsChange,
+}: {
+  deal: { id: string; documents: unknown; custom_folders?: unknown };
+  onDocsChange?: () => void;
+}) {
+  const docs = useMemo<DocItem[]>(() => {
+    return Array.isArray(deal.documents) ? (deal.documents as DocItem[]) : [];
+  }, [deal.documents]);
+
+  const [currentFolder, setCurrentFolder] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [newFolderModalOpen, setNewFolderModalOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
+  const [movingDoc, setMovingDoc] = useState<DocItem | null>(null);
   const [selectedDocForExtract, setSelectedDocForExtract] = useState<DocItem | null>(null);
 
+  // Combine default smart folders + user custom folders + any existing doc folder names
+  const allFolders = useMemo(() => {
+    const custom = getDealCustomFolders(deal.id);
+    const fromDocs = docs.map((d) => d.folder || autoDetectDocumentFolder(d.name, d.category)).filter(Boolean);
+    const combined = Array.from(new Set([...DEFAULT_DOCUMENT_FOLDERS, ...custom, ...fromDocs]));
+    return combined;
+  }, [deal.id, docs]);
+
+  // Compute document count and size per folder
+  const folderStats = useMemo(() => {
+    const map: Record<string, { count: number; size: number }> = {};
+    for (const f of allFolders) {
+      map[f] = { count: 0, size: 0 };
+    }
+    for (const d of docs) {
+      const f = d.folder || autoDetectDocumentFolder(d.name, d.category);
+      if (!map[f]) map[f] = { count: 0, size: 0 };
+      map[f].count += 1;
+      map[f].size += d.size || 0;
+    }
+    return map;
+  }, [allFolders, docs]);
+
   function formatBytes(bytes?: number) {
-    if (!bytes) return "";
+    if (!bytes) return "0 B";
     const k = 1024;
     const sizes = ["Bytes", "KB", "MB", "GB"];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
@@ -2407,7 +2489,7 @@ function DocumentVault({ deal, onDocsChange }: { deal: { id: string; documents: 
 
   function getDocIcon(name: string) {
     const ext = name.split(".").pop()?.toLowerCase();
-    if (ext === "dwg" || ext === "dxf" || ext === "rvt") {
+    if (ext === "dwg" || ext === "dxf" || ext === "rvt" || ext === "ifc") {
       return <Layers className="size-4 text-amber-500 shrink-0" />;
     }
     if (ext === "xlsx" || ext === "xls" || ext === "csv") {
@@ -2421,6 +2503,59 @@ function DocumentVault({ deal, onDocsChange }: { deal: { id: string; documents: 
     }
     return <FileText className="size-4 text-primary shrink-0" />;
   }
+
+  const handleCreateFolder = async (folderName: string) => {
+    const name = folderName.trim();
+    if (!name) return toast.error("Please enter a folder name.");
+    setIsCreatingFolder(true);
+    try {
+      await createDealCustomFolder({ dealId: deal.id, folderName: name });
+      toast.success(`Created folder "📁 ${name}"`);
+      setNewFolderName("");
+      setNewFolderModalOpen(false);
+      setCurrentFolder(name);
+      if (onDocsChange) onDocsChange();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to create folder.";
+      toast.error(msg);
+    } finally {
+      setIsCreatingFolder(false);
+    }
+  };
+
+  const handleDeleteFolder = async (folderName: string) => {
+    const ok = await confirm({
+      title: "Delete Folder",
+      description: `Are you sure you want to remove folder "${folderName}"? Documents inside will be kept in your vault.`,
+      confirmLabel: "Delete Folder",
+      destructive: true,
+    });
+    if (!ok) return;
+
+    try {
+      await deleteDealCustomFolder({ dealId: deal.id, folderName });
+      toast.success(`Removed folder "${folderName}"`);
+      if (currentFolder === folderName) setCurrentFolder(null);
+      if (onDocsChange) onDocsChange();
+    } catch (err) {
+      toast.error("Failed to remove folder");
+    }
+  };
+
+  const handleMoveDoc = async (doc: DocItem, targetFolder: string) => {
+    try {
+      await moveDealDocumentToFolder({
+        dealId: deal.id,
+        docId: doc.id,
+        targetFolder: targetFolder === "root" ? undefined : targetFolder,
+      });
+      toast.success(`Moved "${doc.name}" to 📁 ${targetFolder === "root" ? "Vault Root" : targetFolder}`);
+      setMovingDoc(null);
+      if (onDocsChange) onDocsChange();
+    } catch (err) {
+      toast.error("Failed to move document");
+    }
+  };
 
   const downloadFile = async (doc: DocItem) => {
     if (doc.url) {
@@ -2467,105 +2602,281 @@ function DocumentVault({ deal, onDocsChange }: { deal: { id: string; documents: 
     setSelectedDocForExtract({ ...doc, url: docUrl });
   };
 
+  // Filter documents based on currentFolder and search query
+  const displayedDocs = useMemo(() => {
+    let list = docs;
+    if (currentFolder) {
+      list = list.filter((d) => (d.folder || autoDetectDocumentFolder(d.name, d.category)) === currentFolder);
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(
+        (d) =>
+          d.name.toLowerCase().includes(q) ||
+          (d.category && d.category.toLowerCase().includes(q)) ||
+          (d.folder && d.folder.toLowerCase().includes(q))
+      );
+    }
+    return list;
+  }, [docs, currentFolder, searchQuery]);
+
   return (
-    <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
+    <div className="bg-card border border-border rounded-2xl p-5 sm:p-6 shadow-sm">
+      {/* Header row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 pb-4 border-b border-border">
         <div>
           <h2 className="font-display font-bold text-lg mb-1 flex items-center gap-2">
             <FolderOpen className="size-5 text-primary" /> Document Vault
+            <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+              {docs.length} {docs.length === 1 ? "file" : "files"}
+            </span>
           </h2>
-          <p className="text-sm text-muted-foreground">
-            Blueprints, CAD drawings, permits, contracts, and deliverables for this property.
+          <p className="text-xs sm:text-sm text-muted-foreground">
+            Blueprints, invoices, estimates, permits, and contracts organized into project folders.
           </p>
         </div>
-        <Button
-          onClick={() => setUploadModalOpen(true)}
-          className="brand-gradient text-white font-display font-bold text-xs uppercase tracking-wider px-4 py-2.5 rounded-xl shrink-0 shadow-md shadow-primary/20 hover:opacity-95 transition"
-        >
-          <Upload className="size-3.5 mr-1.5" /> Upload Document
-        </Button>
-      </div>
 
-      {docs.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-10 text-center bg-muted/20">
-          <FolderOpen className="size-10 text-muted-foreground mx-auto mb-3" />
-          <p className="text-sm font-semibold text-foreground mb-1">No documents uploaded yet</p>
-          <p className="text-xs text-muted-foreground mb-4 max-w-sm mx-auto">
-            Upload blueprints, CAD files (.dwg), permits, contracts, photos, or Excel budgets for this property.
-          </p>
+        <div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setUploadModalOpen(true)}
-            className="rounded-lg text-xs font-semibold"
+            onClick={() => setNewFolderModalOpen(true)}
+            className="rounded-xl text-xs font-semibold gap-1.5 border-border hover:bg-accent/60"
           >
-            <Upload className="size-3.5 mr-1.5 text-primary" /> Upload Your First Document
+            <FolderPlus className="size-3.5 text-primary" /> New Folder
+          </Button>
+
+          <Button
+            onClick={() => setUploadModalOpen(true)}
+            className="brand-gradient text-white font-display font-bold text-xs uppercase tracking-wider px-4 py-2 rounded-xl shrink-0 shadow-md shadow-primary/20 hover:opacity-95 transition"
+          >
+            <Upload className="size-3.5 mr-1.5" /> Upload Document
           </Button>
         </div>
-      ) : (
-        <ul className="space-y-2.5">
-          {docs.map((d) => (
-            <li
-              key={d.id}
-              className="flex items-center gap-3.5 px-4 py-3 rounded-xl border border-border bg-background hover:border-primary/40 transition shadow-xs group"
+      </div>
+
+      {/* Navigation Breadcrumb / Search row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+          {currentFolder ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setCurrentFolder(null)}
+                className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition"
+              >
+                <ChevronLeft className="size-4" /> Vault Root
+              </button>
+              <span className="text-muted-foreground">/</span>
+              <span className="text-primary inline-flex items-center gap-1.5">
+                <Folder className="size-4 text-primary" /> {currentFolder}
+              </span>
+              <span className="text-xs font-mono text-muted-foreground ml-1">
+                ({displayedDocs.length})
+              </span>
+            </div>
+          ) : (
+            <span className="text-xs font-display font-bold uppercase tracking-wider text-muted-foreground">
+              Folders &amp; Files
+            </span>
+          )}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search documents…"
+            className="pl-8 text-xs h-8 bg-background border-border rounded-lg"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
-              {getDocIcon(d.name)}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-foreground truncate">{d.name}</span>
-                  {d.category && (
-                    <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-mono font-semibold uppercase tracking-wider">
-                      {d.category}
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Root View: Folders Grid */}
+      {!currentFolder && !searchQuery && (
+        <div className="mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {allFolders.map((folderName) => {
+              const stats = folderStats[folderName] || { count: 0, size: 0 };
+              const color = FOLDER_COLOR_MAP[folderName] || {
+                bg: "bg-primary/10",
+                text: "text-primary",
+                ring: "ring-primary/20",
+              };
+              const isCustom = getDealCustomFolders(deal.id).includes(folderName);
+
+              return (
+                <div
+                  key={folderName}
+                  onClick={() => setCurrentFolder(folderName)}
+                  className="group relative cursor-pointer bg-background hover:bg-primary/[0.03] border border-border hover:border-primary/40 rounded-xl p-3.5 transition-all shadow-xs flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`size-10 rounded-xl ${color.bg} ${color.text} ring-1 ${color.ring} flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform`}
+                    >
+                      <Folder className="size-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold font-display text-foreground group-hover:text-primary transition truncate">
+                        {folderName}
+                      </div>
+                      <div className="text-[10px] font-mono text-muted-foreground mt-0.5">
+                        {stats.count} {stats.count === 1 ? "file" : "files"}
+                        {stats.size > 0 ? ` · ${formatBytes(stats.size)}` : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isCustom && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteFolder(folderName);
+                        }}
+                        title="Delete custom folder"
+                        className="opacity-0 group-hover:opacity-100 p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    )}
+                    <span className="text-muted-foreground/50 group-hover:text-primary transition">
+                      <ArrowRight className="size-3.5" />
                     </span>
-                  )}
+                  </div>
                 </div>
-                <div className="text-[11px] text-muted-foreground flex items-center gap-2 mt-0.5">
-                  <span>Added {new Date(d.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span>
-                  {d.size ? <span>· {formatBytes(d.size)}</span> : null}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Documents List — Only shown when inside a folder or during search */}
+      {(currentFolder || searchQuery) && (
+        <div>
+          {displayedDocs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border p-8 text-center bg-muted/10">
+              <FolderOpen className="size-8 text-muted-foreground mx-auto mb-2" />
+              <p className="text-xs font-semibold text-foreground mb-1">
+                {currentFolder ? `No documents in "📁 ${currentFolder}" yet` : "No documents match your search"}
+              </p>
+              <p className="text-[11px] text-muted-foreground mb-3 max-w-sm mx-auto">
+                {currentFolder
+                  ? `Upload blueprints, invoices, estimates, or contracts directly to ${currentFolder}.`
+                  : "Try searching with a different filename, extension, or category."}
+              </p>
+              {currentFolder && (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => handleExtractClick(d)}
-                  title="Extract line items to cost estimate using Claude AI"
-                  className="text-xs font-semibold gap-1.5 text-amber-700 dark:text-amber-400 border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 rounded-lg transition"
+                  onClick={() => setUploadModalOpen(true)}
+                  className="rounded-lg text-xs font-semibold"
                 >
-                  <Sparkles className="size-3.5 text-amber-500" /> Extract to Estimate
+                  <Upload className="size-3 mr-1.5 text-primary" /> Upload to this Folder
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => downloadFile(d)}
-                  className="text-xs font-medium gap-1.5 text-primary hover:text-primary hover:bg-primary/10 rounded-lg"
-                >
-                  <Download className="size-3.5" /> Download
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleDeleteDoc(d)}
-                  title="Delete Document"
-                  className="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+              )}
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {displayedDocs.map((d) => {
+                const assignedFolder = d.folder || autoDetectDocumentFolder(d.name, d.category);
+                return (
+                  <li
+                    key={d.id}
+                    className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-border bg-background hover:border-primary/40 transition shadow-xs group"
+                  >
+                    {getDocIcon(d.name)}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-foreground truncate">{d.name}</span>
+                        {assignedFolder && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground text-[9px] font-mono uppercase tracking-wider flex items-center gap-1">
+                            <Folder className="size-2.5" /> {assignedFolder}
+                          </span>
+                        )}
+                        {d.category && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[9px] font-mono font-semibold uppercase tracking-wider">
+                            {d.category}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground flex items-center gap-2 mt-0.5">
+                        <span>Added {new Date(d.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span>
+                        {d.size ? <span>· {formatBytes(d.size)}</span> : null}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleExtractClick(d)}
+                        title="Extract line items to cost estimate using Claude AI"
+                        className="text-[11px] font-semibold h-7 px-2.5 gap-1 text-amber-700 dark:text-amber-400 border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 rounded-lg transition"
+                      >
+                        <Sparkles className="size-3 text-amber-500" /> Extract
+                      </Button>
+
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => downloadFile(d)}
+                        className="text-[11px] font-medium h-7 px-2 gap-1 text-primary hover:text-primary hover:bg-primary/10 rounded-lg"
+                      >
+                        <Download className="size-3" /> Download
+                      </Button>
+
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setMovingDoc(d)}
+                        title="Move to Folder"
+                        className="size-7 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg"
+                      >
+                        <FolderInput className="size-3.5" />
+                      </Button>
+
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDeleteDoc(d)}
+                        title="Delete Document"
+                        className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
 
+      {/* Upload Modal */}
       <DocumentUploadModal
         open={uploadModalOpen}
         onOpenChange={setUploadModalOpen}
         dealId={deal.id}
+        targetFolder={currentFolder || undefined}
+        availableFolders={allFolders}
         onSuccess={() => {
           if (onDocsChange) onDocsChange();
         }}
       />
 
+      {/* Extraction Modal */}
       <DocumentExtractionModal
         open={!!selectedDocForExtract}
         onOpenChange={(open) => {
@@ -2578,6 +2889,115 @@ function DocumentVault({ deal, onDocsChange }: { deal: { id: string; documents: 
         dealId={deal.id}
         category={selectedDocForExtract?.category}
       />
+
+      {/* Create Folder Dialog */}
+      <Dialog open={newFolderModalOpen} onOpenChange={setNewFolderModalOpen}>
+        <DialogContent className="sm:max-w-md rounded-2xl p-6 bg-card border border-border shadow-xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg font-bold flex items-center gap-2">
+              <FolderPlus className="size-5 text-primary" /> Create New Folder
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Create a custom folder for this property to organize submittals, vendor files, or permits.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            <div>
+              <label className="text-xs font-semibold text-foreground uppercase tracking-wider block mb-1">
+                Folder Name
+              </label>
+              <Input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="e.g. Electrical Submittals, Phase 1 Drawings…"
+                className="text-sm rounded-lg"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleCreateFolder(newFolderName);
+                }}
+              />
+            </div>
+
+            <div>
+              <div className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1.5">
+                Suggested Presets:
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SUGGESTED_FOLDERS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setNewFolderName(s)}
+                    className="text-[11px] px-2.5 py-1 rounded-full border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/30 text-foreground transition"
+                  >
+                    + {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setNewFolderModalOpen(false)}
+              disabled={isCreatingFolder}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => handleCreateFolder(newFolderName)}
+              disabled={!newFolderName.trim() || isCreatingFolder}
+              className="brand-gradient text-white font-semibold"
+            >
+              {isCreatingFolder ? <Loader2 className="size-3.5 animate-spin mr-1" /> : <Plus className="size-3.5 mr-1" />}
+              Create Folder
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Move Document Dialog */}
+      <Dialog open={!!movingDoc} onOpenChange={(open) => !open && setMovingDoc(null)}>
+        <DialogContent className="sm:max-w-md rounded-2xl p-6 bg-card border border-border shadow-xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg font-bold flex items-center gap-2">
+              <FolderInput className="size-5 text-primary" /> Move Document
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Select destination folder for "{movingDoc?.name}".
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 py-2 max-h-60 overflow-y-auto">
+            {allFolders.map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => movingDoc && handleMoveDoc(movingDoc, f)}
+                className="w-full flex items-center justify-between p-2.5 rounded-xl border border-border hover:border-primary/40 hover:bg-primary/5 text-left text-xs font-medium transition"
+              >
+                <span className="flex items-center gap-2">
+                  <Folder className="size-4 text-primary" /> {f}
+                </span>
+                <span className="text-[10px] font-mono text-muted-foreground">
+                  {folderStats[f]?.count || 0} files
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button variant="outline" size="sm" onClick={() => setMovingDoc(null)}>
+              Cancel
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -3018,8 +3438,15 @@ function RunFeasibilityButton({
 // Realtime (subscribed in DealDetail) picks up the same update independent
 // of this call, so other open tabs stay in sync too.
 async function rerunFeasibility(dealId: string) {
+  toast.info("Feasibility analysis started", {
+    description: "You will be notified when the feasibility analysis is done.",
+  });
   const result = await runFeasibilityStream(dealId);
-  if (result.type === "error") {
+  if (result.type === "complete") {
+    toast.success("Feasibility analysis complete!", {
+      description: "Zoning and development standards have updated.",
+    });
+  } else if (result.type === "error") {
     toast.error("Feasibility failed", { description: result.error });
   }
 }

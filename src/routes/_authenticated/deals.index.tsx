@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { openForeman } from "@/components/floating-chat";
@@ -205,6 +205,22 @@ function DeveloperDealsPage() {
     },
   });
 
+  useEffect(() => {
+    const channel = supabase
+      .channel("deals-developer-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "deals" },
+        () => {
+          void qc.invalidateQueries({ queryKey: ["deals"] });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [qc]);
+
   const { data: deletedDeals = [], isLoading: deletedLoading } = useQuery({
     queryKey: ["deal-deletions"],
     enabled: showingDeleted,
@@ -262,7 +278,7 @@ function DeveloperDealsPage() {
     return deals.filter((d) => {
       if (lifecycleOf(d) !== lifecycle) return false;
       if (isPipeline && pipelineViewOf(d) !== pipelineView) return false;
-      if (isPipeline && stageFilter !== "All" && d.status !== stageFilter) return false;
+      if (isPipeline && stageFilter !== "All" && (d.status ?? "").toLowerCase().trim() !== stageFilter.toLowerCase().trim()) return false;
       if (isPipeline && decisionFilter !== "All") {
         if (decisionFilter === "Open" && d.decision) return false;
         if (decisionFilter !== "Open" && d.decision !== decisionFilter) return false;
@@ -584,11 +600,21 @@ function BoardView({
     if (id) onMoveStage(id, stage);
   };
 
+  const normalizedStageSet = useMemo(() => new Set(stages.map((s) => s.toLowerCase().trim())), [stages]);
+
   return (
     <div className="px-4 sm:px-6 lg:px-8 pb-10 overflow-x-auto">
       <div className="flex gap-4 min-w-max">
-        {stages.map((stage) => {
-          const items = deals.filter((d) => d.status === stage);
+        {stages.map((stage, idx) => {
+          const isFirstStage = idx === 0;
+          const stageNorm = stage.toLowerCase().trim();
+          const items = deals.filter((d) => {
+            const dStatus = (d.status ?? "").toLowerCase().trim();
+            if (dStatus === stageNorm) return true;
+            // Fallback: If a deal has a status not matching any column on the board, show it in the first stage so it's never hidden
+            if (isFirstStage && (!dStatus || !normalizedStageSet.has(dStatus))) return true;
+            return false;
+          });
           const isOver = dragOver === stage;
           return (
             <div
@@ -978,6 +1004,7 @@ function greetingForHour(): string {
 
 function LandownerPropertyPage() {
   const firstName = useFirstName();
+  const qc = useQueryClient();
   const { data: deals = [], isLoading } = useQuery({
     queryKey: ["deals"],
     queryFn: async () => {
@@ -989,6 +1016,22 @@ function LandownerPropertyPage() {
       return (data ?? []) as Deal[];
     },
   });
+
+  useEffect(() => {
+    const channel = supabase
+      .channel("deals-landowner-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "deals" },
+        () => {
+          void qc.invalidateQueries({ queryKey: ["deals"] });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [qc]);
   const [deleteTarget, setDeleteTarget] = useState<DeletableDeal | null>(null);
 
   const addProperty = () => openForeman();

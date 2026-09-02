@@ -6,9 +6,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import ReactMarkdown from "react-markdown";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { FileDown } from "lucide-react";
 import { exportChatAnswerToPdf } from "@/lib/chat-report-export";
+import { runFeasibilityStream } from "@/lib/feasibility-client";
 
 function isReportableAnswer(text: string) {
   const t = text.trim();
@@ -82,6 +83,8 @@ function ChatInner({ threadId }: { threadId: string }) {
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [statusLabel, setStatusLabel] = useState("Thinking…");
+  const [pendingFeasibility, setPendingFeasibility] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -146,10 +149,50 @@ function ChatInner({ threadId }: { threadId: string }) {
         }),
       });
       if (!res.ok) throw new Error(await res.text());
-      const data = (await res.json()) as { text: string };
+      const data = (await res.json()) as {
+        text: string;
+        created_deal_id?: string | null;
+        queued_feasibility_deal_id?: string | null;
+      };
       const aText = data.text || "Done.";
       setMessages((m) => [...m, { id: crypto.randomUUID(), role: "assistant", content: aText }]);
       void persist("assistant", aText);
+
+      if (data.created_deal_id) {
+        qc.invalidateQueries({ queryKey: ["deals"] });
+      }
+
+      if (data.queued_feasibility_deal_id) {
+        setPendingFeasibility(true);
+        setStatusLabel("Feasibility analysis in progress…");
+        toast.info("Feasibility analysis started", {
+          description: "You will be notified when the feasibility analysis is done.",
+        });
+        void (async () => {
+          const result = await runFeasibilityStream(data.queued_feasibility_deal_id!, (event) => {
+            if (event.type === "status") {
+              setStatusLabel(event.message);
+            }
+          });
+          qc.invalidateQueries({ queryKey: ["deals"] });
+          qc.invalidateQueries({ queryKey: ["deal", data.queued_feasibility_deal_id] });
+          setPendingFeasibility(false);
+          if (result.type === "complete") {
+            toast.success("Feasibility analysis complete!", {
+              description: "Zoning and development standards have been analyzed.",
+            });
+            if (result.summary) {
+              setMessages((m) => [
+                ...m,
+                { id: crypto.randomUUID(), role: "assistant", content: result.summary ?? "" },
+              ]);
+              void persist("assistant", result.summary);
+            }
+          } else if (result.type === "error") {
+            toast.error("Feasibility failed", { description: result.error.slice(0, 240) });
+          }
+        })();
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Foreman failed");
     } finally {
@@ -252,9 +295,7 @@ function ChatInner({ threadId }: { threadId: string }) {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <div className="prose prose-sm max-w-none text-foreground text-sm leading-relaxed">
-                      <ReactMarkdown>{m.content}</ReactMarkdown>
-                    </div>
+                    <ChatMarkdown content={m.content} />
                     {isReportableAnswer(m.content) && (
                       <button
                         type="button"
@@ -269,13 +310,25 @@ function ChatInner({ threadId }: { threadId: string }) {
                 )}
               </div>
             ))}
-            {loading && (
+            {(loading || pendingFeasibility) && (
               <div className="max-w-3xl mx-auto">
-                <div className="bg-secondary inline-flex items-center gap-1.5 px-4 py-3 rounded-[20px] rounded-bl-[6px]">
-                  <span className="size-1.5 rounded-full bg-muted-foreground/60 animate-bounce [animation-delay:-0.3s]" />
-                  <span className="size-1.5 rounded-full bg-muted-foreground/60 animate-bounce [animation-delay:-0.15s]" />
-                  <span className="size-1.5 rounded-full bg-muted-foreground/60 animate-bounce" />
-                  <span className="text-xs text-muted-foreground ml-1.5">Thinking…</span>
+                <div className="bg-secondary/80 ring-1 ring-primary/20 px-4 py-3 rounded-[20px] rounded-bl-[6px] max-w-md space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1">
+                      <span className="size-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
+                      <span className="size-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
+                      <span className="size-1.5 rounded-full bg-primary animate-bounce" />
+                    </span>
+                    <span className="text-xs font-semibold text-foreground">
+                      {pendingFeasibility ? statusLabel : "Thinking…"}
+                    </span>
+                  </div>
+                  {pendingFeasibility && (
+                    <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 border-t border-border/50 pt-1.5">
+                      <span className="size-1.5 rounded-full bg-emerald-500 shrink-0 shadow-[0_0_6px_theme(colors.emerald.500)]" />
+                      <span>Running in background — you will be notified once done.</span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
