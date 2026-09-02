@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { SpineCategory, CSI_COST_CODES } from "./cost-categories";
+import { SpineCategory, CSI_COST_CODES, getSpineCategory } from "./cost-categories";
 
 export type ExtractedFinancialLine = {
   id: string;
@@ -440,6 +440,7 @@ export async function getOrCreateEstimateForDeal(dealId: string): Promise<string
       deal_id: dealId,
       owner_id: userId,
       name: title,
+      estimate_type: "spine",
     } as any)
     .select("id")
     .single();
@@ -614,12 +615,17 @@ export async function postExtractedLinesToEstimate({
       unitCost = Math.round((total / qty) * 100) / 100;
     }
 
+    const spineCode = l.spineCategory || "CON";
+    const spineCat = getSpineCategory(spineCode);
+    const spineLabel = `${spineCat.code} · ${spineCat.name}`;
+    const subcatLabel = l.subcategory || l.categoryName || spineCat.subcategories[0]?.name || "General";
+
     return {
       estimate_id: estimateId,
       owner_id: userId,
       category: "materials" as const,
-      category_name: l.subcategory || l.categoryName || "General Requirements",
-      line_type: "Material",
+      category_name: spineLabel,
+      line_type: subcatLabel,
       description: l.costCode ? `[${l.costCode}] ${l.description}` : l.description,
       details: docName ? `Source: ${docName}` : null,
       quantity: qty,

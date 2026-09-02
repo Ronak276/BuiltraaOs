@@ -10,11 +10,46 @@ import * as React from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { toast } from "sonner";
-import { Trash2, ChevronDown, ChevronRight, Plus, SlidersHorizontal, FileDown, FileSpreadsheet, GripVertical, Receipt } from "lucide-react";
+import {
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  SlidersHorizontal,
+  FileDown,
+  FileSpreadsheet,
+  GripVertical,
+  Receipt,
+  Sparkles,
+  Layers,
+  CheckCircle2,
+  FileText,
+  ExternalLink,
+  Loader2,
+  Check,
+  ChevronsUpDown,
+} from "lucide-react";
 import { exportEstimateToPdf, exportEstimateToExcel } from "@/lib/estimate-export";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  SpineCategory,
+  SPINE_CATEGORIES,
+  getSpineCategory,
+  getAllSubcategories,
+  findCostCodeForSubcategory,
+  CSI_COST_CODES,
+} from "@/lib/cost-categories";
 import {
   DndContext,
   PointerSensor,
@@ -35,6 +70,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -57,11 +93,65 @@ import { deriveLineCosting, rollupCosting, money } from "@/lib/estimate-costing"
 import { NumericInput } from "@/components/ui/numeric-input";
 
 type Category = "labor" | "materials" | "equipment";
-const TYPE_OPTIONS = ["Labor", "Materials", "Equipment", "Subcontractor", "Other"];
+
+const SPINE_ORDER: SpineCategory[] = ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"];
+
+export function resolveItemSpineCategory(it: any): SpineCategory {
+  const catName = String(it.category_name || "").trim();
+  const lineType = String(it.line_type || "").trim();
+  const desc = String(it.description || "").trim();
+
+  // 1. Explicit Category Name always takes absolute top priority
+  if (catName) {
+    for (const code of SPINE_ORDER) {
+      const def = SPINE_CATEGORIES[code];
+      if (
+        catName.toUpperCase() === code ||
+        catName.toUpperCase().startsWith(`${code} `) ||
+        catName.toUpperCase().startsWith(`${code}·`) ||
+        catName.toUpperCase().startsWith(`${code} ·`) ||
+        catName.toUpperCase().startsWith(`${code} -`) ||
+        catName.toUpperCase().startsWith(`${code}:`) ||
+        catName.toUpperCase().startsWith(`[${code}`) ||
+        catName.toLowerCase() === def.name.toLowerCase() ||
+        catName.toLowerCase().startsWith(def.name.toLowerCase())
+      ) {
+        return code;
+      }
+    }
+  }
+
+  // 2. Line Type / Subcategory matching against known taxonomy
+  if (lineType) {
+    const allSubs = getAllSubcategories();
+    const foundSub = allSubs.find((s) => s.name.toLowerCase() === lineType.toLowerCase());
+    if (foundSub) return foundSub.category;
+  }
+
+  // 3. Description cost-code tag (e.g. "[ACQ-100]" or "[FIN-400]")
+  for (const code of SPINE_ORDER) {
+    if (desc.toUpperCase().startsWith(`[${code}`)) {
+      return code;
+    }
+  }
+
+  // 4. Keyword heuristics fallback
+  const combined = `${catName} ${lineType} ${desc}`.toUpperCase();
+  if (/ACQUISITION|LAND PURCHASE|TITLE|ESCROW|DEED|COMMISSION.*BUY/i.test(combined)) return "ACQ";
+  if (/PRE-DEV|PRE-DEVELOPMENT|ARCHITECT|ENGINEER|PERMIT|IMPACT FEE|ENTITLE|SURVEY|GEOTECH/i.test(combined)) return "PRE";
+  if (/FINANCING|LOAN|ORIGINATION|LENDER|INTEREST|APPRAISAL|DRAW/i.test(combined)) return "FIN";
+  if (/HOLDING|PROPERTY TAX|TAX.*BILL|INSURANCE|BUILDER.*RISK|UTILITIES|HOA|SECURITY/i.test(combined)) return "HOLD";
+  if (/DISPOSITION|SELLER.*CLOSING|LISTING|STAGING|WARRANTY/i.test(combined)) return "DIS";
+  if (/REVENUE|CONTRACT PRICE|SALE PRICE|GROSS SALE/i.test(combined)) return "REV";
+  if (/CONSTRUCTION|HARD COST|FRAMING|CONCRETE|PLUMBING|ELECTRICAL|HVAC|ROOF|DRYWALL|PAINT|FINISH|MASONRY|SITE WORK|EARTHWORK/i.test(combined)) return "CON";
+
+  return "CON";
+}
 
 type ColKey =
   | "description"
-  | "type"
+  | "category"
+  | "subcategory"
   | "vendor"
   | "qty"
   | "unit"
@@ -80,7 +170,8 @@ type ColKey =
 /** `tracking` columns are the live budget columns, hidden until cost tracking is switched on. */
 const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tracking?: boolean }[] = [
   { key: "description", label: "Description" },
-  { key: "type", label: "Type", construction_only: true },
+  { key: "category", label: "Category" },
+  { key: "subcategory", label: "Subcategory" },
   { key: "vendor", label: "Assignee" },
   { key: "qty", label: "Qty" },
   { key: "unit", label: "Unit" },
@@ -176,26 +267,48 @@ function EstimateDetail() {
     },
   });
 
-  const groupKeyOf = (it: any) =>
-    isConstruction ? ((it.category_name as string) ?? "Uncategorized") : ((it.category as Category) ?? "materials");
+  const [activeSpineFilter, setActiveSpineFilter] = useState<string>("ALL");
+
+  const groupKeyOf = (it: any) => resolveItemSpineCategory(it);
+
+  const spineGroups = useMemo(() => {
+    const map: Record<SpineCategory, typeof localItems> = {
+      ACQ: [],
+      PRE: [],
+      CON: [],
+      FIN: [],
+      HOLD: [],
+      DIS: [],
+      REV: [],
+    };
+
+    for (const it of localItems) {
+      const spine = resolveItemSpineCategory(it);
+      map[spine].push(it);
+    }
+
+    return SPINE_ORDER.map((code) => {
+      const def = SPINE_CATEGORIES[code];
+      return {
+        code,
+        name: `${def.code} · ${def.name.toUpperCase()}`,
+        title: def.name,
+        shortName: def.shortName,
+        def,
+        items: map[code],
+      };
+    });
+  }, [localItems]);
 
   const groups = useMemo(() => {
-    if (isConstruction) {
-      const map = new Map<string, typeof localItems>();
-      for (const it of localItems) {
-        const k = (it.category_name as string) ?? "Uncategorized";
-        if (!map.has(k)) map.set(k, []);
-        map.get(k)!.push(it);
-      }
-      return Array.from(map.entries()).map(([name, list]) => ({ name, items: list }));
+    if (activeSpineFilter === "ALL") {
+      const withItems = spineGroups.filter((g) => g.items.length > 0);
+      return withItems.length > 0
+        ? withItems
+        : spineGroups.filter((g) => ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"].includes(g.code));
     }
-    const g: Record<Category, typeof localItems> = { labor: [], materials: [], equipment: [] };
-    for (const it of localItems) {
-      const c = (it.category as Category) ?? "materials";
-      g[c].push(it);
-    }
-    return (["labor", "materials", "equipment"] as Category[]).map((name) => ({ name, items: g[name] }));
-  }, [localItems, isConstruction]);
+    return spineGroups.filter((g) => g.code === activeSpineFilter);
+  }, [spineGroups, activeSpineFilter]);
 
   // ---------- Cost tracking (bills, actuals, projections) ----------
   const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId);
@@ -206,7 +319,8 @@ function EstimateDetail() {
   // Column visibility state
   const [visibleCols, setVisibleCols] = useState<Record<ColKey, boolean>>({
     description: true,
-    type: true,
+    category: true,
+    subcategory: true,
     vendor: true,
     qty: true,
     unit: true,
@@ -233,17 +347,16 @@ function EstimateDetail() {
 
   const isVisible = (k: ColKey) => {
     if (!visibleCols[k]) return false;
-    if (k === "type" && !isConstruction) return false;
     if (TRACKING_COLS.includes(k) && !trackingOn) return false;
     return true;
   };
 
   // Collapsed categories state
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const allCollapsed = groups.length > 0 && groups.every((g) => collapsed[g.name]);
+  const allCollapsed = groups.length > 0 && groups.every((g) => collapsed[g.code]);
   const toggleAll = () => {
     const next: Record<string, boolean> = {};
-    for (const g of groups) next[g.name] = !allCollapsed;
+    for (const g of groups) next[g.code] = !allCollapsed;
     setCollapsed(next);
   };
 
@@ -251,8 +364,8 @@ function EstimateDetail() {
   const lineTotal = (i: any) => lineCost(i) * (1 + Number(i.markup_pct ?? 0) / 100);
   const subtotalFor = (list: typeof items) => list.reduce((s, i) => s + lineCost(i), 0);
   const totalWithMarkupFor = (list: typeof items) => list.reduce((s, i) => s + lineTotal(i), 0);
-  const subtotal = groups.reduce((s, g) => s + subtotalFor(g.items), 0);
-  const markedUpSubtotal = groups.reduce((s, g) => s + totalWithMarkupFor(g.items), 0);
+  const subtotal = spineGroups.reduce((s, g) => s + subtotalFor(g.items), 0);
+  const markedUpSubtotal = spineGroups.reduce((s, g) => s + totalWithMarkupFor(g.items), 0);
   const tax = markedUpSubtotal * (Number(estimate?.tax_pct ?? 0) / 100);
   const margin = (markedUpSubtotal + tax) * (Number(estimate?.margin_pct ?? 0) / 100);
   const total = markedUpSubtotal + tax + margin;
@@ -263,23 +376,25 @@ function EstimateDetail() {
     qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
   };
 
-  const addItem = async (categoryName: string, category: Category = "materials") => {
+  const addItem = async (spineCode: SpineCategory, subcategoryName?: string, customDesc?: string) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
+    const catDef = SPINE_CATEGORIES[spineCode] || SPINE_CATEGORIES.CON;
+    const subcat = subcategoryName || catDef.subcategories[0]?.name || "General";
+    const defaultCostCode = catDef.subcategories.find((s) => s.name === subcat)?.defaultCostCode || `${spineCode}-100`;
+
     const payload: Record<string, unknown> = {
       estimate_id: estimateId,
       owner_id: user.id,
-      category,
-      description: "New item",
+      category: "materials",
+      category_name: `${catDef.code} · ${catDef.name}`,
+      line_type: subcat,
+      description: customDesc || `[${defaultCostCode}] New ${subcat} item`,
       quantity: 1,
       unit: "ea",
       unit_cost: 0,
       markup_pct: 0,
     };
-    if (isConstruction) {
-      payload.category_name = categoryName;
-      payload.line_type = "Material";
-    }
     const { error } = await supabase.from("estimate_items").insert(payload as never);
     if (error) {
       toast.error(error.message);
@@ -289,8 +404,10 @@ function EstimateDetail() {
     await stampEdit();
   };
 
-
   const updateItem = async (id: string, patch: Partial<{ description: string; details: string; quantity: number; unit: string; unit_cost: number; markup_pct: number; category: "labor" | "materials" | "equipment"; line_type: string; category_name: string; actual_cost: number; cost_to_complete: number | null; is_complete: boolean }>) => {
+    setLocalItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, ...patch } : it))
+    );
     await supabase.from("estimate_items").update(patch).eq("id", id);
     qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
     await stampEdit();
@@ -309,14 +426,13 @@ function EstimateDetail() {
     qc.invalidateQueries({ queryKey: ["estimates"] });
   };
 
-
   // ---------- Drag & drop ----------
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
   const findContainer = (id: string): string | null => {
     if (id.startsWith("group:")) return id.slice("group:".length);
     const it = localItems.find((x) => x.id === id);
-    return it ? groupKeyOf(it) : null;
+    return it ? resolveItemSpineCategory(it) : null;
   };
 
   const handleDragOver = (e: DragOverEvent) => {
@@ -331,11 +447,11 @@ function EstimateDetail() {
     setLocalItems((prev) => {
       const active = prev.find((x) => x.id === activeId);
       if (!active) return prev;
-      // Re-tag the active item's group locally.
-      const patched: any = { ...active };
-      if (isConstruction) patched.category_name = overContainer;
-      else patched.category = overContainer;
-      // Determine insertion index: before the over item, or end if container drop.
+      const targetCatDef = SPINE_CATEGORIES[overContainer as SpineCategory] || SPINE_CATEGORIES.CON;
+      const patched: any = {
+        ...active,
+        category_name: `${targetCatDef.code} · ${targetCatDef.name}`,
+      };
       const without = prev.filter((x) => x.id !== activeId);
       const overIndex = overId.startsWith("group:")
         ? without.length
@@ -355,7 +471,6 @@ function EstimateDetail() {
     const activeContainer = groupKeyOf(activeItem);
     const overContainer = findContainer(overId) ?? activeContainer;
 
-    // Reorder within the (already-updated) target container.
     let updated = localItems;
     if (!overId.startsWith("group:") && activeId !== overId) {
       const containerItems = localItems.filter((x) => groupKeyOf(x) === overContainer);
@@ -369,17 +484,16 @@ function EstimateDetail() {
       }
     }
 
-    // Persist: renumber sort_order in affected containers; update category for moved item.
     const affected = new Set<string>([activeContainer, overContainer]);
     const updates: Promise<unknown>[] = [];
     for (const container of affected) {
       const list = updated.filter((x) => groupKeyOf(x) === container);
       list.forEach((it, idx) => {
-        const patch: Record<string, unknown> = { sort_order: idx };
-        if (it.id === activeId && activeContainer !== overContainer) {
-          if (isConstruction) patch.category_name = overContainer;
-          else patch.category = overContainer;
-        }
+        const targetCatDef = SPINE_CATEGORIES[container as SpineCategory] || SPINE_CATEGORIES.CON;
+        const patch: Record<string, unknown> = {
+          sort_order: idx,
+          category_name: `${targetCatDef.code} · ${targetCatDef.name}`,
+        };
         updates.push(Promise.resolve(supabase.from("estimate_items").update(patch as never).eq("id", it.id)));
       });
     }
@@ -393,8 +507,6 @@ function EstimateDetail() {
   };
 
   if (!estimate) return <div className="p-8 text-muted-foreground">Loading...</div>;
-
-  const existingCategoryNames = Array.from(new Set(groups.map((g) => g.name)));
 
   return (
     <>
@@ -470,6 +582,46 @@ function EstimateDetail() {
           </div>
         </div>
 
+        {/* Spine Categories Filter Bar (R1 / R2 Framework) */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+          <button
+            type="button"
+            onClick={() => setActiveSpineFilter("ALL")}
+            className={`px-3 py-1.5 rounded-full text-xs font-mono font-semibold transition border flex items-center gap-2 shrink-0 ${
+              activeSpineFilter === "ALL"
+                ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                : "bg-card text-muted-foreground hover:text-foreground border-border/80"
+            }`}
+          >
+            <span>All</span>
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${activeSpineFilter === "ALL" ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"}`}>
+              {localItems.length}
+            </span>
+          </button>
+          {SPINE_ORDER.map((code) => {
+            const def = SPINE_CATEGORIES[code];
+            const count = spineGroups.find((g) => g.code === code)?.items.length ?? 0;
+            const isActive = activeSpineFilter === code;
+            return (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setActiveSpineFilter(code)}
+                className={`px-3 py-1.5 rounded-full text-xs font-mono font-semibold transition border flex items-center gap-2 shrink-0 ${
+                  isActive
+                    ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                    : "bg-card text-foreground hover:bg-muted/30 border-border/80"
+                }`}
+              >
+                <span className={isActive ? "text-white" : def.colorClass}>{code}</span>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${isActive ? "bg-white/20 text-white" : "bg-muted text-muted-foreground"}`}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Toolbar */}
         <div className="no-print flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -494,7 +646,7 @@ function EstimateDetail() {
               </PopoverTrigger>
               <PopoverContent align="start" className="w-60 p-2 space-y-1">
                 {ALL_COLUMNS.filter(
-                  (c) => (!c.construction_only || isConstruction) && (!c.tracking || trackingOn),
+                  (c) => (!c.tracking || trackingOn),
                 ).map((c) => (
                   <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer text-sm">
                     <Checkbox
@@ -518,9 +670,7 @@ function EstimateDetail() {
               <FileSpreadsheet className="size-3.5 mr-1.5" /> Excel
             </Button>
             <AddItemDialog
-              existingCategories={existingCategoryNames}
-              isConstruction={!!isConstruction}
-              onAdd={(cat, base) => addItem(cat, base)}
+              onAdd={(spine, sub, desc) => addItem(spine, sub, desc)}
             />
           </div>
         </div>
@@ -542,20 +692,23 @@ function EstimateDetail() {
 
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
         {groups.map((grp) => {
-          const isOpen = !collapsed[grp.name];
+          const isOpen = !collapsed[grp.code];
           const itemIds = grp.items.map((i) => i.id);
           return (
-            <div key={grp.name} className="print-card bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-              <div className="relative pl-4 sm:pl-5 pr-4 sm:pr-6 py-3.5 border-b border-border flex flex-wrap gap-3 justify-between items-center bg-muted/30">
-                <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-accent-yellow/70" />
+            <div key={grp.code} className="print-card bg-card border border-border rounded-xl overflow-hidden shadow-sm">
+              <div className="relative pl-4 sm:pl-5 pr-4 sm:pr-6 py-3.5 border-b border-border flex flex-wrap gap-3 justify-between items-center bg-muted/20">
+                <span aria-hidden className={`absolute inset-y-0 left-0 w-1.5 ${grp.def.colorClass.replace("text-", "bg-")}`} />
                 <button
-                  onClick={() => setCollapsed((s) => ({ ...s, [grp.name]: !s[grp.name] }))}
-                  className="flex items-center gap-2 text-left hover:text-accent-yellow min-w-0"
+                  onClick={() => setCollapsed((s) => ({ ...s, [grp.code]: !s[grp.code] }))}
+                  className="flex items-center gap-2.5 text-left hover:opacity-80 min-w-0"
                 >
                   <span className="no-print">
                     {isOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                   </span>
-                  <h3 className="font-display font-bold text-sm uppercase tracking-widest truncate">{grp.name}</h3>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${grp.def.badgeClass}`}>
+                    {grp.code}
+                  </span>
+                  <h3 className="font-display font-bold text-sm uppercase tracking-wider text-foreground truncate">{grp.def.name}</h3>
                   <span className="text-[10px] font-mono text-muted-foreground shrink-0">({grp.items.length})</span>
                 </button>
                 <div className="flex items-center gap-4">
@@ -576,8 +729,8 @@ function EstimateDetail() {
                     Subtotal <span className="text-muted-foreground">·</span> ${subtotalFor(grp.items).toLocaleString(undefined, { maximumFractionDigits: 2 })}
                   </span>
                   <button
-                    onClick={() => addItem(grp.name, (grp.name as Category) ?? "materials")}
-                    className="no-print text-[10px] font-mono uppercase text-accent-yellow hover:underline flex items-center gap-1"
+                    onClick={() => addItem(grp.code)}
+                    className="no-print text-[10px] font-mono uppercase text-primary hover:underline flex items-center gap-1 font-semibold"
                   >
                     <Plus className="size-3" /> Add
                   </button>
@@ -587,101 +740,132 @@ function EstimateDetail() {
                 <div className={`overflow-x-auto ${isOpen ? "" : "hidden print-open"}`}>
                   <table className="w-full text-left text-xs table-fixed">
                     <colgroup>
-                      <col className="w-8" />
-                      {isVisible("description") && <col className="min-w-[28rem]" style={{ width: "40%" }} />}
-                      {isVisible("type") && <col className="w-32" />}
-                      {isVisible("vendor") && <col className="w-40" />}
-                      {isVisible("qty") && <col className="w-16" />}
-                      {isVisible("unit") && <col className="w-16" />}
-                      {isVisible("unit_cost") && <col className="w-24" />}
-                      {isVisible("cost_total") && <col className="w-24" />}
-                      {isVisible("markup") && <col className="w-20" />}
-                      {isVisible("total") && <col className="w-28" />}
-                      {isVisible("bills") && <col className="w-16" />}
-                      {isVisible("actual_cost") && <col className="w-28" />}
-                      {isVisible("actual_remaining") && <col className="w-28" />}
-                      {isVisible("cost_to_complete") && <col className="w-28" />}
-                      {isVisible("complete") && <col className="w-20" />}
-                      {isVisible("projected_cost") && <col className="w-28" />}
-                      {isVisible("projected_remaining") && <col className="w-32" />}
-                      <col className="w-10" />
+                      <col className="w-7" />
+                      {isVisible("description") && <col className="w-auto min-w-[160px]" />}
+                      {isVisible("category") && <col className="w-24 sm:w-28" />}
+                      {isVisible("subcategory") && <col className="w-32 sm:w-36" />}
+                      {isVisible("vendor") && <col className="w-24 sm:w-28" />}
+                      {isVisible("qty") && <col className="w-14" />}
+                      {isVisible("unit") && <col className="w-12" />}
+                      {isVisible("unit_cost") && <col className="w-20" />}
+                      {isVisible("cost_total") && <col className="w-20" />}
+                      {isVisible("markup") && <col className="w-16" />}
+                      {isVisible("total") && <col className="w-22" />}
+                      {isVisible("bills") && <col className="w-12" />}
+                      {isVisible("actual_cost") && <col className="w-20" />}
+                      {isVisible("actual_remaining") && <col className="w-22" />}
+                      {isVisible("cost_to_complete") && <col className="w-20" />}
+                      {isVisible("complete") && <col className="w-12" />}
+                      {isVisible("projected_cost") && <col className="w-20" />}
+                      {isVisible("projected_remaining") && <col className="w-22" />}
+                      <col className="w-7" />
                     </colgroup>
 
                     <thead className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider bg-muted/20 border-b border-border/60">
                       <tr>
-                        <th className="px-2 py-2 no-print"></th>
-                        {isVisible("description") && <th className="px-4 py-2 font-medium text-left">Description</th>}
-                        {isVisible("type") && <th className="px-4 py-2 font-medium text-left">Type</th>}
-                        {isVisible("vendor") && <th className="px-4 py-2 font-medium text-left">Assignee</th>}
-                        {isVisible("qty") && <th className="px-4 py-2 font-medium text-right">Qty</th>}
-                        {isVisible("unit") && <th className="px-4 py-2 font-medium text-left">Unit</th>}
-                        {isVisible("unit_cost") && <th className="px-4 py-2 font-medium text-right">Unit Cost</th>}
-                        {isVisible("cost_total") && <th className="px-4 py-2 font-medium text-right">Cost Total</th>}
-                        {isVisible("markup") && <th className="px-4 py-2 font-medium text-right">Markup %</th>}
-                        {isVisible("total") && <th className="px-4 py-2 font-medium text-right">Total</th>}
-                        {isVisible("bills") && <th className="px-3 py-2 font-medium text-center">Bills</th>}
-                        {isVisible("actual_cost") && <th className="px-4 py-2 font-medium text-right">Actual Cost</th>}
-                        {isVisible("actual_remaining") && <th className="px-4 py-2 font-medium text-right">Actual Budget Rem.</th>}
-                        {isVisible("cost_to_complete") && <th className="px-4 py-2 font-medium text-right">Cost To Complete</th>}
-                        {isVisible("complete") && <th className="px-3 py-2 font-medium text-center">Complete</th>}
-                        {isVisible("projected_cost") && <th className="px-4 py-2 font-medium text-right">Projected Cost</th>}
-                        {isVisible("projected_remaining") && <th className="px-4 py-2 font-medium text-right">Projected Budget Rem.</th>}
-                        <th className="px-2 py-2 no-print"></th>
+                        <th className="px-1 py-1.5 no-print"></th>
+                        {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left">Description</th>}
+                        {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left">Category</th>}
+                        {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left">Subcategory</th>}
+                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left">Assignee</th>}
+                        {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right">Qty</th>}
+                        {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left">Unit</th>}
+                        {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right">Unit Cost</th>}
+                        {isVisible("cost_total") && <th className="px-2 py-1.5 font-medium text-right">Cost Total</th>}
+                        {isVisible("markup") && <th className="px-2 py-1.5 font-medium text-right">Markup %</th>}
+                        {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right">Total</th>}
+                        {isVisible("bills") && <th className="px-1.5 py-1.5 font-medium text-center">Bills</th>}
+                        {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right">Actual Cost</th>}
+                        {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right">Actual Rem.</th>}
+                        {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right">To Complete</th>}
+                        {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center">Done</th>}
+                        {isVisible("projected_cost") && <th className="px-2 py-1.5 font-medium text-right">Proj. Cost</th>}
+                        {isVisible("projected_remaining") && <th className="px-2 py-1.5 font-medium text-right">Proj. Rem.</th>}
+                        <th className="px-1 py-1.5 no-print"></th>
                       </tr>
                     </thead>
                     <SortableContext items={itemIds} strategy={verticalListSortingStrategy}>
-                      <DroppableTbody groupName={grp.name}>
+                      <DroppableTbody groupName={grp.code}>
                         {grp.items.map((it) => (
                           <SortableRow key={it.id} id={it.id}>
                             {(handle) => (
                               <>
-                                <td className="px-1 py-2 align-top no-print">
+                                <td className="px-1 py-1.5 align-middle no-print">
                                   <button
                                     {...handle.attributes}
                                     {...handle.listeners}
-                                    className="cursor-grab active:cursor-grabbing text-muted-foreground/60 hover:text-foreground touch-none"
+                                    className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-foreground touch-none"
                                     aria-label="Drag to reorder"
                                   >
                                     <GripVertical className="size-3.5" />
                                   </button>
                                 </td>
                                 {isVisible("description") && (
-                                  <td className="px-4 py-2 align-top">
-                                    <div className="flex items-start gap-2">
+                                  <td className="px-2 py-1.5 align-middle">
+                                    <div className="flex items-center gap-1.5 min-w-0">
                                       <BenchmarkDot flag={(it as any).benchmark_flag} basis={(it as any).benchmark_basis} />
-                                      <div className="flex-1 min-w-0">
+                                      <div className="flex-1 min-w-0 flex items-center gap-1.5">
                                         <input
                                           key={"t" + it.description}
                                           defaultValue={it.description}
                                           onBlur={(e) => { if (e.currentTarget.value !== it.description) updateItem(it.id, { description: e.currentTarget.value }); }}
-                                          className="print-input w-full bg-transparent text-foreground font-semibold focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-2 py-1 rounded"
+                                          className="print-input w-full bg-transparent text-foreground font-semibold text-xs focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1 py-0.5 rounded truncate"
+                                          placeholder="Description"
+                                          title={it.description}
                                         />
-                                        <textarea
-                                          key={"d" + ((it as any).details ?? "")}
-                                          defaultValue={(it as any).details ?? ""}
-                                          placeholder="Add description / scope notes…"
-                                          rows={2}
-                                          onBlur={(e) => { if (e.currentTarget.value !== ((it as any).details ?? "")) updateItem(it.id, { details: e.currentTarget.value }); }}
-                                          className="print-input mt-1 w-full bg-transparent text-muted-foreground placeholder:text-muted-foreground/60 text-[11px] leading-snug focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-2 py-1 rounded resize-y whitespace-pre-wrap"
-                                        />
-                                        {(it as any).benchmark_basis && (
-                                          <p className="mt-1 text-[10px] font-mono text-muted-foreground/80 px-2">{(it as any).benchmark_basis}</p>
+                                        {(it as any).details && (
+                                          <SourceDocIcon details={(it as any).details} dealId={(estimate as any).deal_id} />
                                         )}
                                       </div>
                                     </div>
                                   </td>
                                 )}
-                                {isVisible("type") && (
-                                  <td className="px-4 py-2 align-top">
-                                    <SelectCell
-                                      value={(it.line_type as string) ?? ""}
-                                      options={TYPE_OPTIONS}
-                                      onChange={(v) => updateItem(it.id, { line_type: v })}
+                                {isVisible("category") && (
+                                  <td className="px-1 py-1.5 align-middle">
+                                    <CategoryDropdown
+                                      currentSpine={resolveItemSpineCategory(it)}
+                                      onSelect={(newSpine) => {
+                                        const def = SPINE_CATEGORIES[newSpine];
+                                        const firstSub = def?.subcategories[0]?.name || "General";
+                                        const newCostCode = def?.subcategories[0]?.defaultCostCode || `${newSpine}-100`;
+
+                                        let newDesc = it.description;
+                                        if (/^\[[A-Z0-9-]+\]\s*/.test(newDesc)) {
+                                          newDesc = newDesc.replace(/^\[[A-Z0-9-]+\]\s*/, `[${newCostCode}] `);
+                                        }
+
+                                        updateItem(it.id, {
+                                          category_name: `${def.code} · ${def.name}`,
+                                          line_type: firstSub,
+                                          description: newDesc,
+                                        });
+                                        toast.success(`Moved to ${def.code} · ${def.name}`);
+                                      }}
+                                    />
+                                  </td>
+                                )}
+                                {isVisible("subcategory") && (
+                                  <td className="px-1 py-1.5 align-middle">
+                                    <SubcategoryDropdown
+                                      currentSpine={resolveItemSpineCategory(it)}
+                                      currentSub={(it.line_type as string) || ""}
+                                      onSelect={(newSub) => {
+                                        const spine = resolveItemSpineCategory(it);
+                                        const newCostCode = findCostCodeForSubcategory(spine, newSub);
+                                        let newDesc = it.description;
+                                        if (/^\[[A-Z0-9-]+\]\s*/.test(newDesc)) {
+                                          newDesc = newDesc.replace(/^\[[A-Z0-9-]+\]\s*/, `[${newCostCode}] `);
+                                        }
+                                        updateItem(it.id, {
+                                          line_type: newSub,
+                                          description: newDesc,
+                                        });
+                                      }}
                                     />
                                   </td>
                                 )}
                                 {isVisible("vendor") && (
-                                  <td className="px-2 py-2 align-top">
+                                  <td className="px-1.5 py-1.5 align-middle">
                                     <VendorPicker
                                       value={(it as any).vendor_id ?? null}
                                       onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
@@ -689,25 +873,25 @@ function EstimateDetail() {
                                   </td>
                                 )}
                                 {isVisible("qty") && (
-                                  <td className="px-4 py-2 align-top text-right tabular-nums font-mono"><Cell value={String(it.quantity)} type="number" onBlur={(v) => updateItem(it.id, { quantity: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.quantity)} type="number" onBlur={(v) => updateItem(it.id, { quantity: Number(v) })} /></td>
                                 )}
                                 {isVisible("unit") && (
-                                  <td className="px-4 py-2 align-top"><Cell value={it.unit ?? ""} onBlur={(v) => updateItem(it.id, { unit: v })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle"><Cell value={it.unit ?? ""} onBlur={(v) => updateItem(it.id, { unit: v })} /></td>
                                 )}
                                 {isVisible("unit_cost") && (
-                                  <td className="px-4 py-2 align-top text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
                                 )}
                                 {isVisible("cost_total") && (
-                                  <td className="px-4 py-2 align-top text-right font-mono tabular-nums text-muted-foreground">${lineCost(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums text-muted-foreground">${lineCost(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                                 )}
                                 {isVisible("markup") && (
-                                  <td className="px-4 py-2 align-top text-right tabular-nums font-mono"><Cell value={String((it as any).markup_pct ?? 0)} type="number" onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String((it as any).markup_pct ?? 0)} type="number" onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
                                 )}
                                 {isVisible("total") && (
-                                  <td className="px-4 py-2 align-top text-right font-mono font-semibold tabular-nums text-accent-yellow">${lineTotal(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow">${lineTotal(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                                 )}
                                 {isVisible("bills") && (
-                                  <td className="px-3 py-2 align-top text-center">
+                                  <td className="px-1.5 py-1.5 align-middle text-center">
                                     <EstimateBillsDialog
                                       estimateId={estimateId}
                                       itemId={it.id}
@@ -718,10 +902,10 @@ function EstimateDetail() {
                                   </td>
                                 )}
                                 {isVisible("actual_cost") && (
-                                  <td className="px-4 py-2 align-top text-right tabular-nums font-mono">
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono">
                                     {costing(it).actualFromBills || costing(it).actualFromCompletion ? (
                                       <span
-                                        className="block px-2 py-1 text-accent-yellow"
+                                        className="block px-1 py-0.5 text-accent-yellow"
                                         title={
                                           costing(it).actualFromBills
                                             ? "Rolled up from the bills on this line"
@@ -741,14 +925,14 @@ function EstimateDetail() {
                                 )}
 
                                 {isVisible("actual_remaining") && (
-                                  <td className={`px-4 py-2 align-top text-right font-mono tabular-nums ${costing(it).actualRemaining < 0 ? "text-destructive" : "text-muted-foreground"}`}>
+                                  <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums ${costing(it).actualRemaining < 0 ? "text-destructive" : "text-muted-foreground"}`}>
                                     {money(costing(it).actualRemaining)}
                                   </td>
                                 )}
                                 {isVisible("cost_to_complete") && (
-                                  <td className="px-4 py-2 align-top text-right tabular-nums font-mono">
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono">
                                     {costing(it).isComplete ? (
-                                      <span className="block px-2 py-1 text-muted-foreground">{money(0)}</span>
+                                      <span className="block px-1 py-0.5 text-muted-foreground">{money(0)}</span>
                                     ) : (
                                       <Cell
                                         value={
@@ -766,7 +950,7 @@ function EstimateDetail() {
                                   </td>
                                 )}
                                 {isVisible("complete") && (
-                                  <td className="px-3 py-2 align-top text-center">
+                                  <td className="px-1.5 py-1.5 align-middle text-center">
                                     <Checkbox
                                       checked={!!(it as any).is_complete}
                                       onCheckedChange={(v) => updateItem(it.id, { is_complete: !!v })}
@@ -775,22 +959,26 @@ function EstimateDetail() {
                                   </td>
                                 )}
                                 {isVisible("projected_cost") && (
-                                  <td className="px-4 py-2 align-top text-right font-mono tabular-nums font-semibold">
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums font-semibold">
                                     {money(costing(it).projectedCost)}
                                   </td>
                                 )}
                                 {isVisible("projected_remaining") && (
-                                  <td className={`px-4 py-2 align-top text-right font-mono tabular-nums ${costing(it).projectedRemaining < 0 ? "text-destructive" : "text-emerald-600"}`}>
+                                  <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums ${costing(it).projectedRemaining < 0 ? "text-destructive" : "text-emerald-600"}`}>
                                     {money(costing(it).projectedRemaining)}
                                   </td>
                                 )}
-                                <td className="px-2 py-2 align-top no-print"><button onClick={() => deleteItem(it.id)} className="text-muted-foreground/60 hover:text-destructive"><Trash2 className="size-3.5" /></button></td>
+                                <td className="px-1 py-1.5 align-middle text-center no-print">
+                                  <button onClick={() => deleteItem(it.id)} className="text-muted-foreground/50 hover:text-destructive p-1 rounded">
+                                    <Trash2 className="size-3.5" />
+                                  </button>
+                                </td>
                               </>
                             )}
                           </SortableRow>
                         ))}
                         {grp.items.length === 0 && (
-                          <tr><td colSpan={20} className="px-6 py-6 text-center text-muted-foreground">Drop items here or click ADD.</td></tr>
+                          <tr><td colSpan={20} className="px-6 py-4 text-center text-muted-foreground">Drop items here or click ADD.</td></tr>
                         )}
                       </DroppableTbody>
                     </SortableContext>
@@ -859,6 +1047,116 @@ function BenchmarkDot({ flag, basis }: { flag?: "high" | "in_range" | "low" | nu
 }
 
 
+function SourceDocIcon({ details, dealId }: { details: string; dealId?: string | null }) {
+  const [loading, setLoading] = useState(false);
+  const rawName = details.replace(/^Source:\s*/i, "").trim();
+  if (!rawName) return null;
+
+  const handleClick = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+
+    // 1. Direct Web URLs
+    if (rawName.startsWith("http://") || rawName.startsWith("https://")) {
+      window.open(rawName, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    // 2. Bundled Sample Documents
+    const sampleFiles = [
+      "ALTA_Settlement_Statement_Sample.jpg",
+      "Apex_Lumber_Invoice_Sample.jpg",
+      "Builders_Risk_Insurance_Binder_Sample.jpg",
+      "Tri_Valley_Multi_Trade_Invoice_Low_Confidence_Sample.jpg",
+    ];
+
+    const cleanBaseName = rawName.split("/").pop() || rawName;
+    if (
+      rawName.startsWith("/sample-documents/") ||
+      sampleFiles.some((s) => s.toLowerCase() === cleanBaseName.toLowerCase())
+    ) {
+      window.open(`/sample-documents/${cleanBaseName}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let storagePath: string | null = null;
+
+      // 3. Query Deal Document Vault for exact storage path
+      if (dealId) {
+        const { data } = await supabase
+          .from("deal_documents")
+          .select("storage_path, name")
+          .eq("deal_id", dealId)
+          .or(`name.ilike.%${cleanBaseName}%,storage_path.ilike.%${cleanBaseName}%`)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (data?.storage_path) {
+          storagePath = data.storage_path;
+        }
+      }
+
+      if (!storagePath) {
+        const { data } = await supabase
+          .from("deal_documents")
+          .select("storage_path, name")
+          .or(`name.ilike.%${cleanBaseName}%,storage_path.ilike.%${cleanBaseName}%`)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (data?.storage_path) {
+          storagePath = data.storage_path;
+        }
+      }
+
+      // If rawName itself was stored as a path
+      if (!storagePath && rawName.includes("/")) {
+        storagePath = rawName;
+      }
+
+      // 4. Generate signed URL from Supabase Storage
+      if (storagePath) {
+        const { data, error } = await supabase.storage
+          .from("deal-files")
+          .createSignedUrl(storagePath, 60 * 60);
+
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
+      }
+
+      // Fallback: check public sample route
+      window.open(`/sample-documents/${cleanBaseName}`, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not open document");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      disabled={loading}
+      className="inline-flex items-center justify-center size-5 rounded text-primary hover:text-primary hover:bg-primary/10 transition shrink-0 group/doc"
+      title={`Open Source: ${rawName}`}
+      aria-label={`Open Source Document: ${rawName}`}
+    >
+      {loading ? (
+        <Loader2 className="size-3 animate-spin text-primary" />
+      ) : (
+        <FileText className="size-3.5 group-hover/doc:scale-110 transition-transform" />
+      )}
+    </button>
+  );
+}
+
 function fmtDate(s: string | null | undefined) {
   if (!s) return "—";
   const d = new Date(s);
@@ -891,7 +1189,7 @@ function Field({ label, value, onChange }: { label: string; value: string; onCha
 }
 
 function Cell({ value, type = "text", onBlur, multiline, placeholder }: { value: string; type?: string; onBlur: (v: string) => void; multiline?: boolean; placeholder?: string }) {
-  const baseCls = "w-full min-w-0 bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-2 py-1 rounded cursor-text print-input";
+  const baseCls = "w-full min-w-0 bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1.5 py-0.5 text-xs rounded cursor-text print-input";
   const numericCls = type === "number" ? " text-right tabular-nums font-mono" : "";
   if (multiline) {
     return (
@@ -924,117 +1222,212 @@ function Cell({ value, type = "text", onBlur, multiline, placeholder }: { value:
       onBlur={(e) => { if (e.currentTarget.value !== value) onBlur(e.currentTarget.value); }}
       className={baseCls + numericCls}
     />
-
   );
 }
 
-function SelectCell({ value, options, onChange }: { value: string; options: string[]; onChange: (v: string) => void }) {
-  const match = options.find((o) => o.toLowerCase() === value.toLowerCase());
-  const current = match ?? (value || "");
+function CategoryDropdown({
+  currentSpine,
+  onSelect,
+}: {
+  currentSpine: SpineCategory;
+  onSelect: (newSpine: SpineCategory) => void;
+}) {
+  const currentDef = SPINE_CATEGORIES[currentSpine] || SPINE_CATEGORIES.CON;
+
   return (
-    <Select value={current} onValueChange={onChange}>
-      <SelectTrigger className="h-8 text-xs bg-transparent border-border">
-        <SelectValue placeholder="Select…" />
+    <Select value={currentSpine} onValueChange={(v) => onSelect(v as SpineCategory)}>
+      <SelectTrigger className="h-7 text-xs bg-transparent border-border/80 px-1.5 py-0 flex items-center gap-1 min-w-0">
+        <span className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold shrink-0 ${currentDef.badgeClass}`}>
+          {currentSpine}
+        </span>
+        <span className="truncate font-semibold text-foreground text-xs">{currentDef.shortName}</span>
       </SelectTrigger>
-      <SelectContent>
-        {!match && value && <SelectItem value={value}>{value}</SelectItem>}
-        {options.map((o) => (
-          <SelectItem key={o} value={o}>{o}</SelectItem>
+      <SelectContent className="bg-card border-border shadow-lg">
+        {SPINE_ORDER.map((code) => {
+          const def = SPINE_CATEGORIES[code];
+          return (
+            <SelectItem key={code} value={code} className="text-xs py-1.5">
+              <div className="flex items-center gap-2">
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${def.badgeClass}`}>
+                  {code}
+                </span>
+                <span className="font-medium text-foreground">{def.name}</span>
+              </div>
+            </SelectItem>
+          );
+        })}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function SubcategoryDropdown({
+  currentSpine,
+  currentSub,
+  onSelect,
+}: {
+  currentSpine: SpineCategory;
+  currentSub: string;
+  onSelect: (newSub: string) => void;
+}) {
+  const spineDef = SPINE_CATEGORIES[currentSpine] || SPINE_CATEGORIES.CON;
+  const canonicalSubs = spineDef.subcategories || [];
+
+  const allOptions = [
+    ...canonicalSubs.map((s) => ({
+      name: s.name,
+      code: s.defaultCostCode,
+    })),
+    ...(currentSpine === "CON"
+      ? CSI_COST_CODES.map((c) => ({
+          name: c.category,
+          code: c.code,
+        }))
+      : []),
+  ];
+
+  const matched = allOptions.find(
+    (o) => o.name.toLowerCase() === currentSub.toLowerCase()
+  );
+
+  return (
+    <Select
+      value={matched ? matched.name : currentSub || allOptions[0]?.name || ""}
+      onValueChange={(v) => onSelect(v)}
+    >
+      <SelectTrigger className="h-7 text-xs bg-transparent border-border/80 px-1.5 py-0 min-w-0">
+        <span className="truncate text-foreground text-xs font-medium">
+          {currentSub || allOptions[0]?.name || "Select subcategory…"}
+        </span>
+      </SelectTrigger>
+      <SelectContent className="bg-card border-border shadow-lg max-h-72">
+        {allOptions.map((opt) => (
+          <SelectItem key={opt.code + opt.name} value={opt.name} className="text-xs py-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono text-[10px] text-primary shrink-0 font-semibold">
+                [{opt.code}]
+              </span>
+              <span className="truncate font-medium">{opt.name}</span>
+            </div>
+          </SelectItem>
         ))}
+        {!matched && currentSub && (
+          <SelectItem value={currentSub} className="text-xs py-1.5">
+            <span className="truncate">{currentSub}</span>
+          </SelectItem>
+        )}
       </SelectContent>
     </Select>
   );
 }
 
 function AddItemDialog({
-  existingCategories,
-  isConstruction,
   onAdd,
 }: {
-  existingCategories: string[];
-  isConstruction: boolean;
-  onAdd: (categoryName: string, base: Category) => Promise<void> | void;
+  onAdd: (spineCategory: SpineCategory, subcategoryName: string, customDesc?: string) => Promise<void> | void;
 }) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<"existing" | "new">("existing");
-  const [selected, setSelected] = useState<string>(existingCategories[0] ?? "");
-  const [newName, setNewName] = useState("");
-  const [base, setBase] = useState<Category>("materials");
+  const [selectedSpine, setSelectedSpine] = useState<SpineCategory>("CON");
+  const [selectedSub, setSelectedSub] = useState<string>("");
+  const [customDesc, setCustomDesc] = useState("");
+
+  const currentCatDef = SPINE_CATEGORIES[selectedSpine];
+  const subcategories = currentCatDef?.subcategories || [];
+
+  useEffect(() => {
+    if (subcategories.length > 0 && (!selectedSub || !subcategories.some((s) => s.name === selectedSub))) {
+      setSelectedSub(subcategories[0]?.name || "");
+    }
+  }, [selectedSpine, subcategories]);
 
   const submit = async () => {
-    const categoryName = mode === "new" ? newName.trim() : selected;
-    if (!categoryName) {
-      toast.error("Category is required");
-      return;
-    }
-    await onAdd(categoryName, isConstruction ? "materials" : base);
+    const sub = selectedSub || subcategories[0]?.name || "General";
+    await onAdd(selectedSpine, sub, customDesc.trim() || undefined);
     setOpen(false);
-    setNewName("");
-    setMode("existing");
+    setCustomDesc("");
   };
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" className="gap-1.5">
+        <Button size="sm" className="gap-1.5 brand-gradient text-white font-semibold shadow-sm">
           <Plus className="size-3.5" /> Add line item
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg rounded-2xl bg-card border-border">
         <DialogHeader>
-          <DialogTitle>Add line item</DialogTitle>
+          <DialogTitle className="font-display font-bold text-lg flex items-center gap-2">
+            <Sparkles className="size-5 text-amber-500" /> Add Line Item to Estimate
+          </DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground">
+            Select the Cost Code Spine Category and trade subcategory for this cost item.
+          </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
-          {isConstruction ? (
-            <>
-              <div className="flex gap-2 text-xs">
-                <button
-                  onClick={() => setMode("existing")}
-                  className={`px-3 py-1.5 rounded border ${mode === "existing" ? "border-accent-yellow text-accent-yellow" : "border-border text-muted-foreground"}`}
-                >
-                  Existing category
-                </button>
-                <button
-                  onClick={() => setMode("new")}
-                  className={`px-3 py-1.5 rounded border ${mode === "new" ? "border-accent-yellow text-accent-yellow" : "border-border text-muted-foreground"}`}
-                >
-                  New category
-                </button>
-              </div>
-              {mode === "existing" ? (
-                <div className="space-y-1.5">
-                  <Label>Category</Label>
-                  <Select value={selected} onValueChange={setSelected}>
-                    <SelectTrigger><SelectValue placeholder="Select a category" /></SelectTrigger>
-                    <SelectContent>
-                      {existingCategories.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <Label>New category name</Label>
-                  <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Pool & Spa" />
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="space-y-1.5">
-              <Label>Category</Label>
-              <Select value={base} onValueChange={(v) => setBase(v as Category)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="labor">Labor</SelectItem>
-                  <SelectItem value="materials">Materials</SelectItem>
-                  <SelectItem value="equipment">Equipment</SelectItem>
-                </SelectContent>
-              </Select>
+        <div className="space-y-4 py-2">
+          {/* Spine Category Selector */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-mono uppercase text-muted-foreground">Cost Code Spine Category</Label>
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+              {SPINE_ORDER.map((code) => {
+                const def = SPINE_CATEGORIES[code];
+                const isSel = selectedSpine === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSpine(code);
+                      const first = SPINE_CATEGORIES[code]?.subcategories[0]?.name || "";
+                      setSelectedSub(first);
+                    }}
+                    className={`p-2 rounded-xl border text-left transition flex flex-col justify-between ${
+                      isSel
+                        ? "border-primary bg-primary/10 ring-1 ring-primary"
+                        : "border-border bg-muted/20 hover:bg-muted/40"
+                    }`}
+                  >
+                    <span className={`text-[10px] font-mono font-bold ${def.colorClass}`}>{code}</span>
+                    <span className="text-[11px] font-semibold text-foreground truncate mt-0.5">{def.shortName}</span>
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
+
+          {/* Subcategory Selector */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-mono uppercase text-muted-foreground">Trade / Subcategory</Label>
+            <Select value={selectedSub} onValueChange={setSelectedSub}>
+              <SelectTrigger className="text-xs bg-muted/30 border-border">
+                <SelectValue placeholder="Select a subcategory" />
+              </SelectTrigger>
+              <SelectContent>
+                {subcategories.map((s) => (
+                  <SelectItem key={s.id} value={s.name} className="text-xs">
+                    <span className="font-mono text-primary mr-1.5">[{s.defaultCostCode}]</span>
+                    {s.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Custom Description */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-mono uppercase text-muted-foreground">Line Description (Optional)</Label>
+            <Input
+              value={customDesc}
+              onChange={(e) => setCustomDesc(e.target.value)}
+              placeholder="e.g. 2x6 Exterior Wall Studs framing lumber"
+              className="text-xs bg-muted/30 border-border"
+            />
+          </div>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={submit}>Add item</Button>
+        <DialogFooter className="gap-2 sm:gap-0">
+          <Button variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button size="sm" onClick={submit} className="brand-gradient text-white font-semibold">
+            Add to {selectedSpine}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

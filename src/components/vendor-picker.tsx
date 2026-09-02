@@ -58,8 +58,8 @@ export function VendorPicker({
           type="button"
           aria-label="Assignee (vendor)"
           className={cn(
-            "flex w-full items-center gap-1.5 rounded border border-transparent bg-transparent px-2 text-left text-xs hover:border-input focus:border-input focus:outline-none",
-            size === "sm" ? "h-8" : "h-9",
+            "flex w-full items-center gap-1.5 rounded border border-transparent bg-transparent px-1.5 text-left text-xs hover:border-input focus:border-input focus:outline-none",
+            size === "sm" ? "h-7" : "h-9",
             className,
           )}
         >

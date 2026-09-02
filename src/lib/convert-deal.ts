@@ -99,7 +99,9 @@ export async function setDealLifecycle(
   if (phase !== "pipeline") {
     projectId = await convertDealToProject(dealId);
   }
-  const { error } = await supabase.from("deals").update({ lifecycle: phase }).eq("id", dealId);
-  if (error) throw new Error(error.message);
+  if (projectId) {
+    const phaseLabel = DEAL_LIFECYCLE_LABELS[phase] || "Pre-Construction";
+    await supabase.from("projects").update({ current_phase: phaseLabel }).eq("id", projectId);
+  }
   return projectId;
 }

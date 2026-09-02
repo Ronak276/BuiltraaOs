@@ -60,7 +60,7 @@ type Deal = {
   owner_id: string;
   project_id: string | null;
   converted_to_project: boolean | null;
-  lifecycle: string | null;
+  lifecycle?: string | null;
 };
 
 /** Top-level portfolio phases. Each is a single stage — no sub-stages. */
@@ -125,9 +125,7 @@ function isUnderConstruction(d: Deal) {
 
 /** The phase a property currently sits in. */
 function lifecycleOf(d: Deal): Lifecycle {
-  const raw = (d.lifecycle ?? "pipeline") as Lifecycle;
-  if (ACTIVE_PHASES.includes(raw)) return raw;
-  // Legacy rows converted before phases existed.
+  if (d.lifecycle && ACTIVE_PHASES.includes(d.lifecycle as Lifecycle)) return d.lifecycle as Lifecycle;
   if (isUnderConstruction(d)) return "construction";
   return "pipeline";
 }
@@ -197,13 +195,51 @@ function DeveloperDealsPage() {
       const { data, error } = await supabase
         .from("deals")
         .select(
-          "id, address, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle",
+          "id, address, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project",
         )
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as Deal[];
     },
   });
+
+  const { data: projects = [] } = useQuery({
+    queryKey: ["projects"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("projects")
+        .select("id, name, deal_id, current_phase, status");
+      if (error) {
+        console.warn("[deals] Projects query warning:", error.message);
+        return [];
+      }
+      return data ?? [];
+    },
+  });
+
+  const projectByDealId = useMemo(() => {
+    const map = new Map<string, (typeof projects)[0]>();
+    for (const p of projects) {
+      if (p.deal_id) map.set(p.deal_id, p);
+    }
+    return map;
+  }, [projects]);
+
+  const resolveDealLifecycle = (d: Deal): Lifecycle => {
+    const linkedProj = d.project_id
+      ? projects.find((p) => p.id === d.project_id)
+      : projectByDealId.get(d.id);
+    if (linkedProj?.current_phase) {
+      const cp = linkedProj.current_phase.toLowerCase().replace(/[^a-z]/g, "");
+      if (cp.includes("pre")) return "preconstruction";
+      if (cp.includes("permit")) return "permitting";
+      if (cp.includes("construct")) return "construction";
+      if (cp.includes("disposit") || cp.includes("sale") || cp.includes("market")) return "disposition";
+      if (cp.includes("complet") || cp.includes("close")) return "completed";
+    }
+    if (isUnderConstruction(d)) return "construction";
+    return "pipeline";
+  };
 
   useEffect(() => {
     const channel = supabase
@@ -243,18 +279,18 @@ function DeveloperDealsPage() {
       disposition: 0,
       completed: 0,
     };
-    for (const d of deals) c[lifecycleOf(d)] += 1;
+    for (const d of deals) c[resolveDealLifecycle(d)] += 1;
     return c;
-  }, [deals]);
+  }, [deals, projects, projectByDealId]);
 
   const pipelineCounts = useMemo(() => {
     const c: Record<string, number> = { active: 0, hold: 0, pass: 0 };
     for (const d of deals) {
-      if (lifecycleOf(d) !== "pipeline") continue;
+      if (resolveDealLifecycle(d) !== "pipeline") continue;
       c[pipelineViewOf(d)] += 1;
     }
     return c;
-  }, [deals]);
+  }, [deals, projects, projectByDealId]);
 
   const matchesSearch = (d: {
     address?: string | null;
@@ -276,7 +312,7 @@ function DeveloperDealsPage() {
 
   const filtered = useMemo(() => {
     return deals.filter((d) => {
-      if (lifecycleOf(d) !== lifecycle) return false;
+      if (resolveDealLifecycle(d) !== lifecycle) return false;
       if (isPipeline && pipelineViewOf(d) !== pipelineView) return false;
       if (isPipeline && stageFilter !== "All" && (d.status ?? "").toLowerCase().trim() !== stageFilter.toLowerCase().trim()) return false;
       if (isPipeline && decisionFilter !== "All") {
@@ -286,7 +322,7 @@ function DeveloperDealsPage() {
       return matchesSearch(d);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deals, search, lifecycle, pipelineView, isPipeline, stageFilter, decisionFilter]);
+  }, [deals, search, lifecycle, pipelineView, isPipeline, stageFilter, decisionFilter, projects, projectByDealId]);
 
 
   const filteredDeleted = useMemo(

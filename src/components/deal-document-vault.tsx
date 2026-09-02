@@ -15,6 +15,9 @@ import {
   ChevronRight,
   FolderInput,
   Loader2,
+  Sparkles,
+  Check,
+  Filter,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -22,6 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
+  DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
@@ -34,6 +38,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Canonical5DocType,
+  CANONICAL_5_DOC_TYPES,
+  getDocTypeDefinition,
+  detectDocumentTypeWithConfidence,
+  getStoredDocTag,
+  saveStoredDocTag,
+} from "@/lib/document-rules-engine";
+import { DocumentExtractionModal } from "@/components/document-extraction-modal";
 
 type DocRow = {
   id: string;
@@ -142,6 +155,16 @@ export function DealDocumentVault({
     refresh();
   };
 
+  const [activeTypeFilter, setActiveTypeFilter] = useState<string>("ALL");
+  const [extractingDoc, setExtractingDoc] = useState<DocRow | null>(null);
+  const [tagVersion, setTagVersion] = useState(0);
+
+  const getRowDocTag = (row: DocRow): Canonical5DocType => {
+    const stored = getStoredDocTag(row.id);
+    if (stored) return stored;
+    return detectDocumentTypeWithConfidence(row.name).type;
+  };
+
   const uploadFiles = async (list: FileList | File[]) => {
     const arr = Array.from(list);
     if (arr.length === 0) return;
@@ -150,12 +173,18 @@ export function DealDocumentVault({
       const { data: auth } = await supabase.auth.getUser();
       const uid = auth.user?.id;
       if (!uid) throw new Error("You need to be signed in.");
+      
+      const taggedResults: Array<{ name: string; tag: string }> = [];
+
       for (const file of arr) {
         const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const path = `${uid}/${dealId}/docs/${Date.now()}-${safe}`;
         const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false });
         if (up.error) throw up.error;
-        const { error } = await supabase.from("deal_documents").insert({
+
+        const aiClassification = detectDocumentTypeWithConfidence(file.name);
+
+        const { data: inserted, error } = await supabase.from("deal_documents").insert({
           deal_id: dealId,
           owner_id: uid,
           parent_id: cwd,
@@ -164,10 +193,24 @@ export function DealDocumentVault({
           storage_path: path,
           mime_type: file.type || null,
           size_bytes: file.size,
-        } as never);
+        } as never).select().single();
+
         if (error) throw error;
+        if (inserted?.id) {
+          saveStoredDocTag(inserted.id, aiClassification.type);
+          taggedResults.push({
+            name: file.name,
+            tag: CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel,
+          });
+        }
       }
-      toast.success(arr.length === 1 ? "File uploaded" : `${arr.length} files uploaded`);
+
+      if (taggedResults.length === 1) {
+        toast.success(`✨ Uploaded & AI Tagged as "${taggedResults[0].tag}"`);
+      } else {
+        toast.success(`✨ ${taggedResults.length} files uploaded & AI Auto-Tagged`);
+      }
+      setTagVersion((v) => v + 1);
       refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
@@ -220,12 +263,13 @@ export function DealDocumentVault({
         }
       };
       if (deleting.kind === "file" && deleting.storage_path) paths.push(deleting.storage_path);
-      else walk(deleting.id);
+      else if (deleting.kind === "folder") walk(deleting.id);
 
-      if (paths.length > 0) await supabase.storage.from(BUCKET).remove(paths);
+      if (paths.length > 0) {
+        await supabase.storage.from(BUCKET).remove(paths);
+      }
       const { error } = await supabase.from("deal_documents").delete().eq("id", deleting.id);
       if (error) throw error;
-      if (deleting.id === cwd) setCwd(deleting.parent_id);
       toast.success("Deleted");
       refresh();
     } catch (e) {
@@ -272,16 +316,26 @@ export function DealDocumentVault({
     return parts.join(" / ");
   };
 
+  const filteredFiles = files.filter((f) => {
+    if (activeTypeFilter === "ALL") return true;
+    const tag = getRowDocTag(f);
+    return tag === activeTypeFilter;
+  });
+
   /* ---------------------------------- view ---------------------------------- */
 
   return (
     <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-1">
         <div>
-          <h2 className="font-display font-bold text-lg mb-1">Document Vault</h2>
+          <h2 className="font-display font-bold text-lg mb-1 flex items-center gap-2">
+            Document Vault
+            <span className="text-[10px] font-mono font-normal uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center gap-1">
+              <Sparkles className="size-3" /> AI Auto-Tagged
+            </span>
+          </h2>
           <p className="text-sm text-muted-foreground">
-            Feasibility reports, plans, and other deliverables for this deal. Create folders to keep
-            them organized.
+            Feasibility reports, ALTA statements, invoices, and lender documents for this deal. Automatically classified across 5 canonical cost rules.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -300,7 +354,7 @@ export function DealDocumentVault({
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[11px] font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 transition disabled:opacity-60"
           >
             {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-            {uploading ? "Uploading" : "Upload"}
+            {uploading ? "Uploading & Tagging…" : "Upload"}
           </button>
           <input
             ref={fileRef}
@@ -312,8 +366,43 @@ export function DealDocumentVault({
         </div>
       </div>
 
+      {/* 5 Canonical Rule Sets Filter Pills Bar */}
+      <div className="flex items-center gap-1.5 overflow-x-auto py-2.5 my-1 border-b border-border/60">
+        <button
+          type="button"
+          onClick={() => setActiveTypeFilter("ALL")}
+          className={`px-2.5 py-1 rounded-full text-xs font-medium transition shrink-0 ${
+            activeTypeFilter === "ALL"
+              ? "bg-foreground text-background font-semibold"
+              : "bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          All ({files.length})
+        </button>
+        {(Object.keys(CANONICAL_5_DOC_TYPES) as Canonical5DocType[]).map((typeKey) => {
+          const def = CANONICAL_5_DOC_TYPES[typeKey];
+          const count = files.filter((f) => getRowDocTag(f) === typeKey).length;
+          const isActive = activeTypeFilter === typeKey;
+          return (
+            <button
+              key={typeKey}
+              type="button"
+              onClick={() => setActiveTypeFilter(isActive ? "ALL" : typeKey)}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium transition shrink-0 flex items-center gap-1.5 border ${
+                isActive
+                  ? `${def.badgeClass} ring-1 ring-primary/40 font-semibold`
+                  : `border-transparent bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground`
+              }`}
+            >
+              <span>{def.shortLabel}</span>
+              <span className="text-[10px] opacity-75 font-mono">({count})</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Breadcrumbs */}
-      <div className="flex items-center flex-wrap gap-1 mt-4 mb-3 text-[11px] font-mono uppercase tracking-wider">
+      <div className="flex items-center flex-wrap gap-1 mt-2 mb-3 text-[11px] font-mono uppercase tracking-wider">
         <button
           onClick={() => setCwd(null)}
           className={`hover:text-primary transition ${cwd === null ? "text-foreground" : "text-muted-foreground"}`}
@@ -363,72 +452,157 @@ export function DealDocumentVault({
           </div>
         ) : (
           <ul className="space-y-2">
-            {[...folders, ...files].map((row) => (
-              <li
-                key={row.id}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg border border-border bg-background hover:border-primary/40 transition"
-              >
-                <button
-                  onClick={() => (row.kind === "folder" ? setCwd(row.id) : openFile(row))}
-                  className="flex items-center gap-3 flex-1 min-w-0 text-left"
-                >
-                  {row.kind === "folder" ? (
-                    <Folder className="size-4 text-accent-amber shrink-0" />
-                  ) : (
-                    <FileText className="size-4 text-primary shrink-0" />
-                  )}
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-sm font-medium truncate">{row.name}</span>
-                    <span className="block text-[10px] font-mono text-muted-foreground">
-                      {row.kind === "folder"
-                        ? `${rows.filter((r) => r.parent_id === row.id).length} item(s)`
-                        : [formatSize(row.size_bytes), new Date(row.created_at).toLocaleDateString()]
-                            .filter(Boolean)
-                            .join(" · ")}
-                    </span>
-                  </span>
-                </button>
+            {[...folders, ...filteredFiles].map((row) => {
+              const tag = row.kind === "file" ? getRowDocTag(row) : null;
+              const docDef = tag ? getDocTypeDefinition(tag) : null;
 
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition"
-                      aria-label={`Actions for ${row.name}`}
-                    >
-                      <MoreVertical className="size-4" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {row.kind === "file" && (
-                      <DropdownMenuItem onClick={() => openFile(row)}>
-                        <Download className="size-3.5" /> Open
-                      </DropdownMenuItem>
+              return (
+                <li
+                  key={row.id}
+                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg border border-border bg-background hover:border-primary/40 transition group/row"
+                >
+                  <button
+                    onClick={() => (row.kind === "folder" ? setCwd(row.id) : openFile(row))}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                  >
+                    {row.kind === "folder" ? (
+                      <Folder className="size-4 text-accent-amber shrink-0" />
+                    ) : (
+                      <FileText className="size-4 text-primary shrink-0" />
                     )}
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setRenameValue(row.name);
-                        setRenaming(row);
-                      }}
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-medium truncate">{row.name}</span>
+                      <span className="block text-[10px] font-mono text-muted-foreground">
+                        {row.kind === "folder"
+                          ? `${rows.filter((r) => r.parent_id === row.id).length} item(s)`
+                          : [formatSize(row.size_bytes), new Date(row.created_at).toLocaleDateString()]
+                              .filter(Boolean)
+                              .join(" · ")}
+                      </span>
+                    </span>
+                  </button>
+
+                  {/* AI Document Tag Badge */}
+                  {row.kind === "file" && docDef && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border flex items-center gap-1 shrink-0 transition hover:scale-105 ${docDef.badgeClass}`}
+                          title={`AI Document Tag: ${docDef.label} (Click to re-classify)`}
+                        >
+                          <Sparkles className="size-3 shrink-0" />
+                          <span>{docDef.shortLabel}</span>
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-64">
+                        <DropdownMenuLabel className="text-xs font-semibold">
+                          Classify Document Type
+                        </DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        {(Object.keys(CANONICAL_5_DOC_TYPES) as Canonical5DocType[]).map((tKey) => {
+                          const tDef = CANONICAL_5_DOC_TYPES[tKey];
+                          const isSelected = tag === tKey;
+                          return (
+                            <DropdownMenuItem
+                              key={tKey}
+                              onClick={() => {
+                                saveStoredDocTag(row.id, tKey);
+                                setTagVersion((v) => v + 1);
+                                toast.success(`Tagged as ${tDef.label}`);
+                              }}
+                              className="text-xs flex items-center justify-between py-1.5 cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${tDef.badgeClass}`}>
+                                  {tDef.shortLabel}
+                                </span>
+                              </div>
+                              {isSelected && <Check className="size-3.5 text-primary shrink-0" />}
+                            </DropdownMenuItem>
+                          );
+                        })}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+
+                  {/* Extract Lines Quick Action */}
+                  {row.kind === "file" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setExtractingDoc(row)}
+                      className="h-7 px-2 text-xs gap-1 border-primary/30 hover:border-primary text-primary hover:bg-primary/10 shrink-0 font-medium"
                     >
-                      <Pencil className="size-3.5" /> Rename
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => setMoving(row)}>
-                      <FolderInput className="size-3.5" /> Move to…
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => setDeleting(row)}
-                      className="text-destructive focus:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" /> Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </li>
-            ))}
+                      <Sparkles className="size-3" />
+                      <span>Extract</span>
+                    </Button>
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition"
+                        aria-label={`Actions for ${row.name}`}
+                      >
+                        <MoreVertical className="size-4" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {row.kind === "file" && (
+                        <>
+                          <DropdownMenuItem onClick={() => openFile(row)}>
+                            <Download className="size-3.5" /> Open
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setExtractingDoc(row)}>
+                            <Sparkles className="size-3.5 text-primary" /> Extract Lines to Estimate
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                        </>
+                      )}
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setRenameValue(row.name);
+                          setRenaming(row);
+                        }}
+                      >
+                        <Pencil className="size-3.5" /> Rename
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setMoving(row)}>
+                        <FolderInput className="size-3.5" /> Move to…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => setDeleting(row)}
+                        className="text-destructive focus:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" /> Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
+
+      {/* Line Item Extraction Modal */}
+      {extractingDoc && (
+        <DocumentExtractionModal
+          open={!!extractingDoc}
+          onOpenChange={(o) => {
+            if (!o) setExtractingDoc(null);
+          }}
+          docId={extractingDoc.id}
+          docName={extractingDoc.name}
+          storagePath={extractingDoc.storage_path || undefined}
+          dealId={dealId}
+          onSuccess={() => {
+            refresh();
+          }}
+        />
+      )}
 
       {/* Delivered files from fulfilled orders (read-only legacy list) */}
       {cwd === null && legacy.length > 0 && (

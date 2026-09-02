@@ -2,6 +2,11 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import logoAsset from "@/assets/buildos-logo.png.asset.json";
+import {
+  SpineCategory,
+  SPINE_CATEGORIES,
+  getAllSubcategories,
+} from "@/lib/cost-categories";
 
 // Brand palette (matches --primary indigo family)
 const BRAND_DEEP: [number, number, number] = [40, 48, 110];
@@ -10,6 +15,43 @@ const INK: [number, number, number] = [24, 26, 34];
 const MUTED: [number, number, number] = [120, 124, 138];
 const RULE: [number, number, number] = [225, 227, 235];
 const ZEBRA: [number, number, number] = [247, 248, 251];
+
+const SPINE_ORDER: SpineCategory[] = ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"];
+
+function resolveItemSpine(it: Item): SpineCategory {
+  const catName = String(it.category_name || "").trim();
+  const lineType = String(it.line_type || "").trim();
+  const desc = String(it.description || "").trim();
+  const combined = `${catName} ${lineType} ${desc}`.toUpperCase();
+
+  for (const code of SPINE_ORDER) {
+    if (
+      catName.toUpperCase() === code ||
+      catName.toUpperCase().startsWith(`${code} `) ||
+      catName.toUpperCase().startsWith(`${code}·`) ||
+      catName.toUpperCase().startsWith(`${code} -`) ||
+      catName.toUpperCase().startsWith(`${code}:`) ||
+      catName.toUpperCase().startsWith(`[${code}`) ||
+      desc.toUpperCase().startsWith(`[${code}`)
+    ) {
+      return code;
+    }
+  }
+
+  if (/ACQUISITION|LAND PURCHASE|TITLE|ESCROW|DEED|COMMISSION.*BUY/i.test(combined)) return "ACQ";
+  if (/PRE-DEV|PRE-DEVELOPMENT|ARCHITECT|ENGINEER|PERMIT|IMPACT FEE|ENTITLE|SURVEY|GEOTECH/i.test(combined)) return "PRE";
+  if (/FINANCING|LOAN|ORIGINATION|LENDER|INTEREST|APPRAISAL|DRAW/i.test(combined)) return "FIN";
+  if (/HOLDING|PROPERTY TAX|TAX.*BILL|INSURANCE|BUILDER.*RISK|UTILITIES|HOA|SECURITY/i.test(combined)) return "HOLD";
+  if (/DISPOSITION|SELLER.*CLOSING|LISTING|STAGING|WARRANTY/i.test(combined)) return "DIS";
+  if (/REVENUE|CONTRACT PRICE|SALE PRICE|GROSS SALE/i.test(combined)) return "REV";
+  if (/CONSTRUCTION|HARD COST|FRAMING|CONCRETE|PLUMBING|ELECTRICAL|HVAC|ROOF|DRYWALL|PAINT|FINISH|MASONRY|SITE WORK|EARTHWORK/i.test(combined)) return "CON";
+
+  const allSubs = getAllSubcategories();
+  const found = allSubs.find((s) => s.name.toLowerCase() === catName.toLowerCase() || s.name.toLowerCase() === lineType.toLowerCase());
+  if (found) return found.category;
+
+  return "CON";
+}
 
 async function loadLogo(): Promise<string | null> {
   try {
@@ -52,12 +94,12 @@ const money = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDi
 const lineCost = (i: Item) => num(i.quantity) * num(i.unit_cost);
 const lineTotal = (i: Item) => lineCost(i) * (1 + num(i.markup_pct) / 100);
 
-function groupItems(items: Item[], isConstruction: boolean) {
+function groupItems(items: Item[], _isConstruction?: boolean) {
   const map = new Map<string, Item[]>();
   for (const it of items) {
-    const k = isConstruction
-      ? (it.category_name as string) ?? "Uncategorized"
-      : (it.category as string) ?? "materials";
+    const spine = resolveItemSpine(it);
+    const def = SPINE_CATEGORIES[spine];
+    const k = `${def.code} · ${def.name.toUpperCase()}`;
     if (!map.has(k)) map.set(k, []);
     map.get(k)!.push(it);
   }

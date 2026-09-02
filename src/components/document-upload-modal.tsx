@@ -30,6 +30,13 @@ import {
   DEFAULT_DOCUMENT_FOLDERS,
   type ConstructionDocCategory,
 } from "@/lib/documents.functions";
+import {
+  Canonical5DocType,
+  CANONICAL_5_DOC_TYPES,
+  getDocTypeDefinition,
+  detectDocumentTypeWithConfidence,
+  saveStoredDocTag,
+} from "@/lib/document-rules-engine";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -165,12 +172,16 @@ export function DocumentUploadModal({
             ? selectedFolder
             : autoDetectDocumentFolder(file.name, category);
 
-        await uploadDealDocument({
+        const uploaded = await uploadDealDocument({
           file,
           dealId: targetDealId,
           category,
           folder: destFolder,
         });
+        if (uploaded?.id) {
+          const aiTag = detectDocumentTypeWithConfidence(file.name);
+          saveStoredDocTag(uploaded.id, aiTag.type);
+        }
         setUploadStatuses((prev) => ({ ...prev, [key]: "success" }));
         successCount++;
       } catch (err) {
@@ -329,6 +340,21 @@ export function DocumentUploadModal({
                           <Folder className="size-3" /> {targetFolderDisplay}
                         </span>
                       </div>
+                      {(() => {
+                        const aiClassification = detectDocumentTypeWithConfidence(file.name);
+                        const docDef = CANONICAL_5_DOC_TYPES[aiClassification.type];
+                        return (
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${docDef.badgeClass}`}>
+                              <Sparkles className="size-2.5" />
+                              {docDef.shortLabel}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {Math.round(aiClassification.confidence * 100)}% AI confidence
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                     {uploadStatuses[file.name + file.size] === "uploading" && (
                       <Loader2 className="size-4 animate-spin text-primary shrink-0" />

@@ -14,9 +14,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Plus } from "lucide-react";
-import { DailyLogChat } from "@/components/daily-log-chat";
-import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
 import {
   Calendar,
   FileText,
@@ -27,7 +24,20 @@ import {
   CheckCircle2,
   ExternalLink,
   Clock,
+  Sparkles,
 } from "lucide-react";
+import { BuildSheet } from "@/components/projects/BuildSheet";
+import { DocumentExtractionModal } from "@/components/document-extraction-modal";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId")({
   head: () => ({ meta: [{ title: "BuildOS — Project" }] }),
@@ -67,7 +77,6 @@ type ScheduleTask = {
   status: string | null;
   start_date: string | null;
   end_date: string | null;
-  assignee?: string | null;
 };
 
 const PHASES = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"] as const;
@@ -113,42 +122,6 @@ function SectionHeader({ title, right }: { title: string; right?: React.ReactNod
   );
 }
 
-function ProjectDailyLogs({ projectId, projectName }: { projectId: string; projectName: string }) {
-  const [open, setOpen] = useState(false);
-  const { data: logs = [], isLoading } = useDailyLogs({ projectId, limit: 10 });
-
-  return (
-    <section className="bg-card border border-border p-6">
-      <SectionHeader
-        title="Daily Logs"
-        right={
-          <div className="flex items-center gap-2">
-            <Link to="/daily-logs" className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground hover:text-foreground">
-              All logs
-            </Link>
-            <Button size="sm" onClick={() => setOpen(true)}>
-              <Plus className="size-4" /> New log
-            </Button>
-          </div>
-        }
-      />
-      <DailyLogFeed
-        logs={logs}
-        isLoading={isLoading}
-        compact
-        emptyTitle="No logs on this project yet"
-        emptyBody="Start the day's log and Foreman will ask follow-up questions about whatever you reported — field work, design, permitting or approvals."
-      />
-      <DailyLogChat
-        open={open}
-        onOpenChange={setOpen}
-        presetJob={{ kind: "project", id: projectId, label: projectName }}
-      />
-    </section>
-  );
-}
-
-
 function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
@@ -162,12 +135,12 @@ function ProjectDetail() {
   const { projectId } = Route.useParams();
   const qc = useQueryClient();
 
-  const { data: project, isLoading } = useQuery({
+  const { data: project, isLoading, isError, error } = useQuery({
     queryKey: ["project", projectId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("projects").select("*").eq("id", projectId).single();
+      const { data, error } = await supabase.from("projects").select("*").eq("id", projectId).maybeSingle();
       if (error) throw error;
-      return data as unknown as ProjectRow;
+      return data as unknown as ProjectRow | null;
     },
   });
 
@@ -243,11 +216,35 @@ function ProjectDetail() {
     },
   });
 
-  if (isLoading || !project) {
+  if (isLoading) {
     return (
       <>
         <TopBar title="Project" />
-        <div className="p-8 text-sm text-muted-foreground">Loading…</div>
+        <div className="p-8 text-sm text-muted-foreground">Loading project data…</div>
+      </>
+    );
+  }
+
+  if (isError || !project) {
+    return (
+      <>
+        <TopBar title="Project Not Found" />
+        <div className="p-8 max-w-xl mx-auto space-y-4">
+          <div className="bg-card border border-border rounded-2xl p-6 text-center space-y-3">
+            <AlertTriangle className="size-8 text-amber-500 mx-auto" />
+            <h3 className="text-lg font-bold font-display text-foreground">Project Not Accessible</h3>
+            <p className="text-xs text-muted-foreground">
+              This project ID ({projectId}) was not found or belongs to another user account.
+            </p>
+            <div className="pt-2">
+              <Link to="/projects">
+                <Button size="sm" className="bg-primary text-primary-foreground font-display font-semibold">
+                  View My Projects →
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
       </>
     );
   }
@@ -267,12 +264,12 @@ function ProjectDetail() {
             </div>
           </section>
         )}
-        <SectionC project={project} estimate={linkedEstimate} />
+        <BuildSheet project={project} projectId={projectId} />
         <ComingSoon title="Section D — Permits & Approvals" blurb="Permit tracker, expirations, and inspections scheduling will appear here." />
         <SectionE schedule={schedule} tasks={scheduleTasks} />
         <SectionF project={project} qc={qc} />
         <ComingSoon title="Section G — Risk & Issues" />
-        <ProjectDailyLogs projectId={project.id} projectName={project.name || "this project"} />
+        <ComingSoon title="Section H — Daily Logs & Reports" />
         <SectionI
           project={project}
           dealId={dealId}
@@ -490,10 +487,7 @@ function SectionB({
             <ul className="space-y-2">
               {upcoming.map((t) => (
                 <li key={t.id} className="flex items-center justify-between text-sm border-b border-border/60 pb-2">
-                  <span className="truncate">
-                    {t.name}
-                    <span className="ml-2 text-xs text-muted-foreground">{t.assignee ?? "Unassigned"}</span>
-                  </span>
+                  <span className="truncate">{t.name}</span>
                   <span className="text-xs text-muted-foreground font-mono shrink-0 ml-3 inline-flex items-center gap-1">
                     <Clock className="size-3" />
                     {fmtDate(t.start_date)}
@@ -516,7 +510,6 @@ function SectionB({
                 <li key={t.id} className="flex items-center justify-between text-sm border-b border-border/60 pb-2 text-rose-300">
                   <span className="truncate flex items-center gap-2">
                     <AlertTriangle className="size-3.5 shrink-0" /> {t.name}
-                    <span className="text-xs text-muted-foreground">{t.assignee ?? "Unassigned"}</span>
                   </span>
                   <span className="text-xs font-mono shrink-0 ml-3">due {fmtDate(t.end_date)}</span>
                 </li>
@@ -665,10 +658,7 @@ function InspectionList({
         <ul className="space-y-1.5">
           {items.slice(0, 5).map((t) => (
             <li key={t.id} className="text-sm flex items-center justify-between border-b border-border/60 pb-1.5">
-              <span className="truncate">
-                {t.name}
-                <span className="ml-2 text-xs text-muted-foreground">{t.assignee ?? "Unassigned"}</span>
-              </span>
+              <span className="truncate">{t.name}</span>
               <span className="text-xs text-muted-foreground font-mono shrink-0 ml-2">{fmtDate(t.start_date)}</span>
             </li>
           ))}
@@ -803,8 +793,14 @@ function SectionI({
   docs: Array<{ name: string }>;
   onDocsChange: () => void;
 }) {
+  const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [extractModalOpen, setExtractModalOpen] = useState(false);
+  const [selectedDoc, setSelectedDoc] = useState<{ name: string; path: string } | null>(null);
+  const [docToDelete, setDocToDelete] = useState<string | null>(null);
+  const [isDeletingDoc, setIsDeletingDoc] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const permitStatus = useMemo(() => {
     const f = (deal?.feasibility_data ?? {}) as Record<string, unknown>;
@@ -812,16 +808,39 @@ function SectionI({
     return p || "Unknown";
   }, [deal]);
 
-  const upload = async (file: File) => {
+  const uploadBatch = async (files: FileList | File[]) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
     setUploading(true);
+    let successCount = 0;
+    let firstUploadedDoc: { name: string; path: string } | null = null;
     try {
-      const path = `projects/${project.id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-      const { error } = await supabase.storage.from("deal-files").upload(path, file, { upsert: false });
-      if (error) throw error;
-      toast.success("Uploaded");
-      onDocsChange();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Upload failed");
+      for (const file of fileArray) {
+        const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `projects/${project.id}/${Date.now()}-${cleanName}`;
+        const { error } = await supabase.storage.from("deal-files").upload(path, file, { upsert: false });
+        if (error) {
+          console.error(`Failed to upload ${file.name}:`, error);
+          toast.error(`Failed to upload ${file.name}: ${error.message}`);
+        } else {
+          successCount++;
+          if (!firstUploadedDoc) {
+            firstUploadedDoc = { name: file.name, path };
+          }
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(`Uploaded ${successCount} file${successCount > 1 ? "s" : ""} successfully!`);
+        onDocsChange();
+        // Automatically prompt extraction on the first uploaded file
+        if (firstUploadedDoc) {
+          setSelectedDoc(firstUploadedDoc);
+          setExtractModalOpen(true);
+        }
+      }
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Batch upload failed");
     } finally {
       setUploading(false);
     }
@@ -834,18 +853,35 @@ function SectionI({
     if (data?.signedUrl) window.open(data.signedUrl, "_blank");
   };
 
+  const confirmDeleteDoc = async (name: string) => {
+    setIsDeletingDoc(true);
+    try {
+      const { error } = await supabase.storage
+        .from("deal-files")
+        .remove([`projects/${project.id}/${name}`]);
+      if (error) throw error;
+      toast.success(`Deleted "${name}"`);
+      setDocToDelete(null);
+      onDocsChange();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Delete failed");
+    } finally {
+      setIsDeletingDoc(false);
+    }
+  };
+
   return (
-    <section className="bg-card border border-border p-6">
+    <section className="bg-card border border-border p-6 rounded-2xl space-y-4">
       <SectionHeader
-        title="Documents"
+        title="Documents & Vault"
         right={
           <span className="text-[10px] font-mono uppercase">
-            Permit: <span className="text-accent-yellow">{permitStatus}</span>
+            Permit: <span className="text-accent-yellow font-bold">{permitStatus}</span>
           </span>
         }
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
         <LinkedCard
           label="Estimate"
           to={estimateId ? "/estimates/$estimateId" : null}
@@ -866,38 +902,161 @@ function SectionI({
         />
       </div>
 
-      <div className="border border-dashed border-border p-4 flex items-center justify-between gap-4">
-        <div className="text-xs text-muted-foreground">
-          Upload plans, permits, contracts (PDF, images, docs).
+      {/* Multi-File Upload & Drag-and-Drop Dropzone */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            uploadBatch(e.dataTransfer.files);
+          }
+        }}
+        onClick={() => fileRef.current?.click()}
+        className={`border-2 border-dashed rounded-xl p-6 flex flex-col sm:flex-row items-center justify-between gap-4 transition-all cursor-pointer ${
+          isDragOver
+            ? "border-primary bg-primary/10 scale-[1.005]"
+            : "border-border hover:border-primary/50 bg-muted/10 hover:bg-accent/40"
+        }`}
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="size-11 rounded-xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0">
+            <Upload className="size-5" />
+          </div>
+          <div>
+            <div className="font-semibold text-sm text-foreground flex items-center gap-2">
+              <span>Upload Construction Documents</span>
+              <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                Multi-File Upload
+              </span>
+            </div>
+            <div className="text-xs text-muted-foreground mt-0.5">
+              Click to select or drop multiple files (Invoices, ALTA Statements, Tax Bills, Insurance Binders & Receipts)
+            </div>
+          </div>
         </div>
+
         <input
           ref={fileRef}
           type="file"
+          multiple
+          accept="*/*"
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) upload(f);
+            if (e.target.files && e.target.files.length > 0) {
+              uploadBatch(e.target.files);
+            }
             e.target.value = "";
           }}
         />
-        <Button variant="outline" size="sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
-          <Upload className="size-3.5 mr-1" /> {uploading ? "Uploading…" : "Upload file"}
+
+        <Button
+          size="sm"
+          type="button"
+          disabled={uploading}
+          onClick={(e) => {
+            e.stopPropagation();
+            fileRef.current?.click();
+          }}
+          className="bg-primary text-primary-foreground font-display font-semibold shrink-0"
+        >
+          <Upload className="size-3.5 mr-1.5" /> {uploading ? "Uploading…" : "Select Multiple Files"}
         </Button>
       </div>
 
       {docs.length > 0 && (
-        <ul className="mt-4 divide-y divide-border/60 border border-border">
+        <ul className="mt-4 divide-y divide-border/60 border border-border rounded-xl overflow-hidden bg-card">
           {docs.map((d) => (
-            <li key={d.name} className="flex items-center justify-between px-3 py-2 text-sm">
+            <li key={d.name} className="flex items-center justify-between px-4 py-3 text-sm hover:bg-muted/20 transition">
               <span className="inline-flex items-center gap-2 truncate">
-                <FileText className="size-3.5 text-muted-foreground" /> {d.name}
+                <FileText className="size-4 text-primary shrink-0" />
+                <span className="font-medium text-foreground truncate">{d.name}</span>
               </span>
-              <button onClick={() => openDoc(d.name)} className="text-[10px] font-mono uppercase text-accent-yellow hover:underline">
-                Open
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setSelectedDoc({ name: d.name, path: `projects/${project.id}/${d.name}` });
+                    setExtractModalOpen(true);
+                  }}
+                  className="h-7 text-xs gap-1 text-primary hover:bg-primary/10 border-primary/30 font-semibold"
+                >
+                  <Sparkles className="size-3" /> Extract Lines
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => openDoc(d.name)}
+                  className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Open File
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDocToDelete(d.name)}
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                  title="Delete Document"
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
+      )}
+
+      {/* Delete Confirmation Dialog */}
+      <AlertDialog open={!!docToDelete} onOpenChange={(open) => !open && setDocToDelete(null)}>
+        <AlertDialogContent className="max-w-md rounded-2xl border-border bg-card">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-display font-bold text-lg text-foreground flex items-center gap-2">
+              <AlertTriangle className="size-5 text-destructive shrink-0" /> Delete Document
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-muted-foreground pt-1">
+              Are you sure you want to permanently delete <strong className="text-foreground">{docToDelete}</strong> from this project's vault? This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 pt-2">
+            <AlertDialogCancel disabled={isDeletingDoc} className="text-xs">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isDeletingDoc}
+              onClick={(e) => {
+                e.preventDefault();
+                if (docToDelete) confirmDeleteDoc(docToDelete);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 text-xs font-semibold"
+            >
+              {isDeletingDoc ? "Deleting…" : "Delete Document"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Document Extraction Modal */}
+      {selectedDoc && (
+        <DocumentExtractionModal
+          open={extractModalOpen}
+          onOpenChange={setExtractModalOpen}
+          docName={selectedDoc.name}
+          docId={selectedDoc.name}
+          storagePath={selectedDoc.path}
+          projectId={project.id}
+          dealId={dealId || undefined}
+          onSuccess={() => {
+            qc.invalidateQueries({ queryKey: ["project_cost_items", project.id] });
+          }}
+        />
       )}
     </section>
   );

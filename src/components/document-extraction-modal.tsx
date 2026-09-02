@@ -327,7 +327,7 @@ export function DocumentExtractionModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl rounded-2xl p-6 bg-card border border-border shadow-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[95vw] sm:max-w-5xl lg:max-w-6xl rounded-2xl p-6 bg-card border border-border shadow-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center justify-between">
             <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
@@ -605,7 +605,7 @@ export function DocumentExtractionModal({
                                 const found = targetCat?.subcategories.find((s) => s.name === newSub);
                                 if (found) updateItem(realIdx, "costCode", found.defaultCostCode);
                               }}
-                              className="h-6 rounded bg-transparent text-[11px] text-foreground font-medium cursor-pointer focus:outline-none max-w-[160px] truncate"
+                              className="h-6 rounded bg-transparent text-[11px] text-foreground font-medium cursor-pointer focus:outline-none max-w-[280px] sm:max-w-xs md:max-w-sm truncate"
                             >
                               {SPINE_CATEGORIES[it.spineCategory || "CON"]?.subcategories.map((sub) => (
                                 <option key={sub.id} value={sub.name} className="bg-card text-foreground text-xs">

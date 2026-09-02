@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import fs from "node:fs";
-import path from "node:path";
-import zlib from "node:zlib";
+import fs from "fs";
+import path from "path";
+import zlib from "zlib";
 import { detectDocumentType, classifyDocumentLine } from "@/lib/document-rules-engine";
 
 function getGeminiApiKey(): string {
@@ -308,8 +308,8 @@ RETURN ONLY VALID JSON.`;
 
                 const items = rawItems.map((it: any, idx: number) => {
                   const desc = String(it.description || it.coverage_type || it.coverageType || it.name || it.item || it.title || it.details || "Extracted Line Item");
-                  const fallbackTotal = ((cleanNum(it.quantity) || 1) * ((cleanNum(it.unitCost) ?? cleanNum(it.rate)) || 0)) || null;
-                  const total = cleanNum(it.total) ?? cleanNum(it.premium) ?? cleanNum(it.amount) ?? cleanNum(it.cost) ?? cleanNum(it.price) ?? fallbackTotal;
+                  const calcTotal = ((cleanNum(it.quantity) || 1) * (cleanNum(it.unitCost) || cleanNum(it.rate) || 0)) || null;
+                  const total = cleanNum(it.total) ?? cleanNum(it.premium) ?? cleanNum(it.amount) ?? cleanNum(it.cost) ?? cleanNum(it.price) ?? calcTotal;
 
                   const ruleClass = classifyDocumentLine(
                     desc,

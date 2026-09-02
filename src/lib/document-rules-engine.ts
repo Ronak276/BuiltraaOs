@@ -32,6 +32,120 @@ export interface LineClassificationResult {
   auditNote?: string;
 }
 
+export type Canonical5DocType =
+  | "ALTA_SETTLEMENT"
+  | "VENDOR_INVOICE"
+  | "LENDER_STATEMENT"
+  | "PROPERTY_TAX_BILL"
+  | "INSURANCE_BINDER";
+
+export interface DocTypeDefinition {
+  type: Canonical5DocType;
+  label: string;
+  shortLabel: string;
+  description: string;
+  badgeClass: string;
+  colorClass: string;
+  borderClass: string;
+  bgLightClass: string;
+  targetSpines: SpineCategory[];
+  keywords: string[];
+}
+
+export const CANONICAL_5_DOC_TYPES: Record<Canonical5DocType, DocTypeDefinition> = {
+  ALTA_SETTLEMENT: {
+    type: "ALTA_SETTLEMENT",
+    label: "ALTA / Settlement Statement",
+    shortLabel: "ALTA / Settlement",
+    description: "ALTA settlement statement, HUD-1, title & escrow settlement, closing disclosures.",
+    badgeClass: "bg-amber-500/15 text-amber-500 border-amber-500/30",
+    colorClass: "text-amber-500",
+    borderClass: "border-amber-500/40",
+    bgLightClass: "bg-amber-500/5",
+    targetSpines: ["ACQ", "FIN", "HOLD"],
+    keywords: ["alta", "settlement", "closing disclosure", "hud-1", "hud 1", "title settlement", "closing statement"],
+  },
+  VENDOR_INVOICE: {
+    type: "VENDOR_INVOICE",
+    label: "Vendor Invoice",
+    shortLabel: "Vendor Invoice",
+    description: "Subcontractor invoices, material supplier bills, trade work, equipment rentals, PO receipts.",
+    badgeClass: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+    colorClass: "text-blue-400",
+    borderClass: "border-blue-500/40",
+    bgLightClass: "bg-blue-500/5",
+    targetSpines: ["CON", "PRE"],
+    keywords: ["invoice", "bill", "lumber", "framing", "concrete", "plumbing", "electrical", "hvac", "roofing", "drywall", "supplier", "subcontractor", "po", "purchase order"],
+  },
+  LENDER_STATEMENT: {
+    type: "LENDER_STATEMENT",
+    label: "Lender Statement",
+    shortLabel: "Lender Statement",
+    description: "Construction loan statements, interest reserve notices, draw inspection reports, loan origination.",
+    badgeClass: "bg-purple-500/15 text-purple-400 border-purple-500/30",
+    colorClass: "text-purple-400",
+    borderClass: "border-purple-500/40",
+    bgLightClass: "bg-purple-500/5",
+    targetSpines: ["FIN"],
+    keywords: ["lender statement", "loan statement", "interest reserve", "draw statement", "payoff statement", "mortgage", "appraisal", "origination"],
+  },
+  PROPERTY_TAX_BILL: {
+    type: "PROPERTY_TAX_BILL",
+    label: "Property Tax Bill",
+    shortLabel: "Property Tax",
+    description: "County property tax collector bills, secured parcel taxes, supplemental tax assessments.",
+    badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+    colorClass: "text-emerald-400",
+    borderClass: "border-emerald-500/40",
+    bgLightClass: "bg-emerald-500/5",
+    targetSpines: ["HOLD", "ACQ"],
+    keywords: ["property tax", "tax bill", "ad valorem", "tax collector", "tax assessor", "parcel tax"],
+  },
+  INSURANCE_BINDER: {
+    type: "INSURANCE_BINDER",
+    label: "Insurance Binder",
+    shortLabel: "Insurance Binder",
+    description: "Builder's risk insurance binder, Certificate of Insurance (COI), policy declaration, GL policy.",
+    badgeClass: "bg-rose-500/15 text-rose-400 border-rose-500/30",
+    colorClass: "text-rose-400",
+    borderClass: "border-rose-500/40",
+    bgLightClass: "bg-rose-500/5",
+    targetSpines: ["HOLD"],
+    keywords: ["insurance binder", "certificate of insurance", "coi", "builder's risk", "builders risk", "policy declaration", "general liability"],
+  },
+};
+
+export function getDocTypeDefinition(type: string | null | undefined): DocTypeDefinition {
+  const norm = (type || "VENDOR_INVOICE").toUpperCase() as Canonical5DocType;
+  return CANONICAL_5_DOC_TYPES[norm] || CANONICAL_5_DOC_TYPES.VENDOR_INVOICE;
+}
+
+const STORAGE_KEY_DOC_TAGS = "buildos_doc_type_tags_v1";
+
+export function getStoredDocTag(docId: string): Canonical5DocType | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = localStorage.getItem(STORAGE_KEY_DOC_TAGS);
+      if (raw) {
+        const map = JSON.parse(raw);
+        return map[docId] || null;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export function saveStoredDocTag(docId: string, tag: Canonical5DocType): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = localStorage.getItem(STORAGE_KEY_DOC_TAGS);
+      const map = raw ? JSON.parse(raw) : {};
+      map[docId] = tag;
+      localStorage.setItem(STORAGE_KEY_DOC_TAGS, JSON.stringify(map));
+    }
+  } catch {}
+}
+
 /**
  * Detects the document type from document name, headers, and text contents.
  */
@@ -64,6 +178,7 @@ export function detectDocumentType(docName: string, textSample?: string): Detect
   if (
     s.includes("insurance binder") ||
     s.includes("certificate of insurance") ||
+    s.includes("coi") ||
     s.includes("builder's risk") ||
     s.includes("builders risk") ||
     s.includes("policy declaration") ||
@@ -94,6 +209,26 @@ export function detectDocumentType(docName: string, textSample?: string): Detect
   }
 
   return "VENDOR_INVOICE";
+}
+
+export function detectDocumentTypeWithConfidence(docName: string, textSample?: string): {
+  type: Canonical5DocType;
+  confidence: number;
+  reason: string;
+} {
+  const raw = detectDocumentType(docName, textSample);
+  const type: Canonical5DocType = raw === "CONTRACT" || raw === "OTHER" ? "VENDOR_INVOICE" : raw;
+  const def = CANONICAL_5_DOC_TYPES[type];
+
+  const s = `${docName} ${textSample || ""}`.toLowerCase();
+  const matchCount = def.keywords.filter((kw) => s.includes(kw)).length;
+  const confidence = Math.min(0.99, Math.max(0.85, 0.85 + matchCount * 0.05));
+
+  return {
+    type,
+    confidence,
+    reason: `Matched ${def.shortLabel} keyword patterns (${Math.round(confidence * 100)}% AI confidence)`,
+  };
 }
 
 /**

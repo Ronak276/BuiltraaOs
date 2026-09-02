@@ -26,6 +26,7 @@ import { Route as AuthenticatedPlansRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedMarketplaceRouteImport } from './routes/_authenticated/marketplace'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedDailyLogsRouteImport } from './routes/_authenticated/daily-logs'
+import { Route as AuthenticatedCostCodesRouteImport } from './routes/_authenticated/cost-codes'
 import { Route as AuthenticatedSchedulesIndexRouteImport } from './routes/_authenticated/schedules.index'
 import { Route as AuthenticatedProjectsIndexRouteImport } from './routes/_authenticated/projects.index'
 import { Route as AuthenticatedEstimatesIndexRouteImport } from './routes/_authenticated/estimates.index'
@@ -126,6 +127,11 @@ const AuthenticatedDailyLogsRoute = AuthenticatedDailyLogsRouteImport.update({
   path: '/daily-logs',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedCostCodesRoute = AuthenticatedCostCodesRouteImport.update({
+  id: '/cost-codes',
+  path: '/cost-codes',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
 const AuthenticatedSchedulesIndexRoute =
   AuthenticatedSchedulesIndexRouteImport.update({
     id: '/schedules/',
@@ -214,6 +220,7 @@ export interface FileRoutesByFullPath {
   '/forgot-password': typeof ForgotPasswordRoute
   '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/cost-codes': typeof AuthenticatedCostCodesRoute
   '/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/marketplace': typeof AuthenticatedMarketplaceRouteWithChildren
@@ -246,6 +253,7 @@ export interface FileRoutesByTo {
   '/forgot-password': typeof ForgotPasswordRoute
   '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/cost-codes': typeof AuthenticatedCostCodesRoute
   '/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/marketplace': typeof AuthenticatedMarketplaceRouteWithChildren
@@ -280,6 +288,7 @@ export interface FileRoutesById {
   '/forgot-password': typeof ForgotPasswordRoute
   '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_authenticated/cost-codes': typeof AuthenticatedCostCodesRoute
   '/_authenticated/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/marketplace': typeof AuthenticatedMarketplaceRouteWithChildren
@@ -314,6 +323,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/onboarding'
     | '/reset-password'
+    | '/cost-codes'
     | '/daily-logs'
     | '/dashboard'
     | '/marketplace'
@@ -346,6 +356,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/onboarding'
     | '/reset-password'
+    | '/cost-codes'
     | '/daily-logs'
     | '/dashboard'
     | '/marketplace'
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/onboarding'
     | '/reset-password'
+    | '/_authenticated/cost-codes'
     | '/_authenticated/daily-logs'
     | '/_authenticated/dashboard'
     | '/_authenticated/marketplace'
@@ -544,6 +556,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDailyLogsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/cost-codes': {
+      id: '/_authenticated/cost-codes'
+      path: '/cost-codes'
+      fullPath: '/cost-codes'
+      preLoaderRoute: typeof AuthenticatedCostCodesRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/schedules/': {
       id: '/_authenticated/schedules/'
       path: '/schedules'
@@ -660,6 +679,7 @@ const AuthenticatedMarketplaceRouteWithChildren =
   )
 
 interface AuthenticatedRouteChildren {
+  AuthenticatedCostCodesRoute: typeof AuthenticatedCostCodesRoute
   AuthenticatedDailyLogsRoute: typeof AuthenticatedDailyLogsRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedMarketplaceRoute: typeof AuthenticatedMarketplaceRouteWithChildren
@@ -679,6 +699,7 @@ interface AuthenticatedRouteChildren {
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
+  AuthenticatedCostCodesRoute: AuthenticatedCostCodesRoute,
   AuthenticatedDailyLogsRoute: AuthenticatedDailyLogsRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedMarketplaceRoute: AuthenticatedMarketplaceRouteWithChildren,
