@@ -29,9 +29,12 @@ export type LineCosting = {
   billsCount: number;
   actual: number;
   actualRemaining: number;
+  variance: number;
+  variancePct: number;
   costToComplete: number;
   projectedCost: number;
   projectedRemaining: number;
+  projectedVariance: number;
   isComplete: boolean;
   /** True when actual cost is rolled up from bills rather than typed in. */
   actualFromBills: boolean;
@@ -66,6 +69,10 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
   const costToComplete = isComplete ? 0 : (typedCtc ?? Math.max(estimated - actual, 0));
 
   const projectedCost = actual + costToComplete;
+  const variance = estimated - actual;
+  const variancePct = estimated > 0 ? ((actual - estimated) / estimated) * 100 : 0;
+  const projectedRemaining = estimated - projectedCost;
+  const projectedVariance = projectedRemaining;
 
   return {
     estimated,
@@ -73,9 +80,12 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
     billsCount,
     actual,
     actualRemaining: estimated - actual,
+    variance,
+    variancePct,
     costToComplete,
     projectedCost,
-    projectedRemaining: estimated - projectedCost,
+    projectedRemaining,
+    projectedVariance,
     isComplete,
     actualFromBills,
     actualFromCompletion,
@@ -86,10 +96,13 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
 export type CostingRollup = {
   estimated: number;
   actual: number;
+  variance: number;
+  variancePct: number;
   costToComplete: number;
   projectedCost: number;
   actualRemaining: number;
   projectedRemaining: number;
+  projectedVariance: number;
   billsCount: number;
   completeCount: number;
   itemCount: number;
@@ -101,10 +114,13 @@ export function rollupCosting(items: CostingItem[], bills?: BillsIndex): Costing
   const base: CostingRollup = {
     estimated: 0,
     actual: 0,
+    variance: 0,
+    variancePct: 0,
     costToComplete: 0,
     projectedCost: 0,
     actualRemaining: 0,
     projectedRemaining: 0,
+    projectedVariance: 0,
     billsCount: 0,
     completeCount: 0,
     itemCount: items.length,
@@ -125,7 +141,10 @@ export function rollupCosting(items: CostingItem[], bills?: BillsIndex): Costing
   }
 
   base.actualRemaining = base.estimated - base.actual;
+  base.variance = base.estimated - base.actual;
+  base.variancePct = base.estimated > 0 ? ((base.actual - base.estimated) / base.estimated) * 100 : 0;
   base.projectedRemaining = base.estimated - base.projectedCost;
+  base.projectedVariance = base.projectedRemaining;
   return base;
 }
 

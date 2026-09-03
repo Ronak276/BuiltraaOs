@@ -1,21 +1,61 @@
-import { CheckCircle2, Receipt, TrendingDown, TrendingUp } from "lucide-react";
+import React from "react";
+import {
+  CheckCircle2,
+  Receipt,
+  TrendingDown,
+  TrendingUp,
+  Layers,
+  ExternalLink,
+  DollarSign,
+  Scale,
+} from "lucide-react";
 import { money, type CostingRollup } from "@/lib/estimate-costing";
+import { Link } from "@tanstack/react-router";
 
 /**
- * The reporting strip at the top of an estimate: how the job is actually
- * tracking against the estimated cost basis.
+ * The Build Sheet v1 (R6) reporting strip for an estimate:
+ * Revenue, cost by category, budget vs actual, variance, margin, and cost per SF.
  */
-export function EstimateCostSummary({ rollup }: { rollup: CostingRollup }) {
-  const overBudget = rollup.projectedRemaining < 0;
+export function EstimateCostSummary({
+  rollup,
+  revenue,
+  livingSf,
+  marginPct,
+  projectId,
+}: {
+  rollup: CostingRollup;
+  revenue?: number | null;
+  livingSf?: number | null;
+  marginPct?: number | null;
+  projectId?: string | null;
+}) {
+  const overBudget = rollup.variance < 0;
+  const projectedOver = rollup.projectedRemaining < 0;
   const spentPct =
     rollup.estimated > 0 ? Math.min((rollup.actual / rollup.estimated) * 100, 100) : 0;
   const projectedPct =
     rollup.estimated > 0 ? Math.min((rollup.projectedCost / rollup.estimated) * 100, 100) : 0;
 
+  // Additional R6 Metrics
+  const grossMargin = (revenue && revenue > 0) ? revenue - rollup.actual : null;
+  const grossMarginPct =
+    (revenue && revenue > 0 && grossMargin !== null) ? (grossMargin / revenue) * 100 : marginPct ?? null;
+  const actualPerSf = (livingSf && livingSf > 0) ? Math.round(rollup.actual / livingSf) : null;
+  const estPerSf = (livingSf && livingSf > 0) ? Math.round(rollup.estimated / livingSf) : null;
+
   return (
     <div className="print-card rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-sm font-bold uppercase tracking-widest">Cost tracking</h3>
+      {/* Header with R6 Branding */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1 rounded bg-primary/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-primary border border-primary/30">
+            <Layers className="size-3" />
+            R6 · THE BUILD SHEET V1
+          </span>
+          <h3 className="font-display text-sm font-bold uppercase tracking-wider text-foreground">
+            Cost Tracking & Variance Statement
+          </h3>
+        </div>
         <div className="flex items-center gap-4 font-mono text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Receipt className="size-3" />
@@ -23,51 +63,122 @@ export function EstimateCostSummary({ rollup }: { rollup: CostingRollup }) {
           </span>
           <span className="inline-flex items-center gap-1.5">
             <CheckCircle2 className="size-3" />
-            {rollup.completeCount}/{rollup.itemCount} complete
+            {rollup.completeCount}/{rollup.itemCount} items complete
           </span>
+          {projectId && (
+            <Link
+              to="/projects/$projectId"
+              params={{ projectId }}
+              className="inline-flex items-center gap-1 text-primary hover:underline text-[11px]"
+            >
+              <span>Full Project Build Sheet</span>
+              <ExternalLink className="size-3" />
+            </Link>
+          )}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Metric label="Estimated" value={money(rollup.estimated)} />
-        <Metric label="Actual cost" value={money(rollup.actual)} />
-        <Metric label="Cost to complete" value={money(rollup.costToComplete)} />
+      {/* KPI Metric Cards — Budget, Actual, Variance, Projected */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Metric label="Estimated Budget" value={money(rollup.estimated)} />
         <Metric
-          label="Projected cost"
-          value={money(rollup.projectedCost)}
-          tone={overBudget ? "bad" : "accent"}
+          label="Actual Spend"
+          value={money(rollup.actual)}
+          tone={rollup.actual > 0 ? "accent" : "default"}
         />
         <Metric
-          label="Projected budget rem."
-          value={money(rollup.projectedRemaining)}
-          tone={overBudget ? "bad" : "good"}
-          icon={overBudget ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
+          label="Net Variance"
+          value={
+            rollup.estimated === 0 && rollup.actual === 0
+              ? "$0.00"
+              : `${rollup.variance >= 0 ? "+" : ""}${money(rollup.variance)}`
+          }
+          tone={rollup.estimated === 0 && rollup.actual === 0 ? "default" : overBudget ? "bad" : "good"}
+          icon={overBudget ? <TrendingDown className="size-3" /> : <TrendingUp className="size-3" />}
+          subtext={
+            rollup.estimated > 0
+              ? overBudget
+                ? `${Math.abs(Math.round(rollup.variancePct))}% over budget`
+                : `${Math.abs(Math.round(rollup.variancePct))}% under budget`
+              : rollup.actual > 0
+                ? "Unbudgeted actuals"
+                : "No spend yet"
+          }
+        />
+        <Metric label="Cost to Complete" value={money(rollup.costToComplete)} />
+        <Metric
+          label="Projected Cost"
+          value={money(rollup.projectedCost)}
+          tone={projectedOver ? "bad" : "accent"}
+        />
+        <Metric
+          label="Projected Rem."
+          value={`${rollup.projectedRemaining >= 0 ? "+" : ""}${money(rollup.projectedRemaining)}` }
+          tone={projectedOver ? "bad" : "good"}
+          icon={projectedOver ? <TrendingDown className="size-3" /> : <TrendingUp className="size-3" />}
+          subtext={projectedOver ? "Headed over budget" : "On track to complete"}
         />
       </div>
 
-      {/* Spend bar: solid = actual, hatched = projected on top of it. */}
+      {/* Secondary R6 Metrics: Revenue, Gross Margin & Cost per SF (if applicable) */}
+      {(revenue || actualPerSf) && (
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3 pt-3 border-t border-border/40">
+          {revenue && revenue > 0 && (
+            <div className="rounded-lg border border-border/40 bg-muted/10 px-3 py-2 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase text-muted-foreground">Contract Revenue</span>
+              <span className="font-mono text-xs font-bold text-foreground">{money(revenue)}</span>
+            </div>
+          )}
+          {grossMargin !== null && grossMarginPct !== null && (
+            <div className="rounded-lg border border-border/40 bg-muted/10 px-3 py-2 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase text-muted-foreground">Gross Margin</span>
+              <span className={`font-mono text-xs font-bold ${grossMarginPct >= 15 ? "text-emerald-500" : "text-amber-500"}`}>
+                {money(grossMargin)} ({grossMarginPct.toFixed(1)}%)
+              </span>
+            </div>
+          )}
+          {actualPerSf !== null && (
+            <div className="rounded-lg border border-border/40 bg-muted/10 px-3 py-2 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase text-muted-foreground">Cost per SF</span>
+              <span className="font-mono text-xs font-bold text-foreground">
+                ${actualPerSf} / SF {estPerSf ? `(est $${estPerSf})` : ""}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Spend & Variance Bar */}
       <div className="mt-4">
-        <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-muted">
           <div
-            className={`absolute inset-y-0 left-0 ${overBudget ? "bg-destructive/30" : "bg-accent-yellow/30"}`}
+            className={`absolute inset-y-0 left-0 ${projectedOver ? "bg-destructive/30" : "bg-primary/30"}`}
             style={{ width: `${projectedPct}%` }}
           />
           <div
-            className={`absolute inset-y-0 left-0 ${overBudget ? "bg-destructive" : "bg-accent-yellow"}`}
+            className={`absolute inset-y-0 left-0 ${overBudget ? "bg-destructive" : "bg-primary"}`}
             style={{ width: `${spentPct}%` }}
           />
         </div>
-        <div className="mt-1.5 flex justify-between font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        <div className="mt-2 flex flex-wrap justify-between items-center gap-1 font-mono text-[11px] text-muted-foreground">
           <span>
             {rollup.estimated > 0
-              ? `${Math.round((rollup.actual / rollup.estimated) * 100)}% of the estimate spent`
-              : "No estimated cost yet"}
+              ? `${Math.round((rollup.actual / rollup.estimated) * 100)}% of baseline budget spent ($${rollup.actual.toLocaleString(undefined, { maximumFractionDigits: 0 })} of $${rollup.estimated.toLocaleString(undefined, { maximumFractionDigits: 0 })})`
+              : "Baseline budget initialized"}
           </span>
-          <span className={overBudget ? "text-destructive" : "text-emerald-600"}>
-            {overBudget
-              ? `${money(Math.abs(rollup.projectedRemaining))} projected over`
-              : `${money(rollup.projectedRemaining)} projected under`}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className={overBudget ? "text-destructive font-semibold" : "text-emerald-500 font-semibold"}>
+              {overBudget
+                ? `-$${Math.abs(rollup.variance).toLocaleString(undefined, { maximumFractionDigits: 2 })} over budget`
+                : `+$${rollup.variance.toLocaleString(undefined, { maximumFractionDigits: 2 })} under budget`}
+            </span>
+            <span className="text-muted-foreground/60">·</span>
+            <span className={projectedOver ? "text-destructive/80" : "text-emerald-600/80"}>
+              {projectedOver
+                ? `-$${Math.abs(rollup.projectedRemaining).toLocaleString(undefined, { maximumFractionDigits: 2 })} projected over`
+                : `+$${rollup.projectedRemaining.toLocaleString(undefined, { maximumFractionDigits: 2 })} projected under`}
+            </span>
+          </div>
         </div>
       </div>
     </div>
@@ -79,29 +190,37 @@ function Metric({
   value,
   tone = "default",
   icon,
+  subtext,
 }: {
   label: string;
   value: string;
   tone?: "default" | "accent" | "good" | "bad";
   icon?: React.ReactNode;
+  subtext?: string;
 }) {
   const toneClass =
     tone === "bad"
       ? "text-destructive"
       : tone === "good"
-        ? "text-emerald-600"
+        ? "text-emerald-500"
         : tone === "accent"
-          ? "text-accent-yellow"
+          ? "text-primary"
           : "text-foreground";
   return (
-    <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5">
-      <p className="mb-1 flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+    <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 flex flex-col justify-between">
+      <p className="mb-1 flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground truncate">
         {icon}
         {label}
       </p>
-      <p className={`font-display text-lg font-extrabold leading-none tabular-nums ${toneClass}`}>
+      <p className={`font-display text-lg font-extrabold leading-none tabular-nums ${toneClass} my-0.5`}>
         {value}
       </p>
+      {subtext && (
+        <p className="text-[10px] font-mono text-muted-foreground truncate mt-1">
+          {subtext}
+        </p>
+      )}
     </div>
   );
 }
+

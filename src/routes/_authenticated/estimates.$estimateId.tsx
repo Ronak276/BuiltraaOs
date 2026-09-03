@@ -161,6 +161,7 @@ type ColKey =
   | "total"
   | "bills"
   | "actual_cost"
+  | "variance"
   | "actual_remaining"
   | "cost_to_complete"
   | "complete"
@@ -181,6 +182,7 @@ const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tr
   { key: "total", label: "Total" },
   { key: "bills", label: "Bills", tracking: true },
   { key: "actual_cost", label: "Actual Cost", tracking: true },
+  { key: "variance", label: "Variance", tracking: true },
   { key: "actual_remaining", label: "Actual Budget Rem.", tracking: true },
   { key: "cost_to_complete", label: "Cost To Complete", tracking: true },
   { key: "complete", label: "Complete", tracking: true },
@@ -302,10 +304,11 @@ function EstimateDetail() {
 
   const groups = useMemo(() => {
     if (activeSpineFilter === "ALL") {
-      const withItems = spineGroups.filter((g) => g.items.length > 0);
-      return withItems.length > 0
-        ? withItems
-        : spineGroups.filter((g) => ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"].includes(g.code));
+      // Always show all core 6 spine categories (ACQ, PRE, CON, FIN, HOLD, DIS)
+      // even if they have no items yet, plus any additional categories with items
+      return spineGroups.filter(
+        (g) => ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"].includes(g.code) || g.items.length > 0
+      );
     }
     return spineGroups.filter((g) => g.code === activeSpineFilter);
   }, [spineGroups, activeSpineFilter]);
@@ -330,6 +333,7 @@ function EstimateDetail() {
     total: true,
     bills: true,
     actual_cost: true,
+    variance: true,
     actual_remaining: true,
     cost_to_complete: true,
     complete: true,
@@ -569,7 +573,37 @@ function EstimateDetail() {
           />
         )}
 
-        {trackingOn && <EstimateCostSummary rollup={rollup} />}
+        {trackingOn ? (
+          <EstimateCostSummary
+            rollup={rollup}
+            revenue={estimate?.contract_value || estimate?.total_price || total}
+            livingSf={(attachedDeal as any)?.living_area_sf || (estimate as any)?.living_area_sf}
+            marginPct={Number(estimate?.margin_pct || 0)}
+            projectId={(estimate as any)?.project_id}
+          />
+        ) : (
+          <div className="no-print bg-card/60 border border-dashed border-border rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="rounded bg-primary/10 text-primary border border-primary/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider">
+                R6 · THE BUILD SHEET V1
+              </span>
+              <span className="text-xs text-muted-foreground">
+                Real-time Budget vs. Actuals, Net Variance, and Cost Tracking statement.
+              </span>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs font-mono font-semibold hover:bg-primary/10 hover:text-primary hover:border-primary/40"
+              onClick={() => {
+                setTrackingTouched(true);
+                setTrackingOn(true);
+              }}
+            >
+              <Layers className="size-3.5 mr-1.5 text-primary" /> View The Build Sheet
+            </Button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <Field label="Tax %" value={String(estimate.tax_pct)} onChange={(v) => updateEstimate({ tax_pct: Number(v) })} />
@@ -635,8 +669,9 @@ function EstimateDetail() {
                 setTrackingTouched(true);
                 setTrackingOn((v) => !v);
               }}
+              className={trackingOn ? "bg-primary text-primary-foreground font-semibold" : "font-semibold"}
             >
-              <Receipt className="size-3.5 mr-1.5" /> Cost tracking
+              <Layers className="size-3.5 mr-1.5" /> The Build Sheet (R6)
             </Button>
             <Popover>
               <PopoverTrigger asChild>
@@ -714,9 +749,15 @@ function EstimateDetail() {
                 <div className="flex items-center gap-4">
                   {trackingOn && (() => {
                     const g = rollupFor(grp.items);
+                    const catVar = g.variance;
                     return (
                       <span className="hidden md:inline font-mono text-[11px] tabular-nums text-muted-foreground">
                         Actual <span className="text-foreground">{money(g.actual)}</span>
+                        <span className="mx-2">·</span>
+                        Variance{" "}
+                        <span className={catVar < 0 ? "text-destructive font-semibold" : catVar > 0 ? "text-emerald-500 font-semibold" : "text-muted-foreground"}>
+                          {catVar === 0 ? "$0.00" : `${catVar > 0 ? "+" : ""}${money(catVar)}`}
+                        </span>
                         <span className="mx-2">·</span>
                         Projected{" "}
                         <span className={g.projectedRemaining < 0 ? "text-destructive" : "text-foreground"}>
@@ -737,7 +778,7 @@ function EstimateDetail() {
                 </div>
               </div>
               {(isOpen || true) && (
-                <div className={`overflow-x-auto ${isOpen ? "" : "hidden print-open"}`}>
+                <div className={`overflow-x-auto custom-scrollbar ${isOpen ? "" : "hidden print-open"}`}>
                   <table className="w-full text-left text-xs table-fixed">
                     <colgroup>
                       <col className="w-7" />
@@ -753,6 +794,7 @@ function EstimateDetail() {
                       {isVisible("total") && <col className="w-22" />}
                       {isVisible("bills") && <col className="w-12" />}
                       {isVisible("actual_cost") && <col className="w-20" />}
+                      {isVisible("variance") && <col className="w-22" />}
                       {isVisible("actual_remaining") && <col className="w-22" />}
                       {isVisible("cost_to_complete") && <col className="w-20" />}
                       {isVisible("complete") && <col className="w-12" />}
@@ -776,6 +818,7 @@ function EstimateDetail() {
                         {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right">Total</th>}
                         {isVisible("bills") && <th className="px-1.5 py-1.5 font-medium text-center">Bills</th>}
                         {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right">Actual Cost</th>}
+                        {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground">Variance</th>}
                         {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right">Actual Rem.</th>}
                         {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right">To Complete</th>}
                         {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center">Done</th>}
@@ -923,6 +966,24 @@ function EstimateDetail() {
                                     )}
                                   </td>
                                 )}
+                                {isVisible("variance") && (
+                                  <td
+                                    className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums font-semibold ${
+                                      costing(it).variance < 0 ? "text-destructive" : costing(it).variance > 0 ? "text-emerald-500" : "text-muted-foreground"
+                                    }`}
+                                    title={
+                                      costing(it).variance < 0
+                                        ? `${money(Math.abs(costing(it).variance))} over budget`
+                                        : costing(it).variance > 0
+                                          ? `${money(costing(it).variance)} under budget`
+                                          : "On budget"
+                                    }
+                                  >
+                                    {costing(it).variance === 0
+                                      ? "$0.00"
+                                      : `${costing(it).variance > 0 ? "+" : ""}${money(costing(it).variance)}`}
+                                  </td>
+                                )}
 
                                 {isVisible("actual_remaining") && (
                                   <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums ${costing(it).actualRemaining < 0 ? "text-destructive" : "text-muted-foreground"}`}>
@@ -978,7 +1039,20 @@ function EstimateDetail() {
                           </SortableRow>
                         ))}
                         {grp.items.length === 0 && (
-                          <tr><td colSpan={20} className="px-6 py-4 text-center text-muted-foreground">Drop items here or click ADD.</td></tr>
+                          <tr>
+                            <td colSpan={24} className="px-6 py-6 text-center text-muted-foreground font-mono text-xs">
+                              <div className="flex flex-col items-center justify-center gap-2 py-2">
+                                <span>No line items in {grp.def.name} yet.</span>
+                                <button
+                                  type="button"
+                                  onClick={() => addItem(grp.code)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold rounded-md bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition cursor-pointer"
+                                >
+                                  <Plus className="size-3.5" /> Add item to {grp.code}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
                         )}
                       </DroppableTbody>
                     </SortableContext>

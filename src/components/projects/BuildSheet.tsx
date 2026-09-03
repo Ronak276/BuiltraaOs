@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { Link } from "@tanstack/react-router";
 import {
   FileText,
   DollarSign,
@@ -52,6 +53,7 @@ import {
   Upload,
   X,
   Paperclip,
+  ArrowLeft,
 } from "lucide-react";
 
 export interface ProjectCostItem {
@@ -456,8 +458,81 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
   return (
     <section className="bg-card border border-border rounded-3xl p-6 lg:p-8 shadow-sm space-y-6">
       {/* 1. Header & Title Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border/80 pb-5">
-        <div>
+      <div className="flex flex-col gap-4 border-b border-border/80 pb-5">
+        {/* Navigation & Go Back Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (window.history.length > 1) {
+                  window.history.back();
+                } else {
+                  window.location.href = project.estimate_id ? `/estimates/${project.estimate_id}` : "/projects";
+                }
+              }}
+              className="h-8 text-xs font-mono font-semibold gap-1.5 border-border hover:bg-muted"
+            >
+              <ArrowLeft className="size-3.5" /> Go Back
+            </Button>
+
+            {project.estimate_id && (
+              <Link to="/estimates/$estimateId" params={{ estimateId: project.estimate_id }}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 text-xs font-mono gap-1.5 border-primary/30 text-primary hover:bg-primary/10 font-semibold"
+                >
+                  <FileText className="size-3.5" /> Back to Estimate
+                </Button>
+              </Link>
+            )}
+
+            <Link to="/projects">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 text-xs font-mono gap-1.5 text-muted-foreground hover:text-foreground"
+              >
+                <Building2 className="size-3.5" /> All Projects
+              </Button>
+            </Link>
+
+            {project.deal_id && (
+              <Link to="/deals/$dealId" params={{ dealId: project.deal_id }}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 text-xs font-mono gap-1.5 text-muted-foreground hover:text-foreground"
+                >
+                  Deal Card
+                </Button>
+              </Link>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => refetch()}
+              className="text-xs gap-1.5 h-8 font-mono"
+            >
+              <RefreshCw className="size-3.5" /> Refresh
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setAddModalOpen(true)}
+              className="text-xs gap-1.5 h-8 bg-primary text-primary-foreground font-display font-semibold"
+            >
+              <Plus className="size-3.5" /> Add Cost Item
+            </Button>
+          </div>
+        </div>
+
+        {/* Title and Description */}
+        <div className="pt-1">
           <div className="flex items-center gap-2.5">
             <h2 className="font-display font-bold text-2xl tracking-tight text-foreground">
               The Build Sheet <span className="text-xs font-mono text-primary font-semibold px-2 py-0.5 rounded-full bg-primary/10 border border-primary/20">v1</span>
@@ -466,23 +541,6 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
           <p className="text-xs text-muted-foreground mt-1">
             Six-category cost spine, real-time budget vs. actuals, line-level drill-down, and margin variance.
           </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            className="text-xs gap-1.5 h-9"
-          >
-            <RefreshCw className="size-3.5" /> Refresh
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => setAddModalOpen(true)}
-            className="text-xs gap-1.5 h-9 bg-primary text-primary-foreground font-display font-semibold"
-          >
-            <Plus className="size-3.5" /> Add Cost Item
-          </Button>
         </div>
       </div>
 
@@ -605,7 +663,7 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
 
       {/* 3. Six-Category Spine Table */}
       <div className="border border-border rounded-2xl overflow-hidden bg-background">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto custom-scrollbar">
           <table className="w-full text-left text-xs">
             <thead className="bg-muted/40 border-b border-border text-muted-foreground font-mono uppercase text-[10px] tracking-wider">
               <tr>
@@ -712,7 +770,7 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
                                 No costs posted in {catDef.name} yet. Upload an invoice or add a manual expense.
                               </div>
                             ) : (
-                              <div className="border border-border/70 rounded-xl overflow-hidden bg-card/60">
+                              <div className="border border-border/70 rounded-xl overflow-hidden overflow-x-auto custom-scrollbar bg-card/60">
                                 <table className="w-full text-left text-xs">
                                   <thead className="bg-muted/30 border-b border-border/60 text-[10px] font-mono text-muted-foreground uppercase">
                                     <tr>

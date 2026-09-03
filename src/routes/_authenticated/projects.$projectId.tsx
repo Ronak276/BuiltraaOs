@@ -25,6 +25,7 @@ import {
   ExternalLink,
   Clock,
   Sparkles,
+  ArrowLeft,
 } from "lucide-react";
 import { BuildSheet } from "@/components/projects/BuildSheet";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
@@ -251,7 +252,25 @@ function ProjectDetail() {
 
   return (
     <>
-      <TopBar title={project.name || "Project"} />
+      <TopBar
+        title={project.name || "Project"}
+        action={
+          <div className="flex items-center gap-2">
+            {project.estimate_id && (
+              <Link to="/estimates/$estimateId" params={{ estimateId: project.estimate_id }}>
+                <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5">
+                  <FileText className="size-3.5" /> Estimate
+                </Button>
+              </Link>
+            )}
+            <Link to="/projects">
+              <Button variant="outline" size="sm" className="h-8 text-xs font-mono gap-1.5">
+                <ArrowLeft className="size-3.5" /> Back to Projects
+              </Button>
+            </Link>
+          </div>
+        }
+      />
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
         <SectionA project={project} qc={qc} />
         {schedule ? (
