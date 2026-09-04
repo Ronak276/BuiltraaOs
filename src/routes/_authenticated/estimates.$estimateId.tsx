@@ -941,6 +941,8 @@ function EstimateDetail() {
                                       itemDescription={it.description}
                                       estimated={lineCost(it)}
                                       bills={billsByItem[it.id] ?? []}
+                                      dealId={(estimate as any)?.deal_id ?? null}
+                                      categoryName={(it as any)?.category_name ?? null}
                                     />
                                   </td>
                                 )}

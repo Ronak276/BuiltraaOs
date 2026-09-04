@@ -1,6 +1,16 @@
-import { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { NumericInput } from "@/components/ui/numeric-input";
-import { Receipt, Trash2 } from "lucide-react";
+import {
+  Receipt,
+  Trash2,
+  Paperclip,
+  FileText,
+  ExternalLink,
+  Plus,
+  Sparkles,
+  Loader2,
+  X,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -15,12 +25,29 @@ import { VendorPicker } from "@/components/vendor-picker";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { useBillActions, type EstimateBill } from "@/hooks/use-estimate-bills";
 import { money } from "@/lib/estimate-costing";
+import { supabase } from "@/integrations/supabase/client";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { detectDocumentTypeWithConfidence } from "@/lib/document-rules-engine";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+type CategorizedDoc = {
+  id: string;
+  name: string;
+  storage_path?: string | null;
+  url?: string | null;
+  folder?: string | null;
+  category?: string | null;
+  source: string;
+  isMatch: boolean;
+};
+
 /**
- * Bills recorded against a single estimate line. When a line has bills they
- * become its actual cost, so this is the entry point for real spend.
+ * Bills recorded against a single estimate line.
+ * When a line has bills they become its actual cost.
+ * Allows uploading document receipts directly, and surfaces any
+ * bills/invoices uploaded through Foreman or Document Upload.
  */
 export function EstimateBillsDialog({
   estimateId,
@@ -29,6 +56,8 @@ export function EstimateBillsDialog({
   estimated,
   bills,
   trigger,
+  dealId,
+  categoryName,
 }: {
   estimateId: string;
   itemId: string;
@@ -36,6 +65,8 @@ export function EstimateBillsDialog({
   estimated: number;
   bills: EstimateBill[];
   trigger?: React.ReactNode;
+  dealId?: string | null;
+  categoryName?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const { create, remove, update } = useBillActions(estimateId);
@@ -47,12 +78,222 @@ export function EstimateBillsDialog({
   const [reference, setReference] = useState("");
   const [saving, setSaving] = useState(false);
 
+  // Attached document state for new bill
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedDocName, setSelectedDocName] = useState<string | null>(null);
+  const [selectedDocUrl, setSelectedDocUrl] = useState<string | null>(null);
+  const [selectedStoragePath, setSelectedStoragePath] = useState<string | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
   const total = bills.reduce((s, b) => s + Number(b.amount ?? 0), 0);
+
+  // ---------- Query Categorized Documents from Deal & Foreman ----------
+  const { data: categorizedDocs = [], refetch: refetchDocs } = useQuery({
+    queryKey: ["categorized-bills-for-item", dealId, estimateId, itemId, open],
+    enabled: open,
+    queryFn: async () => {
+      const results: CategorizedDoc[] = [];
+      const seenPaths = new Set<string>();
+
+      // 1. Check deal's documents array (populated by Foreman & Document Upload)
+      if (dealId) {
+        const { data: deal } = await supabase
+          .from("deals")
+          .select("documents")
+          .eq("id", dealId)
+          .maybeSingle();
+
+        const docs = Array.isArray(deal?.documents) ? (deal.documents as any[]) : [];
+        for (const doc of docs) {
+          const name = doc.name || "";
+          const folder = doc.folder || "";
+          const cat = doc.category || "";
+          const path = doc.storage_path || "";
+          if (path && seenPaths.has(path)) continue;
+          if (path) seenPaths.add(path);
+
+          // Check if categorized as a bill/invoice
+          const isBillFolder = /bill|invoice|receipt/i.test(folder);
+          const isBillCat = /estimate|invoice|bill/i.test(cat);
+          const isForeman = /foreman/i.test(folder) || /foreman/i.test(name);
+          const isAiInvoice = detectDocumentTypeWithConfidence(name).type === "VENDOR_INVOICE";
+          const hasKeyword = /invoice|bill|receipt|statement|quote|bid|draw/i.test(name);
+
+          if (isBillFolder || isBillCat || isAiInvoice || hasKeyword || isForeman) {
+            // Check keyword match against this line item
+            const itemWords = `${itemDescription} ${categoryName || ""}`
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((w) => w.length > 3);
+            const isMatch = itemWords.some((w) => name.toLowerCase().includes(w));
+
+            results.push({
+              id: doc.id || path || name,
+              name,
+              storage_path: path || null,
+              url: doc.url || null,
+              folder: folder || (isForeman ? "Foreman Deliverables" : "Bills & Invoices"),
+              category: cat || "Estimates & Invoices",
+              source: isForeman ? "Foreman AI" : "Document Vault",
+              isMatch,
+            });
+          }
+        }
+      }
+
+      // 2. Check estimate_files
+      const { data: estFiles } = await supabase
+        .from("estimate_files")
+        .select("*")
+        .eq("estimate_id", estimateId);
+
+      for (const f of estFiles ?? []) {
+        if (f.storage_path && seenPaths.has(f.storage_path)) continue;
+        if (f.storage_path) seenPaths.add(f.storage_path);
+        results.push({
+          id: f.id,
+          name: f.file_name,
+          storage_path: f.storage_path,
+          folder: "Estimate Files",
+          category: f.category,
+          source: "Estimate Upload",
+          isMatch: false,
+        });
+      }
+
+      // Sort matching trade documents first
+      return results.sort((a, b) => (b.isMatch ? 1 : 0) - (a.isMatch ? 1 : 0));
+    },
+  });
+
+  // Open document in new tab using signed URL
+  const openDoc = async (doc: { storage_path?: string | null; url?: string | null; name: string }) => {
+    if (doc.url) {
+      window.open(doc.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (doc.storage_path) {
+      try {
+        const { data, error } = await supabase.storage
+          .from("deal-files")
+          .createSignedUrl(doc.storage_path, 3600);
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
+      } catch {/* noop */}
+    }
+    toast.error(`Could not open document "${doc.name}"`);
+  };
+
+  // Attach a categorized document from the list
+  const attachCategorizedDoc = (doc: CategorizedDoc) => {
+    setSelectedDocName(doc.name);
+    setSelectedDocUrl(doc.url || null);
+    setSelectedStoragePath(doc.storage_path || null);
+    setSelectedFile(null);
+
+    // Auto prefill reference
+    if (!reference) {
+      const clean = doc.name.replace(/\.[^/.]+$/, "");
+      setReference(clean);
+    }
+    toast.success(`Attached "${doc.name}" — enter the bill amount to save.`);
+  };
+
+  const handleFileChosen = (file: File) => {
+    setSelectedFile(file);
+    setSelectedDocName(file.name);
+    setSelectedDocUrl(null);
+    setSelectedStoragePath(null);
+
+    if (!reference) {
+      const clean = file.name.replace(/\.[^/.]+$/, "");
+      setReference(clean);
+    }
+  };
 
   const submit = async () => {
     const value = Number(amount);
-    if (!Number.isFinite(value) || value === 0) return;
+    if (!Number.isFinite(value) || value <= 0) {
+      toast.error("Please enter a valid bill amount.");
+      return;
+    }
+
     setSaving(true);
+    let finalDocName = selectedDocName;
+    let finalDocUrl = selectedDocUrl;
+    let finalStoragePath = selectedStoragePath;
+
+    // If the user selected a new file from their computer, upload it now
+    if (selectedFile) {
+      setUploadingDoc(true);
+      try {
+        const sanitized = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `${dealId || "general"}/bills/${Date.now()}-${sanitized}`;
+
+        const { error: upErr } = await supabase.storage
+          .from("deal-files")
+          .upload(path, selectedFile, { upsert: true });
+
+        if (!upErr) {
+          finalStoragePath = path;
+          finalDocName = selectedFile.name;
+
+          const { data: signed } = await supabase.storage
+            .from("deal-files")
+            .createSignedUrl(path, 60 * 60 * 24 * 365);
+          finalDocUrl = signed?.signedUrl || null;
+
+          // Also register under deal documents so it shows in the Document Vault
+          if (dealId) {
+            try {
+              const { data: deal } = await supabase
+                .from("deals")
+                .select("documents")
+                .eq("id", dealId)
+                .maybeSingle();
+
+              const existing = Array.isArray(deal?.documents) ? deal.documents : [];
+              const newDocItem = {
+                id: `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                name: selectedFile.name,
+                size: selectedFile.size,
+                type: selectedFile.type,
+                category: "Estimates & Invoices",
+                folder: "Bills & Invoices",
+                storage_path: path,
+                added_at: new Date().toISOString(),
+                url: finalDocUrl,
+              };
+              await supabase
+                .from("deals")
+                .update({ documents: [newDocItem, ...existing] })
+                .eq("id", dealId);
+            } catch {/* noop */}
+          }
+
+          // Register in estimate_files
+          try {
+            const { data: auth } = await supabase.auth.getUser();
+            await supabase.from("estimate_files").insert({
+              estimate_id: estimateId,
+              owner_id: auth.user?.id,
+              storage_path: path,
+              file_name: selectedFile.name,
+              category: "invoice",
+              size_bytes: selectedFile.size,
+              mime_type: selectedFile.type,
+            });
+          } catch {/* noop */}
+        }
+      } catch (err: any) {
+        console.warn("Storage upload warning:", err);
+      } finally {
+        setUploadingDoc(false);
+      }
+    }
+
     const ok = await create({
       itemId,
       amount: value,
@@ -60,11 +301,21 @@ export function EstimateBillsDialog({
       vendorId,
       vendorName: vendors.find((v) => v.id === vendorId)?.name ?? null,
       reference: reference.trim() || null,
+      documentName: finalDocName,
+      documentUrl: finalDocUrl,
+      storagePath: finalStoragePath,
     });
+
     setSaving(false);
     if (ok) {
       setAmount("");
       setReference("");
+      setSelectedFile(null);
+      setSelectedDocName(null);
+      setSelectedDocUrl(null);
+      setSelectedStoragePath(null);
+      toast.success("Bill recorded successfully.");
+      refetchDocs();
     }
   };
 
@@ -74,20 +325,23 @@ export function EstimateBillsDialog({
         {trigger ?? (
           <button
             type="button"
-            className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-accent-yellow"
+            className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-accent-yellow transition cursor-pointer"
           >
             <Receipt className="size-3" />
             {bills.length}
           </button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-5 overflow-hidden">
         <DialogHeader>
-          <DialogTitle className="text-base">
-            Bills · <span className="font-normal text-muted-foreground">{itemDescription}</span>
+          <DialogTitle className="text-base font-display flex items-center justify-between gap-2 pr-6">
+            <span className="truncate">
+              Bills · <span className="font-normal text-muted-foreground">{itemDescription}</span>
+            </span>
           </DialogTitle>
         </DialogHeader>
 
+        {/* Budget vs Actuals summary */}
         <div className="flex flex-wrap gap-x-6 gap-y-1 border-b border-border pb-3 font-mono text-[11px]">
           <span className="text-muted-foreground">
             Estimated <span className="tabular-nums text-foreground">{money(estimated)}</span>
@@ -98,92 +352,247 @@ export function EstimateBillsDialog({
           <span className="text-muted-foreground">
             Remaining{" "}
             <span
-              className={`tabular-nums ${estimated - total < 0 ? "text-destructive" : "text-emerald-600"}`}
+              className={`tabular-nums font-semibold ${estimated - total < 0 ? "text-destructive" : "text-emerald-500"}`}
             >
               {money(estimated - total)}
             </span>
           </span>
         </div>
 
-        <div className="max-h-64 space-y-1.5 overflow-y-auto">
-          {bills.length === 0 && (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              No bills on this line yet. Add one below and it becomes the line's actual cost.
-            </p>
-          )}
-          {bills.map((b) => (
-            <div
-              key={b.id}
-              className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs"
-            >
-              <span className="w-20 shrink-0 font-mono text-muted-foreground">{b.bill_date}</span>
-              <span className="min-w-0 flex-1 truncate">
-                {b.vendor_name || "No vendor"}
-                {b.reference && (
-                  <span className="text-muted-foreground"> · {b.reference}</span>
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={() => void update(b.id, { status: b.status === "paid" ? "unpaid" : "paid" })}
-                className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider ${
-                  b.status === "paid"
-                    ? "border-emerald-500/40 text-emerald-600"
-                    : "border-border text-muted-foreground"
-                }`}
-              >
-                {b.status}
-              </button>
-              <span className="w-24 shrink-0 text-right font-mono tabular-nums">
-                {money(Number(b.amount ?? 0))}
-              </span>
-              <button
-                type="button"
-                aria-label="Delete bill"
-                onClick={() => void remove(b.id)}
-                className="shrink-0 text-muted-foreground/60 hover:text-destructive"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
+        <div className="space-y-4 overflow-y-auto pr-1 flex-1">
+          {/* Categorized Documents from Foreman or Document Upload */}
+          {categorizedDocs.length > 0 && (
+            <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 font-mono text-xs font-bold text-foreground">
+                  <Sparkles className="size-3.5 text-primary" />
+                  Categorized Bills & Invoices ({categorizedDocs.length})
+                </span>
+                <span className="text-[10px] font-mono text-muted-foreground">
+                  From Foreman & Document Uploads
+                </span>
+              </div>
+              <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+                {categorizedDocs.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/80 bg-card px-2.5 py-1.5 text-xs shadow-2xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText className="size-3.5 text-primary shrink-0" />
+                      <span className="truncate font-medium text-foreground">{doc.name}</span>
+                      {doc.isMatch && (
+                        <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-1 py-0.2 text-[9px] font-mono font-semibold text-emerald-500">
+                          Trade Match
+                        </span>
+                      )}
+                      <span className="shrink-0 text-[9px] font-mono text-muted-foreground">
+                        {doc.folder || doc.source}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                        onClick={() => void openDoc(doc)}
+                      >
+                        <ExternalLink className="size-3 mr-1" /> View
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[10px] font-mono font-semibold text-primary border-primary/30 hover:bg-primary/10"
+                        onClick={() => attachCategorizedDoc(doc)}
+                      >
+                        <Plus className="size-3 mr-1" /> Use as Bill
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
-          ))}
-        </div>
+          )}
 
-        <div className="grid grid-cols-2 gap-3 border-t border-border pt-4 sm:grid-cols-4">
-          <div className="col-span-2 space-y-1.5 sm:col-span-1">
-            <Label className="text-[10px] font-mono uppercase tracking-wider">Vendor</Label>
-            <VendorPicker value={vendorId} onChange={setVendorId} />
-          </div>
+          {/* Existing Bills List */}
           <div className="space-y-1.5">
-            <Label className="text-[10px] font-mono uppercase tracking-wider">Amount</Label>
-            <NumericInput
-              value={amount}
-              onCommit={(plain: string) => setAmount(plain)}
-              placeholder="0.00"
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm tabular-nums shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
-              }}
-            />
+            <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
+              Recorded Bills ({bills.length})
+            </p>
+            {bills.length === 0 ? (
+              <p className="py-4 text-center text-sm text-muted-foreground border border-dashed border-border rounded-lg bg-card/40">
+                No bills on this line yet. Add or upload one below to set the line's actual cost.
+              </p>
+            ) : (
+              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                {bills.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-2xs"
+                  >
+                    <span className="w-20 shrink-0 font-mono text-muted-foreground">{b.bill_date}</span>
+                    <div className="min-w-0 flex-1 truncate flex items-center gap-2">
+                      <span className="font-semibold text-foreground">
+                        {b.vendor_name || "No vendor"}
+                      </span>
+                      {b.reference && (
+                        <span className="text-muted-foreground"> · {b.reference}</span>
+                      )}
+                      {(b.document_name || b.document_url || b.storage_path) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openDoc({
+                              name: b.document_name || "Invoice",
+                              url: b.document_url,
+                              storage_path: b.storage_path,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded bg-primary/10 border border-primary/20 px-1.5 py-0.5 font-mono text-[10px] text-primary hover:bg-primary/20 transition cursor-pointer shrink-0"
+                          title="View attached document"
+                        >
+                          <FileText className="size-3" />
+                          <span className="max-w-28 truncate">{b.document_name || "Invoice"}</span>
+                          <ExternalLink className="size-2.5 opacity-60" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void update(b.id, { status: b.status === "paid" ? "unpaid" : "paid" })}
+                      className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition ${
+                        b.status === "paid"
+                          ? "border-emerald-500/40 text-emerald-500 bg-emerald-500/10 font-semibold"
+                          : "border-border text-muted-foreground hover:border-border/80"
+                      }`}
+                    >
+                      {b.status}
+                    </button>
+                    <span className="w-24 shrink-0 text-right font-mono tabular-nums font-bold text-foreground">
+                      {money(Number(b.amount ?? 0))}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Delete bill"
+                      onClick={() => void remove(b.id)}
+                      className="shrink-0 text-muted-foreground/60 hover:text-destructive transition cursor-pointer"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-[10px] font-mono uppercase tracking-wider">Date</Label>
-            <Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-[10px] font-mono uppercase tracking-wider">Invoice #</Label>
-            <Input
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-              placeholder="Optional"
-            />
-          </div>
-        </div>
 
-        <div className="flex justify-end">
-          <Button size="sm" disabled={saving || !amount} onClick={() => void submit()}>
-            Add bill
-          </Button>
+          {/* Add New Bill Form with Upload Document Feature */}
+          <div className="rounded-xl border border-border bg-muted/15 p-3.5 space-y-3">
+            <p className="text-[10px] font-mono uppercase tracking-widest font-semibold text-foreground">
+              Add New Bill & Upload Document
+            </p>
+
+            {/* Document Upload Option */}
+            <div className="space-y-1.5">
+              <Label className="text-[10px] font-mono uppercase tracking-wider flex items-center justify-between">
+                <span>Upload Bill / Invoice Document</span>
+                {uploadingDoc && (
+                  <span className="text-primary font-semibold animate-pulse text-[10px] flex items-center gap-1">
+                    <Loader2 className="size-3 animate-spin" /> Uploading to vault…
+                  </span>
+                )}
+              </Label>
+              <div className="flex items-center gap-2">
+                <label className="flex h-9 flex-1 cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-card px-3 text-xs font-mono text-muted-foreground hover:bg-muted/40 hover:text-foreground transition">
+                  <Paperclip className="size-3.5 text-primary shrink-0" />
+                  <span className="truncate">
+                    {selectedFile
+                      ? selectedFile.name
+                      : selectedDocName
+                        ? `Attached: ${selectedDocName}`
+                        : "Upload document (PDF, PNG, JPG, Receipt)..."}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.xlsx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleFileChosen(f);
+                    }}
+                  />
+                </label>
+                {(selectedFile || selectedDocName) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-9 px-2 text-muted-foreground hover:text-destructive"
+                    onClick={() => {
+                      setSelectedFile(null);
+                      setSelectedDocName(null);
+                      setSelectedDocUrl(null);
+                      setSelectedStoragePath(null);
+                    }}
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="col-span-2 space-y-1 sm:col-span-1">
+                <Label className="text-[10px] font-mono uppercase tracking-wider">Vendor</Label>
+                <VendorPicker value={vendorId} onChange={setVendorId} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10px] font-mono uppercase tracking-wider">Amount ($)</Label>
+                <NumericInput
+                  value={amount}
+                  onCommit={(plain: string) => setAmount(plain)}
+                  placeholder="0.00"
+                  className="flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm tabular-nums shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10px] font-mono uppercase tracking-wider">Date</Label>
+                <Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="bg-card" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[10px] font-mono uppercase tracking-wider">Invoice # / Ref</Label>
+                <Input
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="e.g. INV-1042"
+                  className="bg-card"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <Button
+                size="sm"
+                disabled={saving || !amount}
+                onClick={() => void submit()}
+                className="font-mono font-semibold"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="size-3.5 mr-1.5 animate-spin" /> Saving…
+                  </>
+                ) : (
+                  <>
+                    <Plus className="size-3.5 mr-1.5" /> Add bill
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
