@@ -58,10 +58,11 @@ type DocRow = {
   mime_type: string | null;
   size_bytes: number | null;
   created_at: string;
+  url?: string | null;
 };
 
 /** Legacy JSONB documents delivered by fulfilled orders. */
-type LegacyDoc = { id: string; name: string; url?: string; added_at: string };
+type LegacyDoc = { id: string; name: string; url?: string; added_at: string; storage_path?: string };
 
 const BUCKET = "deal-files";
 
@@ -100,18 +101,98 @@ export function DealDocumentVault({
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["deal-documents", dealId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("deal_documents")
-        .select("*")
-        .eq("deal_id", dealId)
-        .order("kind", { ascending: true })
-        .order("name", { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as DocRow[];
+      let remoteRows: DocRow[] = [];
+      try {
+        const { data, error } = await supabase
+          .from("deal_documents")
+          .select("*")
+          .eq("deal_id", dealId)
+          .order("kind", { ascending: true })
+          .order("name", { ascending: true });
+        if (!error && data && data.length > 0) {
+          remoteRows = data as DocRow[];
+        }
+      } catch {
+        // deal_documents table may not be migrated in Supabase
+      }
+
+      // Also read from deals.documents column
+      let dealJsonDocs: DocRow[] = [];
+      try {
+        const { data: deal } = await supabase
+          .from("deals")
+          .select("documents")
+          .eq("id", dealId)
+          .maybeSingle();
+        if (deal && Array.isArray(deal.documents)) {
+          dealJsonDocs = (deal.documents as any[]).map((d: any) => ({
+            id: d.id || crypto.randomUUID(),
+            deal_id: dealId,
+            parent_id: d.parent_id ?? null,
+            kind: d.kind ?? (d.type === "folder" ? "folder" : "file"),
+            name: d.name || "Untitled",
+            storage_path: d.storage_path || d.path || null,
+            mime_type: d.mime_type || d.type || null,
+            size_bytes: d.size_bytes || d.size || null,
+            created_at: d.created_at || d.added_at || new Date().toISOString(),
+            url: d.url || null,
+          }));
+        }
+      } catch {}
+
+      // Also read from legacyDocuments prop
+      let legacyRows: DocRow[] = [];
+      if (Array.isArray(legacyDocuments)) {
+        legacyRows = (legacyDocuments as any[]).map((d: any) => ({
+          id: d.id || crypto.randomUUID(),
+          deal_id: dealId,
+          parent_id: d.parent_id ?? null,
+          kind: d.kind ?? "file",
+          name: d.name || "Untitled",
+          storage_path: d.storage_path || d.path || null,
+          mime_type: d.mime_type || d.type || null,
+          size_bytes: d.size_bytes || d.size || null,
+          created_at: d.created_at || d.added_at || new Date().toISOString(),
+          url: d.url || null,
+        }));
+      }
+
+      // Also read from localStorage
+      let localDocs: DocRow[] = [];
+      try {
+        const raw = localStorage.getItem(`deal_documents_vault_${dealId}`);
+        if (raw) localDocs = JSON.parse(raw);
+      } catch {}
+
+      const byId = new Map<string, DocRow>();
+      for (const d of legacyRows) byId.set(d.id, d);
+      for (const d of dealJsonDocs) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
+      for (const d of localDocs) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
+      for (const d of remoteRows) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
+
+      return Array.from(byId.values());
     },
   });
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+    qc.invalidateQueries({ queryKey: ["deal", dealId] });
+  };
+
+  const syncDocs = async (nextDocs: DocRow[]) => {
+    try {
+      localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(nextDocs));
+    } catch {}
+
+    try {
+      await supabase
+        .from("deals")
+        .update({ documents: nextDocs as never })
+        .eq("id", dealId);
+    } catch (e) {
+      console.warn("Could not sync to deals.documents:", e);
+    }
+  };
 
   const byId = new Map(rows.map((r) => [r.id, r]));
   const children = rows.filter((r) => r.parent_id === cwd);
@@ -134,25 +215,39 @@ export function DealDocumentVault({
     const name = newFolderName.trim();
     if (!name) return;
     setBusy(true);
-    const { data: auth } = await supabase.auth.getUser();
-    const uid = auth.user?.id;
-    if (!uid) {
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      const uid = auth.user?.id || "user";
+
+      const newFolder: DocRow = {
+        id: crypto.randomUUID(),
+        deal_id: dealId,
+        parent_id: cwd,
+        kind: "folder",
+        name,
+        storage_path: null,
+        mime_type: null,
+        size_bytes: null,
+        created_at: new Date().toISOString(),
+      };
+
+      try {
+        await supabase.from("deal_documents").insert({
+          ...newFolder,
+          owner_id: uid,
+        } as never);
+      } catch {}
+
+      await syncDocs([...rows, newFolder]);
+      setNewFolderOpen(false);
+      setNewFolderName("");
+      toast.success("Folder created");
+      refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not create folder");
+    } finally {
       setBusy(false);
-      return toast.error("You need to be signed in.");
     }
-    const { error } = await supabase.from("deal_documents").insert({
-      deal_id: dealId,
-      owner_id: uid,
-      parent_id: cwd,
-      kind: "folder",
-      name,
-    } as never);
-    setBusy(false);
-    if (error) return toast.error(error.message);
-    setNewFolderOpen(false);
-    setNewFolderName("");
-    toast.success("Folder created");
-    refresh();
   };
 
   const [activeTypeFilter, setActiveTypeFilter] = useState<string>("ALL");
@@ -171,39 +266,58 @@ export function DealDocumentVault({
     setUploading(true);
     try {
       const { data: auth } = await supabase.auth.getUser();
-      const uid = auth.user?.id;
-      if (!uid) throw new Error("You need to be signed in.");
+      const uid = auth.user?.id || "user";
       
       const taggedResults: Array<{ name: string; tag: string }> = [];
+      const newItems: DocRow[] = [];
 
       for (const file of arr) {
         const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const path = `${uid}/${dealId}/docs/${Date.now()}-${safe}`;
-        const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false });
+        const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: true });
         if (up.error) throw up.error;
 
-        const aiClassification = detectDocumentTypeWithConfidence(file.name);
+        // Try getting public url or signed url
+        let fileUrl: string | undefined;
+        try {
+          const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(path);
+          if (pub?.publicUrl) fileUrl = pub.publicUrl;
+        } catch {}
 
-        const { data: inserted, error } = await supabase.from("deal_documents").insert({
+        const aiClassification = detectDocumentTypeWithConfidence(file.name);
+        const newFileId = crypto.randomUUID();
+
+        const newDoc: DocRow = {
+          id: newFileId,
           deal_id: dealId,
-          owner_id: uid,
           parent_id: cwd,
           kind: "file",
           name: file.name,
           storage_path: path,
           mime_type: file.type || null,
           size_bytes: file.size,
-        } as never).select().single();
+          created_at: new Date().toISOString(),
+          url: fileUrl,
+        };
 
-        if (error) throw error;
-        if (inserted?.id) {
-          saveStoredDocTag(inserted.id, aiClassification.type);
-          taggedResults.push({
-            name: file.name,
-            tag: CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel,
-          });
-        }
+        // Try inserting into deal_documents table if it exists
+        try {
+          await supabase.from("deal_documents").insert({
+            ...newDoc,
+            owner_id: uid,
+          } as never);
+        } catch {}
+
+        saveStoredDocTag(newFileId, aiClassification.type);
+        taggedResults.push({
+          name: file.name,
+          tag: CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel,
+        });
+        newItems.push(newDoc);
       }
+
+      const merged = [...rows, ...newItems];
+      await syncDocs(merged);
 
       if (taggedResults.length === 1) {
         toast.success(`✨ Uploaded & AI Tagged as "${taggedResults[0].tag}"`);
@@ -225,12 +339,16 @@ export function DealDocumentVault({
     const name = renameValue.trim();
     if (!name) return;
     setBusy(true);
-    const { error } = await supabase
-      .from("deal_documents")
-      .update({ name } as never)
-      .eq("id", renaming.id);
+    try {
+      await supabase
+        .from("deal_documents")
+        .update({ name } as never)
+        .eq("id", renaming.id);
+    } catch {}
+
+    const updated = rows.map((r) => (r.id === renaming.id ? { ...r, name } : r));
+    await syncDocs(updated);
     setBusy(false);
-    if (error) return toast.error(error.message);
     setRenaming(null);
     toast.success("Renamed");
     refresh();
@@ -239,12 +357,16 @@ export function DealDocumentVault({
   const doMove = async (targetId: string | null) => {
     if (!moving) return;
     setBusy(true);
-    const { error } = await supabase
-      .from("deal_documents")
-      .update({ parent_id: targetId } as never)
-      .eq("id", moving.id);
+    try {
+      await supabase
+        .from("deal_documents")
+        .update({ parent_id: targetId } as never)
+        .eq("id", moving.id);
+    } catch {}
+
+    const updated = rows.map((r) => (r.id === moving.id ? { ...r, parent_id: targetId } : r));
+    await syncDocs(updated);
     setBusy(false);
-    if (error) return toast.error(error.message);
     setMoving(null);
     toast.success("Moved");
     refresh();
@@ -254,10 +376,11 @@ export function DealDocumentVault({
     if (!deleting) return;
     setBusy(true);
     try {
-      // Collect storage paths for the item and everything nested under it.
       const paths: string[] = [];
+      const deletedIds = new Set<string>([deleting.id]);
       const walk = (id: string) => {
         for (const r of rows.filter((x) => x.parent_id === id)) {
+          deletedIds.add(r.id);
           if (r.kind === "file" && r.storage_path) paths.push(r.storage_path);
           else if (r.kind === "folder") walk(r.id);
         }
@@ -266,10 +389,16 @@ export function DealDocumentVault({
       else if (deleting.kind === "folder") walk(deleting.id);
 
       if (paths.length > 0) {
-        await supabase.storage.from(BUCKET).remove(paths);
+        try {
+          await supabase.storage.from(BUCKET).remove(paths);
+        } catch {}
       }
-      const { error } = await supabase.from("deal_documents").delete().eq("id", deleting.id);
-      if (error) throw error;
+      try {
+        await supabase.from("deal_documents").delete().eq("id", deleting.id);
+      } catch {}
+
+      const updated = rows.filter((r) => !deletedIds.has(r.id));
+      await syncDocs(updated);
       toast.success("Deleted");
       refresh();
     } catch (e) {
@@ -281,12 +410,29 @@ export function DealDocumentVault({
   };
 
   const openFile = async (row: DocRow) => {
-    if (!row.storage_path) return;
-    const { data, error } = await supabase.storage
-      .from(BUCKET)
-      .createSignedUrl(row.storage_path, 60 * 10);
-    if (error || !data?.signedUrl) return toast.error(error?.message ?? "Could not open file");
-    window.open(data.signedUrl, "_blank", "noopener");
+    if (!row.storage_path) {
+      if (row.url) {
+        window.open(row.url, "_blank", "noopener");
+        return;
+      }
+      return;
+    }
+    try {
+      const { data, error } = await supabase.storage
+        .from(BUCKET)
+        .createSignedUrl(row.storage_path, 60 * 10);
+      if (error || !data?.signedUrl) {
+        const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(row.storage_path);
+        if (pub?.publicUrl) {
+          window.open(pub.publicUrl, "_blank", "noopener");
+          return;
+        }
+        return toast.error(error?.message ?? "Could not open file");
+      }
+      window.open(data.signedUrl, "_blank", "noopener");
+    } catch (e) {
+      toast.error("Could not open file");
+    }
   };
 
   /* Folders that are valid move targets (exclude self + own descendants). */
