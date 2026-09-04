@@ -600,7 +600,7 @@ function EstimateDetail() {
                 setTrackingOn(true);
               }}
             >
-              <Layers className="size-3.5 mr-1.5 text-primary" /> View The Build Sheet
+              <Layers className="size-3.5 mr-1.5 text-primary" /> View Cost Tracking (R6)
             </Button>
           </div>
         )}
@@ -671,7 +671,7 @@ function EstimateDetail() {
               }}
               className={trackingOn ? "bg-primary text-primary-foreground font-semibold" : "font-semibold"}
             >
-              <Layers className="size-3.5 mr-1.5" /> The Build Sheet (R6)
+              <Layers className="size-3.5 mr-1.5" /> Cost Tracking (R6)
             </Button>
             <Popover>
               <PopoverTrigger asChild>
