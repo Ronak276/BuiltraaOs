@@ -321,42 +321,50 @@ export function TaskPanel({
           </Group>
 
           {/* ---------------- Assignee ---------------- */}
-          <Group title="Assigned to">
-            <Select
-              value={t.assignee_kind || "unassigned"}
-              onValueChange={(v) =>
-                onPatch(t.id, {
-                  assignee_kind: v,
-                  ...(v === "vendor" ? { assignee: null } : { vendor_id: null }),
-                })
-              }
-            >
-              <SelectTrigger className="h-9 text-xs w-[200px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                <SelectItem value="member">Company team member</SelectItem>
-                <SelectItem value="vendor">Vendor / subcontractor</SelectItem>
-              </SelectContent>
-            </Select>
+          {(() => {
+            const kind = t.assignee_kind || (t.vendor_id ? "vendor" : (t.assignee ? "member" : "unassigned"));
+            return (
+              <Group title="Assigned to">
+                <Select
+                  value={kind}
+                  onValueChange={(v) =>
+                    onPatch(t.id, {
+                      assignee_kind: v,
+                      ...(v === "vendor" ? { assignee: null } : { vendor_id: null }),
+                    })
+                  }
+                >
+                  <SelectTrigger className="h-9 text-xs w-[200px]"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    <SelectItem value="member">Company team member</SelectItem>
+                    <SelectItem value="vendor">Vendor / subcontractor</SelectItem>
+                  </SelectContent>
+                </Select>
 
-            {t.assignee_kind === "vendor" ? (
-              <VendorPicker value={t.vendor_id ?? null} onChange={(id) => onPatch(t.id, { vendor_id: id })} />
-            ) : t.assignee_kind === "member" ? (
-              <Select value={t.assignee ?? ""} onValueChange={(v) => onPatch(t.id, { assignee: v })}>
-                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Pick a team member" /></SelectTrigger>
-                <SelectContent>
-                  {team.length === 0 && <SelectItem value="__none" disabled>No team members yet</SelectItem>}
-                  {team.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            ) : null}
+                {kind === "vendor" ? (
+                  <VendorPicker
+                    value={t.vendor_id ?? null}
+                    onChange={(id) => onPatch(t.id, { vendor_id: id, assignee_kind: "vendor" })}
+                  />
+                ) : kind === "member" ? (
+                  <Select value={t.assignee ?? ""} onValueChange={(v) => onPatch(t.id, { assignee: v, assignee_kind: "member" })}>
+                    <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Pick a team member" /></SelectTrigger>
+                    <SelectContent>
+                      {team.length === 0 && <SelectItem value="__none" disabled>No team members yet</SelectItem>}
+                      {team.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                ) : null}
 
-            {t.assignee_kind === "vendor" && t.vendor_id && (
-              <p className="text-[11px] text-muted-foreground">
-                {vendors.find((v) => v.id === t.vendor_id)?.category ?? "Vendor"} · from your vendor directory
-              </p>
-            )}
-          </Group>
+                {kind === "vendor" && t.vendor_id && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {vendors.find((v) => v.id === t.vendor_id)?.category ?? "Vendor"} · from your vendor directory
+                  </p>
+                )}
+              </Group>
+            );
+          })()}
 
           {/* ---------------- Checklist ---------------- */}
           <Group title={`Checklist${checklist.length ? ` (${checklist.filter((c) => c.done).length}/${checklist.length})` : ""}`}>

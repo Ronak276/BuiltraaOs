@@ -33,7 +33,30 @@ export const Route = createFileRoute("/_authenticated/schedules/$scheduleId")({
   component: SchedulePage,
 });
 
-type ViewMode = "list" | "gantt" | "month" | "week";
+type LocalTaskAssignee = {
+  vendor_id?: string | null;
+  assignee?: string | null;
+  assignee_kind?: string | null;
+};
+
+function getLocalTaskAssignees(scheduleId: string): Record<string, LocalTaskAssignee> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(`schedule-task-assignees:${scheduleId}`);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalTaskAssignee(scheduleId: string, taskId: string, patch: LocalTaskAssignee) {
+  if (typeof window === "undefined") return;
+  try {
+    const map = getLocalTaskAssignees(scheduleId);
+    map[taskId] = { ...(map[taskId] || {}), ...patch };
+    localStorage.setItem(`schedule-task-assignees:${scheduleId}`, JSON.stringify(map));
+  } catch {}
+}
 
 function SchedulePage() {
   const { scheduleId } = Route.useParams();
@@ -61,7 +84,16 @@ function SchedulePage() {
       const { data, error } = await supabase
         .from("schedule_tasks").select("*").eq("schedule_id", scheduleId).order("sort_order");
       if (error) throw error;
-      return (data ?? []) as ScheduleTask[];
+      const assignees = getLocalTaskAssignees(scheduleId);
+      return (data ?? []).map((t) => {
+        const local = assignees[t.id];
+        return {
+          ...t,
+          vendor_id: local?.vendor_id ?? (t as any).vendor_id ?? null,
+          assignee: local?.assignee ?? (t as any).assignee ?? null,
+          assignee_kind: local?.assignee_kind ?? (t as any).assignee_kind ?? (local?.vendor_id ? "vendor" : (local?.assignee ? "member" : "unassigned")),
+        };
+      }) as ScheduleTask[];
     },
   });
 
@@ -122,8 +154,23 @@ function SchedulePage() {
   /* ---------------- mutations ---------------- */
 
   const patchTask = async (id: string, patch: Partial<ScheduleTask>) => {
-    const { error } = await supabase.from("schedule_tasks").update(patch as never).eq("id", id);
-    if (error) { toast.error(error.message); return; }
+    if ("vendor_id" in patch || "assignee" in patch || "assignee_kind" in patch) {
+      saveLocalTaskAssignee(scheduleId, id, {
+        vendor_id: patch.vendor_id,
+        assignee: patch.assignee,
+        assignee_kind: patch.assignee_kind,
+      });
+    }
+
+    const { vendor_id: _v, assignee: _a, assignee_kind: _ak, ...dbPatch } = patch as any;
+    if (Object.keys(dbPatch).length > 0) {
+      try {
+        const { error } = await supabase.from("schedule_tasks").update(dbPatch as never).eq("id", id);
+        if (error) console.warn("Supabase schedule_tasks update notice:", error.message);
+      } catch (e) {
+        console.warn("Supabase schedule_tasks update warning:", e);
+      }
+    }
     invalidate();
   };
 

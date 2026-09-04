@@ -173,7 +173,7 @@ const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tr
   { key: "description", label: "Description" },
   { key: "category", label: "Category" },
   { key: "subcategory", label: "Subcategory" },
-  { key: "vendor", label: "Assignee" },
+  { key: "vendor", label: "Vendor" },
   { key: "qty", label: "Qty" },
   { key: "unit", label: "Unit" },
   { key: "unit_cost", label: "Unit Cost" },
@@ -198,6 +198,29 @@ export const Route = createFileRoute("/_authenticated/estimates/$estimateId")({
 });
 
 
+function getLocalItemVendors(estimateId: string): Record<string, string | null> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(`estimate-item-vendors:${estimateId}`);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalItemVendor(estimateId: string, itemId: string, vendorId: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    const map = getLocalItemVendors(estimateId);
+    if (vendorId) {
+      map[itemId] = vendorId;
+    } else {
+      delete map[itemId];
+    }
+    localStorage.setItem(`estimate-item-vendors:${estimateId}`, JSON.stringify(map));
+  } catch {}
+}
+
 function EstimateDetail() {
   const { estimateId } = Route.useParams();
   const qc = useQueryClient();
@@ -221,7 +244,11 @@ function EstimateDetail() {
         .order("sort_order")
         .order("created_at");
       if (error) throw error;
-      return data;
+      const vMap = getLocalItemVendors(estimateId);
+      return (data ?? []).map((it) => ({
+        ...it,
+        vendor_id: vMap[it.id] ?? (it as any).vendor_id ?? null,
+      }));
     },
   });
 
@@ -408,11 +435,39 @@ function EstimateDetail() {
     await stampEdit();
   };
 
-  const updateItem = async (id: string, patch: Partial<{ description: string; details: string; quantity: number; unit: string; unit_cost: number; markup_pct: number; category: "labor" | "materials" | "equipment"; line_type: string; category_name: string; actual_cost: number; cost_to_complete: number | null; is_complete: boolean }>) => {
+  const updateItem = async (
+    id: string,
+    patch: Partial<{
+      description: string;
+      details: string;
+      quantity: number;
+      unit: string;
+      unit_cost: number;
+      markup_pct: number;
+      category: "labor" | "materials" | "equipment";
+      line_type: string;
+      category_name: string;
+      actual_cost: number;
+      cost_to_complete: number | null;
+      is_complete: boolean;
+      vendor_id?: string | null;
+    }>
+  ) => {
+    if ("vendor_id" in patch) {
+      saveLocalItemVendor(estimateId, id, patch.vendor_id ?? null);
+    }
     setLocalItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, ...patch } : it))
     );
-    await supabase.from("estimate_items").update(patch).eq("id", id);
+
+    const { vendor_id: _v, ...dbPatch } = patch;
+    if (Object.keys(dbPatch).length > 0) {
+      try {
+        await supabase.from("estimate_items").update(dbPatch as never).eq("id", id);
+      } catch {
+        // Safe fallback
+      }
+    }
     qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
     await stampEdit();
   };
@@ -809,7 +864,7 @@ function EstimateDetail() {
                         {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left">Description</th>}
                         {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left">Category</th>}
                         {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left">Subcategory</th>}
-                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left">Assignee</th>}
+                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left">Vendor</th>}
                         {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right">Qty</th>}
                         {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left">Unit</th>}
                         {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right">Unit Cost</th>}

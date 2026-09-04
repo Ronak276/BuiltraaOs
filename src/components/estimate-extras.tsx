@@ -91,11 +91,11 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
         </div>
         <div className="p-6 space-y-3">
           <div className="space-y-1.5">
-            <Label className="text-xs">Schedule notes (sent to Foreman)</Label>
+            <Label className="text-xs">Schedule notes (used by Foreman):</Label>
             <Textarea
               defaultValue={estimate.schedule_notes ?? ""}
               onBlur={(e) => { if (e.currentTarget.value !== (estimate.schedule_notes ?? "")) saveEstimate({ schedule_notes: e.currentTarget.value }); }}
-              placeholder="e.g. 7-month build, foundation by week 6, dry-in by week 14…"
+              placeholder="e.g. 7 draw requests: foundation to week 5, dry-in by week 14..."
               rows={2}
             />
           </div>

@@ -3,7 +3,8 @@ import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { addDays, daysBetween, fmtDate, parseISO, todayISO, toISO } from "@/lib/schedule-graph";
 import { TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule-types";
-import { ChevronDown, ChevronRight, Flag, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Flag, Plus, Truck } from "lucide-react";
+import { useCompanyVendors } from "@/hooks/use-company-vendors";
 
 export type Grouped = { key: string; label: string; items: ScheduleTask[] };
 
@@ -41,6 +42,7 @@ export function ListView({
   onToggleDone: (t: ScheduleTask, done: boolean) => void;
   onAddTask: (groupKey: string) => void;
 }) {
+  const { data: vendors = [] } = useCompanyVendors();
   return (
     <div className="space-y-3">
       {groups.map((g) => {
@@ -93,9 +95,31 @@ export function ListView({
                         {t.duration_days}d
                       </span>
                       <VarianceChip t={t} />
-                      <span className="hidden lg:block text-xs text-muted-foreground truncate w-[140px]">
-                        {t.assignee || (t.vendor_id ? "Vendor" : "Unassigned")}
-                      </span>
+                      {(() => {
+                        const vendor = t.vendor_id ? vendors.find((v) => v.id === t.vendor_id) : null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpen(t);
+                            }}
+                            className="hidden lg:flex items-center gap-1.5 text-xs text-muted-foreground truncate w-[150px] hover:text-foreground text-left"
+                            title={vendor ? `Vendor: ${vendor.name} (${vendor.category || "Trade"})` : (t.assignee ? `Assigned to: ${t.assignee}` : "Click to assign vendor or team member")}
+                          >
+                            {vendor ? (
+                              <>
+                                <Truck className="size-3 text-amber-500 shrink-0" />
+                                <span className="truncate text-foreground font-medium">{vendor.name}</span>
+                              </>
+                            ) : t.assignee ? (
+                              <span className="truncate">{t.assignee}</span>
+                            ) : (
+                              <span className="text-muted-foreground/60 italic">Unassigned</span>
+                            )}
+                          </button>
+                        );
+                      })()}
                     </div>
                   );
                 })}
