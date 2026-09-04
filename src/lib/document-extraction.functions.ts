@@ -317,44 +317,20 @@ function getLocalFallbackExtraction(docName: string, storagePath?: string): Extr
     };
   }
 
-  // Generic fallback – treat any document as a relevant upload with a placeholder line
-  const baseName = (docName || "Uploaded Document").replace(/\.[^/.]+$/, "");
-  const detectedType = detectDocumentType(fileNameLower);
-  const placeholderItem: ExtractedFinancialLine = {
-    id: `ext_generic_client_${Date.now()}_0`,
-    description: `Imported line from "${baseName}" — edit description & amount`,
-    spineCategory: "CON" as any,
-    subcategory: "General conditions",
-    costCode: "01-1000",
-    categoryName: "General conditions",
-    quantity: 1,
-    unit: "ls",
-    unitCost: 0,
-    total: 0,
-    confidence: 0.5,
-    needsReview: true,
-    isExcluded: false,
-    isOffset: false,
-    auditNote: "AI could not auto-extract line items from this document. Please add lines manually using + Add Line.",
-    ruleMatched: "MANUAL_ENTRY_REQUIRED",
-    pageNum: 1,
-  };
-
+  // No recognized financial document pattern — mark as irrelevant
   return {
-    isRelevant: true,
-    irrelevanceReason: null,
-    detectedType: detectedType || "OTHER",
+    isRelevant: false,
+    irrelevanceReason: "This document does not appear to contain financial data (invoices, settlements, tax bills, etc.)",
     vendor: null,
-    docDate: new Date().toISOString().slice(0, 10),
+    docDate: null,
     docNumber: null,
-    subtotal: 0,
+    subtotal: null,
     taxPct: null,
     taxAmount: null,
     discount: null,
     freight: null,
-    grandTotal: 0,
-    items: [placeholderItem],
-    source: "buildos-rules-engine-client",
+    grandTotal: null,
+    items: [],
   };
 }
 

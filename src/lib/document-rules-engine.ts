@@ -208,16 +208,38 @@ export function detectDocumentType(docName: string, textSample?: string): Detect
     return "CONTRACT";
   }
 
-  return "VENDOR_INVOICE";
+  return "OTHER";
 }
 
 export function detectDocumentTypeWithConfidence(docName: string, textSample?: string): {
-  type: Canonical5DocType;
+  type: Canonical5DocType | null;
   confidence: number;
   reason: string;
 } {
   const raw = detectDocumentType(docName, textSample);
-  const type: Canonical5DocType = raw === "CONTRACT" || raw === "OTHER" ? "VENDOR_INVOICE" : raw;
+
+  // If no specific type detected, return null — don't force a tag
+  if (raw === "OTHER" || raw === "CONTRACT") {
+    // Check if any vendor-invoice keywords match before defaulting
+    const s = `${docName} ${textSample || ""}`.toLowerCase();
+    const vendorDef = CANONICAL_5_DOC_TYPES.VENDOR_INVOICE;
+    const matchCount = vendorDef.keywords.filter((kw) => s.includes(kw)).length;
+    if (matchCount > 0) {
+      const confidence = Math.min(0.99, Math.max(0.85, 0.85 + matchCount * 0.05));
+      return {
+        type: "VENDOR_INVOICE",
+        confidence,
+        reason: `Matched ${vendorDef.shortLabel} keyword patterns (${Math.round(confidence * 100)}% AI confidence)`,
+      };
+    }
+    return {
+      type: null,
+      confidence: 0,
+      reason: "No financial document keywords detected",
+    };
+  }
+
+  const type: Canonical5DocType = raw as Canonical5DocType;
   const def = CANONICAL_5_DOC_TYPES[type];
 
   const s = `${docName} ${textSample || ""}`.toLowerCase();

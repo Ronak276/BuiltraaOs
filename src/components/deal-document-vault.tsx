@@ -254,7 +254,7 @@ export function DealDocumentVault({
   const [extractingDoc, setExtractingDoc] = useState<DocRow | null>(null);
   const [tagVersion, setTagVersion] = useState(0);
 
-  const getRowDocTag = (row: DocRow): Canonical5DocType => {
+  const getRowDocTag = (row: DocRow): Canonical5DocType | null => {
     const stored = getStoredDocTag(row.id);
     if (stored) return stored;
     return detectDocumentTypeWithConfidence(row.name).type;
@@ -308,11 +308,18 @@ export function DealDocumentVault({
           } as never);
         } catch {}
 
-        saveStoredDocTag(newFileId, aiClassification.type);
-        taggedResults.push({
-          name: file.name,
-          tag: CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel,
-        });
+        if (aiClassification.type) {
+          saveStoredDocTag(newFileId, aiClassification.type);
+          taggedResults.push({
+            name: file.name,
+            tag: CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel,
+          });
+        } else {
+          taggedResults.push({
+            name: file.name,
+            tag: "Unclassified",
+          });
+        }
         newItems.push(newDoc);
       }
 

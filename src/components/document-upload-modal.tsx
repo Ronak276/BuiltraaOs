@@ -180,7 +180,7 @@ export function DocumentUploadModal({
         });
         if (uploaded?.id) {
           const aiTag = detectDocumentTypeWithConfidence(file.name);
-          saveStoredDocTag(uploaded.id, aiTag.type);
+          if (aiTag.type) saveStoredDocTag(uploaded.id, aiTag.type);
         }
         setUploadStatuses((prev) => ({ ...prev, [key]: "success" }));
         successCount++;
@@ -342,6 +342,7 @@ export function DocumentUploadModal({
                       </div>
                       {(() => {
                         const aiClassification = detectDocumentTypeWithConfidence(file.name);
+                        if (!aiClassification.type) return null;
                         const docDef = CANONICAL_5_DOC_TYPES[aiClassification.type];
                         return (
                           <div className="flex items-center gap-2 mt-1">
