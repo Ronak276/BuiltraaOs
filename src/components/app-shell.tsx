@@ -93,14 +93,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         >
           <Menu className="size-5" />
         </button>
-        <BrandLogo height={26} />
+        <Link to="/dashboard" className="inline-block">
+          <BrandLogo height={26} />
+        </Link>
       </div>
 
       <div className="flex flex-1 min-h-0">
         {/* Desktop sidebar */}
         <aside className="hidden lg:flex w-64 border-r border-border flex-col shrink-0 bg-sidebar">
-          <div className="p-6 min-w-0">
-            <BrandLogo height={32} />
+          <div className="p-5 pb-3 min-w-0">
+            <Link to="/dashboard" className="inline-block transition-opacity hover:opacity-90">
+              <BrandLogo height={34} />
+            </Link>
           </div>
           {NavList}
         </aside>
@@ -115,7 +119,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             />
             <aside className="relative w-72 max-w-[85vw] bg-sidebar border-r border-border flex flex-col shadow-2xl animate-in slide-in-from-left duration-200">
               <div className="p-5 flex items-center justify-between">
-                <BrandLogo height={28} />
+                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="inline-block">
+                  <BrandLogo height={28} />
+                </Link>
                 <button
                   onClick={() => setMobileOpen(false)}
                   aria-label="Close navigation"

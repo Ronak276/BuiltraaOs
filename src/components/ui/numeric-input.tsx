@@ -51,6 +51,12 @@ export function NumericInput({ value, onCommit, className, ...rest }: Props) {
         rest.onFocus?.(e);
       }}
       onChange={(e) => setDraft(parseNumeric(e.target.value))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          (e.target as HTMLInputElement).blur();
+        }
+        rest.onKeyDown?.(e);
+      }}
       onBlur={(e) => {
         focusedRef.current = false;
         setFocused(false);

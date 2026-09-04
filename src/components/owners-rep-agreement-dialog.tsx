@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import jsPDF from "jspdf";
+import logoAsset from "@/assets/buildos-logo.png.asset.json";
 import {
   Dialog,
   DialogContent,
@@ -12,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Check, Download, PenLine, ShieldCheck } from "lucide-react";
+import { ArrowDown, Check, Download, PenLine, ShieldCheck } from "lucide-react";
 import {
   buildOwnersRepAgreement,
   money,
@@ -21,6 +22,31 @@ import {
 } from "@/lib/owners-rep-agreement";
 import { signOwnersRepAgreement, type SignedAgreement } from "@/lib/owners-rep.functions";
 import type { OwnersRepTier } from "@/components/owners-rep-tiers";
+
+const BRAND_DEEP: [number, number, number] = [40, 48, 110];
+const BRAND: [number, number, number] = [66, 82, 168];
+const INK: [number, number, number] = [24, 26, 34];
+const MUTED: [number, number, number] = [120, 124, 138];
+const RULE: [number, number, number] = [225, 227, 235];
+
+async function loadLogo(): Promise<string | null> {
+  for (const url of ["/buildos-logo.png", "/Media (1).jpg", logoAsset?.url].filter(Boolean)) {
+    try {
+      const r = await fetch(url as string);
+      if (r.ok) {
+        const blob = await r.blob();
+        return await new Promise<string>((resolve) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result));
+          fr.readAsDataURL(blob);
+        });
+      }
+    } catch {
+      /* continue to next */
+    }
+  }
+  return null;
+}
 
 type InitialRecord = { sectionId: string; initials: string; at: string };
 
@@ -66,6 +92,7 @@ export function OwnersRepAgreementDialog({
 
   const [page, setPage] = useState(0);
   const [initials, setInitials] = useState<Record<string, InitialRecord>>({});
+  const [savedInitials, setSavedInitials] = useState("");
   const [initialInput, setInitialInput] = useState("");
   const [readToEnd, setReadToEnd] = useState<Record<string, boolean>>({});
   const [signedName, setSignedName] = useState("");
@@ -77,12 +104,12 @@ export function OwnersRepAgreementDialog({
     if (open) {
       setPage(0);
       setInitials({});
-      setInitialInput("");
+      setInitialInput(savedInitials || "");
       setReadToEnd({});
       setSignedName(clientName ?? "");
       setHasDrawing(false);
     }
-  }, [open, clientName]);
+  }, [open, clientName, savedInitials]);
 
   const section = sections[page];
   const isLast = page === sections.length - 1;
@@ -90,24 +117,47 @@ export function OwnersRepAgreementDialog({
   // Reset scroll + initial box on page change.
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-    if (section) setInitialInput(initials[section.id]?.initials ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page]);
+    if (section) {
+      const existing = initials[section.id]?.initials;
+      setInitialInput(existing || savedInitials || "");
+    }
+  }, [page, section, initials, savedInitials]);
 
-  // A short section may not scroll at all — treat it as read.
-  useEffect(() => {
+  // Robust scroll checking for short & scrollable sections alike
+  const checkScrollState = () => {
     const el = scrollRef.current;
     if (!el || !section) return;
-    if (el.scrollHeight - el.clientHeight < 24) {
+    const isUnscrollable = el.scrollHeight - el.clientHeight <= 24;
+    const isScrolledToBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 35;
+    if (isUnscrollable || isScrolledToBottom) {
       setReadToEnd((r) => (r[section.id] ? r : { ...r, [section.id]: true }));
     }
-  }, [page, section, sections]);
+  };
+
+  useEffect(() => {
+    if (!open || !section) return;
+    checkScrollState();
+    const t1 = setTimeout(checkScrollState, 50);
+    const t2 = setTimeout(checkScrollState, 150);
+    const t3 = setTimeout(checkScrollState, 350);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [open, page, section]);
 
   const onScroll = () => {
+    checkScrollState();
+  };
+
+  const scrollToBottom = () => {
     const el = scrollRef.current;
-    if (!el || !section) return;
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
-      setReadToEnd((r) => (r[section.id] ? r : { ...r, [section.id]: true }));
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+    if (section) {
+      setReadToEnd((r) => ({ ...r, [section.id]: true }));
     }
   };
 
@@ -168,6 +218,7 @@ export function OwnersRepAgreementDialog({
       toast.error("Enter at least two letters for your initials.");
       return false;
     }
+    setSavedInitials(v);
     setInitials((m) => ({
       ...m,
       [section.id]: { sectionId: section.id, initials: v, at: new Date().toISOString() },
@@ -190,7 +241,7 @@ export function OwnersRepAgreementDialog({
           clientName: clientName ?? null,
           companyName: companyName ?? null,
           signedName: signedName.trim(),
-          signedInitials: (initials[sections[sections.length - 1]!.id]?.initials ?? "").trim(),
+          signedInitials: (initials[sections[sections.length - 1]!.id]?.initials ?? initialInput).trim().toUpperCase(),
           signatureDataUrl: c.toDataURL("image/png"),
           initials: Object.values(initials),
         },
@@ -312,11 +363,27 @@ export function OwnersRepAgreementDialog({
                 ? "Initial to confirm you've read this section."
                 : "Scroll to the end of this section to initial."}
             </span>
+            {!readToEnd[section.id] && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={scrollToBottom}
+                className="h-6 text-[11px] gap-1 px-2 py-0 border-primary/30 text-primary hover:bg-primary/10 shrink-0"
+              >
+                <ArrowDown className="size-3" />
+                Scroll down
+              </Button>
+            )}
           </div>
           <div className="flex items-center gap-2 sm:ml-auto">
             <Input
               value={initialInput}
-              onChange={(e) => setInitialInput(e.target.value.slice(0, 4))}
+              onChange={(e) => {
+                const val = e.target.value.slice(0, 4);
+                setInitialInput(val);
+                if (val.trim().length >= 2) setSavedInitials(val.trim().toUpperCase());
+              }}
               disabled={!readToEnd[section.id]}
               placeholder="ABC"
               aria-label="Your initials"
@@ -330,7 +397,23 @@ export function OwnersRepAgreementDialog({
           <Button variant="outline" onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}>
             Back
           </Button>
-          <Button variant="ghost" onClick={() => downloadAgreementPdf(sections, quote, propertyAddress ?? null)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              const c = canvasRef.current;
+              const sigData = hasDrawing && c ? c.toDataURL("image/png") : null;
+              const signedData =
+                sigData && signedName.trim()
+                  ? {
+                      name: signedName.trim(),
+                      initials: (initials[sections[sections.length - 1]?.id]?.initials ?? initialInput).trim().toUpperCase(),
+                      signatureDataUrl: sigData,
+                      signedAt: new Date().toISOString(),
+                    }
+                  : null;
+              void downloadAgreementPdf(sections, quote, propertyAddress ?? null, signedData);
+            }}
+          >
             <Download className="size-4" /> PDF
           </Button>
           <div className="ml-auto flex items-center gap-2">
@@ -372,7 +455,7 @@ function Money({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function downloadAgreementPdf(
+export async function downloadAgreementPdf(
   sections: AgreementSection[],
   quote: { tier: { tierLabel: string; name: string }; fee: number },
   propertyAddress: string | null,
@@ -381,60 +464,110 @@ export function downloadAgreementPdf(
   const doc = new jsPDF({ unit: "pt", format: "letter" });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
-  const m = 56;
+  const m = 54;
   let y = m;
+  let pageNum = 1;
 
-  const footer = () => {
+  const footer = (p: number) => {
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.6);
+    doc.line(m, H - 32, W - m, H - 32);
+
     doc.setFontSize(8);
-    doc.setTextColor(140);
-    doc.text("Underwritten on BuildOS. · Owner's Representative Services Agreement", m, H - 24);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(...MUTED);
+    doc.text("Underwritten on BuildOS · Owner's Representative Services Agreement", m, H - 20);
+    doc.text("Confidential", W / 2, H - 20, { align: "center" });
+    doc.text(`Page ${p}`, W - m, H - 20, { align: "right" });
   };
+
   const newPage = () => {
-    footer();
+    footer(pageNum);
     doc.addPage();
+    pageNum++;
     y = m;
   };
+
   const need = (h: number) => {
-    if (y + h > H - 56) newPage();
+    if (y + h > H - 54) newPage();
   };
 
-  doc.setTextColor(20);
+  // 1. BuildOS branded header with logo
+  const logo = await loadLogo();
+  if (logo) {
+    try {
+      doc.addImage(logo, "JPEG", m, m - 6, 140, 24);
+    } catch {
+      /* ignore */
+    }
+  } else {
+    // Vector fallback badge
+    doc.setFillColor(...BRAND);
+    doc.roundedRect(m, m - 4, 28, 28, 4, 4, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.text("B", m + 9, m + 17);
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.setTextColor(...INK);
+    doc.text("BUILDOS", m + 36, m + 12);
+  }
+
+  // Right-aligned Document Type Header
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(20);
-  doc.text("BuildOS", m, y);
-  y += 22;
-  doc.setFontSize(14);
-  doc.text("Owner's Representative Services Agreement", m, y);
-  y += 18;
-  doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.setTextColor(90);
+  doc.setTextColor(...INK);
+  doc.text("SERVICES AGREEMENT", W - m, m + 8, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED);
+  doc.text("OWNER'S REPRESENTATIVE", W - m, m + 20, { align: "right" });
+
+  // Decorative Rule
+  doc.setDrawColor(...RULE);
+  doc.setLineWidth(0.8);
+  doc.line(m, m + 30, W - m, m + 30);
+
+  y = m + 48;
+
+  // Tier info block
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13);
+  doc.setTextColor(...BRAND_DEEP);
   doc.text(`${quote.tier.tierLabel} — ${quote.tier.name}`, m, y);
-  y += 14;
+  y += 16;
+
   if (propertyAddress) {
-    doc.text(propertyAddress, m, y);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.setTextColor(...MUTED);
+    doc.text(`Project Address: ${propertyAddress}`, m, y);
     y += 14;
   }
-  y += 10;
+  y += 8;
 
+  // Sections
   for (const s of sections) {
-    need(40);
+    need(44);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.setTextColor(20);
+    doc.setFontSize(10.5);
+    doc.setTextColor(...INK);
     doc.text(s.title, m, y);
-    y += 16;
+    y += 15;
+
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.setTextColor(70);
+    doc.setFontSize(9.5);
+    doc.setTextColor(60, 64, 75);
     for (const p of s.body) {
       const lines = doc.splitTextToSize(p, W - m * 2) as string[];
-      need(lines.length * 13 + 6);
+      need(lines.length * 13 + 5);
       doc.text(lines, m, y);
-      y += lines.length * 13 + 6;
+      y += lines.length * 13 + 5;
     }
     for (const b of s.bullets ?? []) {
-      const lines = doc.splitTextToSize(`•  ${b}`, W - m * 2 - 10) as string[];
+      const lines = doc.splitTextToSize(`•  ${b}`, W - m * 2 - 12) as string[];
       need(lines.length * 13 + 3);
       doc.text(lines, m + 10, y);
       y += lines.length * 13 + 3;
@@ -442,30 +575,32 @@ export function downloadAgreementPdf(
     y += 10;
   }
 
+  // Executed signature block
   if (signed) {
-    need(120);
-    doc.setDrawColor(200);
+    need(130);
+    doc.setDrawColor(...RULE);
+    doc.setLineWidth(0.8);
     doc.line(m, y, W - m, y);
     y += 18;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
-    doc.setTextColor(20);
-    doc.text("Executed", m, y);
+    doc.setTextColor(...INK);
+    doc.text("Executed Signature & Acknowledgement", m, y);
     y += 16;
     try {
-      doc.addImage(signed.signatureDataUrl, "PNG", m, y, 180, 54);
+      doc.addImage(signed.signatureDataUrl, "PNG", m, y, 180, 50);
     } catch {
       /* signature image unavailable */
     }
-    y += 62;
+    y += 58;
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.setTextColor(70);
-    doc.text(`${signed.name} · initials ${signed.initials}`, m, y);
+    doc.setFontSize(9.5);
+    doc.setTextColor(...MUTED);
+    doc.text(`Signer: ${signed.name}    Initials: ${signed.initials}`, m, y);
     y += 13;
-    doc.text(`Signed ${new Date(signed.signedAt).toLocaleString()}`, m, y);
+    doc.text(`Electronically signed on: ${new Date(signed.signedAt).toLocaleString()}`, m, y);
   }
 
-  footer();
+  footer(pageNum);
   doc.save("BuildOS-Owners-Rep-Agreement.pdf");
 }

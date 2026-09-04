@@ -26,7 +26,10 @@ import {
   Clock,
   Sparkles,
   ArrowLeft,
+  Plus,
 } from "lucide-react";
+import { DailyLogChat } from "@/components/daily-log-chat";
+import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
 import { BuildSheet } from "@/components/projects/BuildSheet";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
 import {
@@ -120,6 +123,41 @@ function SectionHeader({ title, right }: { title: string; right?: React.ReactNod
       <h3 className="font-display font-bold text-sm uppercase tracking-widest">{title}</h3>
       {right}
     </div>
+  );
+}
+
+function ProjectDailyLogs({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const [open, setOpen] = useState(false);
+  const { data: logs = [], isLoading } = useDailyLogs({ projectId, limit: 10 });
+
+  return (
+    <section className="bg-card border border-border p-6">
+      <SectionHeader
+        title="Daily Logs"
+        right={
+          <div className="flex items-center gap-2">
+            <Link to="/daily-logs" className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground hover:text-foreground">
+              All logs
+            </Link>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus className="size-4" /> New log
+            </Button>
+          </div>
+        }
+      />
+      <DailyLogFeed
+        logs={logs}
+        isLoading={isLoading}
+        compact
+        emptyTitle="No logs on this project yet"
+        emptyBody="Start the day's log and Foreman will ask follow-up questions about whatever you reported — field work, design, permitting or approvals."
+      />
+      <DailyLogChat
+        open={open}
+        onOpenChange={setOpen}
+        presetJob={{ kind: "project", id: projectId, label: projectName }}
+      />
+    </section>
   );
 }
 
@@ -288,7 +326,7 @@ function ProjectDetail() {
         <SectionE schedule={schedule} tasks={scheduleTasks} />
         <SectionF project={project} qc={qc} />
         <ComingSoon title="Section G — Risk & Issues" />
-        <ComingSoon title="Section H — Daily Logs & Reports" />
+        <ProjectDailyLogs projectId={project.id} projectName={project.name || "this project"} />
         <SectionI
           project={project}
           dealId={dealId}

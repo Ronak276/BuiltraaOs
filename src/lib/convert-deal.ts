@@ -103,5 +103,8 @@ export async function setDealLifecycle(
     const phaseLabel = DEAL_LIFECYCLE_LABELS[phase] || "Pre-Construction";
     await supabase.from("projects").update({ current_phase: phaseLabel }).eq("id", projectId);
   }
+  const { error } = await supabase.from("deals").update({ lifecycle: phase }).eq("id", dealId);
+  if (error) throw new Error(error.message);
   return projectId;
 }
+

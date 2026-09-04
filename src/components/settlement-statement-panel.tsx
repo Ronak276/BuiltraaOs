@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
@@ -117,8 +117,33 @@ export function SettlementStatementPanel({
     window.open(data.signedUrl, "_blank");
   };
 
-  const lines = extraction?.lines ?? [];
-  const warnings = extraction?.warnings ?? [];
+  const lines = useMemo(() => {
+    const raw = extraction?.lines;
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === "string") {
+      try {
+        const p = JSON.parse(raw);
+        return Array.isArray(p) ? p : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }, [extraction?.lines]);
+
+  const warnings = useMemo(() => {
+    const raw = extraction?.warnings;
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === "string") {
+      try {
+        const p = JSON.parse(raw);
+        return Array.isArray(p) ? p : [raw];
+      } catch {
+        return [raw];
+      }
+    }
+    return [];
+  }, [extraction?.warnings]);
 
   return (
     <div
@@ -225,7 +250,7 @@ export function SettlementStatementPanel({
                     <div className="min-w-0">
                       <div className="truncate">{l.label}</div>
                       <div className="text-[10px] text-muted-foreground">
-                        {BUCKET_LABELS[l.bucket] ?? l.bucket}
+                        {(BUCKET_LABELS as Record<string, string>)[l.bucket] ?? l.bucket}
                         {l.paid_by && l.paid_by !== "buyer" ? ` · paid by ${l.paid_by}` : ""}
                         {l.note ? ` · ${l.note}` : ""}
                       </div>

@@ -499,8 +499,8 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
               </Button>
             </Link>
 
-            {project.deal_id && (
-              <Link to="/deals/$dealId" params={{ dealId: project.deal_id }}>
+            {(project as any).deal_id && (
+              <Link to="/deals/$dealId" params={{ dealId: (project as any).deal_id }}>
                 <Button
                   variant="ghost"
                   size="sm"

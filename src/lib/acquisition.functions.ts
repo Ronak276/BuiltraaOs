@@ -366,6 +366,28 @@ export const extractSettlementStatement = createServerFn({ method: "POST" })
     if (!toolUse?.input) throw new Error("Foreman could not read that closing statement — try a clearer PDF.");
     const extracted = toolUse.input as SettlementExtraction;
 
+    if (typeof extracted.lines === "string") {
+      try {
+        extracted.lines = JSON.parse(extracted.lines);
+      } catch {
+        extracted.lines = [];
+      }
+    }
+    if (!Array.isArray(extracted.lines)) {
+      extracted.lines = [];
+    }
+
+    if (typeof (extracted as any).warnings === "string") {
+      try {
+        (extracted as any).warnings = JSON.parse((extracted as any).warnings);
+      } catch {
+        (extracted as any).warnings = [(extracted as any).warnings];
+      }
+    }
+    if (!Array.isArray(extracted.warnings)) {
+      extracted.warnings = [];
+    }
+
     const allocations = summarizeSettlement(extracted);
 
     const patch: Record<string, unknown> = {

@@ -576,7 +576,7 @@ function EstimateDetail() {
         {trackingOn ? (
           <EstimateCostSummary
             rollup={rollup}
-            revenue={estimate?.contract_value || estimate?.total_price || total}
+            revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
             livingSf={(attachedDeal as any)?.living_area_sf || (estimate as any)?.living_area_sf}
             marginPct={Number(estimate?.margin_pct || 0)}
             projectId={(estimate as any)?.project_id}

@@ -25,18 +25,22 @@ function slug(s: string) {
 }
 
 async function loadLogo(): Promise<string | null> {
-  try {
-    const r = await fetch(logoAsset.url);
-    if (!r.ok) return null;
-    const blob = await r.blob();
-    return await new Promise<string>((resolve) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result));
-      fr.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
+  for (const url of ["/buildos-logo.png", "/Media (1).jpg", logoAsset?.url].filter(Boolean)) {
+    try {
+      const r = await fetch(url as string);
+      if (r.ok) {
+        const blob = await r.blob();
+        return await new Promise<string>((resolve) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result));
+          fr.readAsDataURL(blob);
+        });
+      }
+    } catch {
+      /* continue */
+    }
   }
+  return null;
 }
 
 export async function exportDevelopmentBudgetPdf(
@@ -51,19 +55,25 @@ export async function exportDevelopmentBudgetPdf(
   const logo = await loadLogo();
   if (logo) {
     try {
-      doc.addImage(logo, "PNG", margin, margin - 4, 34, 34);
+      doc.addImage(logo, "JPEG", margin, margin - 6, 130, 22);
     } catch {
       /* ignore */
     }
+  } else {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.setTextColor(...INK);
+    doc.text("BUILDOS", margin, margin + 10);
   }
+
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
+  doc.setFontSize(10);
   doc.setTextColor(...INK);
-  doc.text("BUILDOS", margin + 44, margin + 10);
+  doc.text("DEVELOPMENT BUDGET", pageW - margin, margin + 8, { align: "right" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
-  doc.text("DEVELOPMENT BUDGET", margin + 44, margin + 23);
+  doc.text("UNDERWRITING MODEL", pageW - margin, margin + 20, { align: "right" });
 
   doc.setDrawColor(...RULE);
   doc.setLineWidth(0.8);

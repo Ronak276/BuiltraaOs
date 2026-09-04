@@ -473,8 +473,9 @@ export function deriveBuildableEnvelope(input: {
   let footprint = width != null && depth != null ? width * depth : null;
   let coverageCap: number | null = null;
   let coverageCapApplied = false;
-  if (coveragePct != null && coveragePct > 0 && lotSize != null && lotSize > 0) {
-    coverageCap = Math.round(lotSize * (coveragePct / 100));
+  const effectiveLotSize = lotSize != null && lotSize > 0 ? lotSize : (lotWidth != null && lotDepth != null ? lotWidth * lotDepth : null);
+  if (coveragePct != null && coveragePct > 0 && effectiveLotSize != null && effectiveLotSize > 0) {
+    coverageCap = Math.round(effectiveLotSize * (coveragePct / 100));
     if (footprint != null && coverageCap < footprint) {
       footprint = coverageCap;
       coverageCapApplied = true;
