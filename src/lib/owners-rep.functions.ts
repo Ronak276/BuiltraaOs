@@ -47,8 +47,12 @@ export const getSignedOwnersRepAgreement = createServerFn({ method: "POST" })
         .order("signed_at", { ascending: false })
         .limit(1);
 
-      q = data.dealId ? q.eq("deal_id", data.dealId) : q.is("deal_id", null);
-      if (data.tier) q = q.eq("tier", data.tier);
+      if (data.dealId) {
+        q = q.eq("deal_id", data.dealId);
+      }
+      if (data.tier) {
+        q = q.eq("tier", data.tier);
+      }
 
       const { data: rows, error } = await q;
       if (!error && rows?.[0]) return rows[0] as unknown as SignedAgreement;

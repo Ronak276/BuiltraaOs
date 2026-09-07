@@ -12,7 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { computeUnderwriting, type UwOverrides } from "@/lib/underwriting-model";
 import { monthsBetween } from "@/lib/deal-budget";
-import { rollupCosting, type CostingItem } from "@/lib/estimate-costing";
+import { deriveLineCosting, rollupCosting, type CostingItem } from "@/lib/estimate-costing";
 import type { HoldingActualsRecord } from "@/lib/holding-costs.functions";
 import type { FinancingActualsRecord } from "@/lib/financing-docs.functions";
 
@@ -104,11 +104,22 @@ export function useDealUnderwriting({
 
       let hard = 0;
       let soft = 0;
+      let projectedHard = 0;
+      let projectedSoft = 0;
       for (const it of items ?? []) {
+        const markupMult = 1 + (Number(it.markup_pct) || 0) / 100;
         const base = (Number(it.quantity) || 0) * (Number(it.unit_cost) || 0);
-        const line = base * (1 + (Number(it.markup_pct) || 0) / 100);
-        if (/soft/i.test(String(it.category_name ?? ""))) soft += line;
-        else hard += line;
+        const line = base * markupMult;
+        const c = deriveLineCosting(it as CostingItem);
+        const projLine = c.projectedCost * markupMult;
+
+        if (/soft/i.test(String(it.category_name ?? ""))) {
+          soft += line;
+          projectedSoft += projLine;
+        } else {
+          hard += line;
+          projectedHard += projLine;
+        }
       }
 
       const params = (est.params ?? {}) as Record<string, unknown>;
@@ -124,6 +135,8 @@ export function useDealUnderwriting({
         porch,
         hard: Math.round(hard),
         soft: Math.round(soft),
+        projectedHard: Math.round(projectedHard),
+        projectedSoft: Math.round(projectedSoft),
         /** actual-to-date / cost-to-complete / projected final cost */
         roll: rollupCosting((items ?? []) as CostingItem[]),
       };
@@ -204,7 +217,15 @@ export function useDealUnderwriting({
       computeUnderwriting({
         envelopeSf,
         estimateSf: estimateFacts?.livingSf ?? 0,
-        estimateHardCost: estimateFacts?.hard ?? 0,
+        // Construction uses projected final cost, not cost-to-complete or static estimated basis
+        estimateHardCost:
+          estimateFacts?.projectedHard && estimateFacts.projectedHard > 0
+            ? estimateFacts.projectedHard
+            : estimateFacts?.hard ?? 0,
+        estimateSoftCost:
+          estimateFacts?.projectedSoft && estimateFacts.projectedSoft > 0
+            ? estimateFacts.projectedSoft
+            : estimateFacts?.soft ?? 0,
         presetHardPerSf: preset.hardPerSf,
         presetSoftPct: preset.softPct,
         landCost: landFromDb,

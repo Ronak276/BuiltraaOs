@@ -1,12 +1,18 @@
-import jsPDF from "jspdf";
+import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import logoAsset from "@/assets/buildos-logo.png.asset.json";
+import {
+  PDF_COLORS,
+  drawBrandedHeader,
+  drawBrandedFooters,
+  loadBuildOsLogo,
+  downloadAndReturnPdfBlob,
+} from "@/lib/pdf-brand-template";
 
-const BRAND_DEEP: [number, number, number] = [40, 48, 110];
-const BRAND: [number, number, number] = [66, 82, 168];
-const INK: [number, number, number] = [24, 26, 34];
-const MUTED: [number, number, number] = [120, 124, 138];
-const RULE: [number, number, number] = [225, 227, 235];
+const BRAND_DEEP = PDF_COLORS.BRAND_DEEP;
+const BRAND = PDF_COLORS.BRAND;
+const INK = PDF_COLORS.INK;
+const MUTED = PDF_COLORS.MUTED;
+const RULE = PDF_COLORS.RULE;
 
 export type MemoSourceUse = { label: string; amount: number; note?: string };
 export type MemoDoc = {
@@ -26,36 +32,13 @@ const money = (n: number | null | undefined) =>
     ? "—"
     : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(n));
 
-async function loadLogo(): Promise<string | null> {
-  try {
-    const r = await fetch(logoAsset.url);
-    if (!r.ok) return null;
-    const blob = await r.blob();
-    return await new Promise<string>((resolve) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result));
-      fr.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
-
 function slug(s: string) {
   return (s || "document").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
 }
 
 /** Triggers a browser download of a generated PDF. */
 function download(doc: jsPDF, filename: string) {
-  const blob = doc.output("blob");
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  downloadAndReturnPdfBlob(doc, filename);
 }
 
 type Ctx = {
@@ -72,55 +55,36 @@ async function startDoc(kicker: string, propertyLine: string, title: string): Pr
   const pageH = doc.internal.pageSize.getHeight();
   const margin = 48;
 
-  const logo = await loadLogo();
-  if (logo) {
-    try {
-      doc.addImage(logo, "PNG", margin, margin - 4, 34, 34);
-    } catch {
-      /* ignore */
-    }
-  }
+  const logo = await loadBuildOsLogo();
+  let y = drawBrandedHeader(doc, {
+    documentType: kicker,
+    documentSubtitle: "Deal Analysis & Memo",
+    propertyLine: propertyLine ? `Project: ${propertyLine}` : null,
+    margin,
+    logoDataUrl: logo,
+  });
+
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
-  doc.setTextColor(...INK);
-  doc.text("BUILDOS", margin + 44, margin + 10);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(...MUTED);
-  doc.text(kicker.toUpperCase(), margin + 44, margin + 23);
-
-  doc.setDrawColor(...RULE);
-  doc.setLineWidth(0.8);
-  doc.line(margin, margin + 40, pageW - margin, margin + 40);
-
-  let y = margin + 66;
-  if (propertyLine) {
-    doc.setFontSize(8);
-    doc.setTextColor(...MUTED);
-    doc.text(propertyLine.toUpperCase(), margin, y);
-    y += 16;
-  }
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(17);
   doc.setTextColor(...BRAND_DEEP);
   const titleLines = doc.splitTextToSize(title, pageW - margin * 2);
   doc.text(titleLines, margin, y);
-  y += titleLines.length * 20 + 8;
+  y += titleLines.length * 19 + 8;
 
   return { doc, pageW, pageH, margin, y };
 }
 
 function ensureSpace(ctx: Ctx, needed: number) {
-  if (ctx.y + needed > ctx.pageH - 70) {
+  if (ctx.y + needed > ctx.pageH - 64) {
     ctx.doc.addPage();
-    ctx.y = ctx.margin;
+    ctx.y = ctx.margin + 10;
   }
 }
 
 function sectionHeading(ctx: Ctx, label: string) {
   ensureSpace(ctx, 40);
   ctx.doc.setFont("helvetica", "bold");
-  ctx.doc.setFontSize(9);
+  ctx.doc.setFontSize(9.5);
   ctx.doc.setTextColor(...BRAND);
   ctx.doc.text(label.toUpperCase(), ctx.margin, ctx.y);
   ctx.y += 6;
@@ -132,7 +96,7 @@ function sectionHeading(ctx: Ctx, label: string) {
 
 function paragraph(ctx: Ctx, text: string, opts?: { size?: number; color?: [number, number, number]; bold?: boolean }) {
   if (!text) return;
-  const size = opts?.size ?? 10;
+  const size = opts?.size ?? 9.5;
   ctx.doc.setFont("helvetica", opts?.bold ? "bold" : "normal");
   ctx.doc.setFontSize(size);
   ctx.doc.setTextColor(...(opts?.color ?? INK));
@@ -147,20 +111,12 @@ function paragraph(ctx: Ctx, text: string, opts?: { size?: number; color?: [numb
 }
 
 function finish(ctx: Ctx, generatedAt?: string) {
-  const total = ctx.doc.getNumberOfPages();
-  for (let p = 1; p <= total; p++) {
-    ctx.doc.setPage(p);
-    ctx.doc.setDrawColor(...RULE);
-    ctx.doc.setLineWidth(0.6);
-    ctx.doc.line(ctx.margin, ctx.pageH - 52, ctx.pageW - ctx.margin, ctx.pageH - 52);
-    ctx.doc.setFont("helvetica", "normal");
-    ctx.doc.setFontSize(8);
-    ctx.doc.setTextColor(...MUTED);
-    const when = generatedAt ? new Date(generatedAt).toLocaleString() : new Date().toLocaleString();
-    ctx.doc.text(`Generated ${when}`, ctx.margin, ctx.pageH - 36);
-    ctx.doc.text("Underwritten on BuildOS.", ctx.pageW / 2, ctx.pageH - 36, { align: "center" });
-    ctx.doc.text(`Page ${p} of ${total}`, ctx.pageW - ctx.margin, ctx.pageH - 36, { align: "right" });
-  }
+  drawBrandedFooters(ctx.doc, {
+    documentTitle: "Development Memo",
+    generatedAt,
+    confidential: true,
+    margin: ctx.margin,
+  });
 }
 
 export async function exportMemoPdf(memo: MemoDoc, propertyLine: string) {

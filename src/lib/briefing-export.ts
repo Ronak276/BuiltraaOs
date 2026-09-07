@@ -1,27 +1,18 @@
-import jsPDF from "jspdf";
+import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import logoAsset from "@/assets/buildos-logo.png.asset.json";
+import {
+  PDF_COLORS,
+  drawBrandedHeader,
+  drawBrandedFooters,
+  loadBuildOsLogo,
+  downloadAndReturnPdfBlob,
+} from "@/lib/pdf-brand-template";
 
-const BRAND_DEEP: [number, number, number] = [40, 48, 110];
-const INK: [number, number, number] = [24, 26, 34];
-const MUTED: [number, number, number] = [120, 124, 138];
-const RULE: [number, number, number] = [225, 227, 235];
-const ZEBRA: [number, number, number] = [247, 248, 251];
-
-async function loadLogo(): Promise<string | null> {
-  try {
-    const r = await fetch(logoAsset.url);
-    if (!r.ok) return null;
-    const blob = await r.blob();
-    return await new Promise<string>((resolve) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result));
-      fr.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
+const BRAND_DEEP = PDF_COLORS.BRAND_DEEP;
+const INK = PDF_COLORS.INK;
+const MUTED = PDF_COLORS.MUTED;
+const RULE = PDF_COLORS.RULE;
+const ZEBRA = PDF_COLORS.ZEBRA;
 
 type Alert = {
   severity: string;
@@ -65,43 +56,15 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 48;
 
-  const logo = await loadLogo();
-  if (logo) {
-    try {
-      doc.addImage(logo, "PNG", margin, margin - 4, 34, 34);
-    } catch {
-      // ignore
-    }
-  }
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.setTextColor(...INK);
-  doc.text("BUILDOS", margin + 44, margin + 10);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(...MUTED);
-  doc.text("FULL PORTFOLIO REVIEW BY FOREMAN", margin + 44, margin + 23);
+  const logo = await loadBuildOsLogo();
+  let y = drawBrandedHeader(doc, {
+    documentType: "Foreman Portfolio Briefing",
+    documentSubtitle: `${(briefing.alerts ?? []).length} alerts  ·  ${(briefing.actions ?? []).length} suggested actions`,
+    propertyLine: `Review Date: ${prettyDate(briefing.briefing_date)}`,
+    margin,
+    logoDataUrl: logo,
+  });
 
-  const rightX = pageW - margin;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(12);
-  doc.setTextColor(...INK);
-  doc.text(prettyDate(briefing.briefing_date), rightX, margin + 6, { align: "right" });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(...MUTED);
-  doc.text(
-    `${(briefing.alerts ?? []).length} alerts  ·  ${(briefing.actions ?? []).length} suggested actions`,
-    rightX,
-    margin + 21,
-    { align: "right" },
-  );
-
-  doc.setDrawColor(...RULE);
-  doc.setLineWidth(0.5);
-  doc.line(margin, margin + 38, pageW - margin, margin + 38);
-
-  let y = margin + 60;
   const wrap = (text: string, size: number, color: [number, number, number]) => {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(size);
@@ -198,20 +161,12 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
     margin: { left: margin, right: margin },
   });
 
-  // Footer on every page
-  const pages = doc.getNumberOfPages();
-  const pageH = doc.internal.pageSize.getHeight();
-  for (let p = 1; p <= pages; p++) {
-    doc.setPage(p);
-    doc.setDrawColor(...RULE);
-    doc.setLineWidth(0.5);
-    doc.line(margin, pageH - 46, pageW - margin, pageH - 46);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(...MUTED);
-    doc.text("Underwritten on BuildOS.", margin, pageH - 32);
-    doc.text(`Page ${p} of ${pages}`, pageW - margin, pageH - 32, { align: "right" });
-  }
+  drawBrandedFooters(doc, {
+    documentTitle: "Foreman Portfolio Briefing",
+    generatedAt: briefing.completed_at || undefined,
+    confidential: true,
+    margin,
+  });
 
-  doc.save(`buildos-portfolio-review-${briefing.briefing_date}.pdf`);
+  downloadAndReturnPdfBlob(doc, `buildos-portfolio-review-${briefing.briefing_date}.pdf`);
 }

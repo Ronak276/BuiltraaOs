@@ -125,6 +125,8 @@ export type UwInput = {
   estimateSf: number;
   /** Hard cost from the linked estimate (0 when no estimate exists). */
   estimateHardCost: number;
+  /** Soft cost from the linked estimate (0 when no estimate soft costs exist). */
+  estimateSoftCost?: number;
   /** Fallback $/SF from the selected strategy preset. */
   presetHardPerSf: number;
   /** Fallback soft-cost ratio from the selected strategy preset. */
@@ -188,7 +190,13 @@ export function computeUnderwriting(input: UwInput) {
     ),
   );
 
-  const soft = Math.round(numOr(ov.soft_cost, hard * input.presetSoftPct));
+  const softFromEstimate = (input.estimateSoftCost ?? 0) > 0;
+  const soft = Math.round(
+    numOr(
+      ov.soft_cost,
+      softFromEstimate ? (input.estimateSoftCost ?? 0) : hard * input.presetSoftPct,
+    ),
+  );
   const contingencyPct = numOr(ov.contingency_pct, UW_DEFAULTS.contingencyPct);
   const contingency = Math.round(numOr(ov.contingency, ((hard + soft) * contingencyPct) / 100));
 

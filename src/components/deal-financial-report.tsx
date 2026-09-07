@@ -1,12 +1,26 @@
 import { useMemo } from "react";
-import { BarChart3, Hammer, Home, Clock, Landmark, Tag, FileText, CheckCircle2 } from "lucide-react";
-import { useDealUnderwriting, type STRATEGY_PRESETS } from "@/lib/use-deal-underwriting";
+import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
 import type { Underwriting } from "@/lib/underwriting-model";
+import { BarChart3, Hammer, Home, Clock, Landmark, Tag, CheckCircle2 } from "lucide-react";
 
 const money = (n: number) =>
   n === 0
     ? "$0"
     : n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+export type DealFinancialReportProps = {
+  dealId: string;
+  feasibilityData?: unknown;
+  maxBuildableSf?: number | null;
+  arvEstimate?: number | null;
+  strategyKey?: string;
+  landOverride?: number | "" | null;
+  /** Pre-computed underwriting object from parent tab when available for 100% parity. */
+  underwriting?: Underwriting;
+  /** Backwards-compatibility props */
+  arv?: number;
+  fallbackConstruction?: number;
+};
 
 export function DealFinancialReport({
   dealId,
@@ -15,18 +29,14 @@ export function DealFinancialReport({
   arvEstimate,
   strategyKey = "build_sell",
   landOverride,
-  underwriting: passedUw,
-}: {
-  dealId: string;
-  feasibilityData?: unknown;
-  maxBuildableSf?: number | null;
-  arvEstimate?: number | null;
-  strategyKey?: string;
-  landOverride?: number | "" | null;
-  /** Optional pre-computed underwriting object from parent tab for instant 100% identity. */
-  underwriting?: Underwriting;
-}) {
-  const { uw: calculatedUw, estimateFacts, scheduleMonths } = useDealUnderwriting({
+  underwriting: externalUw,
+}: DealFinancialReportProps) {
+  // Shared single source of truth for deal financials & underwriting
+  const {
+    uw: internalUw,
+    estimateFacts,
+    scheduleMonths,
+  } = useDealUnderwriting({
     dealId,
     feasibilityData: feasibilityData ?? {},
     maxBuildableSf: maxBuildableSf ?? null,
@@ -35,53 +45,53 @@ export function DealFinancialReport({
     landOverride,
   });
 
-  const uw = passedUw ?? calculatedUw;
+  const uw = externalUw ?? internalUw;
 
-  const cards = useMemo(() => {
-    const constructionCost = uw.hard + uw.soft + uw.contingency;
-    const acqCost = uw.land + uw.acqFee;
-    const months = uw.months;
-
-    return [
+  const cards = useMemo(
+    () => [
       {
         key: "construction",
         label: "Cost of Construction",
         icon: <Hammer className="size-3.5" />,
-        value: constructionCost,
-        note: estimateFacts?.livingSf
-          ? `From estimate (${estimateFacts.livingSf.toLocaleString()} SF)`
-          : `Modeled ($${uw.costingSf > 0 ? Math.round(constructionCost / uw.costingSf) : 0}/SF)`,
+        value: uw.constructionTotal,
+        note: estimateFacts?.name
+          ? `From estimate "${estimateFacts.name}" (projected final: ${money(uw.hard)} hard + ${money(uw.soft)} soft${uw.contingency > 0 ? ` + ${money(uw.contingency)} cont.` : ""})`
+          : "Modeled from buildable SF (no estimate yet)",
       },
       {
         key: "acquisition",
         label: "Acquisition Cost",
         icon: <Home className="size-3.5" />,
-        value: acqCost,
-        note: uw.land > 0 ? `${money(uw.land)} purchase${uw.acqFee ? ` + ${money(uw.acqFee)} fees` : ""}` : "Add purchase price in Acquisition",
+        value: uw.acquisitionTotal,
+        note:
+          uw.land > 0
+            ? `${money(uw.land)} purchase${uw.acqFee > 0 ? ` + ${money(uw.acqFee)} closing costs` : ""}`
+            : "Add a purchase price in Acquisition",
       },
       {
         key: "holding",
         label: "Holding Cost",
         icon: <Clock className="size-3.5" />,
         value: uw.holding,
-        note: `Taxes, insurance & utilities over ${months.toFixed(1)} mo`,
+        note: `Taxes, insurance & utilities over ${uw.months.toFixed(1)} mo`,
       },
       {
         key: "financing",
         label: "Financing Cost",
         icon: <Landmark className="size-3.5" />,
         value: uw.financing,
-        note: `Loan interest & origination points (${months.toFixed(1)} mo build)`,
+        note: `${money(uw.loan)} loan at ${uw.ratePct.toFixed(1)}% + ${uw.pointsPct.toFixed(0)} pts`,
       },
       {
         key: "sales",
         label: "Sales Cost",
         icon: <Tag className="size-3.5" />,
         value: uw.sales,
-        note: `Commissions & closing costs on ${money(uw.arv)} ARV`,
+        note: `${uw.salesPct.toFixed(1)}% of ${money(uw.arv)} ARV`,
       },
-    ];
-  }, [uw, estimateFacts]);
+    ],
+    [uw, estimateFacts],
+  );
 
   return (
     <section className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
@@ -102,7 +112,7 @@ export function DealFinancialReport({
 
       <div className="p-5 space-y-4">
         <p className="text-xs text-muted-foreground leading-relaxed">
-          Single source of truth Project P&amp;L synchronized directly with Underwriting, linked estimates, and schedule.
+          Single source of truth Project P&amp;L synchronized directly with Underwriting, linked estimates, and schedule. Guaranteed in exact parity with the Underwriting model.
         </p>
 
         {/* KPI rail */}
@@ -136,7 +146,7 @@ export function DealFinancialReport({
             <span>Total Project Cost</span>
             <span className="font-mono tabular-nums text-foreground">{money(Math.round(uw.totalCost))}</span>
           </div>
-          <div className="flex items-center justify-between text-sm font-semibold">
+          <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">After Repair Value (ARV)</span>
             <span className="font-mono tabular-nums text-primary">{money(Math.round(uw.arv))}</span>
           </div>
@@ -157,6 +167,12 @@ export function DealFinancialReport({
             </span>
           </div>
         </div>
+
+        <p className="text-[11px] text-muted-foreground leading-relaxed">
+          Timeline: {scheduleMonths ? `${uw.months.toFixed(1)} mo from project schedule` : `${uw.months.toFixed(1)} mo assumed (no schedule yet)`}.
+          Holding and financing assume {uw.propertyTaxPct.toFixed(1)}% annual property tax, ${uw.insuranceMonthly + uw.utilitiesMonthly}/mo insurance &amp; utilities, and a{" "}
+          {uw.ltcPct.toFixed(0)}% loan-to-cost facility.
+        </p>
       </div>
     </section>
   );

@@ -324,6 +324,13 @@ function DealDetail() {
     summaryLine: string;
   } | null>(null);
 
+  const { uw: dealUw, estimateFacts: dealEstimateFacts } = useDealUnderwriting({
+    dealId,
+    feasibilityData: form.feasibility_data ?? deal?.feasibility_data,
+    maxBuildableSf: ((form.max_buildable_sf as number | null) ?? deal?.max_buildable_sf) as number | null,
+    arvEstimate: ((form.arv_estimate as number | null) ?? deal?.arv_estimate) as number | null,
+    strategyKey,
+  });
 
   useEffect(() => {
     if (deal) {
@@ -990,17 +997,12 @@ function DealDetail() {
             <OwnersRepTierDialog
               open={!!ownersRepService}
               onOpenChange={(v) => !v && setOwnersRepService(null)}
-              defaultConstructionCost={
-                computeBudget(
-                  {
-                    max_buildable_sf: deal.max_buildable_sf ?? null,
-                    arv_estimate: deal.arv_estimate ?? null,
-                    feasibility_data: (form.feasibility_data ?? deal.feasibility_data) as unknown,
-                  },
-                  strategyKey,
-                ).total || null
+              defaultConstructionCost={dealUw.constructionTotal || null}
+              costSourceLabel={
+                dealEstimateFacts?.name
+                  ? `From estimate "${dealEstimateFacts.name}" (projected final cost)`
+                  : "this deal's modeled construction cost"
               }
-              costSourceLabel="this deal's modeled construction cost"
               onSelect={({ tier, constructionCost, summaryLine }) => {
                 const s = ownersRepService;
                 setOwnersRepService(null);
@@ -1285,9 +1287,9 @@ function DealDetail() {
               <TabsContent value="financials" className="mt-5 space-y-4">
                 <DealFinancialReport
                   dealId={dealId}
-                  feasibilityData={(form.feasibility_data ?? deal.feasibility_data) as unknown}
-                  maxBuildableSf={deal.max_buildable_sf ?? null}
-                  arvEstimate={deal.arv_estimate ?? null}
+                  feasibilityData={form.feasibility_data ?? deal.feasibility_data}
+                  maxBuildableSf={(form.max_buildable_sf as number | null) ?? deal.max_buildable_sf}
+                  arvEstimate={(form.arv_estimate as number | null) ?? deal.arv_estimate}
                   strategyKey={strategyKey}
                 />
               </TabsContent>
@@ -1481,30 +1483,14 @@ function LandownerJourney({
   });
   const currentStep = landownerCurrentStep({ status: currentStatus, decision, hasProject, stepStats });
 
-  // Friendly cost numbers driven by the same computeBudget used in the underwriting panel
-  const budget = computeBudget(
-    {
-      max_buildable_sf: deal.max_buildable_sf ?? null,
-      arv_estimate: deal.arv_estimate ?? null,
-      feasibility_data: deal.feasibility_data,
-    },
+  // Friendly cost numbers driven by the same single source of truth used in the underwriting panel
+  const { uw } = useDealUnderwriting({
+    dealId: deal.id,
+    feasibilityData: deal.feasibility_data,
+    maxBuildableSf: deal.max_buildable_sf ?? null,
+    arvEstimate: deal.arv_estimate ?? null,
     strategyKey,
-  );
-
-  const { data: acquisition } = useQuery({
-    queryKey: ["deal_acquisition", deal.id],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("deal_acquisition")
-        .select("purchase_price")
-        .eq("deal_id", deal.id)
-        .maybeSingle();
-      if (error) throw error;
-      return data as { purchase_price: number | null } | null;
-    },
   });
-  const acqPrice = Number(acquisition?.purchase_price) || 0;
-  const totalCost = acqPrice + budget.total;
 
   const triggerCta = (step: typeof LANDOWNER_STEP_BLUEPRINT[number]) => {
     openForeman({
@@ -1537,12 +1523,12 @@ function LandownerJourney({
           }}
         />
         <PlainLanguageCostCard
-          totalCost={totalCost}
-          hardCost={budget.hard}
-          softCost={budget.soft}
-          contingency={budget.contingency}
-          acquisition={acqPrice}
-          arv={budget.arv}
+          totalCost={uw.totalCost}
+          hardCost={uw.hard}
+          softCost={uw.soft}
+          contingency={uw.contingency}
+          acquisition={uw.land}
+          arv={uw.arv}
         />
       </div>
 
@@ -1699,16 +1685,16 @@ function LandownerJourney({
                           subject_program: deal.subject_program,
                           feasibility_data: deal.feasibility_data,
                         }}
-                        estCost={totalCost}
+                        estCost={uw.totalCost}
                       />
                     )}
                     {(isActive || isDone) && step.n === 2 && (
                       <YourCostEstimateSummary
-                        totalCost={totalCost}
-                        hardCost={budget.hard}
-                        softCost={budget.soft}
-                        contingency={budget.contingency}
-                        acquisition={acqPrice}
+                        totalCost={uw.totalCost}
+                        hardCost={uw.hard}
+                        softCost={uw.soft}
+                        contingency={uw.contingency}
+                        acquisition={uw.land}
                       />
                     )}
                     {step.n === 4 && <DesignRequestStatusCard dealId={dealId} />}
@@ -2217,33 +2203,6 @@ function SetbackDiagram({ front, side, rear }: { front: number; side: number; re
 }
 
 
-
-function computeBudget(
-  deal: { max_buildable_sf: number | null; arv_estimate: number | null; feasibility_data: unknown },
-  strategyKey: string,
-) {
-  const preset = STRATEGY_PRESETS.find((p) => p.id === strategyKey) ?? STRATEGY_PRESETS[0];
-  const fd = (deal.feasibility_data ?? {}) as Record<string, unknown>;
-  const envelope = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
-  const ov = readOverrides(deal.feasibility_data);
-  const bldgSf =
-    ov.buildable_sf != null && ov.buildable_sf !== ("" as unknown as number)
-      ? Number(ov.buildable_sf)
-      : Number(deal.max_buildable_sf) || Number(envelope.max_buildable_sf) || 0;
-  const hardPerSf = ov.hard_per_sf != null ? Number(ov.hard_per_sf) : preset.hardPerSf;
-  const arv = Math.round((Number(deal.arv_estimate) || 0) * preset.arvMult);
-  const hard =
-    ov.hard_cost != null
-      ? Math.round(Number(ov.hard_cost))
-      : bldgSf > 0
-      ? Math.round(bldgSf * hardPerSf)
-      : Math.round(arv * 0.55);
-  const soft = ov.soft_cost != null ? Math.round(Number(ov.soft_cost)) : Math.round(hard * preset.softPct);
-  const contingency =
-    ov.contingency != null ? Math.round(Number(ov.contingency)) : Math.round((hard + soft) * 0.05);
-  const total = hard + soft + contingency;
-  return { bldgSf, hard, soft, contingency, total, arv, hardPerSf, overrides: ov };
-}
 
 
 function SourceChip({ source }: { source: "override" | "verified" | "assumed" }) {

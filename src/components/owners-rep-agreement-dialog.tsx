@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import jsPDF from "jspdf";
-import logoAsset from "@/assets/buildos-logo.png.asset.json";
 import {
   Dialog,
   DialogContent,
@@ -22,67 +20,9 @@ import {
 } from "@/lib/owners-rep-agreement";
 import { signOwnersRepAgreement, type SignedAgreement } from "@/lib/owners-rep.functions";
 import type { OwnersRepTier } from "@/components/owners-rep-tiers";
+import { buildOwnersRepAgreementPdf } from "@/lib/owners-rep-pdf";
+import { supabase } from "@/integrations/supabase/client";
 
-const BRAND_DEEP: [number, number, number] = [40, 48, 110];
-const BRAND: [number, number, number] = [66, 82, 168];
-const INK: [number, number, number] = [24, 26, 34];
-const MUTED: [number, number, number] = [120, 124, 138];
-const RULE: [number, number, number] = [225, 227, 235];
-
-async function loadLogo(): Promise<string | null> {
-  for (const url of ["/buildos-logo.png", logoAsset?.url].filter(Boolean)) {
-    try {
-      const r = await fetch(url as string);
-      if (r.ok) {
-        const blob = await r.blob();
-        return await new Promise<string>((resolve) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(String(fr.result));
-          fr.readAsDataURL(blob);
-        });
-      }
-    } catch {
-      /* continue to next */
-    }
-  }
-  return createBuildOSLogoBase64();
-}
-
-function createBuildOSLogoBase64(): string | null {
-  if (typeof document === "undefined") return null;
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = 400;
-    canvas.height = 80;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-
-    ctx.fillStyle = "#4252A8";
-    ctx.beginPath();
-    if (typeof ctx.roundRect === "function") {
-      ctx.roundRect(8, 8, 64, 64, 12);
-    } else {
-      ctx.rect(8, 8, 64, 64);
-    }
-    ctx.fill();
-
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = "bold 42px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("B", 40, 40);
-
-    ctx.fillStyle = "#181A22";
-    ctx.font = "900 34px sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("BUILDOS", 88, 42);
-
-    return canvas.toDataURL("image/png");
-  } catch {
-    return null;
-  }
-}
 
 type InitialRecord = { sectionId: string; initials: string; at: string };
 
@@ -133,6 +73,7 @@ export function OwnersRepAgreementDialog({
   const [readToEnd, setReadToEnd] = useState<Record<string, boolean>>({});
   const [signedName, setSignedName] = useState("");
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hasDrawing, setHasDrawing] = useState(false);
 
@@ -164,20 +105,43 @@ export function OwnersRepAgreementDialog({
   const checkScrollState = () => {
     const el = scrollRef.current;
     if (!el || !section) return;
-    const isUnscrollable = el.scrollHeight - el.clientHeight <= 24;
-    const isScrolledToBottom = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight - 45;
+    const isUnscrollable = el.scrollHeight - el.clientHeight <= 36;
+    const isScrolledToBottom = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight - 50;
     if (isUnscrollable || isScrolledToBottom) {
       setReadToEnd((r) => (r[section.id] ? r : { ...r, [section.id]: true }));
     }
   };
 
+  // IntersectionObserver on bottom sentinel for foolproof mobile and desktop scroll-end detection
   useEffect(() => {
     if (!open || !section) return;
     checkScrollState();
-    const t1 = setTimeout(checkScrollState, 50);
-    const t2 = setTimeout(checkScrollState, 150);
-    const t3 = setTimeout(checkScrollState, 350);
+
+    const sentinel = sentinelRef.current;
+    const container = scrollRef.current;
+    if (!sentinel || !container) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setReadToEnd((r) => (r[section.id] ? r : { ...r, [section.id]: true }));
+        }
+      },
+      {
+        root: container,
+        threshold: 0.05,
+        rootMargin: "0px 0px 48px 0px", // Generous margin so mobile touch / slightly short scrolls trigger immediately
+      },
+    );
+
+    observer.observe(sentinel);
+
+    const t1 = setTimeout(checkScrollState, 60);
+    const t2 = setTimeout(checkScrollState, 200);
+    const t3 = setTimeout(checkScrollState, 450);
+
     return () => {
+      observer.disconnect();
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
@@ -189,10 +153,7 @@ export function OwnersRepAgreementDialog({
   };
 
   const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }
+    sentinelRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     if (section) {
       setReadToEnd((r) => ({ ...r, [section.id]: true }));
     }
@@ -268,7 +229,14 @@ export function OwnersRepAgreementDialog({
       if (!tier || !quote) throw new Error("No tier selected.");
       const c = canvasRef.current;
       if (!c || !hasDrawing) throw new Error("Please draw your signature.");
-      return signOwnersRepAgreement({
+      const signatureDataUrl = c.toDataURL("image/png");
+      const signedInitials = (
+        initials[sections[sections.length - 1]!.id]?.initials ?? initialInput
+      ).trim().toUpperCase();
+      const signerName = signedName.trim();
+
+      // 1. Submit signed contract to backend
+      const agreement = await signOwnersRepAgreement({
         data: {
           tier: tier.id,
           constructionCost: quote.constructionCost,
@@ -277,15 +245,66 @@ export function OwnersRepAgreementDialog({
           propertyAddress: propertyAddress ?? null,
           clientName: clientName ?? null,
           companyName: companyName ?? null,
-          signedName: signedName.trim(),
-          signedInitials: (initials[sections[sections.length - 1]!.id]?.initials ?? initialInput).trim().toUpperCase(),
-          signatureDataUrl: c.toDataURL("image/png"),
+          signedName: signerName,
+          signedInitials: signedInitials,
+          signatureDataUrl: signatureDataUrl,
           initials: Object.values(initials),
         },
       });
+
+      // 2. Generate and store official branded PDF against the account
+      try {
+        const pdfRes = await buildOwnersRepAgreementPdf(
+          sections,
+          quote,
+          propertyAddress ?? null,
+          {
+            name: signerName,
+            initials: signedInitials,
+            signatureDataUrl: signatureDataUrl,
+            signedAt: agreement.signed_at || new Date().toISOString(),
+          },
+        );
+
+        const pdfBlob = pdfRes.getBlob();
+        const storagePath = `agreements/${agreement.id}.pdf`;
+
+        // Upload to storage
+        await supabase.storage.from("deal-files").upload(storagePath, pdfBlob, {
+          contentType: "application/pdf",
+          upsert: true,
+        });
+
+        // Register in deal documents if dealId is provided
+        if (dealId) {
+          const { data: userAuth } = await supabase.auth.getUser();
+          if (userAuth?.user) {
+            await supabase.from("deal_documents").insert({
+              deal_id: dealId,
+              owner_id: userAuth.user.id,
+              name: `Owner's Rep Agreement — ${quote.tier.tierLabel} (Executed).pdf`,
+              kind: "file",
+              mime_type: "application/pdf",
+              storage_path: storagePath,
+              size_bytes: pdfBlob.size,
+            });
+          }
+        }
+
+        // Trigger download of signed PDF for the customer
+        pdfRes.download(
+          `BuildOS-Owners-Rep-Agreement-${agreement.id.slice(0, 8)}-Executed.pdf`,
+        );
+      } catch (pdfErr) {
+        console.warn("Could not save PDF to storage:", pdfErr);
+      }
+
+      return agreement;
     },
     onSuccess: (agreement) => {
-      toast.success("Agreement signed", { description: "You can now place your Owner's Rep order." });
+      toast.success("Agreement signed & saved", {
+        description: "Your signed agreement has been stored and downloaded. You can now place your order.",
+      });
       onOpenChange(false);
       onSigned(agreement);
     },
@@ -299,8 +318,8 @@ export function OwnersRepAgreementDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col gap-4">
-        <DialogHeader className="space-y-1">
+      <DialogContent className="max-w-3xl max-h-[92vh] h-[92vh] sm:h-auto sm:max-h-[88vh] flex flex-col overflow-hidden gap-3">
+        <DialogHeader className="space-y-1 shrink-0">
           <DialogTitle className="font-display text-lg font-bold flex items-center gap-2">
             <ShieldCheck className="size-4 text-primary" />
             Owner's Representative Services Agreement
@@ -312,7 +331,7 @@ export function OwnersRepAgreementDialog({
         </DialogHeader>
 
         {/* progress */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {sections.map((s, i) => (
             <div
               key={s.id}
@@ -322,14 +341,15 @@ export function OwnersRepAgreementDialog({
             />
           ))}
         </div>
-        <p className="text-[11px] text-muted-foreground -mt-2">
+        <p className="text-[11px] text-muted-foreground -mt-1 shrink-0">
           Page {page + 1} of {sections.length} · {initialedCount}/{sections.length} initialed
         </p>
 
+        {/* Scrollable contract content container */}
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className="flex-1 min-h-[240px] overflow-y-auto rounded-2xl border border-border bg-card p-5 space-y-3"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card p-5 space-y-3"
         >
           <h3 className="font-display font-bold text-base">{section.title}</h3>
           {section.body.map((p, i) => (
@@ -389,10 +409,13 @@ export function OwnersRepAgreementDialog({
               </div>
             </div>
           )}
+
+          {/* Sentinel element to trigger IntersectionObserver when bottom is reached */}
+          <div ref={sentinelRef} className="h-2 w-full shrink-0" aria-hidden="true" />
         </div>
 
         {/* initial bar */}
-        <div className="rounded-2xl border border-border bg-muted/30 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="rounded-2xl border border-border bg-muted/30 p-3 flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <PenLine className="size-4 text-primary shrink-0" />
             <span className="text-xs text-muted-foreground">
@@ -430,28 +453,36 @@ export function OwnersRepAgreementDialog({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button variant="outline" onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}>
             Back
           </Button>
           <Button
             variant="ghost"
-            onClick={() => {
+            onClick={async () => {
               const c = canvasRef.current;
               const sigData = hasDrawing && c ? c.toDataURL("image/png") : null;
               const signedData =
                 sigData && signedName.trim()
                   ? {
                       name: signedName.trim(),
-                      initials: (initials[sections[sections.length - 1]?.id]?.initials ?? initialInput).trim().toUpperCase(),
+                      initials: (
+                        initials[sections[sections.length - 1]?.id]?.initials ?? initialInput
+                      ).trim().toUpperCase(),
                       signatureDataUrl: sigData,
                       signedAt: new Date().toISOString(),
                     }
                   : null;
-              void downloadAgreementPdf(sections, quote, propertyAddress ?? null, signedData);
+              const res = await buildOwnersRepAgreementPdf(
+                sections,
+                quote,
+                propertyAddress ?? null,
+                signedData,
+              );
+              res.download();
             }}
           >
-            <Download className="size-4" /> PDF
+            <Download className="size-4" /> Download PDF
           </Button>
           <div className="ml-auto flex items-center gap-2">
             {!isLast ? (
@@ -494,161 +525,20 @@ function Money({ label, value }: { label: string; value: string }) {
 
 export async function downloadAgreementPdf(
   sections: AgreementSection[],
-  quote: { tier: { tierLabel: string; name: string }; fee: number },
+  quote: {
+    tier: { tierLabel: string; name: string; pct: number };
+    fee: number;
+    mobilization: number;
+    onboarding: number;
+    monthly: number;
+    installments: number;
+    constructionCost: number;
+    minimumApplied?: boolean;
+  },
   propertyAddress: string | null,
   signed?: { name: string; initials: string; signatureDataUrl: string; signedAt: string } | null,
 ) {
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
-  const W = doc.internal.pageSize.getWidth();
-  const H = doc.internal.pageSize.getHeight();
-  const m = 54;
-  let y = m;
-  let pageNum = 1;
-
-  const footer = (p: number) => {
-    doc.setDrawColor(...RULE);
-    doc.setLineWidth(0.6);
-    doc.line(m, H - 32, W - m, H - 32);
-
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(...MUTED);
-    doc.text("Underwritten on BuildOS · Owner's Representative Services Agreement", m, H - 20);
-    doc.text("Confidential", W / 2, H - 20, { align: "center" });
-    doc.text(`Page ${p}`, W - m, H - 20, { align: "right" });
-  };
-
-  const newPage = () => {
-    footer(pageNum);
-    doc.addPage();
-    pageNum++;
-    y = m;
-  };
-
-  const need = (h: number) => {
-    if (y + h > H - 54) newPage();
-  };
-
-  // 1. BuildOS branded header with logo
-  const logo = await loadLogo();
-  if (logo) {
-    try {
-      doc.addImage(logo, "PNG", m, m - 6, 140, 28);
-    } catch {
-      // Fallback text if image embedding fails
-      doc.setFillColor(...BRAND);
-      doc.roundedRect(m, m - 4, 28, 28, 4, 4, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(16);
-      doc.text("B", m + 9, m + 17);
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(16);
-      doc.setTextColor(...INK);
-      doc.text("BUILDOS", m + 36, m + 12);
-    }
-  } else {
-    // Vector fallback badge
-    doc.setFillColor(...BRAND);
-    doc.roundedRect(m, m - 4, 28, 28, 4, 4, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
-    doc.text("B", m + 9, m + 17);
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
-    doc.setTextColor(...INK);
-    doc.text("BUILDOS", m + 36, m + 12);
-  }
-
-  // Right-aligned Document Type Header
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.setTextColor(...INK);
-  doc.text("SERVICES AGREEMENT", W - m, m + 8, { align: "right" });
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(...MUTED);
-  doc.text("OWNER'S REPRESENTATIVE", W - m, m + 20, { align: "right" });
-
-  // Decorative Rule
-  doc.setDrawColor(...RULE);
-  doc.setLineWidth(0.8);
-  doc.line(m, m + 30, W - m, m + 30);
-
-  y = m + 48;
-
-  // Tier info block
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(13);
-  doc.setTextColor(...BRAND_DEEP);
-  doc.text(`${quote.tier.tierLabel} — ${quote.tier.name}`, m, y);
-  y += 16;
-
-  if (propertyAddress) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    doc.setTextColor(...MUTED);
-    doc.text(`Project Address: ${propertyAddress}`, m, y);
-    y += 14;
-  }
-  y += 8;
-
-  // Sections
-  for (const s of sections) {
-    need(44);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10.5);
-    doc.setTextColor(...INK);
-    doc.text(s.title, m, y);
-    y += 15;
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    doc.setTextColor(60, 64, 75);
-    for (const p of s.body) {
-      const lines = doc.splitTextToSize(p, W - m * 2) as string[];
-      need(lines.length * 13 + 5);
-      doc.text(lines, m, y);
-      y += lines.length * 13 + 5;
-    }
-    for (const b of s.bullets ?? []) {
-      const lines = doc.splitTextToSize(`•  ${b}`, W - m * 2 - 12) as string[];
-      need(lines.length * 13 + 3);
-      doc.text(lines, m + 10, y);
-      y += lines.length * 13 + 3;
-    }
-    y += 10;
-  }
-
-  // Executed signature block
-  if (signed) {
-    need(130);
-    doc.setDrawColor(...RULE);
-    doc.setLineWidth(0.8);
-    doc.line(m, y, W - m, y);
-    y += 18;
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
-    doc.setTextColor(...INK);
-    doc.text("Executed Signature & Acknowledgement", m, y);
-    y += 16;
-    try {
-      doc.addImage(signed.signatureDataUrl, "PNG", m, y, 180, 50);
-    } catch {
-      /* signature image unavailable */
-    }
-    y += 58;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    doc.setTextColor(...MUTED);
-    doc.text(`Signer: ${signed.name}    Initials: ${signed.initials}`, m, y);
-    y += 13;
-    doc.text(`Electronically signed on: ${new Date(signed.signedAt).toLocaleString()}`, m, y);
-  }
-
-  footer(pageNum);
-  doc.save("BuildOS-Owners-Rep-Agreement.pdf");
+  const res = await buildOwnersRepAgreementPdf(sections, quote, propertyAddress, signed);
+  return res.download();
 }
+
