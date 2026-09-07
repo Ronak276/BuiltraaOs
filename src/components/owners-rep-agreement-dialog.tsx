@@ -30,7 +30,7 @@ const MUTED: [number, number, number] = [120, 124, 138];
 const RULE: [number, number, number] = [225, 227, 235];
 
 async function loadLogo(): Promise<string | null> {
-  for (const url of ["/buildos-logo.png", "/Media (1).jpg", logoAsset?.url].filter(Boolean)) {
+  for (const url of ["/buildos-logo.png", logoAsset?.url].filter(Boolean)) {
     try {
       const r = await fetch(url as string);
       if (r.ok) {
@@ -45,7 +45,43 @@ async function loadLogo(): Promise<string | null> {
       /* continue to next */
     }
   }
-  return null;
+  return createBuildOSLogoBase64();
+}
+
+function createBuildOSLogoBase64(): string | null {
+  if (typeof document === "undefined") return null;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 80;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    ctx.fillStyle = "#4252A8";
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(8, 8, 64, 64, 12);
+    } else {
+      ctx.rect(8, 8, 64, 64);
+    }
+    ctx.fill();
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 42px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("B", 40, 40);
+
+    ctx.fillStyle = "#181A22";
+    ctx.font = "900 34px sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("BUILDOS", 88, 42);
+
+    return canvas.toDataURL("image/png");
+  } catch {
+    return null;
+  }
 }
 
 type InitialRecord = { sectionId: string; initials: string; at: string };
@@ -114,21 +150,22 @@ export function OwnersRepAgreementDialog({
   const section = sections[page];
   const isLast = page === sections.length - 1;
 
-  // Reset scroll + initial box on page change.
+  // Reset scroll + initial box ONLY on page/section change (not when typing initials)
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
     if (section) {
       const existing = initials[section.id]?.initials;
       setInitialInput(existing || savedInitials || "");
     }
-  }, [page, section, initials, savedInitials]);
+    // Explicitly omit initials & savedInitials to prevent scroll reset while typing
+  }, [page, section]);
 
   // Robust scroll checking for short & scrollable sections alike
   const checkScrollState = () => {
     const el = scrollRef.current;
     if (!el || !section) return;
     const isUnscrollable = el.scrollHeight - el.clientHeight <= 24;
-    const isScrolledToBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 35;
+    const isScrolledToBottom = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight - 45;
     if (isUnscrollable || isScrolledToBottom) {
       setReadToEnd((r) => (r[section.id] ? r : { ...r, [section.id]: true }));
     }
@@ -496,9 +533,20 @@ export async function downloadAgreementPdf(
   const logo = await loadLogo();
   if (logo) {
     try {
-      doc.addImage(logo, "JPEG", m, m - 6, 140, 24);
+      doc.addImage(logo, "PNG", m, m - 6, 140, 28);
     } catch {
-      /* ignore */
+      // Fallback text if image embedding fails
+      doc.setFillColor(...BRAND);
+      doc.roundedRect(m, m - 4, 28, 28, 4, 4, "F");
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      doc.text("B", m + 9, m + 17);
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      doc.setTextColor(...INK);
+      doc.text("BUILDOS", m + 36, m + 12);
     }
   } else {
     // Vector fallback badge

@@ -28,6 +28,7 @@ import {
   Loader2,
   Check,
   ChevronsUpDown,
+  Paperclip,
 } from "lucide-react";
 import { exportEstimateToPdf, exportEstimateToExcel } from "@/lib/estimate-export";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -990,15 +991,53 @@ function EstimateDetail() {
                                 )}
                                 {isVisible("bills") && (
                                   <td className="px-1.5 py-1.5 align-middle text-center">
-                                    <EstimateBillsDialog
-                                      estimateId={estimateId}
-                                      itemId={it.id}
-                                      itemDescription={it.description}
-                                      estimated={lineCost(it)}
-                                      bills={billsByItem[it.id] ?? []}
-                                      dealId={(estimate as any)?.deal_id ?? null}
-                                      categoryName={(it as any)?.category_name ?? null}
-                                    />
+                                    <div className="flex items-center justify-center gap-1">
+                                      <EstimateBillsDialog
+                                        estimateId={estimateId}
+                                        itemId={it.id}
+                                        itemDescription={it.description}
+                                        estimated={lineCost(it)}
+                                        bills={billsByItem[it.id] ?? []}
+                                        dealId={(estimate as any)?.deal_id ?? null}
+                                        categoryName={(it as any)?.category_name ?? null}
+                                      />
+                                      {(() => {
+                                        const itemBills = billsByItem[it.id] ?? [];
+                                        const docBill = itemBills.find(
+                                          (b) => b.document_url || b.storage_path || b.document_name
+                                        );
+                                        if (!docBill) return null;
+                                        return (
+                                          <button
+                                            type="button"
+                                            title={`Open Source Bill: ${docBill.document_name || "Invoice"}`}
+                                            onClick={async (e) => {
+                                              e.stopPropagation();
+                                              if (docBill.document_url) {
+                                                window.open(docBill.document_url, "_blank", "noopener,noreferrer");
+                                                return;
+                                              }
+                                              if (docBill.storage_path) {
+                                                try {
+                                                  const { data, error } = await supabase.storage
+                                                    .from("deal-files")
+                                                    .createSignedUrl(docBill.storage_path, 3600);
+                                                  if (!error && data?.signedUrl) {
+                                                    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+                                                    return;
+                                                  }
+                                                } catch {/* noop */}
+                                              }
+                                              toast.error(`Could not open source bill "${docBill.document_name || "Invoice"}"`);
+                                            }}
+                                            className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-500 hover:bg-emerald-500/25 transition cursor-pointer shrink-0"
+                                          >
+                                            <Paperclip className="size-3" />
+                                            <span>Source Bill</span>
+                                          </button>
+                                        );
+                                      })()}
+                                    </div>
                                   </td>
                                 )}
                                 {isVisible("actual_cost") && (

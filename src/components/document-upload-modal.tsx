@@ -37,7 +37,7 @@ import {
   detectDocumentTypeWithConfidence,
   saveStoredDocTag,
 } from "@/lib/document-rules-engine";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
 const CATEGORIES: ConstructionDocCategory[] = [
@@ -66,6 +66,7 @@ export function DocumentUploadModal({
   availableFolders = [],
   onSuccess,
 }: Props) {
+  const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [selectedDealId, setSelectedDealId] = useState<string>(initialDealId || "");
@@ -192,6 +193,16 @@ export function DocumentUploadModal({
     }
 
     setIsUploading(false);
+
+    if (successCount > 0) {
+      if (targetDealId) {
+        queryClient.invalidateQueries({ queryKey: ["deal", targetDealId] });
+        queryClient.invalidateQueries({ queryKey: ["deal-activities", targetDealId] });
+        queryClient.invalidateQueries({ queryKey: ["deal-documents", targetDealId] });
+      }
+      queryClient.invalidateQueries({ queryKey: ["deals"] });
+      queryClient.invalidateQueries({ queryKey: ["categorized-bills-for-item"] });
+    }
 
     if (successCount === selectedFiles.length) {
       toast.success(

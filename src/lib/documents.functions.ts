@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { logDealActivity } from "@/lib/activity-logger";
 
 export type ConstructionDocCategory =
   | "Blueprints & Plans"
@@ -52,19 +53,11 @@ export function saveDealCustomFolders(dealId: string, folders: string[]): void {
 
 /**
  * Intelligent folder recognition based on document filename, contents, and type.
- * Examples:
- * - bills -> "Bills & Invoices"
- * - receipt -> "Paid Bills & Receipts"
- * - estimates / quotes -> "Vendor Quotes & Estimates"
- * - plans / blueprints / CAD -> "Building Plans"
- * - contracts -> "Contracts & Legal"
- * - permits -> "Permits & Compliance"
  */
 export function autoDetectDocumentFolder(filename: string, category?: string): string {
   const name = filename.toLowerCase();
   const ext = filename.split(".").pop()?.toLowerCase() || "";
 
-  // 1. Receipts / Paid Bills
   if (
     name.includes("receipt") ||
     name.includes("paid") ||
@@ -75,7 +68,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Paid Bills & Receipts";
   }
 
-  // 2. Bills / Invoices / Multi-trade invoices
   if (
     name.includes("bill") ||
     name.includes("invoice") ||
@@ -88,7 +80,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Bills & Invoices";
   }
 
-  // 3. Estimates / Vendor Quotes / Proposals
   if (
     name.includes("quote") ||
     name.includes("estimate") ||
@@ -102,7 +93,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Vendor Quotes & Estimates";
   }
 
-  // 4. Plans / Blueprints / CAD / BIM
   if (
     ext === "dwg" ||
     ext === "dxf" ||
@@ -121,7 +111,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Building Plans";
   }
 
-  // 5. Contracts & Legal
   if (
     name.includes("contract") ||
     name.includes("agreement") ||
@@ -136,7 +125,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Contracts & Legal";
   }
 
-  // 6. Permits & Compliance
   if (
     name.includes("permit") ||
     name.includes("compliance") ||
@@ -150,7 +138,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Permits & Compliance";
   }
 
-  // 7. Surveys & Environmental
   if (
     name.includes("survey") ||
     name.includes("geotech") ||
@@ -163,7 +150,6 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     return "Surveys & Environmental";
   }
 
-  // Category fallback
   if (category) {
     if (category === "Blueprints & Plans") return "Building Plans";
     if (category === "Permits & Compliance") return "Permits & Compliance";
@@ -173,6 +159,78 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
   }
 
   return "General Documents";
+}
+
+/**
+ * Automatically posts a categorized invoice to the deal's active estimate line items.
+ */
+export async function autoPostInvoiceToEstimate({
+  dealId,
+  docItem,
+  userId,
+}: {
+  dealId: string;
+  docItem: DealDocumentItem;
+  userId: string;
+}): Promise<boolean> {
+  try {
+    const { data: ests } = await supabase
+      .from("estimates")
+      .select("id")
+      .eq("deal_id", dealId)
+      .order("created_at", { ascending: false })
+      .limit(1);
+
+    if (!ests || ests.length === 0) return false;
+    const estId = ests[0].id;
+
+    const { data: items } = await supabase
+      .from("estimate_items")
+      .select("id, description, category_name")
+      .eq("estimate_id", estId);
+
+    if (!items || items.length === 0) return false;
+
+    const nameLower = docItem.name.toLowerCase();
+    let targetItem = items.find((i) => {
+      const desc = `${i.description || ""} ${i.category_name || ""}`.toLowerCase();
+      const words = desc.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+      return words.some((w) => nameLower.includes(w));
+    });
+
+    if (!targetItem) targetItem = items[0];
+
+    const { error: billErr } = await supabase.from("estimate_item_bills").insert({
+      estimate_id: estId,
+      item_id: targetItem.id,
+      owner_id: userId,
+      vendor_name: "Invoice Vendor",
+      amount: 0,
+      bill_date: new Date().toISOString().slice(0, 10),
+      reference: docItem.name.replace(/\.[^/.]+$/, ""),
+      document_name: docItem.name,
+      document_url: docItem.url || null,
+      storage_path: docItem.storage_path,
+      status: "unpaid",
+    } as any);
+
+    if (!billErr) {
+      await logDealActivity({
+        deal_id: dealId,
+        actor: "Foreman AI",
+        activity_type: "bill_posted",
+        title: `Foreman posted invoice to estimate line "${targetItem.description || "Estimate Line"}"`,
+        description: `Attached source bill "${docItem.name}" to estimate line item.`,
+        file_name: docItem.name,
+        file_url: docItem.url,
+        storage_path: docItem.storage_path,
+      });
+      return true;
+    }
+  } catch (err) {
+    console.warn("[autoPostInvoiceToEstimate] note:", err);
+  }
+  return false;
 }
 
 /**
@@ -223,7 +281,7 @@ export async function uploadDealDocument({
     id: `doc_${timestamp}_${Math.random().toString(36).slice(2, 7)}`,
     name: file.name,
     size: file.size,
-    type: file.type || getExtensionFileType(file.name),
+    type: file.type || "application/octet-stream",
     category,
     folder: resolvedFolder,
     storage_path: storagePath,
@@ -231,7 +289,7 @@ export async function uploadDealDocument({
     url: signedData?.signedUrl || undefined,
   };
 
-  // 3. Fetch existing deal documents (safely selecting ONLY the documents JSON column)
+  // 3. Fetch existing deal documents
   const { data: deal, error: dealErr } = await supabase
     .from("deals")
     .select("documents")
@@ -257,8 +315,33 @@ export async function uploadDealDocument({
     throw new Error(`Database update failed: ${updateErr.message}`);
   }
 
+  // 5. Activity Logging & Auto-posting to Estimate
+  const isInvoice =
+    category === "Estimates & Invoices" ||
+    resolvedFolder === "Bills & Invoices" ||
+    /bill|invoice|receipt/i.test(file.name);
+  const actor = /foreman/i.test(resolvedFolder) ? "Foreman AI" : "Document Vault";
+
+  await logDealActivity({
+    deal_id: dealId,
+    actor,
+    activity_type: isInvoice ? "bill_posted" : "document_categorized",
+    title: isInvoice ? `Categorized invoice "${file.name}"` : `Saved document "${file.name}"`,
+    description: isInvoice
+      ? `Organized under "${resolvedFolder}" and surfaced on estimate line item.`
+      : `Organized under "${resolvedFolder}" in vault.`,
+    file_name: file.name,
+    file_url: docItem.url,
+    storage_path: storagePath,
+  });
+
+  if (isInvoice) {
+    await autoPostInvoiceToEstimate({ dealId, docItem, userId });
+  }
+
   return docItem;
 }
+
 
 /**
  * Creates a custom folder in the deal vault

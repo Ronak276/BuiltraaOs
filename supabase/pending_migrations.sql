@@ -868,3 +868,46 @@ CREATE TRIGGER app_settings_touch_updated_at
   BEFORE UPDATE ON public.app_settings
   FOR EACH ROW
   EXECUTE FUNCTION public.touch_updated_at();
+
+-- ============================================================================
+-- DEAL ACTIVITIES & FOREMAN EVENT LOGGING (Sprint 4)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.deal_activities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  deal_id UUID NOT NULL REFERENCES public.deals(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL DEFAULT 'Foreman AI',
+  activity_type TEXT NOT NULL, -- 'document_categorized', 'bill_posted', 'stage_change', 'estimate_created'
+  title TEXT NOT NULL,
+  description TEXT,
+  file_name TEXT,
+  file_url TEXT,
+  storage_path TEXT,
+  metadata JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.deal_activities TO authenticated;
+GRANT ALL ON public.deal_activities TO service_role;
+
+ALTER TABLE public.deal_activities ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Owners manage their deal activities"
+  ON public.deal_activities FOR ALL
+  TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.deals d
+      WHERE d.id = deal_activities.deal_id
+        AND d.owner_id = auth.uid()
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.deals d
+      WHERE d.id = deal_activities.deal_id
+        AND d.owner_id = auth.uid()
+    )
+  );
+
+CREATE INDEX IF NOT EXISTS deal_activities_deal_id_idx ON public.deal_activities(deal_id, created_at DESC);

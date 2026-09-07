@@ -47,6 +47,8 @@ import {
   saveStoredDocTag,
 } from "@/lib/document-rules-engine";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
+import { logDealActivity } from "@/lib/activity-logger";
+import { autoPostInvoiceToEstimate } from "@/lib/documents.functions";
 
 type DocRow = {
   id: string;
@@ -177,6 +179,7 @@ export function DealDocumentVault({
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
     qc.invalidateQueries({ queryKey: ["deal", dealId] });
+    qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
   };
 
   const syncDocs = async (nextDocs: DocRow[]) => {
@@ -321,6 +324,43 @@ export function DealDocumentVault({
           });
         }
         newItems.push(newDoc);
+
+        const isInvoice = /bill|invoice|receipt/i.test(file.name) || aiClassification.type === "VENDOR_INVOICE";
+        await logDealActivity({
+          deal_id: dealId,
+          actor: "Document Vault",
+          activity_type: isInvoice ? "bill_posted" : "document_categorized",
+          title: isInvoice ? `Categorized invoice "${file.name}"` : `Uploaded document "${file.name}"`,
+          description: isInvoice
+            ? `AI Tagged as "${aiClassification.type ? CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel : "Vendor Invoice"}" and surfaced on estimate.`
+            : `Uploaded into Document Vault.`,
+          file_name: file.name,
+          file_url: fileUrl,
+          storage_path: path,
+        });
+
+        if (isInvoice) {
+          try {
+            const { data: auth } = await supabase.auth.getUser();
+            if (auth.user?.id) {
+              await autoPostInvoiceToEstimate({
+                dealId,
+                docItem: {
+                  id: newFileId,
+                  name: file.name,
+                  size: file.size,
+                  type: file.type,
+                  category: "Estimates & Invoices",
+                  folder: "Bills & Invoices",
+                  storage_path: path,
+                  added_at: new Date().toISOString(),
+                  url: fileUrl || undefined,
+                },
+                userId: auth.user.id,
+              });
+            }
+          } catch {/* noop */}
+        }
       }
 
       const merged = [...rows, ...newItems];

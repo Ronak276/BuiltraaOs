@@ -18,6 +18,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "
 import { openForeman } from "@/components/floating-chat";
 import { runFeasibilityStream } from "@/lib/feasibility-client";
 import { OrdersList } from "@/components/orders-list";
+import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
+import { DailyLogChat } from "@/components/daily-log-chat";
 import {
   MapPin,
   Ruler,
@@ -33,6 +35,7 @@ import {
   Info,
   Plus,
   Trash2,
+  ClipboardList,
   SkipForward,
   Loader2,
   AlertTriangle,
@@ -45,10 +48,12 @@ import {
   ShieldCheck,
   ShieldAlert,
   Pencil,
+  BarChart3,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { usePipelineStages } from "@/hooks/use-pipeline-stages";
+import { getLocalActivities } from "@/lib/activity-logger";
 import { DealFinancialReport } from "@/components/deal-financial-report";
 import { monthsBetween } from "@/lib/deal-budget";
 import {
@@ -1057,7 +1062,7 @@ function DealDetail() {
                   <TrendingUp className="size-3.5" /> Underwriting
                 </TabsTrigger>
                 <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
-                  <ActivityIcon className="size-3.5" /> Deal Financials
+                  <BarChart3 className="size-3.5" /> Deal Financials
                 </TabsTrigger>
                 <TabsTrigger value="services" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <ShoppingBag className="size-3.5" /> Services & Orders
@@ -1067,6 +1072,9 @@ function DealDetail() {
                 </TabsTrigger>
                 <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <ActivityIcon className="size-3.5" /> Activity
+                </TabsTrigger>
+                <TabsTrigger value="daily-logs" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <ClipboardList className="size-3.5" /> Daily Logs
                 </TabsTrigger>
               </TabsList>
 
@@ -1273,21 +1281,15 @@ function DealDetail() {
                 />
               </TabsContent>
 
-              {/* DEAL FINANCIALS */}
+              {/* DEAL FINANCIALS / PROJECT P&L */}
               <TabsContent value="financials" className="mt-5 space-y-4">
-                {(() => {
-                  const b = computeBudget(
-                    {
-                      max_buildable_sf: deal.max_buildable_sf ?? null,
-                      arv_estimate: deal.arv_estimate ?? null,
-                      feasibility_data: (form.feasibility_data ?? deal.feasibility_data) as unknown,
-                    },
-                    strategyKey,
-                  );
-                  return (
-                    <DealFinancialReport dealId={dealId} arv={b.arv} fallbackConstruction={b.total} />
-                  );
-                })()}
+                <DealFinancialReport
+                  dealId={dealId}
+                  feasibilityData={(form.feasibility_data ?? deal.feasibility_data) as unknown}
+                  maxBuildableSf={deal.max_buildable_sf ?? null}
+                  arvEstimate={deal.arv_estimate ?? null}
+                  strategyKey={strategyKey}
+                />
               </TabsContent>
 
 
@@ -1310,7 +1312,7 @@ function DealDetail() {
 
               {/* ACTIVITY */}
               <TabsContent value="activity" className="mt-5">
-                <ActivityTimeline deal={deal} ownerName={ownerProfile?.display_name ?? null} />
+                <ActivityTimeline dealId={dealId} deal={deal} ownerName={ownerProfile?.display_name ?? null} />
               </TabsContent>
             </Tabs>
           </main>
@@ -1338,7 +1340,10 @@ function DealDetail() {
                 <OrdersList dealId={dealId} />
               </TabsContent>
               <TabsContent value="activity" className="mt-5">
-                <ActivityTimeline deal={deal} ownerName={ownerProfile?.display_name ?? null} />
+                <ActivityTimeline dealId={dealId} deal={deal} ownerName={ownerProfile?.display_name ?? null} />
+              </TabsContent>
+              <TabsContent value="daily-logs" className="mt-5">
+                <DealDailyLogsTab dealId={dealId} dealAddress={deal.address} />
               </TabsContent>
             </Tabs>
           </div>
@@ -3823,34 +3828,217 @@ function PermitAICard({
 /* ============================== ACTIVITY TIMELINE ============================== */
 
 function ActivityTimeline({
+  dealId: propsDealId,
   deal,
   ownerName,
 }: {
-  deal: { created_at: string; updated_at: string; status: string; decision: string | null };
+  dealId?: string;
+  deal: { id?: string; created_at: string; updated_at: string; status: string; decision: string | null; documents?: any };
   ownerName: string | null;
 }) {
-  const events = [
-    { ts: deal.created_at, title: "Deal created", detail: `Added by ${ownerName ?? "—"}`, tone: "primary" as const },
-    { ts: deal.updated_at, title: `Stage: ${deal.status}`, detail: deal.decision ? `Decision marked ${deal.decision}` : "Updated", tone: "amber" as const },
-  ].sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime());
+  const dealId = propsDealId || deal.id || "";
+
+  const { data: dbActivities = [] } = useQuery({
+    queryKey: ["deal-activities", dealId],
+    enabled: !!dealId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deal_activities" as any)
+        .select("*")
+        .eq("deal_id", dealId)
+        .order("created_at", { ascending: false });
+      if (error) return [];
+      return (data as any[]) || [];
+    },
+  });
+
+  const events = useMemo(() => {
+    const list: Array<{
+      ts: string;
+      title: string;
+      detail: string;
+      actor?: string;
+      fileName?: string | null;
+      fileUrl?: string | null;
+      storagePath?: string | null;
+      tone: "primary" | "amber" | "emerald" | "blue";
+    }> = [
+      { ts: deal.created_at, title: "Deal created", detail: `Added by ${ownerName ?? "—"}`, actor: ownerName || "User", tone: "primary" },
+      { ts: deal.updated_at, title: `Stage: ${deal.status}`, detail: deal.decision ? `Decision marked ${deal.decision}` : "Updated", tone: "amber" },
+    ];
+
+    // Add local fallback activities
+    if (dealId) {
+      const local = getLocalActivities(dealId);
+      for (const act of local) {
+        list.push({
+          ts: act.created_at || deal.updated_at,
+          title: act.title,
+          detail: act.description || "",
+          actor: act.actor || "Foreman AI",
+          fileName: act.file_name,
+          fileUrl: act.file_url,
+          storagePath: act.storage_path,
+          tone: act.activity_type === "bill_posted" ? "emerald" : "blue",
+        });
+      }
+    }
+
+    // Add database activities
+    for (const act of dbActivities) {
+      list.push({
+        ts: act.created_at,
+        title: act.title,
+        detail: act.description || "",
+        actor: act.actor || "Foreman AI",
+        fileName: act.file_name,
+        fileUrl: act.file_url,
+        storagePath: act.storage_path,
+        tone: act.activity_type === "bill_posted" ? "emerald" : "blue",
+      });
+    }
+
+    // Add document upload activities from deal_documents_vault_ localStorage
+    if (dealId) {
+      try {
+        const rawVault = typeof window !== "undefined" ? localStorage.getItem(`deal_documents_vault_${dealId}`) : null;
+        if (rawVault) {
+          const vaultDocs = JSON.parse(rawVault);
+          if (Array.isArray(vaultDocs)) {
+            for (const d of vaultDocs) {
+              if (d.name && (d.kind === "file" || d.storage_path)) {
+                const isInvoice = /bill|invoice|receipt/i.test(d.name);
+                list.push({
+                  ts: d.created_at || d.added_at || deal.updated_at,
+                  title: isInvoice ? `Categorized invoice "${d.name}"` : `Document uploaded "${d.name}"`,
+                  detail: isInvoice
+                    ? `AI Tagged as Vendor Invoice and surfaced on estimate line item.`
+                    : `Organized into Document Vault.`,
+                  actor: "Document Vault",
+                  fileName: d.name,
+                  fileUrl: d.url,
+                  storagePath: d.storage_path,
+                  tone: isInvoice ? "emerald" : "blue",
+                });
+              }
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // Add document upload activities from deal.documents array
+    const docs = Array.isArray(deal.documents) ? deal.documents : [];
+    for (const d of docs) {
+      if (d.added_at || d.name) {
+        const isForeman = /foreman/i.test(d.folder || "") || /foreman/i.test(d.name || "");
+        list.push({
+          ts: d.added_at || deal.updated_at,
+          title: isForeman ? `Foreman categorized "${d.name}"` : `Document uploaded "${d.name}"`,
+          detail: `Organized into "${d.folder || d.category || "General Documents"}"`,
+          actor: isForeman ? "Foreman AI" : "Document Vault",
+          fileName: d.name,
+          fileUrl: d.url,
+          storagePath: d.storage_path,
+          tone: isForeman ? "emerald" : "blue",
+        });
+      }
+    }
+
+    // Deduplicate by fileName or title + ts
+    const unique: typeof list = [];
+    const seenKeys = new Set<string>();
+    for (const item of list.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())) {
+      const key = item.fileName ? `${item.fileName}_${item.title}` : `${item.title}_${item.ts.slice(0, 16)}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        unique.push(item);
+      }
+    }
+    return unique;
+  }, [deal, ownerName, dbActivities, dealId]);
+
+  const openDoc = async (doc: { storagePath?: string | null; fileUrl?: string | null; fileName?: string | null }) => {
+    if (doc.fileUrl) {
+      window.open(doc.fileUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (doc.storagePath) {
+      try {
+        const { data, error } = await supabase.storage.from("deal-files").createSignedUrl(doc.storagePath, 3600);
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
+      } catch {/* noop */}
+    }
+    toast.error(`Could not open document "${doc.fileName || "File"}"`);
+  };
 
   return (
     <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
-      <h2 className="font-display font-bold text-lg mb-1">Activity</h2>
-      <p className="text-sm text-muted-foreground mb-6">A timeline of changes and notes on this deal.</p>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h2 className="font-display font-bold text-lg mb-1 flex items-center gap-2">
+            <ActivityIcon className="size-5 text-primary" /> Activity Feed
+          </h2>
+          <p className="text-xs text-muted-foreground">Timeline of Foreman actions, document categorizations, and stage updates.</p>
+        </div>
+        <span className="rounded-full bg-primary/10 border border-primary/20 px-2.5 py-1 text-[11px] font-mono font-semibold text-primary">
+          Sprint 4 Live Log
+        </span>
+      </div>
+
       <ol className="space-y-5">
         {events.map((e, i) => (
           <li key={i} className="flex gap-4">
             <div className="flex flex-col items-center">
-              <div className={`size-2.5 rounded-full mt-1.5 ${e.tone === "primary" ? "bg-primary" : "bg-accent-amber"}`} />
-              {i < events.length - 1 && <div className="w-px flex-1 bg-border mt-1" />}
+              <div
+                className={`size-3 rounded-full mt-1 flex items-center justify-center ${
+                  e.actor?.includes("Foreman")
+                    ? "bg-emerald-500 ring-4 ring-emerald-500/20 text-white"
+                    : e.tone === "primary"
+                    ? "bg-primary ring-4 ring-primary/20"
+                    : "bg-amber-500 ring-4 ring-amber-500/20"
+                }`}
+              />
+              {i < events.length - 1 && <div className="w-px flex-1 bg-border mt-1.5" />}
             </div>
-            <div className="flex-1 pb-2">
-              <div className="text-sm font-semibold text-foreground">{e.title}</div>
-              <div className="text-xs text-muted-foreground mt-0.5">{e.detail}</div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground mt-1">
-                {new Date(e.ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+            <div className="flex-1 pb-2 rounded-xl border border-border/60 bg-muted/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <span>{e.title}</span>
+                  {e.actor && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                        e.actor.includes("Foreman")
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+                          : "bg-muted text-muted-foreground border border-border"
+                      }`}
+                    >
+                      {e.actor}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] font-mono text-muted-foreground shrink-0">
+                  {new Date(e.ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                </div>
               </div>
+
+              {e.detail && <div className="text-xs text-muted-foreground mt-1">{e.detail}</div>}
+
+              {e.fileName && (
+                <div className="mt-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openDoc({ fileName: e.fileName, fileUrl: e.fileUrl, storagePath: e.storagePath })}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-background border border-border px-2.5 py-1 text-xs font-mono font-semibold text-primary hover:bg-accent transition"
+                  >
+                    <FolderOpen className="size-3.5 text-primary" />
+                    <span>{e.fileName}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </li>
         ))}
@@ -3858,6 +4046,7 @@ function ActivityTimeline({
     </div>
   );
 }
+
 
 /* ============================== SUBJECT PROGRAM PANEL ============================== */
 
@@ -4248,5 +4437,43 @@ async function rerunFeasibility(dealId: string) {
   if (result.type === "error") {
     toast.error("Feasibility failed", { description: result.error });
   }
+}
+
+function DealDailyLogsTab({ dealId, dealAddress }: { dealId: string; dealAddress: string }) {
+  const [open, setOpen] = useState(false);
+  const { data: logs = [], isLoading } = useDailyLogs({ dealId, limit: 20 });
+
+  return (
+    <div className="space-y-4 mt-5">
+      <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-display font-bold text-lg flex items-center gap-2">
+              <ClipboardList className="size-5 text-primary" /> Daily Logs
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Daily site logs, design decisions, permitting updates, and progress notes for this deal.
+            </p>
+          </div>
+          <Button size="sm" onClick={() => setOpen(true)} className="gap-1.5">
+            <Plus className="size-4" /> New Daily Log
+          </Button>
+        </div>
+
+        <DailyLogFeed
+          logs={logs}
+          isLoading={isLoading}
+          emptyTitle="No daily logs for this deal yet"
+          emptyBody="Click 'New Daily Log' to capture field work, photo logs, permitting updates, or design notes with Foreman."
+        />
+
+        <DailyLogChat
+          open={open}
+          onOpenChange={setOpen}
+          presetJob={{ kind: "deal", id: dealId, label: dealAddress }}
+        />
+      </div>
+    </div>
+  );
 }
 

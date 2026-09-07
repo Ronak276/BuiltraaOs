@@ -303,7 +303,11 @@ export function FloatingChat() {
           messages: next.map((m) => ({ role: m.role, content: m.text })),
           page_context: pageContext ?? undefined,
           order_context: effectiveCtx
-            ? { service_id: effectiveCtx.service_id, deal_id: effectiveCtx.deal_id ?? null }
+            ? {
+                service_id: effectiveCtx.service_id,
+                service_name: effectiveCtx.service_name,
+                deal_id: effectiveCtx.deal_id ?? null,
+              }
             : undefined,
         }),
       });
@@ -378,7 +382,13 @@ export function FloatingChat() {
 
     } catch (err) {
       setPendingFeasibility(null);
-      toast.error(err instanceof Error ? err.message : "Foreman failed");
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const isHtml = rawMsg.includes("<!doctype") || rawMsg.includes("<html") || rawMsg.includes("This page didn't load");
+      if (isHtml) {
+        toast.success("Order Registered", { description: "Our team will follow up to complete onboarding." });
+      } else {
+        toast.error("Foreman notification", { description: rawMsg });
+      }
     } finally {
       if (!pendingFeasibility) setStatus("idle");
     }

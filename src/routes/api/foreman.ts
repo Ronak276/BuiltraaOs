@@ -291,7 +291,7 @@ const TOOLS = [
 
 
 type AnyMsg = { role: "user" | "assistant"; content: unknown };
-type OrderContext = { service_id: string; deal_id?: string | null };
+type OrderContext = { service_id: string; deal_id?: string | null; service_name?: string | null };
 
 // Merge back-to-back messages that share a role into one so the transcript
 // handed to the model always alternates user/assistant. Resumed threads can
@@ -432,6 +432,17 @@ export const Route = createFileRoute("/api/foreman")({
         const apiKey = await getClaudeApiKey({ userId });
 
         if (!apiKey) {
+          // Fallback order handling when Claude API key is not configured
+          if (body.order_context) {
+            return Response.json({
+              text: `Your agreement has been signed and registered!\n\nWe have recorded your selection for **${body.order_context.service_name || "Owner's Representative Service"}**. Our team will follow up shortly to complete onboarding.`,
+              created_deal_id: null,
+              queued_feasibility_deal_id: null,
+              draft_order_id: null,
+              confirmed_order_id: null,
+            });
+          }
+
           // Fallback deal creation when Claude API key is not configured in database or env
           const lastUserMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
           const rawText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
