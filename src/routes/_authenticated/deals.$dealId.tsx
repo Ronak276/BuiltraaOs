@@ -1316,6 +1316,11 @@ function DealDetail() {
               <TabsContent value="activity" className="mt-5">
                 <ActivityTimeline dealId={dealId} deal={deal} ownerName={ownerProfile?.display_name ?? null} />
               </TabsContent>
+
+              {/* DAILY LOGS */}
+              <TabsContent value="daily-logs" className="mt-5">
+                <DealDailyLogsTab dealId={dealId} dealAddress={deal.address} />
+              </TabsContent>
             </Tabs>
           </main>
         </div>
