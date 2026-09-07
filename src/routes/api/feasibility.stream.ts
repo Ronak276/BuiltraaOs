@@ -20,28 +20,12 @@ import {
   type FeasibilityDebug,
 } from "@/lib/foreman-feasibility";
 
+import { getClaudeApiKey } from "@/lib/ai-config.server";
+
 type ServerToolUse = { web_search_requests?: number; web_fetch_requests?: number };
 
 function sseEncode(obj: unknown) {
   return `data: ${JSON.stringify(obj)}\n\n`;
-}
-
-function getAnthropicApiKey(): string {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
-  if (process.env.VITE_ANTHROPIC_API_KEY) return process.env.VITE_ANTHROPIC_API_KEY;
-
-  try {
-    const envPath = path.resolve(process.cwd(), ".env");
-    if (fs.existsSync(envPath)) {
-      const envContent = fs.readFileSync(envPath, "utf-8");
-      const match = envContent.match(/ANTHROPIC_API_KEY=["']?([^"'\r\n]+)["']?/);
-      if (match && match[1]) return match[1].trim();
-    }
-  } catch (err) {
-    console.warn("[feasibility.stream] .env read warning:", err);
-  }
-
-  return "";
 }
 
 function getGeminiApiKey(): string {
@@ -210,21 +194,24 @@ export const Route = createFileRoute("/api/feasibility/stream")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apiKey = getAnthropicApiKey();
-        const geminiKey = getGeminiApiKey();
-        if (!apiKey && !geminiKey) {
-          const safeProcess = typeof process !== "undefined" ? process : (globalThis as any).process;
-          console.warn("[feasibility.stream] AI keys missing. Available env keys:", Object.keys(safeProcess?.env || {}));
-          return new Response("Missing AI API Keys. Please configure ANTHROPIC_API_KEY or GEMINI_API_KEY in .env", { status: 500 });
-        }
-
         const auth = request.headers.get("authorization");
         if (!auth?.startsWith("Bearer ")) return new Response("Unauthorized", { status: 401 });
         const token = auth.slice(7);
 
+        const SUPABASE_URL =
+          process.env.SUPABASE_URL ||
+          process.env.VITE_SUPABASE_URL ||
+          "https://vagmlwffogmiggmzfwka.supabase.co";
+        const SUPABASE_PUBLISHABLE_KEY =
+          process.env.SUPABASE_PUBLISHABLE_KEY ||
+          process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+        if (!SUPABASE_PUBLISHABLE_KEY) {
+          return new Response("Missing SUPABASE_PUBLISHABLE_KEY", { status: 500 });
+        }
+
         const supabase = createClient<Database>(
-          process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://vagmlwffogmiggmzfwka.supabase.co",
-          process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZhZ21sd2Zmb2dtaWdnbXpmd2thIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MjU1ODUsImV4cCI6MjEwMzMwMTU4NX0.It-Cfo13Zvqzu2Sc9TA_8b6Sz0C8A4f0Pg_nrYkQ5wE",
+          SUPABASE_URL,
+          SUPABASE_PUBLISHABLE_KEY,
           {
             global: { headers: { Authorization: `Bearer ${token}` } },
             auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
@@ -233,6 +220,12 @@ export const Route = createFileRoute("/api/feasibility/stream")({
         const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
         if (cerr || !claims?.claims?.sub) return new Response("Unauthorized", { status: 401 });
         const userId = claims.claims.sub as string;
+
+        const apiKey = await getClaudeApiKey({ userId });
+        const geminiKey = getGeminiApiKey();
+        if (!apiKey && !geminiKey) {
+          return new Response("Missing AI API Keys. Please configure your Claude API key in Settings -> Integrations -> AI.", { status: 500 });
+        }
 
         const body = (await request.json()) as { deal_id?: string };
         if (!body.deal_id) return new Response("deal_id required", { status: 400 });

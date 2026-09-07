@@ -28,6 +28,8 @@ import {
 } from "@/lib/schedule-types";
 import { useProvidePageContext } from "@/lib/page-context";
 
+type ViewMode = "list" | "gantt" | "month" | "week" | "draws";
+
 export const Route = createFileRoute("/_authenticated/schedules/$scheduleId")({
   head: () => ({ meta: [{ title: "BuildOS — Schedule" }] }),
   component: SchedulePage,

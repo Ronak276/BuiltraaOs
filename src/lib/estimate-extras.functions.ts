@@ -42,8 +42,9 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
     z.object({ estimateId: z.string().uuid() }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
     const { supabase } = context;
     const { data: estimate, error: estErr } = await supabase

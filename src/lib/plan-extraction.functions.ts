@@ -117,8 +117,9 @@ export const extractPlanSet = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
     const content: Array<Record<string, unknown>> = [];
     for (const f of data.files) {

@@ -178,8 +178,9 @@ export const generateConstructionSchedule = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
     const { supabase, userId } = context;
 
     // Build a compact estimate scope for the model
@@ -435,8 +436,9 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
     const { supabase, userId } = context;
 
     let dealId = data.dealId ?? null;

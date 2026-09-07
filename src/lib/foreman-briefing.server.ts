@@ -419,8 +419,9 @@ export async function buildAccountSnapshot(
 
 /** One Claude call. Throws AiDeniedError on 402/403/429 so callers can trip the breaker. */
 export async function runBriefingModel(snapshot: AccountSnapshot): Promise<BriefingPayload> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+  const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+  const apiKey = await getClaudeApiKey({ userId: snapshot.ownerId });
+  if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
   const res = await fetch(ANTHROPIC_URL, {
     method: "POST",

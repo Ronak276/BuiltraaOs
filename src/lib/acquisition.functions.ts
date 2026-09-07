@@ -53,8 +53,9 @@ export const extractPurchaseContract = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
     // Verify deal ownership (RLS will also enforce)
     const { data: deal, error: dealErr } = await context.supabase
@@ -305,8 +306,9 @@ export const extractSettlementStatement = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => SettlementInput.parse(input))
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
     const { data: deal, error: dealErr } = await context.supabase
       .from("deals")

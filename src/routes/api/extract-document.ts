@@ -108,7 +108,7 @@ function getSupabaseServiceRoleKey(): string {
     console.warn("[extract-document] .env read warning:", err);
   }
 
-  return "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZhZ21sd2Zmb2dtaWdnbXpmd2thIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4NzcyNTU4NSwiZXhwIjoyMTAzMzAxNTg1fQ.5Z53xHwqHvJgAePXWvAdl_mDI2D3AnHcvdfp3RIHqaY";
+  return "";
 }
 
 export const Route = createFileRoute("/api/extract-document")({

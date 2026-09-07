@@ -146,8 +146,11 @@ export const Route = createFileRoute("/api/chat")({
       POST: async ({ request }) => {
         const { messages } = (await request.json()) as { messages?: UIMessage[] };
         if (!Array.isArray(messages)) return new Response("Messages required", { status: 400 });
-        const apiKey = process.env.ANTHROPIC_API_KEY;
-        if (!apiKey) return new Response("Missing ANTHROPIC_API_KEY", { status: 500 });
+        const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+        const apiKey = await getClaudeApiKey();
+        if (!apiKey) {
+          return new Response("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.", { status: 500 });
+        }
 
         const upstream = await fetch(ANTHROPIC_URL, {
           method: "POST",

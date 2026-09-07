@@ -9,28 +9,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseFreeFormAddress } from "@/lib/address-validation";
 import { geocodeAddress } from "@/lib/geocoder";
-
+import { getClaudeApiKey } from "@/lib/ai-config.server";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
-
-function getAnthropicApiKey(): string {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
-  if (process.env.VITE_ANTHROPIC_API_KEY) return process.env.VITE_ANTHROPIC_API_KEY;
-
-  try {
-    const envPath = path.resolve(process.cwd(), ".env");
-    if (fs.existsSync(envPath)) {
-      const envContent = fs.readFileSync(envPath, "utf-8");
-      const match = envContent.match(/ANTHROPIC_API_KEY=["']?([^"'\r\n]+)["']?/);
-      if (match && match[1]) return match[1].trim();
-    }
-  } catch (err) {
-    console.warn("[foreman] .env read warning:", err);
-  }
-
-  return "";
-}
 
 
 const AGENT_SYSTEM = `You are Foreman, the BuildOS in-platform agent. You help developers manage deals and place service orders.
@@ -425,8 +407,10 @@ export const Route = createFileRoute("/api/foreman")({
           "https://vagmlwffogmiggmzfwka.supabase.co";
         const SUPABASE_PUBLISHABLE_KEY =
           process.env.SUPABASE_PUBLISHABLE_KEY ||
-          process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZhZ21sd2Zmb2dtaWdnbXpmd2thIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MjU1ODUsImV4cCI6MjEwMzMwMTU4NX0.It-Cfo13Zvqzu2Sc9TA_8b6Sz0C8A4f0Pg_nrYkQ5wE";
+          process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+        if (!SUPABASE_PUBLISHABLE_KEY) {
+          return new Response("Missing SUPABASE_PUBLISHABLE_KEY", { status: 500 });
+        }
         const auth = request.headers.get("authorization");
         if (!auth?.startsWith("Bearer ")) return new Response("Unauthorized", { status: 401 });
         const token = auth.slice(7);
@@ -445,10 +429,10 @@ export const Route = createFileRoute("/api/foreman")({
           page_context?: string;
         };
 
-        const apiKey = getAnthropicApiKey();
+        const apiKey = await getClaudeApiKey({ userId });
 
         if (!apiKey) {
-          // Fallback deal creation when ANTHROPIC_API_KEY is not present in .env
+          // Fallback deal creation when Claude API key is not configured in database or env
           const lastUserMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
           const rawText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
 

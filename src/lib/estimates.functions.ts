@@ -237,8 +237,9 @@ export async function buildConstructionEstimate(
   userId: string,
 ): Promise<{ estimateId: string; total: number }> {
   const startedAt = Date.now();
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+  const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+  const apiKey = await getClaudeApiKey({ userId });
+  if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
   const userPrompt = `Generate a Hivesta Construction estimate for a Single-Family Residential build with these parameters:
 

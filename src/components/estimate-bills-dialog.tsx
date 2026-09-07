@@ -276,15 +276,17 @@ export function EstimateBillsDialog({
           // Register in estimate_files
           try {
             const { data: auth } = await supabase.auth.getUser();
-            await supabase.from("estimate_files").insert({
-              estimate_id: estimateId,
-              owner_id: auth.user?.id,
-              storage_path: path,
-              file_name: selectedFile.name,
-              category: "invoice",
-              size_bytes: selectedFile.size,
-              mime_type: selectedFile.type,
-            });
+            if (auth.user?.id) {
+              await supabase.from("estimate_files").insert({
+                estimate_id: estimateId,
+                owner_id: auth.user.id,
+                storage_path: path,
+                file_name: selectedFile.name,
+                category: "invoice",
+                size_bytes: selectedFile.size,
+                mime_type: selectedFile.type,
+              });
+            }
           } catch {/* noop */}
         }
       } catch (err: any) {

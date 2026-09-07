@@ -97,8 +97,9 @@ export const runPlatformArv = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => Input.parse(data))
   .handler(async ({ data, context }) => {
-    const apiKey = process.env["ANTHROPIC_API_KEY"];
-    if (!apiKey) throw new Error("ARV engine is not configured (missing model credentials).");
+    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
+    const apiKey = await getClaudeApiKey({ userId: context.userId });
+    if (!apiKey) throw new Error("ARV engine is not configured (missing Claude API key). Please configure it in Settings -> Integrations -> AI.");
 
     const { supabase } = context;
     const { data: deal, error } = await supabase
