@@ -334,7 +334,7 @@ export function EstimateBillsDialog({
           </button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-5 overflow-hidden">
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[90vh] flex flex-col p-5 overflow-hidden">
         <DialogHeader>
           <DialogTitle className="text-base font-display flex items-center justify-between gap-2 pr-6">
             <span className="truncate">
@@ -544,34 +544,36 @@ export function EstimateBillsDialog({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="col-span-2 space-y-1 sm:col-span-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full min-w-0">
+              <div className="space-y-1 min-w-0">
                 <Label className="text-[10px] font-mono uppercase tracking-wider">Vendor</Label>
-                <VendorPicker value={vendorId} onChange={setVendorId} />
+                <div className="rounded-md border border-input bg-card overflow-hidden">
+                  <VendorPicker value={vendorId} onChange={setVendorId} className="w-full min-w-0" />
+                </div>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <Label className="text-[10px] font-mono uppercase tracking-wider">Amount ($)</Label>
                 <NumericInput
                   value={amount}
                   onCommit={(plain: string) => setAmount(plain)}
                   placeholder="0.00"
-                  className="flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm tabular-nums shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm tabular-nums shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-w-0"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
                   }}
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <Label className="text-[10px] font-mono uppercase tracking-wider">Date</Label>
-                <Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="bg-card" />
+                <Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="bg-card w-full min-w-0 font-mono text-xs" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <Label className="text-[10px] font-mono uppercase tracking-wider">Invoice # / Ref</Label>
                 <Input
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
                   placeholder="e.g. INV-1042"
-                  className="bg-card"
+                  className="bg-card w-full min-w-0 font-mono text-xs"
                 />
               </div>
             </div>

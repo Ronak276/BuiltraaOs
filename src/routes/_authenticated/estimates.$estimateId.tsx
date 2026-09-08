@@ -88,8 +88,9 @@ import {
 } from "@/components/ui/select";
 import { VendorPicker } from "@/components/vendor-picker";
 import { EstimateBillsDialog } from "@/components/estimate-bills-dialog";
+import { EstimateUploadBillDialog } from "@/components/estimate-upload-bill-dialog";
 import { EstimateCostSummary } from "@/components/estimate-cost-summary";
-import { useEstimateBills } from "@/hooks/use-estimate-bills";
+import { useEstimateBills, openBillDocument } from "@/hooks/use-estimate-bills";
 import { deriveLineCosting, rollupCosting, money } from "@/lib/estimate-costing";
 import { NumericInput } from "@/components/ui/numeric-input";
 
@@ -181,7 +182,7 @@ const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tr
   { key: "cost_total", label: "Cost Total" },
   { key: "markup", label: "Markup %" },
   { key: "total", label: "Total" },
-  { key: "bills", label: "Bills", tracking: true },
+  { key: "bills", label: "Bills & Invoices" },
   { key: "actual_cost", label: "Actual Cost", tracking: true },
   { key: "variance", label: "Variance", tracking: true },
   { key: "actual_remaining", label: "Actual Budget Rem.", tracking: true },
@@ -342,7 +343,7 @@ function EstimateDetail() {
   }, [spineGroups, activeSpineFilter]);
 
   // ---------- Cost tracking (bills, actuals, projections) ----------
-  const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId);
+  const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
   const costing = (i: any) => deriveLineCosting(i, billsIndex);
   const rollup = useMemo(() => rollupCosting(localItems as never, billsIndex), [localItems, billsIndex]);
   const rollupFor = (list: typeof items) => rollupCosting(list as never, billsIndex);
@@ -760,6 +761,11 @@ function EstimateDetail() {
             <Button size="sm" variant="outline" onClick={() => exportEstimateToExcel(estimate as never, items as never)}>
               <FileSpreadsheet className="size-3.5 mr-1.5" /> Excel
             </Button>
+            <EstimateUploadBillDialog
+              estimateId={estimateId}
+              dealId={(estimate as any)?.deal_id ?? null}
+              items={items as any}
+            />
             <AddItemDialog
               onAdd={(spine, sub, desc) => addItem(spine, sub, desc)}
             />
@@ -835,27 +841,27 @@ function EstimateDetail() {
               </div>
               {(isOpen || true) && (
                 <div className={`overflow-x-auto custom-scrollbar ${isOpen ? "" : "hidden print-open"}`}>
-                  <table className="w-full text-left text-xs table-fixed">
+                  <table className={`w-full text-left text-xs table-fixed ${trackingOn ? "min-w-[1450px]" : "min-w-[1050px]"}`}>
                     <colgroup>
                       <col className="w-7" />
                       {isVisible("description") && <col className="w-auto min-w-[160px]" />}
                       {isVisible("category") && <col className="w-24 sm:w-28" />}
-                      {isVisible("subcategory") && <col className="w-32 sm:w-36" />}
+                      {isVisible("subcategory") && <col className="w-28 sm:w-32" />}
                       {isVisible("vendor") && <col className="w-24 sm:w-28" />}
                       {isVisible("qty") && <col className="w-14" />}
                       {isVisible("unit") && <col className="w-12" />}
                       {isVisible("unit_cost") && <col className="w-20" />}
-                      {isVisible("cost_total") && <col className="w-20" />}
+                      {isVisible("cost_total") && <col className="w-22" />}
                       {isVisible("markup") && <col className="w-16" />}
-                      {isVisible("total") && <col className="w-22" />}
-                      {isVisible("bills") && <col className="w-12" />}
-                      {isVisible("actual_cost") && <col className="w-20" />}
-                      {isVisible("variance") && <col className="w-22" />}
-                      {isVisible("actual_remaining") && <col className="w-22" />}
-                      {isVisible("cost_to_complete") && <col className="w-20" />}
+                      {isVisible("total") && <col className="w-24" />}
+                      {isVisible("bills") && <col className="w-48 sm:w-56" />}
+                      {isVisible("actual_cost") && <col className="w-22" />}
+                      {isVisible("variance") && <col className="w-24" />}
+                      {isVisible("actual_remaining") && <col className="w-24" />}
+                      {isVisible("cost_to_complete") && <col className="w-22" />}
                       {isVisible("complete") && <col className="w-12" />}
-                      {isVisible("projected_cost") && <col className="w-20" />}
-                      {isVisible("projected_remaining") && <col className="w-22" />}
+                      {isVisible("projected_cost") && <col className="w-22" />}
+                      {isVisible("projected_remaining") && <col className="w-24" />}
                       <col className="w-7" />
                     </colgroup>
 
@@ -869,17 +875,23 @@ function EstimateDetail() {
                         {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right">Qty</th>}
                         {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left">Unit</th>}
                         {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right">Unit Cost</th>}
-                        {isVisible("cost_total") && <th className="px-2 py-1.5 font-medium text-right">Cost Total</th>}
+                        {isVisible("cost_total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Cost Total</th>}
                         {isVisible("markup") && <th className="px-2 py-1.5 font-medium text-right">Markup %</th>}
-                        {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right">Total</th>}
-                        {isVisible("bills") && <th className="px-1.5 py-1.5 font-medium text-center">Bills</th>}
-                        {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right">Actual Cost</th>}
-                        {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground">Variance</th>}
-                        {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right">Actual Rem.</th>}
-                        {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right">To Complete</th>}
+                        {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Total</th>}
+                        {isVisible("bills") && (
+                          <th className="px-2 py-1.5 font-medium text-center">
+                            <span className="inline-flex items-center justify-center gap-1 font-mono text-[10px] uppercase tracking-wider whitespace-nowrap">
+                              <Receipt className="size-3 text-primary shrink-0" /> Bills & Invoices
+                            </span>
+                          </th>
+                        )}
+                        {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Actual Cost</th>}
+                        {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground whitespace-nowrap">Variance</th>}
+                        {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Actual Rem.</th>}
+                        {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">To Complete</th>}
                         {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center">Done</th>}
-                        {isVisible("projected_cost") && <th className="px-2 py-1.5 font-medium text-right">Proj. Cost</th>}
-                        {isVisible("projected_remaining") && <th className="px-2 py-1.5 font-medium text-right">Proj. Rem.</th>}
+                        {isVisible("projected_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Proj. Cost</th>}
+                        {isVisible("projected_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Proj. Rem.</th>}
                         <th className="px-1 py-1.5 no-print"></th>
                       </tr>
                     </thead>
@@ -981,70 +993,118 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
                                 )}
                                 {isVisible("cost_total") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums text-muted-foreground">${lineCost(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap">${lineCost(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                                 )}
                                 {isVisible("markup") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String((it as any).markup_pct ?? 0)} type="number" onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap"><Cell value={String((it as any).markup_pct ?? 0)} type="number" onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
                                 )}
                                 {isVisible("total") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow">${lineTotal(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow whitespace-nowrap">${lineTotal(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                                 )}
                                 {isVisible("bills") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-center">
-                                    <div className="flex items-center justify-center gap-1">
-                                      <EstimateBillsDialog
-                                        estimateId={estimateId}
-                                        itemId={it.id}
-                                        itemDescription={it.description}
-                                        estimated={lineCost(it)}
-                                        bills={billsByItem[it.id] ?? []}
-                                        dealId={(estimate as any)?.deal_id ?? null}
-                                        categoryName={(it as any)?.category_name ?? null}
-                                      />
-                                      {(() => {
-                                        const itemBills = billsByItem[it.id] ?? [];
-                                        const docBill = itemBills.find(
-                                          (b) => b.document_url || b.storage_path || b.document_name
-                                        );
-                                        if (!docBill) return null;
+                                  <td className="px-2 py-1.5 align-middle text-center">
+                                    {(() => {
+                                      const itemBills = billsByItem[it.id] ?? [];
+                                      if (itemBills.length > 0) {
                                         return (
-                                          <button
-                                            type="button"
-                                            title={`Open Source Bill: ${docBill.document_name || "Invoice"}`}
-                                            onClick={async (e) => {
-                                              e.stopPropagation();
-                                              if (docBill.document_url) {
-                                                window.open(docBill.document_url, "_blank", "noopener,noreferrer");
-                                                return;
-                                              }
-                                              if (docBill.storage_path) {
-                                                try {
-                                                  const { data, error } = await supabase.storage
-                                                    .from("deal-files")
-                                                    .createSignedUrl(docBill.storage_path, 3600);
-                                                  if (!error && data?.signedUrl) {
-                                                    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
-                                                    return;
-                                                  }
-                                                } catch {/* noop */}
-                                              }
-                                              toast.error(`Could not open source bill "${docBill.document_name || "Invoice"}"`);
-                                            }}
-                                            className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-500 hover:bg-emerald-500/25 transition cursor-pointer shrink-0"
-                                          >
-                                            <Paperclip className="size-3" />
-                                            <span>Source Bill</span>
-                                          </button>
+                                          <div className="flex flex-col items-center justify-center gap-1 w-full max-w-full">
+                                            <div className="flex items-center justify-center gap-1 flex-wrap w-full max-w-full">
+                                              {itemBills.slice(0, 2).map((b) => (
+                                                <button
+                                                  key={b.id}
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    void openBillDocument(b);
+                                                  }}
+                                                  title={`Open source bill: ${b.document_name || b.reference || "Invoice"} — ${money(Number(b.amount || 0))}`}
+                                                  className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition cursor-pointer max-w-full group shadow-2xs"
+                                                >
+                                                  <FileText className="size-3 text-emerald-500 shrink-0" />
+                                                  <span className="max-w-[70px] sm:max-w-[85px] truncate text-left">
+                                                    {b.document_name || b.reference || b.vendor_name || "Invoice"}
+                                                  </span>
+                                                  {Number(b.amount || 0) > 0 && (
+                                                    <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                                                      {money(Number(b.amount))}
+                                                    </span>
+                                                  )}
+                                                  <ExternalLink className="size-2.5 opacity-60 group-hover:opacity-100 shrink-0" />
+                                                </button>
+                                              ))}
+                                              {itemBills.length > 2 && (
+                                                <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                                                  +{itemBills.length - 2}
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="flex items-center justify-center gap-1.5">
+                                              <EstimateBillsDialog
+                                                estimateId={estimateId}
+                                                itemId={it.id}
+                                                itemDescription={it.description}
+                                                estimated={lineCost(it)}
+                                                bills={itemBills}
+                                                dealId={(estimate as any)?.deal_id ?? null}
+                                                categoryName={(it as any)?.category_name ?? null}
+                                                trigger={
+                                                  <button
+                                                    type="button"
+                                                    title="View all bills & actuals for this line"
+                                                    className="inline-flex items-center justify-center size-5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition cursor-pointer"
+                                                  >
+                                                    <Receipt className="size-3" />
+                                                  </button>
+                                                }
+                                              />
+                                              <EstimateUploadBillDialog
+                                                estimateId={estimateId}
+                                                dealId={(estimate as any)?.deal_id ?? null}
+                                                items={items as any}
+                                                preselectedItemId={it.id}
+                                                trigger={
+                                                  <button
+                                                    type="button"
+                                                    title="Upload another bill to this line"
+                                                    className="inline-flex items-center justify-center size-5 rounded border border-dashed border-border hover:border-primary/40 text-muted-foreground hover:text-primary transition cursor-pointer"
+                                                  >
+                                                    <Plus className="size-3" />
+                                                  </button>
+                                                }
+                                              />
+                                            </div>
+                                          </div>
                                         );
-                                      })()}
-                                    </div>
+                                      }
+
+                                      return (
+                                        <div className="flex items-center justify-center w-full">
+                                          <EstimateUploadBillDialog
+                                            estimateId={estimateId}
+                                            dealId={(estimate as any)?.deal_id ?? null}
+                                            items={items as any}
+                                            preselectedItemId={it.id}
+                                            trigger={
+                                              <button
+                                                type="button"
+                                                title="Attach bill to this line"
+                                                className="inline-flex items-center gap-1 rounded border border-dashed border-border/70 bg-card/60 px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-accent-yellow hover:border-accent-yellow/50 hover:bg-accent-yellow/5 transition cursor-pointer whitespace-nowrap"
+                                              >
+                                                <Paperclip className="size-3 text-primary shrink-0" />
+                                                <span>Attach Bill</span>
+                                              </button>
+                                            }
+                                          />
+                                        </div>
+                                      );
+                                    })()}
                                   </td>
                                 )}
                                 {isVisible("actual_cost") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono">
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap">
                                     {costing(it).actualFromBills || costing(it).actualFromCompletion ? (
                                       <span
-                                        className="block px-1 py-0.5 text-accent-yellow"
+                                        className="block px-1 py-0.5 text-accent-yellow whitespace-nowrap"
                                         title={
                                           costing(it).actualFromBills
                                             ? "Rolled up from the bills on this line"
@@ -1064,7 +1124,7 @@ function EstimateDetail() {
                                 )}
                                 {isVisible("variance") && (
                                   <td
-                                    className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums font-semibold ${
+                                    className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
                                       costing(it).variance < 0 ? "text-destructive" : costing(it).variance > 0 ? "text-emerald-500" : "text-muted-foreground"
                                     }`}
                                     title={
@@ -1082,14 +1142,14 @@ function EstimateDetail() {
                                 )}
 
                                 {isVisible("actual_remaining") && (
-                                  <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums ${costing(it).actualRemaining < 0 ? "text-destructive" : "text-muted-foreground"}`}>
+                                  <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums whitespace-nowrap ${costing(it).actualRemaining < 0 ? "text-destructive" : "text-muted-foreground"}`}>
                                     {money(costing(it).actualRemaining)}
                                   </td>
                                 )}
                                 {isVisible("cost_to_complete") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono">
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap">
                                     {costing(it).isComplete ? (
-                                      <span className="block px-1 py-0.5 text-muted-foreground">{money(0)}</span>
+                                      <span className="block px-1 py-0.5 text-muted-foreground whitespace-nowrap">{money(0)}</span>
                                     ) : (
                                       <Cell
                                         value={
@@ -1116,12 +1176,12 @@ function EstimateDetail() {
                                   </td>
                                 )}
                                 {isVisible("projected_cost") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums font-semibold">
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums font-semibold whitespace-nowrap">
                                     {money(costing(it).projectedCost)}
                                   </td>
                                 )}
                                 {isVisible("projected_remaining") && (
-                                  <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums ${costing(it).projectedRemaining < 0 ? "text-destructive" : "text-emerald-600"}`}>
+                                  <td className={`px-1.5 py-1.5 align-middle text-right font-mono tabular-nums whitespace-nowrap ${costing(it).projectedRemaining < 0 ? "text-destructive" : "text-emerald-600"}`}>
                                     {money(costing(it).projectedRemaining)}
                                   </td>
                                 )}

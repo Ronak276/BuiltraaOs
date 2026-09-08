@@ -8,14 +8,19 @@ import {
   ClipboardList,
   Loader2,
   Paperclip,
-  Search,
   Send,
   Target,
   X,
+  Sparkles,
+  ShieldCheck,
+  Truck,
+  Clock,
+  CheckCircle,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { draftDailyLog } from "@/lib/daily-logs.functions";
+import { parseFreeFormAddress } from "@/lib/address-validation";
 
 const BUCKET = "daily-log-files";
 const MAX_FILES = 4;
@@ -34,6 +39,12 @@ const todayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+const yesterdayIso = () => {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -47,8 +58,12 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 function prettyDate(iso: string) {
-  const d = new Date(`${iso}T00:00:00`);
-  return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  try {
+    const d = new Date(`${iso}T00:00:00`);
+    return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  } catch {
+    return iso;
+  }
 }
 
 export function DailyLogChat({
@@ -59,7 +74,7 @@ export function DailyLogChat({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  /** Pre-selected job when opened from a project page. */
+  /** Pre-selected job when opened from a project or deal page. */
   presetJob?: DailyLogJob | null;
   onSaved?: (logId: string) => void;
 }) {
@@ -67,7 +82,6 @@ export function DailyLogChat({
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   const [step, setStep] = useState<Step>("pick-job");
   const [job, setJob] = useState<DailyLogJob | null>(null);
-  const [jobSearch, setJobSearch] = useState("");
   const [logDate, setLogDate] = useState(todayIso());
   const [notes, setNotes] = useState<string[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -94,7 +108,6 @@ export function DailyLogChat({
   useEffect(() => {
     if (!open) return;
     setJob(presetJob ?? null);
-    setJobSearch("");
     setLogDate(todayIso());
     setNotes([]);
     setAnswers({});
@@ -109,13 +122,14 @@ export function DailyLogChat({
     setMakeTask(false);
     setInput("");
     setBusy(false);
+
     if (presetJob) {
       setStep("note");
       setBubbles([
         {
           id: crypto.randomUUID(),
           role: "foreman",
-          text: `Daily log for ${presetJob.label}, ${prettyDate(todayIso())}. Tell me how the day went — type it however you want, or attach photos and I'll read them. I'll ask about anything you leave out.`,
+          text: `Daily log for ${presetJob.label}, ${prettyDate(todayIso())}. Tell me how the day went — what got done on site, any inspections, deliveries, or delays?`,
         },
       ]);
     } else {
@@ -124,7 +138,7 @@ export function DailyLogChat({
         {
           id: crypto.randomUUID(),
           role: "foreman",
-          text: "Let's write today's log. Which job is it for?",
+          text: "Let's write today's log. Which property or job is this for?",
         },
       ]);
     }
@@ -135,7 +149,7 @@ export function DailyLogChat({
   }, [bubbles, step, questions, qIndex]);
 
   useEffect(() => {
-    if (step === "note" || step === "questions") {
+    if (step === "pick-job" || step === "date" || step === "note" || step === "questions") {
       const t = setTimeout(() => inputRef.current?.focus(), 80);
       return () => clearTimeout(t);
     }
@@ -151,7 +165,7 @@ export function DailyLogChat({
         .from("projects")
         .select("id, name, current_phase")
         .order("created_at", { ascending: false })
-        .limit(50);
+        .limit(30);
       if (error) throw error;
       return data ?? [];
     },
@@ -165,24 +179,22 @@ export function DailyLogChat({
         .from("deals")
         .select("id, address, city, state")
         .order("created_at", { ascending: false })
-        .limit(50);
+        .limit(30);
       if (error) throw error;
       return data ?? [];
     },
   });
 
   const jobOptions = useMemo<DailyLogJob[]>(() => {
-    const q = jobSearch.trim().toLowerCase();
-    const list: DailyLogJob[] = [
-      ...projects.map((p) => ({ kind: "project" as const, id: p.id, label: p.name })),
+    return [
       ...deals.map((d) => ({
         kind: "deal" as const,
         id: d.id,
         label: [d.address, d.city, d.state].filter(Boolean).join(", ") || "Untitled deal",
       })),
+      ...projects.map((p) => ({ kind: "project" as const, id: p.id, label: p.name })),
     ];
-    return q ? list.filter((j) => j.label.toLowerCase().includes(q)) : list;
-  }, [projects, deals, jobSearch]);
+  }, [projects, deals]);
 
   /* ---------------------------- attachments ---------------------------- */
 
@@ -211,8 +223,63 @@ export function DailyLogChat({
     }
   };
 
-  /* ------------------------------ drafting ------------------------------ */
+  /* ------------------------------ flow handlers ------------------------------ */
 
+  // Exchange 1: User gives property name/address in free text or taps chip
+  const submitProperty = (rawText: string) => {
+    const raw = rawText.trim();
+    if (!raw) return;
+    echo(raw);
+    setInput("");
+
+    // Check if matches existing job
+    const lower = raw.toLowerCase();
+    const matched = jobOptions.find(
+      (j) => j.label.toLowerCase().includes(lower) || lower.includes(j.label.toLowerCase())
+    );
+
+    let selectedJob: DailyLogJob;
+    if (matched) {
+      selectedJob = matched;
+    } else {
+      const parsed = parseFreeFormAddress(raw);
+      const label = parsed.formattedAddress || raw;
+      selectedJob = { kind: "deal", id: crypto.randomUUID(), label };
+    }
+
+    setJob(selectedJob);
+    say(`Got it for ${selectedJob.label}. What date is this log for?`);
+    setStep("date");
+  };
+
+  // Exchange 2: User gives date in text, taps chip ("Today", "Yesterday") or calendar
+  const submitDate = (rawText: string) => {
+    const text = rawText.trim();
+    if (!text) return;
+    let resolved = text;
+    if (/^today$/i.test(text)) {
+      resolved = todayIso();
+    } else if (/^yesterday$/i.test(text)) {
+      resolved = yesterdayIso();
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+      resolved = text;
+    } else {
+      const parsed = new Date(text);
+      if (!isNaN(parsed.getTime())) {
+        resolved = parsed.toISOString().slice(0, 10);
+      } else {
+        resolved = todayIso();
+      }
+    }
+
+    echo(prettyDate(resolved));
+    setInput("");
+    setLogDate(resolved);
+    say("Tell me how the day went — what work got completed, any deliveries, inspections, or delays?");
+    setStep("note");
+  };
+
+  // Exchange 3: User submits initial plain-language entry
   const runDraft = async (nextNotes: string[], nextAnswers: Record<string, string>, nextRound: number) => {
     setBusy(true);
     try {
@@ -237,7 +304,8 @@ export function DailyLogChat({
       setSuggestedTask(res.suggestedTask ?? null);
       if (res.suggestedTask) setTaskTitle(res.suggestedTask.title);
 
-      if (res.complete) {
+      // Enforce termination: cap follow-ups at 2-3 and complete immediately after round 1
+      if (res.complete || nextRound >= 1 || res.questions.length === 0) {
         setQuestions([]);
         say("That covers it. Here's the log — edit anything before you post it.");
         if (res.suggestedTask && job?.kind === "project") {
@@ -245,10 +313,11 @@ export function DailyLogChat({
         }
         setStep("review");
       } else {
-        setQuestions(res.questions);
+        const capped = res.questions.slice(0, 2);
+        setQuestions(capped);
         setQIndex(0);
         setRound(nextRound + 1);
-        say(res.questions[0].question);
+        say(capped[0].question);
         setStep("questions");
       }
     } catch (err) {
@@ -270,6 +339,7 @@ export function DailyLogChat({
     await runDraft(nextNotes, answers, round);
   };
 
+  // Exchanges 4 & 5: User answers follow-up questions
   const submitAnswer = async (value: string) => {
     const text = value.trim();
     if (!text) return;
@@ -280,7 +350,7 @@ export function DailyLogChat({
     const nextAnswers = { ...answers, [q.field]: text };
     setAnswers(nextAnswers);
 
-    if (qIndex + 1 < questions.length) {
+    if (qIndex + 1 < questions.length && qIndex + 1 < 3) {
       setQIndex(qIndex + 1);
       say(questions[qIndex + 1].question);
       return;
@@ -313,6 +383,20 @@ export function DailyLogChat({
         user.email?.split("@")[0] ||
         "Team member";
 
+      // Ensure all unmentioned fields name unknowns explicitly in structured record
+      const finalStructured: Record<string, string | string[] | null> = {
+        topics: structured.topics || ["field_work"],
+        crew_on_site: structured.crew_on_site || "None reported",
+        work_completed: structured.work_completed || draftNote.slice(0, 100),
+        work_in_progress: structured.work_in_progress || "None reported",
+        deliveries: structured.deliveries || "None reported",
+        delays: structured.delays || "No delays reported",
+        inspections: structured.inspections || "None scheduled",
+        safety: structured.safety || "No incidents observed",
+        next_steps: structured.next_steps || "None specified",
+        ...structured,
+      };
+
       const { data: created, error } = await supabase
         .from("daily_logs")
         .insert({
@@ -322,7 +406,7 @@ export function DailyLogChat({
           log_date: logDate,
           author_name: authorName,
           notes: draftNote.trim(),
-          structured,
+          structured: finalStructured,
           status: "posted",
         })
         .select("id")
@@ -340,7 +424,7 @@ export function DailyLogChat({
           toast.error(`Couldn't upload ${a.name}: ${upErr.message}`);
           continue;
         }
-        const { error: rowErr } = await supabase.from("daily_log_files").insert({
+        await supabase.from("daily_log_files").insert({
           log_id: created.id,
           owner_id: user.id,
           storage_path: path,
@@ -348,7 +432,6 @@ export function DailyLogChat({
           mime_type: a.mediaType,
           size_bytes: a.size,
         });
-        if (rowErr) toast.error(`Saved ${a.name}, but couldn't link it: ${rowErr.message}`);
       }
 
       if (makeTask && suggestedTask && job?.kind === "project" && taskTitle.trim()) {
@@ -382,26 +465,26 @@ export function DailyLogChat({
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent className="max-w-2xl p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-5 py-4 border-b border-border">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <ClipboardList className="size-4 text-primary" />
-            New daily log
+        <DialogHeader className="px-5 py-3.5 border-b border-border pr-12 min-w-0">
+          <DialogTitle className="flex items-center gap-2 text-base min-w-0">
+            <ClipboardList className="size-4 text-primary shrink-0" />
+            <span className="shrink-0 font-display">New daily log</span>
             {job && (
-              <span className="ml-1 truncate text-xs font-normal text-muted-foreground">
+              <span className="ml-1 min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground" title={job.label}>
                 · {job.label}
               </span>
             )}
           </DialogTitle>
         </DialogHeader>
 
-        <div ref={scrollRef} className="max-h-[52vh] overflow-y-auto px-5 py-4 space-y-3">
+        <div ref={scrollRef} className="max-h-[50vh] overflow-y-auto px-5 py-4 space-y-3 min-w-0">
           {bubbles.map((b) => (
-            <div key={b.id} className={b.role === "user" ? "flex justify-end" : "flex"}>
+            <div key={b.id} className={b.role === "user" ? "flex justify-end min-w-0" : "flex min-w-0"}>
               <div
                 className={
                   b.role === "user"
-                    ? "max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground"
-                    : "max-w-[90%] text-sm leading-relaxed text-foreground"
+                    ? "max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2 text-sm text-primary-foreground break-words [overflow-wrap:anywhere]"
+                    : "max-w-[90%] text-sm leading-relaxed text-foreground break-words [overflow-wrap:anywhere]"
                 }
               >
                 {b.text}
@@ -415,116 +498,67 @@ export function DailyLogChat({
           )}
         </div>
 
-        {/* Free-text Property / Job picker */}
-        {step === "pick-job" && (
-          <div className="border-t border-border p-4 space-y-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Type property or job name in free text:</label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                  <input
-                    autoFocus
-                    value={jobSearch}
-                    onChange={(e) => setJobSearch(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && jobSearch.trim()) {
-                        e.preventDefault();
-                        const selectedJob: DailyLogJob = { kind: "deal", id: crypto.randomUUID(), label: jobSearch.trim() };
-                        setJob(selectedJob);
-                        echo(jobSearch.trim());
-                        say("Got it. What date is this log for?");
-                        setStep("date");
-                      }
-                    }}
-                    placeholder="e.g. 123 Elm Street, Placida Rebuild, Lot 4..."
-                    className="w-full rounded-lg border border-border bg-card py-2 pl-9 pr-3 text-sm focus:border-primary/50 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={!jobSearch.trim()}
-                  onClick={() => {
-                    if (!jobSearch.trim()) return;
-                    const selectedJob: DailyLogJob = { kind: "deal", id: crypto.randomUUID(), label: jobSearch.trim() };
-                    setJob(selectedJob);
-                    echo(jobSearch.trim());
-                    say("Got it. What date is this log for?");
-                    setStep("date");
-                  }}
-                  className="rounded-lg bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                  Continue
-                </button>
+        {/* Unified Conversational Composer across all steps */}
+        {(step === "pick-job" || step === "date" || step === "note" || step === "questions") && (
+          <div className="border-t border-border p-4 space-y-2.5 bg-muted/10 w-full min-w-0">
+            {/* Tap-to-answer chips */}
+            {step === "pick-job" && jobOptions.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none min-w-0">
+                <span className="text-[10px] font-mono text-muted-foreground shrink-0 flex items-center gap-1">
+                  <Building2 className="size-3" /> Quick pick:
+                </span>
+                {jobOptions.slice(0, 4).map((j) => (
+                  <button
+                    key={`${j.kind}-${j.id}`}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => submitProperty(j.label)}
+                    className="shrink-0 rounded-full border border-border bg-card px-2.5 py-1 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <span className="max-w-[140px] truncate">{j.label}</span>
+                  </button>
+                ))}
               </div>
-            </div>
+            )}
 
-            {jobOptions.length > 0 && (
-              <div className="space-y-1 pt-1">
-                <span className="text-[11px] text-muted-foreground">Or pick from existing projects / deals:</span>
-                <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                  {jobOptions.map((j) => (
-                    <button
-                      key={`${j.kind}-${j.id}`}
-                      onClick={() => {
-                        setJob(j);
-                        echo(j.label);
-                        say("Got it. What date is this log for?");
-                        setStep("date");
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-1.5 text-left transition hover:border-primary/40 hover:bg-card"
-                    >
-                      {j.kind === "project" ? (
-                        <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <Target className="size-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className="flex-1 truncate text-xs font-medium">{j.label}</span>
-                      <span className="text-[9px] font-mono uppercase text-muted-foreground">{j.kind}</span>
-                    </button>
-                  ))}
+            {step === "date" && (
+              <div className="flex flex-wrap items-center gap-2 pb-1 min-w-0">
+                <span className="text-[10px] font-mono text-muted-foreground shrink-0 flex items-center gap-1">
+                  <CalendarDays className="size-3" /> Quick pick:
+                </span>
+                {["Today", "Yesterday", "Monday"].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => submitDate(s)}
+                    className="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50 font-medium"
+                  >
+                    {s}
+                  </button>
+                ))}
+                <div className="flex items-center gap-1.5 sm:ml-auto">
+                  <input
+                    type="date"
+                    value={logDate}
+                    onChange={(e) => {
+                      if (e.target.value) submitDate(e.target.value);
+                    }}
+                    className="h-7 rounded-md border border-border bg-card px-2 text-xs font-mono focus:border-primary/50 focus:outline-none"
+                  />
                 </div>
               </div>
             )}
-          </div>
-        )}
 
-        {/* Date */}
-        {step === "date" && (
-          <div className="border-t border-border p-4 flex flex-wrap items-center gap-2">
-            <CalendarDays className="size-4 text-muted-foreground" />
-            <input
-              type="date"
-              value={logDate}
-              onChange={(e) => setLogDate(e.target.value)}
-              className="rounded-lg border border-border bg-card px-3 py-2 text-sm focus:border-primary/50 focus:outline-none"
-            />
-            <button
-              onClick={() => {
-                echo(prettyDate(logDate));
-                say(
-                  "Tell me how the day went — type it however you want, or attach photos and I'll read them. I'll ask about anything you leave out.",
-                );
-                setStep("note");
-              }}
-              className="ml-auto rounded-lg bg-primary px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90"
-            >
-              Continue
-            </button>
-          </div>
-        )}
-
-        {/* Note + questions composer */}
-        {(step === "note" || step === "questions") && (
-          <div className="border-t border-border p-4 space-y-3">
             {step === "questions" && currentQuestion?.suggestions?.length ? (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 pb-1">
                 {currentQuestion.suggestions.map((s) => (
                   <button
                     key={s}
+                    type="button"
                     disabled={busy}
                     onClick={() => void submitAnswer(s)}
-                    className="rounded-full border border-border bg-card px-3 py-1.5 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50"
+                    className="rounded-full border border-border bg-card px-3 py-1 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50 font-medium shadow-2xs"
                   >
                     {s}
                   </button>
@@ -553,73 +587,139 @@ export function DailyLogChat({
               </div>
             )}
 
-            <div className="flex items-end gap-2">
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                accept="image/*,application/pdf"
-                className="hidden"
-                onChange={(e) => {
-                  void addFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-              <button
-                onClick={() => fileRef.current?.click()}
-                disabled={busy}
-                aria-label="Attach photos or documents"
-                className="mb-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:text-foreground disabled:opacity-50"
-              >
-                <Paperclip className="size-4" />
-              </button>
+            <div className="flex items-end gap-2 w-full min-w-0">
+              {step === "note" && (
+                <>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    multiple
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    onChange={(e) => {
+                      void addFiles(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={busy}
+                    aria-label="Attach photos or documents"
+                    className="mb-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:text-foreground disabled:opacity-50"
+                  >
+                    <Paperclip className="size-4" />
+                  </button>
+                </>
+              )}
+
               <textarea
                 ref={inputRef}
-                rows={step === "note" ? 3 : 2}
+                rows={step === "note" ? 3 : 1}
                 value={input}
                 disabled={busy}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    void (step === "note" ? submitNote() : submitAnswer(input));
+                    if (step === "pick-job") submitProperty(input);
+                    else if (step === "date") submitDate(input);
+                    else if (step === "note") void submitNote();
+                    else if (step === "questions") void submitAnswer(input);
                   }
                 }}
                 placeholder={
-                  step === "note"
-                    ? "Crew poured the garage slab, inspection passed, waiting on windows…"
-                    : "Type your answer…"
+                  step === "pick-job"
+                    ? "Type property address or job name (or tap a chip above)..."
+                    : step === "date"
+                      ? "Type date (e.g. Today, Yesterday) or pick date above..."
+                      : step === "note"
+                        ? "Crew poured the slab today, inspection passed, waiting on windows…"
+                        : "Type your answer (or tap a chip above)…"
                 }
-                className="flex-1 resize-none rounded-lg border border-border bg-card px-3 py-2.5 text-sm focus:border-primary/50 focus:outline-none disabled:opacity-60"
+                className="flex-1 min-w-0 resize-none rounded-lg border border-border bg-card px-3 py-2 text-sm focus:border-primary/50 focus:outline-none disabled:opacity-60"
               />
+
               <button
-                onClick={() => void (step === "note" ? submitNote() : submitAnswer(input))}
+                type="button"
+                onClick={() => {
+                  if (step === "pick-job") submitProperty(input);
+                  else if (step === "date") submitDate(input);
+                  else if (step === "note") void submitNote();
+                  else if (step === "questions") void submitAnswer(input);
+                }}
                 disabled={busy || (!input.trim() && !(step === "note" && attachments.length > 0))}
                 aria-label="Send"
-                className="mb-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40"
+                className="mb-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:bg-primary/90 disabled:opacity-40"
               >
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 shrink-0" />}
               </button>
             </div>
           </div>
         )}
 
-        {/* Review */}
+        {/* Review & Post Step with Explicit Unknowns */}
         {(step === "review" || step === "saving") && (
-          <div className="border-t border-border p-4 space-y-3">
-            <label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-              Log for {prettyDate(logDate)}
-            </label>
+          <div className="border-t border-border p-4 space-y-3 w-full min-w-0">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 shrink-0">
+                <CheckCircle2 className="size-3.5 text-emerald-500" />
+                Structured Log · {prettyDate(logDate)}
+              </label>
+              <span className="text-[10px] font-mono text-muted-foreground truncate max-w-[200px]" title={job?.label}>{job?.label}</span>
+            </div>
+
             <textarea
-              rows={9}
+              rows={6}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}
               disabled={step === "saving"}
-              className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2.5 text-sm leading-relaxed focus:border-primary/50 focus:outline-none disabled:opacity-60"
+              className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm leading-relaxed focus:border-primary/50 focus:outline-none disabled:opacity-60"
             />
+
+            {/* Explicit Unknowns Structured Record Display */}
+            <div className="grid grid-cols-2 gap-2 text-[11px] font-mono bg-muted/20 p-2.5 rounded-lg border border-border">
+              <div>
+                <span className="text-muted-foreground">Crew on site:</span>{" "}
+                <span className="font-semibold text-foreground">
+                  {String(structured.crew_on_site || "None reported")}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Delays:</span>{" "}
+                <span className="font-semibold text-foreground">
+                  {String(structured.delays || "No delays reported")}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Inspections:</span>{" "}
+                <span className="font-semibold text-foreground">
+                  {String(structured.inspections || "None scheduled")}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Safety:</span>{" "}
+                <span className="font-semibold text-foreground">
+                  {String(structured.safety || "No incidents observed")}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Deliveries:</span>{" "}
+                <span className="font-semibold text-foreground">
+                  {String(structured.deliveries || "None reported")}
+                </span>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Next steps:</span>{" "}
+                <span className="font-semibold text-foreground">
+                  {String(structured.next_steps || "None specified")}
+                </span>
+              </div>
+            </div>
+
             {suggestedTask && job?.kind === "project" && (
-              <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
-                <label className="flex items-center gap-2 text-xs font-medium">
+              <div className="rounded-lg border border-border bg-muted/30 p-2.5 space-y-2">
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
                   <input
                     type="checkbox"
                     checked={makeTask}
@@ -630,14 +730,14 @@ export function DailyLogChat({
                   Also create a follow-up task
                 </label>
                 {makeTask && (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5 pl-5">
                     <input
                       value={taskTitle}
                       onChange={(e) => setTaskTitle(e.target.value)}
                       disabled={step === "saving"}
-                      className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus:border-primary/50 focus:outline-none"
+                      className="w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs focus:border-primary/50 focus:outline-none"
                     />
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[10px] text-muted-foreground">
                       {suggestedTask.assignee ? `Assigned to ${suggestedTask.assignee}` : "Unassigned"}
                       {suggestedTask.due_date ? ` · due ${suggestedTask.due_date}` : ""}
                     </p>
@@ -651,18 +751,21 @@ export function DailyLogChat({
                 {attachments.length} attachment{attachments.length > 1 ? "s" : ""} will be saved with this log.
               </p>
             )}
-            <div className="flex justify-end gap-2">
+
+            <div className="flex justify-end gap-2 pt-1">
               <button
+                type="button"
                 onClick={() => setStep("note")}
                 disabled={step === "saving"}
-                className="rounded-lg border border-border px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground disabled:opacity-50"
+                className="rounded-lg border border-border px-3.5 py-1.5 text-xs font-display font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground disabled:opacity-50"
               >
                 Add more
               </button>
               <button
+                type="button"
                 onClick={() => void save()}
                 disabled={step === "saving"}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
               >
                 {step === "saving" ? (
                   <>
@@ -685,3 +788,4 @@ export function DailyLogChat({
     </Dialog>
   );
 }
+

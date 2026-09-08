@@ -21,7 +21,8 @@ export type EstimateBill = {
   storage_path?: string | null;
 };
 
-export const billsKey = (estimateId: string) => ["estimate-bills", estimateId] as const;
+export const billsKey = (estimateId: string, dealId?: string | null) =>
+  ["estimate-bills", estimateId, dealId || "none"] as const;
 
 function unpackDocNotes(notes: string | null): { notes: string | null; docName?: string | null; docUrl?: string | null; storagePath?: string | null } {
   if (!notes) return { notes: null };
@@ -41,9 +42,44 @@ function unpackDocNotes(notes: string | null): { notes: string | null; docName?:
   return { notes };
 }
 
-export function useEstimateBills(estimateId: string) {
+function extractVendorFromDocName(name: string): string {
+  const clean = name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
+  const match = clean.match(/^([A-Za-z0-9\s&]+?)(?:\s+(?:invoice|bill|receipt|statement|binder|draw|estimate|sample))/i);
+  if (match && match[1] && match[1].trim().length > 2) {
+    return match[1].trim();
+  }
+  return clean.slice(0, 30);
+}
+
+/**
+ * Opens a bill or source invoice document safely via signed URL or public URL.
+ */
+export async function openBillDocument(doc: {
+  storage_path?: string | null;
+  document_url?: string | null;
+  document_name?: string | null;
+}) {
+  if (doc.document_url) {
+    window.open(doc.document_url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  if (doc.storage_path) {
+    try {
+      const { data, error } = await supabase.storage
+        .from("deal-files")
+        .createSignedUrl(doc.storage_path, 3600);
+      if (!error && data?.signedUrl) {
+        window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+    } catch {/* noop */}
+  }
+  toast.error(`Could not open document "${doc.document_name || "Invoice"}"`);
+}
+
+export function useEstimateBills(estimateId: string, dealId?: string | null) {
   const query = useQuery({
-    queryKey: billsKey(estimateId),
+    queryKey: billsKey(estimateId, dealId),
     queryFn: async () => {
       let remoteBills: EstimateBill[] = [];
       try {
@@ -80,6 +116,96 @@ export function useEstimateBills(estimateId: string) {
       for (const b of localBills) byId.set(b.id, b);
       for (const b of remoteBills) byId.set(b.id, { ...byId.get(b.id), ...b });
 
+      // Automatically surface Foreman and Document Vault categorized bills from deal.documents
+      if (dealId) {
+        try {
+          const { data: deal } = await supabase
+            .from("deals")
+            .select("documents")
+            .eq("id", dealId)
+            .maybeSingle();
+
+          const docs = Array.isArray(deal?.documents) ? (deal.documents as any[]) : [];
+          if (docs.length > 0) {
+            const { data: items } = await supabase
+              .from("estimate_items")
+              .select("id, description, category_name")
+              .eq("estimate_id", estimateId);
+
+            const estItems = items || [];
+            if (estItems.length > 0) {
+              for (const doc of docs) {
+                const name = doc.name || "";
+                const folder = doc.folder || "";
+                const cat = doc.category || "";
+                const path = doc.storage_path || "";
+                const isBillFolder = /bill|invoice|receipt/i.test(folder);
+                const isBillCat = /estimate|invoice|bill/i.test(cat);
+                const isForeman = /foreman/i.test(folder) || /foreman/i.test(name);
+                const hasKeyword = /invoice|bill|receipt|statement|quote|bid|draw/i.test(name);
+
+                if (isBillFolder || isBillCat || hasKeyword || isForeman) {
+                  // Check if this document is already attached to any bill
+                  let alreadyAttached = false;
+                  for (const b of byId.values()) {
+                    if ((path && b.storage_path === path) || (name && b.document_name === name)) {
+                      alreadyAttached = true;
+                      break;
+                    }
+                  }
+
+                  if (!alreadyAttached) {
+                    // Match against estimate line items
+                    const nameLower = name.toLowerCase();
+                    let targetItem = estItems.find((i) => {
+                      const desc = `${i.description || ""} ${i.category_name || ""}`.toLowerCase();
+                      const words = desc.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+                      return words.some((w) => nameLower.includes(w));
+                    });
+
+                    // Trade-based heuristics fallback
+                    if (!targetItem) {
+                      if (/lumber|framing|stud|sheathing/i.test(nameLower)) {
+                        targetItem = estItems.find((i) => /fram|lumber/i.test(`${i.description} ${i.category_name}`));
+                      } else if (/concrete|slab|foundation|pour/i.test(nameLower)) {
+                        targetItem = estItems.find((i) => /concrete|foundation|slab/i.test(`${i.description} ${i.category_name}`));
+                      } else if (/plumb/i.test(nameLower)) {
+                        targetItem = estItems.find((i) => /plumb/i.test(`${i.description} ${i.category_name}`));
+                      } else if (/roof/i.test(nameLower)) {
+                        targetItem = estItems.find((i) => /roof/i.test(`${i.description} ${i.category_name}`));
+                      } else if (/alta|title|escrow|purchase/i.test(nameLower)) {
+                        targetItem = estItems.find((i) => /acq|purchase|title/i.test(`${i.description} ${i.category_name}`));
+                      }
+                    }
+
+                    if (!targetItem) targetItem = estItems[0];
+
+                    const synthBillId = `deal-doc-${doc.id || path || name}`;
+                    const synthBill: EstimateBill = {
+                      id: synthBillId,
+                      estimate_id: estimateId,
+                      item_id: targetItem.id,
+                      vendor_id: null,
+                      vendor_name: doc.vendor || extractVendorFromDocName(name),
+                      reference: name.replace(/\.[^/.]+$/, ""),
+                      amount: Number(doc.amount) || 0,
+                      bill_date: (doc.added_at || doc.created_at || new Date().toISOString()).slice(0, 10),
+                      status: "unpaid",
+                      notes: isForeman ? "Categorized by Foreman AI" : "Categorized in Document Vault",
+                      created_at: doc.added_at || doc.created_at || new Date().toISOString(),
+                      document_name: name,
+                      document_url: doc.url || null,
+                      storage_path: path || null,
+                    };
+                    byId.set(synthBill.id, synthBill);
+                  }
+                }
+              }
+            }
+          }
+        } catch {/* noop */}
+      }
+
       return Array.from(byId.values());
     },
   });
@@ -105,9 +231,12 @@ export function useEstimateBills(estimateId: string) {
   return { ...query, bills, index, byItem };
 }
 
-export function useBillActions(estimateId: string) {
+export function useBillActions(estimateId: string, dealId?: string | null) {
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: billsKey(estimateId) });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: billsKey(estimateId, dealId) });
+    qc.invalidateQueries({ queryKey: ["estimate-bills", estimateId] });
+  };
 
   return {
     async create(input: {
