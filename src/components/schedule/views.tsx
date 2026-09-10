@@ -3,8 +3,9 @@ import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { addDays, daysBetween, fmtDate, parseISO, todayISO, toISO } from "@/lib/schedule-graph";
 import { TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule-types";
-import { ChevronDown, ChevronRight, Flag, Plus, Truck } from "lucide-react";
+import { ChevronDown, ChevronRight, Flag, Plus, Truck, AlertTriangle } from "lucide-react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
+import { validateScheduleTask, getTaskOverrides } from "@/lib/schedule-validation";
 
 export type Grouped = { key: string; label: string; items: ScheduleTask[] };
 
@@ -26,6 +27,40 @@ function VarianceChip({ t }: { t: ScheduleTask }) {
       )}
     >
       {v > 0 ? `+${v}d` : `${v}d`}
+    </span>
+  );
+}
+
+export function TaskValidationBadge({
+  task,
+  tasks = [],
+  links = [],
+  scheduleId,
+}: {
+  task: ScheduleTask;
+  tasks?: ScheduleTask[];
+  links?: TaskLink[];
+  scheduleId?: string;
+}) {
+  const issues = useMemo(() => {
+    return validateScheduleTask({ task, tasks, links });
+  }, [task, tasks, links]);
+
+  const overrides = useMemo(() => {
+    const sid = scheduleId || task.schedule_id;
+    if (!sid) return [];
+    return getTaskOverrides(sid, task.id);
+  }, [scheduleId, task.id, task.schedule_id]);
+
+  const activeIssues = issues.filter((i) => !overrides.some((o) => o.ruleId === i.ruleId));
+  if (activeIssues.length === 0) return null;
+
+  return (
+    <span
+      className="inline-flex items-center text-amber-500 hover:text-amber-400 shrink-0 ml-1.5"
+      title={`Schedule Rule Flag: ${activeIssues.map((i) => i.title).join("; ")}`}
+    >
+      <AlertTriangle className="size-3.5" />
     </span>
   );
 }
@@ -79,11 +114,12 @@ export function ListView({
                       <button
                         onClick={() => onOpen(t)}
                         className={cn(
-                          "flex-1 text-left truncate hover:text-accent-yellow",
+                          "flex-1 text-left truncate hover:text-accent-yellow inline-flex items-center gap-1.5",
                           done && "line-through text-muted-foreground",
                         )}
                       >
-                        {t.name}
+                        <span className="truncate">{t.name}</span>
+                        <TaskValidationBadge task={t} tasks={g.items} scheduleId={t.schedule_id} />
                       </button>
                       {t.cost_code && (
                         <span className="hidden md:inline text-[10px] font-mono text-muted-foreground">{t.cost_code}</span>
@@ -306,6 +342,7 @@ export function GanttView({
                       >
                         <span className={cn("size-1.5 rounded-full shrink-0", m?.dotClass)} />
                         <span className="truncate">{t.name}</span>
+                        <TaskValidationBadge task={t} tasks={tasks} links={links} scheduleId={t.schedule_id} />
                         <VarianceChip t={t} />
                       </button>
                       <div className="relative" style={{ width }}>

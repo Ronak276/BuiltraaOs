@@ -2,10 +2,12 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
+import { toast } from "sonner";
 import { BrandLogo } from "@/components/brand-logo";
 import { DemoBanner } from "@/components/demo-banner";
 import { useIsHomeowner } from "@/hooks/use-user-type";
+import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 
 function useNav() {
   const isHomeowner = useIsHomeowner();
@@ -13,7 +15,7 @@ function useNav() {
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     isHomeowner
       ? { to: "/deals", label: "My Property", icon: Home }
-      : { to: "/deals", label: "Portfolio", icon: Target },
+      : { to: "/deals", label: LAUNCH_FLAGS.PORTFOLIO_ROLLUP ? "Portfolio" : "Properties", icon: Target },
     { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
     ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList } as const]),
     { to: "/cost-codes", label: "Cost Codes", icon: Tag },
@@ -38,6 +40,55 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // Close mobile drawer on route change
   useEffect(() => { setMobileOpen(false); }, [pathname]);
+
+  // Global listener for background feasibility completions across any deal
+  const completedJobsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const channel = supabase
+      .channel("global-feasibility-monitor")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "deals" },
+        (payload) => {
+          const deal = payload.new as {
+            id?: string;
+            address?: string | null;
+            feasibility_data?: {
+              job?: {
+                status?: string;
+                completed_at?: string;
+                error?: string;
+              };
+            } | null;
+          };
+          if (!deal?.id) return;
+          const job = deal.feasibility_data?.job;
+          if (job?.status === "complete") {
+            const completionKey = `${deal.id}:${job.completed_at || "done"}`;
+            if (!completedJobsRef.current.has(completionKey)) {
+              completedJobsRef.current.add(completionKey);
+              toast.success("Feasibility Analysis Complete", {
+                description: `Zoning & feasibility report for "${deal.address || "Deal"}" has finished in the background.`,
+                action: {
+                  label: "View Report",
+                  onClick: () => {
+                    void navigate({ to: "/deals/$dealId", params: { dealId: deal.id! } });
+                  },
+                },
+                duration: 8000,
+              });
+              void qc.invalidateQueries({ queryKey: ["deal", deal.id] });
+              void qc.invalidateQueries({ queryKey: ["deals"] });
+            }
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [navigate, qc]);
 
   const signOut = async () => {
     await qc.cancelQueries();

@@ -10,7 +10,7 @@ export const ANTHROPIC_VERSION = "2023-06-01";
 // so any deal row states unambiguously which code revision produced it —
 // deploy-race and stale-bundle confusion (2026-07-09) is diagnosed from the
 // row itself, not inferred from behavior.
-export const FEASIBILITY_CODE_REV = "2026-07-09.4-district-first";
+export const FEASIBILITY_CODE_REV = "2026-09-10.1-repeatability-logging";
 
 // Tool versions are pinned to the ones PROVEN compatible with this repo's
 // MODEL (claude-sonnet-4-5): web_search_20250305 (the same version api/chat.ts
@@ -404,6 +404,15 @@ export type FeasibilityDebug = {
   // outputs, and which source won max_buildable_sf) so a wrong number is
   // diagnosable from the row without a rerun.
   envelope?: Record<string, unknown>;
+  // Request and response failure logging for deterministic diagnostics (D2 / DEF-002)
+  failure_logs?: Array<{
+    timestamp: string;
+    provider: string;
+    model: string;
+    status: number | null;
+    request_summary: { address: string };
+    error_response: string;
+  }>;
 };
 
 // Dimensional fields are nullable ("not found"). Defensively coerce any stray
@@ -573,6 +582,12 @@ export function buildInitialFeasibilityDealPatch(
 
   const enrichedFeas = {
     ...feas,
+    job: {
+      status: "complete",
+      address: (feas.normalized_address as string) || "",
+      code_rev: debug?.code_rev || FEASIBILITY_CODE_REV,
+      completed_at: new Date().toISOString(),
+    },
     field_confidence: cleanedFieldConf,
     // Derived figure kept for comparison even when the model's value won.
     derived_envelope: {

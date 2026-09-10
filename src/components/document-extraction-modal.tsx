@@ -40,7 +40,10 @@ import {
   SpineCategory,
   SPINE_CATEGORIES,
   getSpineCategory,
+  getAllSubcategories,
+  findCostCodeForSubcategory,
 } from "@/lib/cost-categories";
+import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 import { useNavigate } from "@tanstack/react-router";
 
 type Props = {
@@ -401,8 +404,8 @@ export function DocumentExtractionModal({
               </div>
             )}
 
-            {/* Review Queue Alerts Banner */}
-            {needsReviewCount > 0 && (
+            {/* Review Queue Alerts Banner - Gated for L8 Launch Freeze */}
+            {LAUNCH_FLAGS.REVIEW_QUEUE && needsReviewCount > 0 && (
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-500">
                 <div className="flex items-center gap-2 font-medium">
                   <AlertTriangle className="size-4 shrink-0" />

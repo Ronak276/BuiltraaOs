@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 import {
   Select,
   SelectContent,
@@ -622,7 +623,7 @@ function SectionC({ project, estimate }: { project: ProjectRow; estimate: unknow
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
         <SubCard title="Committed / Actual / Remaining" />
-        <SubCard title="Draw Schedule Status" />
+        {LAUNCH_FLAGS.DRAW_STATUSES && <SubCard title="Draw Schedule Status" />}
         <SubCard title="Change Orders" />
       </div>
     </section>

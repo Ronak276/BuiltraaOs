@@ -20,10 +20,19 @@ import {
 } from "@/lib/schedule-graph";
 import {
   Plus, Trash2, Paperclip, MessageSquare, Flag, ArrowRight, ArrowLeft,
-  Loader2, Send, Download, CheckCircle2,
+  Loader2, Send, Download, CheckCircle2, AlertTriangle, ShieldAlert, Undo2,
 } from "lucide-react";
 import type { ScheduleTask, TaskLink, ScheduleCategory } from "@/lib/schedule-types";
 import { TASK_TYPE_META, TASK_TYPES } from "@/lib/schedule-types";
+import {
+  validateScheduleTask,
+  getTaskOverrides,
+  saveTaskOverride,
+  removeTaskOverride,
+  type ValidationIssue,
+  type ValidationOverride,
+  type ValidationRuleId,
+} from "@/lib/schedule-validation";
 
 type ChecklistItem = { id: string; text: string; done: boolean };
 
@@ -72,6 +81,88 @@ export function TaskPanel({
 
   const variance =
     t?.baseline_end ? daysBetween(t.baseline_end, t.actual_end || t.end_date) : null;
+
+  // Query files to verify attachments (for S10 completion rule)
+  const { data: taskFiles = [] } = useQuery({
+    queryKey: ["schedule_task_files", t?.id],
+    queryFn: async () => {
+      if (!t?.id) return [];
+      const { data, error } = await supabase
+        .from("schedule_task_files")
+        .select("*")
+        .eq("task_id", t.id);
+      if (error) throw error;
+      return data ?? [];
+    },
+    enabled: !!t?.id,
+  });
+
+  const hasPhotosOrFiles = useMemo(() => {
+    return taskFiles.some(
+      (f) =>
+        f.mime_type?.startsWith("image/") ||
+        /\.(jpe?g|png|webp|heic|pdf)$/i.test(f.file_name),
+    );
+  }, [taskFiles]);
+
+  const [overridesTick, setOverridesTick] = useState(0);
+  const [currentUserEmail, setCurrentUserEmail] = useState<string>("Authorized User");
+  const [overrideInputRule, setOverrideInputRule] = useState<ValidationRuleId | null>(null);
+  const [overrideReason, setOverrideReason] = useState<string>("");
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      if (data.user?.email) setCurrentUserEmail(data.user.email);
+    });
+  }, []);
+
+  const overrides = useMemo(() => {
+    if (!t?.id) return [];
+    return getTaskOverrides(scheduleId, t.id);
+  }, [scheduleId, t?.id, overridesTick]);
+
+  const validationIssues = useMemo(() => {
+    if (!t) return [];
+    return validateScheduleTask({
+      task: t,
+      tasks,
+      links,
+      hasPhotosOrFiles,
+    });
+  }, [t, tasks, links, hasPhotosOrFiles]);
+
+  const activeIssues = useMemo(() => {
+    return validationIssues.filter((i) => !overrides.some((o) => o.ruleId === i.ruleId));
+  }, [validationIssues, overrides]);
+
+  const handleApplyOverride = (ruleId: ValidationRuleId) => {
+    if (!t || !overrideReason.trim()) {
+      toast.error("Please provide a reason for the override.");
+      return;
+    }
+    saveTaskOverride(scheduleId, t.id, {
+      ruleId,
+      reason: overrideReason.trim(),
+      overriddenBy: currentUserEmail,
+      timestamp: new Date().toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    });
+    setOverrideInputRule(null);
+    setOverrideReason("");
+    setOverridesTick((c) => c + 1);
+    toast.success("Schedule validation rule overridden");
+  };
+
+  const handleRemoveOverride = (ruleId: ValidationRuleId) => {
+    if (!t) return;
+    removeTaskOverride(scheduleId, t.id, ruleId);
+    setOverridesTick((c) => c + 1);
+    toast.info("Override revoked — rule flag restored");
+  };
 
   // ---- dependency mutations ----
   const addLink = async (dir: "before" | "after", otherId: string) => {
@@ -131,6 +222,12 @@ export function TaskPanel({
                 {variance > 0 ? `${variance}d behind baseline` : variance < 0 ? `${-variance}d ahead` : "On baseline"}
               </span>
             )}
+            {activeIssues.length > 0 && (
+              <span className="text-[10px] font-mono uppercase border rounded px-1.5 py-0.5 border-amber-500/40 bg-amber-500/10 text-amber-500 flex items-center gap-1">
+                <AlertTriangle className="size-3" />
+                {activeIssues.length} rule {activeIssues.length === 1 ? "flag" : "flags"}
+              </span>
+            )}
             <button
               onClick={() => { onDelete(t.id); onClose(); }}
               className="ml-auto text-muted-foreground hover:text-destructive"
@@ -148,6 +245,118 @@ export function TaskPanel({
         </div>
 
         <div className="p-5 space-y-6">
+          {/* S10 Schedule Validation Alerts */}
+          {validationIssues.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-500 uppercase tracking-wider font-mono">
+                  <AlertTriangle className="size-4" /> Schedule Validation Alerts (S10)
+                </div>
+                <span className="text-[10px] font-mono text-muted-foreground">
+                  Warns rather than blocks · Overridable
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {validationIssues.map((issue) => {
+                  const existingOverride = overrides.find((o) => o.ruleId === issue.ruleId);
+                  const isEditingThisOverride = overrideInputRule === issue.ruleId;
+
+                  if (existingOverride) {
+                    return (
+                      <div
+                        key={issue.ruleId}
+                        className="flex items-start justify-between gap-3 p-2.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5 font-semibold text-emerald-600">
+                            <CheckCircle2 className="size-3.5" />
+                            <span>{issue.title} (Overridden)</span>
+                          </div>
+                          <p className="text-muted-foreground text-[11px]">
+                            <strong>Reason:</strong> &ldquo;{existingOverride.reason}&rdquo;
+                          </p>
+                          <p className="text-[10px] text-muted-foreground/70 font-mono">
+                            Overridden by {existingOverride.overriddenBy} · {existingOverride.timestamp}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+                          onClick={() => handleRemoveOverride(issue.ruleId)}
+                        >
+                          <Undo2 className="size-3 mr-1" /> Restore Flag
+                        </Button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={issue.ruleId}
+                      className="p-3 rounded bg-amber-500/10 border border-amber-500/30 text-xs space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-amber-600 flex items-center gap-1.5">
+                            <AlertTriangle className="size-3.5 shrink-0" />
+                            {issue.title}
+                          </div>
+                          <p className="text-muted-foreground text-xs mt-0.5">{issue.description}</p>
+                        </div>
+                        {!isEditingThisOverride && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-xs border-amber-500/40 text-amber-600 hover:bg-amber-500/10 shrink-0"
+                            onClick={() => {
+                              setOverrideInputRule(issue.ruleId);
+                              setOverrideReason("");
+                            }}
+                          >
+                            Override…
+                          </Button>
+                        )}
+                      </div>
+
+                      {isEditingThisOverride && (
+                        <div className="mt-2 pt-2 border-t border-amber-500/20 space-y-2">
+                          <label className="text-[11px] font-medium text-foreground block">
+                            Override reason (required — records author &amp; timestamp):
+                          </label>
+                          <Input
+                            value={overrideReason}
+                            onChange={(e) => setOverrideReason(e.target.value)}
+                            placeholder="e.g. Saturday work authorized by PM; site access approved"
+                            className="h-8 text-xs bg-background"
+                            autoFocus
+                          />
+                          <div className="flex items-center gap-2 justify-end">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 text-xs"
+                              onClick={() => setOverrideInputRule(null)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white"
+                              onClick={() => handleApplyOverride(issue.ruleId)}
+                            >
+                              Save Override
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <Field label="Description">
             <Textarea
               key={`desc-${t.id}`}

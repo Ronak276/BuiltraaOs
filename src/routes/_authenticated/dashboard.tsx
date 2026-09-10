@@ -32,6 +32,7 @@ import {
 import { usePipelineStages } from "@/hooks/use-pipeline-stages";
 import { useLiveData } from "@/hooks/use-live-data";
 import { ForemanBriefingSection } from "@/components/foreman-briefing";
+import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "BuildOS — Dashboard" }] }),
@@ -780,8 +781,8 @@ function Dashboard() {
 
   const orderedSections =
     persona === "builder"
-      ? [briefingSection, projectsSection, tasksSection, reportingSection]
-      : [briefingSection, reportingSection, tasksSection, projectsSection];
+      ? [briefingSection, projectsSection, tasksSection, ...(LAUNCH_FLAGS.PORTFOLIO_ROLLUP ? [reportingSection] : [])]
+      : [briefingSection, ...(LAUNCH_FLAGS.PORTFOLIO_ROLLUP ? [reportingSection] : []), tasksSection, projectsSection];
 
   const orderedKpis =
     persona === "builder" ? (

@@ -90,7 +90,7 @@ BuildOS ("Modern Development") is an enterprise real-estate development SaaS run
 | **Stripe** | Stripe API (`v1/checkout/sessions`) | Marketplace checkout & service orders | **Partially Works** | Checkout session creation works; automatic webhook listener needs prod secret |
 | **Pipedrive** | REST API v1 | CRM lead & order deal synchronization | **Partially Works** | Implementation complete in `pipedrive-sync.functions.ts`; requires active token |
 | **Geocoding APIs** | Nominatim / Mapbox | Address validation & parcel boundaries | **Works** | Free-form address parsing via `address-validation.ts` |
-| **Lovable AI Gateway** | OpenAI-compatible proxy | Secondary AI fallback | **Partially Works** | Maintained as secondary failover; Anthropic direct is primary |
+| **Lovable AI Gateway** | OpenAI-compatible proxy | Secondary AI fallback | **Deprecated** | Deprecated per D7 (Custom Stack ADR); all AI routes direct to Anthropic & Gemini |
 | **Resend / Email** | SMTP / API | User email notifications | **Dead** | No active provider configured; notifications rendered in-app |
 
 ---

@@ -180,10 +180,12 @@ function getUnverifiedFeasibilityResult(address: string): Record<string, unknown
     normalized_address: address,
     zoning_code: null,
     zoning_description:
-      "Zoning district and municipal development standards could not be verified from official government sources for this parcel on this pass.",
+      "Zoning district and municipal development standards could not be verified from official government sources for this parcel on this pass. Any cost basis or development capacity must be treated as a regional estimate until municipal confirmation.",
     zoning_authority: null,
     zoning_source_url: null,
     zoning_confidence: "low",
+    is_regional_estimate: true,
+    regional_estimate_note: "Cost basis is regionally estimated — requires municipal verification before closing.",
     parcel_id: null,
     permitted_property_types: [],
     field_confidence: {},
@@ -270,6 +272,28 @@ export const Route = createFileRoute("/api/feasibility/stream")({
           })(),
         };
 
+        let isCompleted = false;
+        const failureLogs: Array<{
+          timestamp: string;
+          provider: string;
+          model: string;
+          status: number | null;
+          request_summary: { address: string };
+          error_response: string;
+        }> = [];
+        debug.failure_logs = failureLogs;
+
+        const recordFailure = (provider: string, model: string, status: number | null, errText: string) => {
+          failureLogs.push({
+            timestamp: new Date().toISOString(),
+            provider,
+            model,
+            status,
+            request_summary: { address },
+            error_response: errText.slice(0, 500),
+          });
+        };
+
         const stream = new ReadableStream<Uint8Array>({
           async start(controller: ReadableStreamDefaultController<Uint8Array>) {
             const safely = (fn: () => void) => {
@@ -283,12 +307,14 @@ export const Route = createFileRoute("/api/feasibility/stream")({
             const close = () => safely(() => controller.close());
 
             const finishError = async (message: string) => {
+              isCompleted = true;
               await markFeasibilityJobError(supabase, dealId, message);
               emit({ type: "error", error: message });
               close();
             };
 
             const finishComplete = async (emitted: Record<string, unknown>) => {
+              isCompleted = true;
               const patch = buildInitialFeasibilityDealPatch(emitted, debug);
               const { error } = await supabase.from("deals").update(patch as never).eq("id", dealId);
               if (error) {
@@ -336,6 +362,7 @@ export const Route = createFileRoute("/api/feasibility/stream")({
                   } else {
                     const errText = await res.text();
                     console.warn(`[feasibility.stream] Anthropic model ${modelName} returned status ${res.status}:`, errText.slice(0, 150));
+                    recordFailure("anthropic", modelName, res.status, errText);
                   }
                 }
               }
@@ -470,9 +497,11 @@ export const Route = createFileRoute("/api/feasibility/stream")({
             }
           },
           cancel() {
-            if (upstreamReader) {
-              upstreamReader.cancel().catch(() => {});
-            }
+            console.log(
+              `[feasibility.stream] Client navigated away / disconnected for deal "${dealId}". Background execution continues until completion.`,
+            );
+            // Do NOT cancel upstreamReader: keep running in the background so the complete
+            // report is generated and persisted to Supabase even when the user navigates away.
           },
         });
 

@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
+import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 import {
   FileText,
   DollarSign,
@@ -544,8 +545,8 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
         </div>
       </div>
 
-      {/* Review Queue Alert Banner (Sprint 2 / R4) */}
-      {unverifiedItems.length > 0 && (
+      {/* Review Queue Alert Banner (Sprint 2 / R4) - Gated for L8 Launch Freeze */}
+      {LAUNCH_FLAGS.REVIEW_QUEUE && unverifiedItems.length > 0 && (
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-500 shadow-sm animate-in fade-in">
           <div className="flex items-center gap-2.5 font-medium">
             <AlertTriangle className="size-5 shrink-0 text-amber-500" />

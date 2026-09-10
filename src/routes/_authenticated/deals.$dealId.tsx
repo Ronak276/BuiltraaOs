@@ -4306,14 +4306,17 @@ function FeasibilityStatusBanner({
   if (status === "queued" || status === "running") {
     return (
       <Alert className="border-sky-500/40 bg-sky-500/10 text-sky-100">
-        <Loader2 className="size-4 animate-spin" />
-        <AlertTitle className="text-sky-200">
-          {status === "queued" ? "Feasibility queued" : "Feasibility running"}
+        <Loader2 className="size-4 animate-spin text-sky-400" />
+        <AlertTitle className="text-sky-200 flex items-center gap-2">
+          <span>{status === "queued" ? "Feasibility queued" : "Feasibility running in background"}</span>
+          <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-500/30">
+            Safe to navigate away
+          </span>
         </AlertTitle>
-        <AlertDescription className="text-sky-100/80">
+        <AlertDescription className="text-sky-100/80 text-xs mt-1">
           {status === "queued"
             ? "Feasibility analysis is queued and will start shortly…"
-            : "Feasibility analysis is running — this takes a moment…"}
+            : "BuildOS is researching municipal zoning codes, setbacks, and calculating the buildable envelope in the background. You can safely navigate away — your report will finish and be saved automatically."}
         </AlertDescription>
       </Alert>
     );
@@ -4322,6 +4325,9 @@ function FeasibilityStatusBanner({
   if (status === "error") {
     const handleRerun = async () => {
       setIsRerunning(true);
+      toast.info("Feasibility started in background", {
+        description: "Feel free to browse other pages. We will notify you when the report is ready.",
+      });
       await rerunFeasibility(dealId);
       setIsRerunning(false);
       onRerun();
@@ -4367,9 +4373,9 @@ function RunFeasibilityButton({
 
   if (status === "queued" || status === "running" || isRunning) {
     return (
-      <Button size="sm" variant="outline" disabled>
-        <Loader2 className="size-4 animate-spin mr-2" />
-        Running...
+      <Button size="sm" variant="outline" disabled className="gap-2">
+        <Loader2 className="size-4 animate-spin" />
+        Running in background...
       </Button>
     );
   }
@@ -4380,6 +4386,10 @@ function RunFeasibilityButton({
 
   const run = async () => {
     setIsRunning(true);
+    toast.info("Feasibility started in background", {
+      description: "Feel free to navigate anywhere in BuildOS. We will notify you as soon as the report is ready.",
+      duration: 5000,
+    });
     await rerunFeasibility(dealId);
     setIsRunning(false);
     onTriggered();
