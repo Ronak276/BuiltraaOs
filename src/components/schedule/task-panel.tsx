@@ -135,6 +135,28 @@ export function TaskPanel({
     return validationIssues.filter((i) => !overrides.some((o) => o.ruleId === i.ruleId));
   }, [validationIssues, overrides]);
 
+  // Toast notification whenever active schedule validation issues exist for the current task
+  const lastToastedRuleKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!t?.id || activeIssues.length === 0) {
+      lastToastedRuleKeyRef.current = null;
+      return;
+    }
+    const currentRuleKey = `${t.id}:${activeIssues.map((i) => i.ruleId).sort().join(",")}`;
+    if (lastToastedRuleKeyRef.current !== currentRuleKey) {
+      lastToastedRuleKeyRef.current = currentRuleKey;
+      const primaryIssue = activeIssues[0];
+      const count = activeIssues.length;
+      toast.warning(primaryIssue.title, {
+        description:
+          count > 1
+            ? `${primaryIssue.description} (+${count - 1} more issue${count > 2 ? "s" : ""})`
+            : primaryIssue.description,
+        duration: 6000,
+      });
+    }
+  }, [t?.id, activeIssues]);
+
   const handleApplyOverride = (ruleId: ValidationRuleId) => {
     if (!t || !overrideReason.trim()) {
       toast.error("Please provide a reason for the override.");

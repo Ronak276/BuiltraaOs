@@ -6,6 +6,7 @@ import { TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule
 import { ChevronDown, ChevronRight, Flag, Plus, Truck, AlertTriangle } from "lucide-react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { validateScheduleTask, getTaskOverrides } from "@/lib/schedule-validation";
+import { toast } from "sonner";
 
 export type Grouped = { key: string; label: string; items: ScheduleTask[] };
 
@@ -57,8 +58,20 @@ export function TaskValidationBadge({
 
   return (
     <span
-      className="inline-flex items-center text-amber-500 hover:text-amber-400 shrink-0 ml-1.5"
+      className="inline-flex items-center text-amber-500 hover:text-amber-400 shrink-0 ml-1.5 cursor-pointer transition-transform hover:scale-110"
       title={`Schedule Rule Flag: ${activeIssues.map((i) => i.title).join("; ")}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        const primary = activeIssues[0];
+        const count = activeIssues.length;
+        toast.warning(primary.title, {
+          description:
+            count > 1
+              ? `${primary.description} (+${count - 1} more issue${count > 2 ? "s" : ""})`
+              : primary.description,
+          duration: 6000,
+        });
+      }}
     >
       <AlertTriangle className="size-3.5" />
     </span>
