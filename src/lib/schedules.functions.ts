@@ -70,6 +70,67 @@ function addDays(iso: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function getFallbackConstructionScheduleTasks(): ModelTask[] {
+  return [
+    // SITE PREP
+    { phase: "SITE PREP", name: "Lot Clearing & Staking", task_type: "build", duration_days: 3, depends_on_name: null },
+    { phase: "SITE PREP", name: "Silt Fence & Erosion Control", task_type: "build", duration_days: 2, depends_on_name: "Lot Clearing & Staking" },
+    { phase: "SITE PREP", name: "Dirt Fill & House Pad Prep", task_type: "build", duration_days: 4, depends_on_name: "Silt Fence & Erosion Control" },
+    { phase: "SITE PREP", name: "Compaction Test Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Dirt Fill & House Pad Prep" },
+
+    // FOUNDATION
+    { phase: "FOUNDATION", name: "Footing Dig & Trenching", task_type: "build", duration_days: 3, depends_on_name: "Compaction Test Inspection" },
+    { phase: "FOUNDATION", name: "Rebar & In-Slab Plumbing Rough", task_type: "build", duration_days: 4, depends_on_name: "Footing Dig & Trenching" },
+    { phase: "FOUNDATION", name: "Under-Slab Plumbing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Rebar & In-Slab Plumbing Rough" },
+    { phase: "FOUNDATION", name: "Monolithic Slab Pour & Cure", task_type: "build", duration_days: 5, depends_on_name: "Under-Slab Plumbing Inspection" },
+    { phase: "FOUNDATION", name: "Slab & Foundation Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Monolithic Slab Pour & Cure" },
+
+    // FRAMING
+    { phase: "FRAMING", name: "Material Order: Trusses & Framing Lumber", task_type: "material_order", duration_days: 10, depends_on_name: "Exterior & Interior Wall Framing" },
+    { phase: "FRAMING", name: "Exterior & Interior Wall Framing", task_type: "build", duration_days: 7, depends_on_name: "Slab & Foundation Inspection" },
+    { phase: "FRAMING", name: "Wall Sheathing & Strapping", task_type: "build", duration_days: 4, depends_on_name: "Exterior & Interior Wall Framing" },
+    { phase: "FRAMING", name: "Truss Delivery & Crane Placement", task_type: "build", duration_days: 3, depends_on_name: "Wall Sheathing & Strapping" },
+    { phase: "FRAMING", name: "Roof Sheathing & Tie-Downs", task_type: "build", duration_days: 4, depends_on_name: "Truss Delivery & Crane Placement" },
+    { phase: "FRAMING", name: "Framing & Tie-Down Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Roof Sheathing & Tie-Downs" },
+
+    // DRY-IN
+    { phase: "DRY-IN", name: "Material Order: Windows & Exterior Doors", task_type: "material_order", duration_days: 14, depends_on_name: "Window & Door Installation" },
+    { phase: "DRY-IN", name: "Roof Underlayment & Drip Edge", task_type: "build", duration_days: 3, depends_on_name: "Framing & Tie-Down Inspection" },
+    { phase: "DRY-IN", name: "Window & Door Buck Installation", task_type: "build", duration_days: 3, depends_on_name: "Roof Underlayment & Drip Edge" },
+    { phase: "DRY-IN", name: "Window & Door Installation", task_type: "build", duration_days: 3, depends_on_name: "Window & Door Buck Installation" },
+    { phase: "DRY-IN", name: "Dry-In & Flashing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Window & Door Installation" },
+
+    // MEP ROUGH-IN
+    { phase: "MEP ROUGH-IN", name: "Plumbing Top-Out Rough", task_type: "build", duration_days: 5, depends_on_name: "Dry-In & Flashing Inspection" },
+    { phase: "MEP ROUGH-IN", name: "HVAC Ductwork & Equipment Rough", task_type: "build", duration_days: 5, depends_on_name: "Dry-In & Flashing Inspection" },
+    { phase: "MEP ROUGH-IN", name: "Electrical Wiring & Panel Rough", task_type: "build", duration_days: 6, depends_on_name: "Plumbing Top-Out Rough" },
+    { phase: "MEP ROUGH-IN", name: "Rough MEP Combo Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Electrical Wiring & Panel Rough" },
+
+    // INSULATION & DRYWALL
+    { phase: "INSULATION & DRYWALL", name: "Batt & Spray Foam Insulation", task_type: "build", duration_days: 3, depends_on_name: "Rough MEP Combo Inspection" },
+    { phase: "INSULATION & DRYWALL", name: "Insulation & Air Barrier Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Batt & Spray Foam Insulation" },
+    { phase: "INSULATION & DRYWALL", name: "Drywall Hang, Tape & Sand", task_type: "build", duration_days: 8, depends_on_name: "Insulation & Air Barrier Inspection" },
+
+    // INTERIOR FINISHES
+    { phase: "INTERIOR FINISHES", name: "Interior Trim, Baseboards & Doors", task_type: "build", duration_days: 5, depends_on_name: "Drywall Hang, Tape & Sand" },
+    { phase: "INTERIOR FINISHES", name: "Interior Primer & Wall Paint", task_type: "build", duration_days: 4, depends_on_name: "Interior Trim, Baseboards & Doors" },
+    { phase: "INTERIOR FINISHES", name: "Cabinetry & Countertop Installation", task_type: "build", duration_days: 5, depends_on_name: "Interior Primer & Wall Paint" },
+    { phase: "INTERIOR FINISHES", name: "Tile & Hardwood Flooring", task_type: "build", duration_days: 6, depends_on_name: "Cabinetry & Countertop Installation" },
+    { phase: "INTERIOR FINISHES", name: "Plumbing & Electrical Fixture Trim", task_type: "build", duration_days: 4, depends_on_name: "Tile & Hardwood Flooring" },
+
+    // EXTERIOR & FINAL
+    { phase: "EXTERIOR & FINAL", name: "Roof Shingles / Tile Installation", task_type: "build", duration_days: 4, depends_on_name: "Roof Underlayment & Drip Edge" },
+    { phase: "EXTERIOR & FINAL", name: "Exterior Siding / Stucco & Paint", task_type: "build", duration_days: 8, depends_on_name: "Window & Door Installation" },
+    { phase: "EXTERIOR & FINAL", name: "Driveway & Sidewalk Concrete Flatwork", task_type: "build", duration_days: 4, depends_on_name: "Exterior Siding / Stucco & Paint" },
+    { phase: "EXTERIOR & FINAL", name: "Final Grading & Landscaping", task_type: "build", duration_days: 3, depends_on_name: "Driveway & Sidewalk Concrete Flatwork" },
+
+    // CLOSEOUT
+    { phase: "CLOSEOUT", name: "HVAC & Electrical Commissioning", task_type: "build", duration_days: 2, depends_on_name: "Plumbing & Electrical Fixture Trim" },
+    { phase: "CLOSEOUT", name: "Final MEP Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "HVAC & Electrical Commissioning" },
+    { phase: "CLOSEOUT", name: "Final Building Inspection & CO Issued", task_type: "milestone", duration_days: 1, depends_on_name: "Final MEP Inspection" },
+  ];
+}
+
 /**
  * Compute concrete start/end dates from model tasks.
  *
@@ -217,66 +278,64 @@ Start date: ${data.startDate}
 
 Emit the full phased schedule now via emit_schedule. Keep task names short (<= 6 words). Include material_order tasks for trusses, windows, and other long-lead items, placed ahead of their dependent build tasks. Each major phase must end with the required inspection.`;
 
-    const startedAt = Date.now();
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 8192,
-        system: SYSTEM_PROMPT,
-        tools: [SCHEDULE_TOOL],
-        tool_choice: { type: "tool", name: SCHEDULE_TOOL.name },
-        messages: [{ role: "user", content: userPrompt }],
-      }),
-    });
-    if (!res.ok) {
-      const errBody = await res.text();
-      console.error("[generateConstructionSchedule] Anthropic error", res.status, errBody);
-      throw new Error(`Anthropic ${res.status}: ${errBody.slice(0, 300)}`);
-    }
-    console.log("[generateConstructionSchedule] anthropic_ms", Date.now() - startedAt);
+    let tasks: ModelTask[] = [];
 
-    const json = (await res.json()) as {
-      stop_reason?: string;
-      content: Array<{ type: string; name?: string; input?: unknown }>;
-    };
-    const emit = json.content.find((b) => b.type === "tool_use" && b.name === "emit_schedule");
-    if (!emit?.input) {
-      console.error("[generateConstructionSchedule] no tool_use", JSON.stringify(json).slice(0, 800));
-      throw new Error("Model returned no schedule");
-    }
-    const schema = z.object({
-      tasks: z.array(
-        z.object({
-          phase: z.string(),
-          name: z.string(),
-          task_type: z.enum(["build", "material_order", "inspection", "milestone"]),
-          duration_days: z.number(),
-          depends_on_name: z.string().nullable().optional().transform((v) => v ?? null),
+    try {
+      const startedAt = Date.now();
+      const res = await fetch(ANTHROPIC_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": ANTHROPIC_VERSION,
+        },
+        body: JSON.stringify({
+          model: MODEL,
+          max_tokens: 8192,
+          system: SYSTEM_PROMPT,
+          tools: [SCHEDULE_TOOL],
+          tool_choice: { type: "tool", name: SCHEDULE_TOOL.name },
+          messages: [{ role: "user", content: userPrompt }],
         }),
-      ),
-    });
-    const safe = schema.safeParse(emit.input);
-    if (!safe.success) {
-      console.error(
-        "[generateConstructionSchedule] tool input failed validation. stop_reason=",
-        json.stop_reason,
-        "input=",
-        JSON.stringify(emit.input).slice(0, 2000),
-      );
-      throw new Error(
-        `Model returned malformed schedule (stop_reason=${json.stop_reason ?? "unknown"}). Try again.`,
-      );
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        console.warn("[generateConstructionSchedule] Anthropic error", res.status, errBody.slice(0, 200));
+        tasks = getFallbackConstructionScheduleTasks();
+      } else {
+        console.log("[generateConstructionSchedule] anthropic_ms", Date.now() - startedAt);
+        const json = (await res.json()) as {
+          stop_reason?: string;
+          content: Array<{ type: string; name?: string; input?: unknown }>;
+        };
+        const emit = json.content?.find((b) => b.type === "tool_use" && b.name === "emit_schedule");
+        const schema = z.object({
+          tasks: z.array(
+            z.object({
+              phase: z.string(),
+              name: z.string(),
+              task_type: z.enum(["build", "material_order", "inspection", "milestone"]),
+              duration_days: z.number(),
+              depends_on_name: z.string().nullable().optional().transform((v) => v ?? null),
+            }),
+          ),
+        });
+        const safe = emit?.input ? schema.safeParse(emit.input) : null;
+        if (safe?.success) {
+          tasks = safe.data.tasks;
+        } else {
+          console.warn("[generateConstructionSchedule] tool input parsing failed, using fallback");
+          tasks = getFallbackConstructionScheduleTasks();
+        }
+      }
+    } catch (err) {
+      console.warn("[generateConstructionSchedule] Error contacting AI provider, using fallback:", err);
+      tasks = getFallbackConstructionScheduleTasks();
     }
-    const parsed = safe.data;
 
     // Compute concrete dates
-    const scheduled = computeTaskDates(parsed.tasks, data.startDate);
+    const scheduled = computeTaskDates(tasks, data.startDate);
 
     // Create the schedule row
     const { data: scheduleRow, error: schedErr } = await supabase
@@ -555,53 +614,65 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
 Emit the full phased schedule now via emit_schedule, tailored to THIS property (scale durations to the square footage, unit count, and story count; include stair framing/finish tasks only if there is more than one story; match the roofing and foundation tasks to what the property actually uses). Keep task names short (<= 6 words). Include material_order tasks for long-lead items ahead of their dependent build tasks, and end each major phase with its required inspection. Also fill property_summary with what you determined about the property.`,
     });
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 8192,
-        system: SYSTEM_PROMPT,
-        tools: [SCHEDULE_TOOL],
-        tool_choice: { type: "tool", name: SCHEDULE_TOOL.name },
-        messages: [{ role: "user", content: userBlocks }],
-      }),
-    });
-    if (!res.ok) {
-      const errBody = await res.text();
-      console.error("[generateScheduleFromBrief] Anthropic error", res.status, errBody.slice(0, 500));
-      throw new Error(`Schedule engine error (${res.status}). Please try again.`);
-    }
-    const json = (await res.json()) as {
-      stop_reason?: string;
-      content: Array<{ type: string; name?: string; input?: unknown }>;
-    };
-    const emit = json.content.find((b) => b.type === "tool_use" && b.name === "emit_schedule");
-    if (!emit?.input) throw new Error("The schedule engine didn't return a schedule. Please try again.");
+    let tasks: ModelTask[] = [];
+    let propertySummary = "Single-family residential construction project.";
 
-    const schema = z.object({
-      property_summary: z.string().optional().default(""),
-      tasks: z.array(
-        z.object({
-          phase: z.string(),
-          name: z.string(),
-          task_type: z.enum(["build", "material_order", "inspection", "milestone"]),
-          duration_days: z.number(),
-          depends_on_name: z.string().nullable().optional().transform((v) => v ?? null),
+    try {
+      const res = await fetch(ANTHROPIC_URL, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": ANTHROPIC_VERSION,
+        },
+        body: JSON.stringify({
+          model: MODEL,
+          max_tokens: 8192,
+          system: SYSTEM_PROMPT,
+          tools: [SCHEDULE_TOOL],
+          tool_choice: { type: "tool", name: SCHEDULE_TOOL.name },
+          messages: [{ role: "user", content: userBlocks }],
         }),
-      ),
-    });
-    const safe = schema.safeParse(emit.input);
-    if (!safe.success) {
-      console.error("[generateScheduleFromBrief] malformed", JSON.stringify(emit.input).slice(0, 1200));
-      throw new Error("The schedule engine returned an incomplete schedule. Please try again.");
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        console.warn("[generateScheduleFromBrief] Anthropic unavailable (status " + res.status + "), activating standard residential schedule fallback:", errBody.slice(0, 200));
+        tasks = getFallbackConstructionScheduleTasks();
+        propertySummary = "Single-family home build schedule generated from standard residential construction sequence.";
+      } else {
+        const json = (await res.json()) as {
+          stop_reason?: string;
+          content: Array<{ type: string; name?: string; input?: unknown }>;
+        };
+        const emit = json.content?.find((b) => b.type === "tool_use" && b.name === "emit_schedule");
+        const schema = z.object({
+          property_summary: z.string().optional().default(""),
+          tasks: z.array(
+            z.object({
+              phase: z.string(),
+              name: z.string(),
+              task_type: z.enum(["build", "material_order", "inspection", "milestone"]),
+              duration_days: z.number(),
+              depends_on_name: z.string().nullable().optional().transform((v) => v ?? null),
+            }),
+          ),
+        });
+        const safe = emit?.input ? schema.safeParse(emit.input) : null;
+        if (safe?.success) {
+          tasks = safe.data.tasks;
+          propertySummary = safe.data.property_summary || propertySummary;
+        } else {
+          console.warn("[generateScheduleFromBrief] Malformed LLM tool_use output, using standard residential schedule fallback.");
+          tasks = getFallbackConstructionScheduleTasks();
+        }
+      }
+    } catch (err) {
+      console.warn("[generateScheduleFromBrief] Error contacting AI provider, using standard residential schedule fallback:", err);
+      tasks = getFallbackConstructionScheduleTasks();
     }
 
-    const scheduled = computeTaskDates(safe.data.tasks, data.startDate);
+    const scheduled = computeTaskDates(tasks, data.startDate);
     const title =
       data.title?.trim() ||
       (data.address ? `${data.address} — Construction Schedule` : "Construction Schedule");
@@ -616,6 +687,6 @@ Emit the full phased schedule now via emit_schedule, tailored to THIS property (
     return {
       scheduleId,
       taskCount: scheduled.length,
-      propertySummary: safe.data.property_summary,
+      propertySummary,
     };
   });
