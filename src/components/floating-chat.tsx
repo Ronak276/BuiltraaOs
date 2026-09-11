@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MessageSquare, X, Send, ShoppingCart, CheckCircle2, Sparkles, Building2, Calculator, GitCompare, FileDown } from "lucide-react";
+import { MessageSquare, X, Send, ShoppingCart, CheckCircle2, Sparkles, Building2, Calculator, GitCompare, FileDown, Paperclip, Upload, RefreshCw, Plus } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { usePageContext } from "@/lib/page-context";
 import { useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,8 @@ import { promoteDraftAndCheckout } from "@/lib/payments.functions";
 import { getStripeEnvironment } from "@/lib/stripe";
 import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
 import { exportChatAnswerToPdf } from "@/lib/chat-report-export";
+import { DocumentUploadCard } from "@/components/document-upload-card";
+import type { DocumentUploadPrompt } from "@/lib/documents.functions";
 
 
 type DealCard = { id: string; address: string; zoning_code: string | null };
@@ -37,6 +39,7 @@ type Msg = {
   dealCard?: DealCard;
   draftCard?: OrderDraftCard;
   confirmedCard?: OrderConfirmedCard;
+  uploadPrompt?: DocumentUploadPrompt;
 };
 
 export type OrderContext = {
@@ -110,6 +113,43 @@ export function FloatingChat() {
   const assistantName = isHomeowner ? "Your Building Guide" : "Foreman";
 
   const isLoading = status !== "idle";
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      setMessages([]);
+      setOrderContext(null);
+      setInput("");
+      setStatus("idle");
+      setStatusLabel("Thinking…");
+      setPendingFeasibility(null);
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        const { data: created } = await supabase
+          .from("chat_threads")
+          .insert({ owner_id: user.id, title: "New conversation" })
+          .select("id")
+          .single();
+        if (created) setThreadId(created.id);
+        await qc.invalidateQueries({ queryKey: ["chat_threads"] });
+      }
+      toast.success("Chat refreshed & cleared");
+      setTimeout(() => inputRef.current?.focus(), 50);
+    } catch {
+      toast.error("Failed to refresh chat");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const startNewChat = () => {
+    void handleRefresh();
+  };
 
 
   const pollFeasibility = async (dealId: string) => {
@@ -318,6 +358,7 @@ export function FloatingChat() {
         queued_feasibility_deal_id: string | null;
         draft_order_id: string | null;
         confirmed_order_id: string | null;
+        document_upload_prompt?: DocumentUploadPrompt | null;
       };
 
       let dealCard: DealCard | undefined;
@@ -372,6 +413,7 @@ export function FloatingChat() {
           dealCard,
           draftCard,
           confirmedCard,
+          uploadPrompt: data.document_upload_prompt ?? undefined,
         },
       ]);
       if (threadId) void persistChatMessage(threadId, "assistant", assistantText);
@@ -475,13 +517,35 @@ export function FloatingChat() {
               </div>
             </div>
 
-            <button
-              onClick={closeAndReset}
-              aria-label="Close"
-              className="relative size-8 rounded-full hover:bg-white/20 active:bg-white/25 flex items-center justify-center transition"
-            >
-              <X className="size-4" />
-            </button>
+            <div className="relative flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing || isLoading}
+                aria-label="Refresh chat"
+                title="Refresh chat"
+                className="size-8 rounded-full hover:bg-white/20 active:bg-white/25 flex items-center justify-center transition disabled:opacity-50 text-white"
+              >
+                <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              </button>
+              <button
+                type="button"
+                onClick={startNewChat}
+                aria-label="New conversation"
+                title="New conversation"
+                className="size-8 rounded-full hover:bg-white/20 active:bg-white/25 flex items-center justify-center transition text-white"
+              >
+                <Plus className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={closeAndReset}
+                aria-label="Close"
+                className="size-8 rounded-full hover:bg-white/20 active:bg-white/25 flex items-center justify-center transition text-white"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
           </div>
 
           {orderContext && (
@@ -594,6 +658,31 @@ export function FloatingChat() {
                         </div>
                       </div>
                     )}
+                    {m.uploadPrompt && (
+                      <DocumentUploadCard
+                        prompt={m.uploadPrompt}
+                        compact
+                        onDismiss={() => {
+                          setMessages((prev) =>
+                            prev.map((msg) =>
+                              msg.id === m.id ? { ...msg, uploadPrompt: undefined } : msg
+                            )
+                          );
+                        }}
+                        onUploaded={(doc, project) => {
+                          const confirmMsg = `✅ **${doc.name}** has been uploaded to **${project.name}** and saved in the vault.`;
+                          setMessages((prev) => [
+                            ...prev,
+                            {
+                              id: crypto.randomUUID(),
+                              role: "assistant",
+                              text: confirmMsg,
+                            },
+                          ]);
+                          if (threadId) void persistChatMessage(threadId, "assistant", confirmMsg);
+                        }}
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -622,6 +711,15 @@ export function FloatingChat() {
 
           <form onSubmit={submit} className="border-t border-border p-3 bg-card">
             <div className="flex items-end gap-2 bg-secondary/60 rounded-2xl p-2 ring-1 ring-border/60 focus-within:ring-2 focus-within:ring-primary/40 focus-within:bg-secondary/80 transition">
+              <button
+                type="button"
+                onClick={() => void sendMessage("I want to upload a document to a project")}
+                disabled={isLoading}
+                title="Upload document to a project"
+                className="size-8 shrink-0 text-muted-foreground hover:text-primary rounded-full flex items-center justify-center transition hover:bg-primary/10 self-center"
+              >
+                <Paperclip className="size-4" />
+              </button>
               <textarea
                 ref={inputRef}
                 value={input}
@@ -632,7 +730,7 @@ export function FloatingChat() {
                     submit(e as unknown as React.FormEvent);
                   }
                 }}
-                placeholder={orderContext ? `Reply to ${assistantName}…` : `Message ${assistantName} — just paste an address to start.`}
+                placeholder={orderContext ? `Reply to ${assistantName}…` : `Message ${assistantName} — or ask to upload a document…`}
                 rows={1}
                 disabled={isLoading}
                 className="flex-1 bg-transparent text-sm resize-none focus:outline-none px-2 py-1.5 max-h-32 placeholder:text-muted-foreground/70"
@@ -683,6 +781,12 @@ const FOREMAN_SUGGESTIONS: { icon: typeof Building2; title: string; description:
     title: "Order a service",
     description: "Design, survey, geotech, permits…",
     prompt: "Show me the services I can order",
+  },
+  {
+    icon: Upload,
+    title: "Upload a document",
+    description: "To any project or deal vault",
+    prompt: "I want to upload a document to a project",
   },
 ];
 

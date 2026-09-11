@@ -334,6 +334,55 @@ function getLocalFallbackExtraction(docName: string, storagePath?: string): Extr
   };
 }
 
+const STORAGE_KEY_EXTRACTIONS = "buildos_document_extractions_cache";
+
+/**
+ * Retrieve cached extraction data by document ID or filename.
+ */
+export function getStoredExtraction(docIdOrName?: string | null): ExtractedDocumentData | null {
+  if (!docIdOrName) return null;
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = localStorage.getItem(`${STORAGE_KEY_EXTRACTIONS}_${docIdOrName}`);
+      if (raw) return JSON.parse(raw);
+      const mapRaw = localStorage.getItem(STORAGE_KEY_EXTRACTIONS);
+      if (mapRaw) {
+        const map = JSON.parse(mapRaw);
+        if (map[docIdOrName]) return map[docIdOrName];
+      }
+    }
+  } catch (e) {
+    console.warn("Failed to read stored extraction:", e);
+  }
+  return null;
+}
+
+/**
+ * Save extraction data to persistent cache for instant loading.
+ */
+export function saveStoredExtraction(
+  docIdOrName: string,
+  data: ExtractedDocumentData,
+  secondaryKey?: string | null
+): void {
+  if (!docIdOrName) return;
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      localStorage.setItem(`${STORAGE_KEY_EXTRACTIONS}_${docIdOrName}`, JSON.stringify(data));
+      if (secondaryKey) {
+        localStorage.setItem(`${STORAGE_KEY_EXTRACTIONS}_${secondaryKey}`, JSON.stringify(data));
+      }
+      const mapRaw = localStorage.getItem(STORAGE_KEY_EXTRACTIONS);
+      const map = mapRaw ? JSON.parse(mapRaw) : {};
+      map[docIdOrName] = data;
+      if (secondaryKey) map[secondaryKey] = data;
+      localStorage.setItem(STORAGE_KEY_EXTRACTIONS, JSON.stringify(map));
+    }
+  } catch (e) {
+    console.warn("Failed to save stored extraction:", e);
+  }
+}
+
 /**
  * Calls Document Extraction Endpoint to parse metadata + line items + 6-spine classification.
  */
@@ -350,6 +399,7 @@ export async function extractDocumentDataWithGeminiPro({
   docUrl?: string;
   storagePath?: string;
 }): Promise<ExtractedDocumentData> {
+  let result: ExtractedDocumentData | null = null;
   try {
     const res = await fetch("/api/extract-document", {
       method: "POST",
@@ -364,7 +414,7 @@ export async function extractDocumentDataWithGeminiPro({
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.items) && data.items.length > 0) {
-        return {
+        result = {
           isRelevant: data.isRelevant !== false,
           irrelevanceReason: data.irrelevanceReason ?? null,
           detectedType: data.detectedType ?? null,
@@ -389,8 +439,19 @@ export async function extractDocumentDataWithGeminiPro({
     console.warn("[document-extraction] Document fetch warning, running client fallback:", err);
   }
 
-  // Resilient fallback extraction
-  return getLocalFallbackExtraction(docName, storagePath);
+  // Resilient fallback extraction if backend was not reachable or had no items
+  if (!result) {
+    result = getLocalFallbackExtraction(docName, storagePath);
+  }
+
+  // Automatically cache extraction under docId and docName
+  if (docId) {
+    saveStoredExtraction(docId, result, docName);
+  } else if (docName) {
+    saveStoredExtraction(docName, result);
+  }
+
+  return result;
 }
 
 /**

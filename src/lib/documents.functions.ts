@@ -564,3 +564,112 @@ function getExtensionFileType(filename: string): string {
       return "application/octet-stream";
   }
 }
+
+export type UploadProjectOption = {
+  id: string;
+  deal_id?: string | null;
+  project_id?: string | null;
+  name: string;
+  address?: string | null;
+  status?: string | null;
+  phase?: string | null;
+  type: "deal" | "project";
+};
+
+export type DocumentUploadPrompt = {
+  projects: UploadProjectOption[];
+  selected_project_id?: string | null;
+  category?: ConstructionDocCategory | null;
+};
+
+/**
+ * Uploads a document to either a deal vault or a project repository.
+ * If the project has an associated deal, attaches it directly to the deal document vault.
+ */
+export async function uploadDocumentToProjectOrDeal({
+  file,
+  targetId,
+  dealId,
+  projectId,
+  category = "Other",
+  folder,
+}: {
+  file: File;
+  targetId?: string;
+  dealId?: string | null;
+  projectId?: string | null;
+  category?: ConstructionDocCategory;
+  folder?: string;
+}): Promise<{ docItem: DealDocumentItem; targetType: "deal" | "project"; targetId: string }> {
+  // Check if dealId or targetId refers to a deal
+  const resolvedDealId = dealId || targetId;
+  if (resolvedDealId) {
+    const { data: deal } = await supabase
+      .from("deals")
+      .select("id")
+      .eq("id", resolvedDealId)
+      .maybeSingle();
+
+    if (deal) {
+      const doc = await uploadDealDocument({
+        file,
+        dealId: resolvedDealId,
+        category,
+        folder,
+      });
+      return { docItem: doc, targetType: "deal", targetId: resolvedDealId };
+    }
+  }
+
+  // Check if projectId or targetId refers to a project
+  const resolvedProjId = projectId || targetId;
+  if (resolvedProjId) {
+    const { data: project } = await supabase
+      .from("projects")
+      .select("id, deal_id, source_deal_id")
+      .eq("id", resolvedProjId)
+      .maybeSingle();
+
+    if (project?.deal_id || project?.source_deal_id) {
+      const targetDeal = project.deal_id || project.source_deal_id;
+      const doc = await uploadDealDocument({
+        file,
+        dealId: targetDeal!,
+        category,
+        folder,
+      });
+      return { docItem: doc, targetType: "deal", targetId: targetDeal! };
+    }
+
+    // Standalone project without deal link: save to deal-files bucket under projects/<projectId>/
+    const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const timestamp = Date.now();
+    const resolvedFolder = folder?.trim() || autoDetectDocumentFolder(file.name, category);
+    const path = `projects/${resolvedProjId}/${timestamp}-${cleanName}`;
+    const { error: uploadErr } = await supabase.storage
+      .from("deal-files")
+      .upload(path, file, { upsert: false, contentType: file.type || "application/octet-stream" });
+
+    if (uploadErr) throw new Error(uploadErr.message);
+
+    const { data: signed } = await supabase.storage
+      .from("deal-files")
+      .createSignedUrl(path, 60 * 60 * 24 * 365);
+
+    const docItem: DealDocumentItem = {
+      id: `doc_${timestamp}_${Math.random().toString(36).slice(2, 7)}`,
+      name: file.name,
+      size: file.size,
+      type: file.type || "application/octet-stream",
+      category,
+      folder: resolvedFolder,
+      storage_path: path,
+      added_at: new Date().toISOString(),
+      url: signed?.signedUrl,
+    };
+
+    return { docItem, targetType: "project", targetId: resolvedProjId };
+  }
+
+  throw new Error("No target project or deal found to upload the document to.");
+}

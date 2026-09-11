@@ -17,6 +17,7 @@ import {
   Loader2,
   Sparkles,
   Check,
+  CheckCircle2,
   Filter,
 } from "lucide-react";
 import {
@@ -49,6 +50,12 @@ import {
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
 import { logDealActivity } from "@/lib/activity-logger";
 import { autoPostInvoiceToEstimate } from "@/lib/documents.functions";
+import {
+  extractDocumentDataWithGeminiPro,
+  getStoredExtraction,
+  saveStoredExtraction,
+  type ExtractedDocumentData,
+} from "@/lib/document-extraction.functions";
 
 type DocRow = {
   id: string;
@@ -61,6 +68,7 @@ type DocRow = {
   size_bytes: number | null;
   created_at: string;
   url?: string | null;
+  extracted_data?: ExtractedDocumentData | null;
 };
 
 /** Legacy JSONB documents delivered by fulfilled orders. */
@@ -138,6 +146,7 @@ export function DealDocumentVault({
             size_bytes: d.size_bytes || d.size || null,
             created_at: d.created_at || d.added_at || new Date().toISOString(),
             url: d.url || null,
+            extracted_data: d.extracted_data || null,
           }));
         }
       } catch {}
@@ -156,6 +165,7 @@ export function DealDocumentVault({
           size_bytes: d.size_bytes || d.size || null,
           created_at: d.created_at || d.added_at || new Date().toISOString(),
           url: d.url || null,
+          extracted_data: d.extracted_data || null,
         }));
       }
 
@@ -172,7 +182,13 @@ export function DealDocumentVault({
       for (const d of localDocs) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
       for (const d of remoteRows) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
 
-      return Array.from(byId.values());
+      const combined = Array.from(byId.values());
+      for (const d of combined) {
+        if (d.extracted_data) {
+          saveStoredExtraction(d.id, d.extracted_data, d.name);
+        }
+      }
+      return combined;
     },
   });
 
@@ -256,11 +272,80 @@ export function DealDocumentVault({
   const [activeTypeFilter, setActiveTypeFilter] = useState<string>("ALL");
   const [extractingDoc, setExtractingDoc] = useState<DocRow | null>(null);
   const [tagVersion, setTagVersion] = useState(0);
+  const [extractingDocIds, setExtractingDocIds] = useState<Set<string>>(new Set());
+  const [extractionVersion, setExtractionVersion] = useState(0);
 
   const getRowDocTag = (row: DocRow): Canonical5DocType | null => {
     const stored = getStoredDocTag(row.id);
     if (stored) return stored;
     return detectDocumentTypeWithConfidence(row.name).type;
+  };
+
+  const getDocExtraction = (row: DocRow): ExtractedDocumentData | null => {
+    if (row.extracted_data && row.extracted_data.items && row.extracted_data.items.length > 0) {
+      return row.extracted_data;
+    }
+    const stored = getStoredExtraction(row.id) || getStoredExtraction(row.name);
+    return stored;
+  };
+
+  const triggerBackgroundExtraction = async (doc: DocRow) => {
+    setExtractingDocIds((prev) => new Set(prev).add(doc.id));
+    try {
+      const tag = getRowDocTag(doc);
+      const extracted = await extractDocumentDataWithGeminiPro({
+        docName: doc.name,
+        docId: doc.id,
+        docUrl: doc.url || undefined,
+        storagePath: doc.storage_path || undefined,
+        docCategory: tag || undefined,
+      });
+
+      saveStoredExtraction(doc.id, extracted, doc.name);
+
+      // Persist to document list
+      setExtractionVersion((v) => v + 1);
+      const updated = rows.map((r) =>
+        r.id === doc.id ? { ...r, extracted_data: extracted } : r
+      );
+      void syncDocs(updated);
+
+      const count = extracted.items?.length || 0;
+      toast.success(`✨ Auto-Extracted "${doc.name}"`, {
+        description: `${count} line item${count === 1 ? "" : "s"} extracted in background. Ready to review.`,
+        action: {
+          label: "View Extracted",
+          onClick: () => {
+            setExtractingDoc({
+              ...doc,
+              extracted_data: extracted,
+            });
+          },
+        },
+      });
+    } catch (err) {
+      console.error("Auto-extraction failed for", doc.name, err);
+    } finally {
+      setExtractingDocIds((prev) => {
+        const next = new Set(prev);
+        next.delete(doc.id);
+        return next;
+      });
+    }
+  };
+
+  const autoExtractAllUnextracted = async () => {
+    const unextracted = files.filter(
+      (f) => !extractingDocIds.has(f.id) && !getDocExtraction(f)
+    );
+    if (unextracted.length === 0) {
+      toast.info("All documents are already extracted!");
+      return;
+    }
+    toast.info(`Starting background extraction for ${unextracted.length} document${unextracted.length === 1 ? "" : "s"}…`);
+    for (const f of unextracted) {
+      void triggerBackgroundExtraction(f);
+    }
   };
 
   const uploadFiles = async (list: FileList | File[]) => {
@@ -373,6 +458,11 @@ export function DealDocumentVault({
       }
       setTagVersion((v) => v + 1);
       refresh();
+
+      // Automatically trigger background extraction for each newly uploaded document
+      for (const item of newItems) {
+        void triggerBackgroundExtraction(item);
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -524,14 +614,30 @@ export function DealDocumentVault({
           <h2 className="font-display font-bold text-lg mb-1 flex items-center gap-2">
             Document Vault
             <span className="text-[10px] font-mono font-normal uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center gap-1">
-              <Sparkles className="size-3" /> AI Auto-Tagged
+              <Sparkles className="size-3" /> AI Auto-Tagged &amp; Auto-Extracted
             </span>
           </h2>
           <p className="text-sm text-muted-foreground">
-            Feasibility reports, ALTA statements, invoices, and lender documents for this deal. Automatically classified across 5 canonical cost rules.
+            Feasibility reports, ALTA statements, invoices, and lender documents for this deal. Automatically classified across 5 canonical cost rules and pre-extracted in background.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {files.some((f) => !getDocExtraction(f) && !extractingDocIds.has(f.id)) && (
+            <button
+              type="button"
+              onClick={autoExtractAllUnextracted}
+              disabled={extractingDocIds.size > 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary px-3 py-2 text-[11px] font-display font-bold uppercase tracking-wider transition disabled:opacity-50"
+              title="Run background auto-extraction on unextracted documents"
+            >
+              {extractingDocIds.size > 0 ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="size-3.5" />
+              )}
+              <span>Auto-Extract All ({files.filter((f) => !getDocExtraction(f) && !extractingDocIds.has(f.id)).length})</span>
+            </button>
+          )}
           <button
             onClick={() => {
               setNewFolderName("");
@@ -720,17 +826,57 @@ export function DealDocumentVault({
                   )}
 
                   {/* Extract Lines Quick Action */}
-                  {row.kind === "file" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setExtractingDoc(row)}
-                      className="h-7 px-2 text-xs gap-1 border-primary/30 hover:border-primary text-primary hover:bg-primary/10 shrink-0 font-medium"
-                    >
-                      <Sparkles className="size-3" />
-                      <span>Extract</span>
-                    </Button>
-                  )}
+                  {row.kind === "file" && (() => {
+                    const isExtractingBg = extractingDocIds.has(row.id);
+                    const extraction = getDocExtraction(row);
+                    const itemCount = extraction?.items?.length || 0;
+
+                    if (isExtractingBg) {
+                      return (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled
+                          className="h-7 px-2.5 text-xs gap-1.5 border-primary/40 bg-primary/5 text-primary shrink-0 font-medium animate-pulse cursor-wait"
+                          title="AI is auto-extracting line items in the background…"
+                        >
+                          <Loader2 className="size-3 animate-spin text-primary" />
+                          <span>Extracting…</span>
+                        </Button>
+                      );
+                    }
+
+                    if (extraction && itemCount > 0) {
+                      return (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setExtractingDoc(row)}
+                          className="h-7 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 hover:border-emerald-500 shrink-0 font-medium shadow-sm transition"
+                          title="Auto-extracted in background — click to view line items"
+                        >
+                          <CheckCircle2 className="size-3 text-emerald-500" />
+                          <span>View Extracted ({itemCount})</span>
+                        </Button>
+                      );
+                    }
+
+                    return (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          void triggerBackgroundExtraction(row);
+                          setExtractingDoc(row);
+                        }}
+                        className="h-7 px-2 text-xs gap-1 border-primary/30 hover:border-primary text-primary hover:bg-primary/10 shrink-0 font-medium"
+                        title="Extract line items to estimate"
+                      >
+                        <Sparkles className="size-3" />
+                        <span>Extract</span>
+                      </Button>
+                    );
+                  })()}
 
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -748,7 +894,7 @@ export function DealDocumentVault({
                             <Download className="size-3.5" /> Open
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setExtractingDoc(row)}>
-                            <Sparkles className="size-3.5 text-primary" /> Extract Lines to Estimate
+                            <Sparkles className="size-3.5 text-primary" /> {getDocExtraction(row) ? "View Extracted Lines" : "Extract Lines to Estimate"}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                         </>

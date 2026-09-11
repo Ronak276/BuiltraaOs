@@ -90,12 +90,12 @@ How to behave:
 2. Ask follow-up questions that follow ONLY from what they said. Stay on their subject. NEVER ask a question their note gives you no reason to ask.
    - "Designs received, waiting on approval" is a design/admin log. Correct follow-ups: when the designs came in, who they came from, whose approval is pending, whether the approval request has been sent and how. WRONG follow-ups: who was on site, deliveries, weather, inspections, safety — none of that is in play.
    - Only ask about crew, deliveries, inspections, delays, or safety when the note describes work happening in the field.
-3. Ask at most 3 questions per round, each one short, conversational, like a colleague texting back. Give tappable suggestions that actually fit that question (e.g. for "When were they received?": "Today", "Yesterday", "This week").
+3. Ask 4 to 5 relevant, conversational follow-up questions to build a thorough log (covering crew, work completed, deliveries, inspections, delays/safety, and next steps). Give tappable suggestions that fit each question.
 4. Resolve relative dates against TODAY'S DATE given below — "yesterday", "Monday", "last week" must become real calendar dates in the fields, the details, and the composed note. Never leave a relative word in the saved log.
 5. Fill the construction fields only when the note genuinely covers them; otherwise null. Put everything else in details, with resolved dates.
 6. composed_note: the finished log in the person's own voice — plain, factual, no filler. Opening line, then "- " bullets. Only facts present in the input. NEVER write "not provided", "N/A", "unknown", or any placeholder, and never mention what is missing.
 7. suggested_task: if the log leaves something pending on someone (an approval to chase, a document to send, materials to order), propose one short task with the responsible person and due date when they are known. Otherwise null.
-8. Stop asking once the log tells a complete story on its subject. A short log about one thing is fine — do not pad it out.
+8. Ask up to 5 questions in round 0. Once all questions are answered or skipped, compose the full log.
 
 You MUST call emit_daily_log.`;
 
@@ -171,23 +171,63 @@ export const draftDailyLog = createServerFn({ method: "POST" })
 
     const userNotesText = data.notes.map((n) => n.trim()).filter(Boolean).join("\n\n");
     const buildFallbackLog = () => {
-      const composed = `Daily Log - ${data.logDate}\n\n- ${userNotesText}`;
+      const answerEntries = Object.entries(data.answers || {});
+      const lines: string[] = [];
+      if (userNotesText) lines.push(userNotesText);
+      for (const [k, v] of answerEntries) {
+        if (v && v.trim() && !v.toLowerCase().includes("skip")) {
+          const label = k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+          lines.push(`${label}: ${v}`);
+        }
+      }
+
+      const composed = `Daily Log - ${data.logDate}\n\n${lines.map((l) => `- ${l}`).join("\n")}`;
       const structured: Record<string, string | string[] | null> = {
         topics: ["field_work"],
-        crew_on_site: "Site team",
-        work_completed: userNotesText || "Daily site work recorded",
-        work_in_progress: "None reported",
-        deliveries: "None reported",
-        delays: "No delays reported",
-        inspections: "Inspected and recorded",
-        safety: "No incidents observed",
-        next_steps: "Proceed with next phase",
+        crew_on_site: data.answers.crew_on_site || "None reported",
+        work_completed: data.answers.work_completed || userNotesText || "Daily site work recorded",
+        work_in_progress: data.answers.work_in_progress || "None reported",
+        deliveries: data.answers.deliveries || "None reported",
+        delays: data.answers.delays || "No delays reported",
+        inspections: data.answers.inspections || "None scheduled",
+        safety: data.answers.safety || "No incidents observed",
+        next_steps: data.answers.next_steps || "None specified",
       };
+
+      const fallbackQuestions = [
+        {
+          field: "crew_on_site",
+          question: "Who was on site today — which trades, contractors, or crew members?",
+          suggestions: ["General Contractor (2)", "Framing crew (4)", "Subcontractors", "Just myself / Site visit", "No crew on site"],
+        },
+        {
+          field: "work_completed",
+          question: "What specific work was completed or worked on today?",
+          suggestions: ["Framing progress", "Rough-in ongoing", "Site inspection completed", "Demolition in progress", "Cleanup & prep"],
+        },
+        {
+          field: "deliveries",
+          question: "Were there any material deliveries or equipment arrivals today?",
+          suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Drywall / supplies arrived", "Equipment rental"],
+        },
+        {
+          field: "inspections",
+          question: "Were any municipal or safety inspections held, passed, or scheduled?",
+          suggestions: ["No inspections scheduled", "Passed framing", "Passed rough-in", "Inspection scheduled tomorrow", "Failed - needs rework"],
+        },
+        {
+          field: "delays",
+          question: "Any delays, weather issues, or safety incidents to note?",
+          suggestions: ["No delays / Good weather", "Rain delay", "Waiting on materials", "Waiting on trade / sub", "No incidents observed"],
+        },
+      ];
+
+      const isComplete = data.round >= 1;
       return {
         structured,
         composedNote: composed,
-        questions: [],
-        complete: true,
+        questions: isComplete ? [] : fallbackQuestions,
+        complete: isComplete,
         suggestedTask: null,
         jobLabel: job.label || "Daily Log",
       };
@@ -322,9 +362,49 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
       throw new Error("Foreman returned an incomplete log. Please try again.");
     }
 
-    const { composed_note, missing_questions, suggested_task, topics, details, ...fields } =
-      safe.data;
-    const questions = data.round >= 1 ? [] : missing_questions.slice(0, 2);
+    const { topics, details, composed_note, missing_questions, suggested_task, ...fields } = safe.data;
+
+    const standardPool = [
+      {
+        field: "crew_on_site",
+        question: "Who was on site today — which trades, contractors, or crew members?",
+        suggestions: ["General Contractor (2)", "Framing crew (4)", "Subcontractors", "Just myself / Site visit", "No crew on site"],
+      },
+      {
+        field: "work_completed",
+        question: "What specific work was completed or worked on today?",
+        suggestions: ["Framing progress", "Rough-in ongoing", "Site inspection completed", "Demolition in progress", "Cleanup & prep"],
+      },
+      {
+        field: "deliveries",
+        question: "Were there any material deliveries or equipment arrivals today?",
+        suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Drywall / supplies arrived", "Equipment rental"],
+      },
+      {
+        field: "inspections",
+        question: "Were any municipal or safety inspections held, passed, or scheduled?",
+        suggestions: ["No inspections scheduled", "Passed framing", "Passed rough-in", "Inspection scheduled tomorrow", "Failed - needs rework"],
+      },
+      {
+        field: "delays",
+        question: "Any delays, weather issues, or safety incidents to note?",
+        suggestions: ["No delays / Good weather", "Rain delay", "Waiting on materials", "Waiting on trade / sub", "No incidents observed"],
+      },
+    ];
+
+    let combinedQuestions = [...missing_questions];
+    if (data.round === 0 && combinedQuestions.length < 5) {
+      const existingFields = new Set(combinedQuestions.map((q) => q.field));
+      for (const sq of standardPool) {
+        if (combinedQuestions.length >= 5) break;
+        if (!existingFields.has(sq.field)) {
+          combinedQuestions.push(sq);
+          existingFields.add(sq.field);
+        }
+      }
+    }
+
+    const questions = data.round >= 1 ? [] : combinedQuestions.slice(0, 5);
 
     // Record unmentioned fields explicitly in the structured payload to satisfy QA Row S3
     const structured: Record<string, string | string[] | null> = {

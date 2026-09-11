@@ -4,12 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, Paperclip, Upload, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { ChatMarkdown } from "@/components/chat-markdown";
 import { FileDown } from "lucide-react";
+import { useIsHomeowner } from "@/hooks/use-user-type";
 import { exportChatAnswerToPdf } from "@/lib/chat-report-export";
 import { runFeasibilityStream } from "@/lib/feasibility-client";
+import { DocumentUploadCard } from "@/components/document-upload-card";
+import type { DocumentUploadPrompt } from "@/lib/documents.functions";
 
 function isReportableAnswer(text: string) {
   const t = text.trim();
@@ -36,7 +39,12 @@ export const Route = createFileRoute("/_authenticated/chat/$threadId")({
 
 
 
-type Msg = { id: string; role: "user" | "assistant"; content: string };
+type Msg = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  uploadPrompt?: DocumentUploadPrompt;
+};
 
 function ChatPage() {
   const { threadId } = Route.useParams();
@@ -46,6 +54,7 @@ function ChatPage() {
 function ChatInner({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const isHomeowner = useIsHomeowner();
 
   const { data: threads = [] } = useQuery({
     queryKey: ["chat_threads"],
@@ -59,7 +68,7 @@ function ChatInner({ threadId }: { threadId: string }) {
     },
   });
 
-  const { data: initialMessages } = useQuery({
+  const { data: initialMessages, refetch: refetchMessages, isFetching } = useQuery({
     queryKey: ["chat_messages", threadId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -80,6 +89,26 @@ function ChatInner({ threadId }: { threadId: string }) {
   useEffect(() => {
     setMessages(initialMessages ?? []);
   }, [initialMessages]);
+
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const { data: fresh } = await refetchMessages();
+      if (fresh) {
+        setMessages(fresh);
+      }
+      await qc.invalidateQueries({ queryKey: ["chat_threads"] });
+      setLoading(false);
+      setPendingFeasibility(false);
+      toast.success("Chat refreshed");
+    } catch {
+      toast.error("Failed to refresh chat");
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -153,9 +182,18 @@ function ChatInner({ threadId }: { threadId: string }) {
         text: string;
         created_deal_id?: string | null;
         queued_feasibility_deal_id?: string | null;
+        document_upload_prompt?: DocumentUploadPrompt | null;
       };
       const aText = data.text || "Done.";
-      setMessages((m) => [...m, { id: crypto.randomUUID(), role: "assistant", content: aText }]);
+      setMessages((m) => [
+        ...m,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          content: aText,
+          uploadPrompt: data.document_upload_prompt ?? undefined,
+        },
+      ]);
       void persist("assistant", aText);
 
       if (data.created_deal_id) {
@@ -229,9 +267,26 @@ function ChatInner({ threadId }: { threadId: string }) {
     if (id === threadId) navigate({ to: "/chat" });
   };
 
+  const currentThread = threads.find((t) => t.id === threadId);
+
   return (
     <>
-      <TopBar title="Foreman" />
+      <TopBar
+        title={isHomeowner ? "Your Building Guide" : "Foreman"}
+        action={
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={refreshing || isFetching || loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card/80 hover:bg-accent/60 text-xs font-medium text-foreground transition disabled:opacity-50 shadow-sm"
+            title="Refresh chat"
+            aria-label="Refresh chat"
+          >
+            <RefreshCw className={`size-3.5 ${refreshing || isFetching ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
       <div className="flex flex-1 min-h-0">
         <div className="w-72 border-r border-border flex flex-col shrink-0">
           <div className="p-4">
@@ -279,6 +334,26 @@ function ChatInner({ threadId }: { threadId: string }) {
         </div>
 
         <div className="flex-1 flex flex-col min-w-0">
+          <div className="border-b border-border/70 px-6 py-2.5 flex items-center justify-between bg-card/40 backdrop-blur-sm shrink-0">
+            <div className="min-w-0 flex items-center gap-2">
+              <span className="size-2 rounded-full bg-emerald-500 shadow-[0_0_6px_theme(colors.emerald.500)] shrink-0" />
+              <span className="text-xs font-semibold truncate text-foreground">
+                {currentThread?.title || "Conversation"}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing || isFetching || loading}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-background hover:bg-accent/70 text-muted-foreground hover:text-foreground transition disabled:opacity-50"
+              title="Refresh chat messages"
+              aria-label="Refresh chat messages"
+            >
+              <RefreshCw className={`size-3 ${refreshing || isFetching ? "animate-spin" : ""}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-6 space-y-4">
             {messages.length === 0 && !loading && (
               <ForemanWelcome onPick={(p) => void send(p)} />
@@ -296,6 +371,32 @@ function ChatInner({ threadId }: { threadId: string }) {
                 ) : (
                   <div className="space-y-2">
                     <ChatMarkdown content={m.content} />
+                    {m.uploadPrompt && (
+                      <div className="pt-2 max-w-xl">
+                        <DocumentUploadCard
+                          prompt={m.uploadPrompt}
+                          onDismiss={() => {
+                            setMessages((prev) =>
+                              prev.map((msg) =>
+                                msg.id === m.id ? { ...msg, uploadPrompt: undefined } : msg
+                              )
+                            );
+                          }}
+                          onUploaded={(doc, project) => {
+                            const confirmMsg = `✅ **${doc.name}** has been uploaded to **${project.name}** and saved in the vault.`;
+                            setMessages((prev) => [
+                              ...prev,
+                              {
+                                id: crypto.randomUUID(),
+                                role: "assistant",
+                                content: confirmMsg,
+                              },
+                            ]);
+                            void persist("assistant", confirmMsg);
+                          }}
+                        />
+                      </div>
+                    )}
                     {isReportableAnswer(m.content) && (
                       <button
                         type="button"
@@ -335,7 +436,16 @@ function ChatInner({ threadId }: { threadId: string }) {
           </div>
 
           <form onSubmit={submit} className="border-t border-border p-4">
-            <div className="max-w-3xl mx-auto flex gap-2 bg-secondary rounded-2xl p-2 focus-within:ring-2 focus-within:ring-primary/30 transition">
+            <div className="max-w-3xl mx-auto flex gap-2 bg-secondary rounded-2xl p-2 focus-within:ring-2 focus-within:ring-primary/30 transition items-center">
+              <button
+                type="button"
+                onClick={() => void send("I want to upload a document to a project")}
+                disabled={loading}
+                title="Upload document to a project"
+                className="size-9 shrink-0 text-muted-foreground hover:text-primary rounded-lg flex items-center justify-center transition hover:bg-primary/10 self-center"
+              >
+                <Paperclip className="size-4" />
+              </button>
               <textarea
                 ref={inputRef}
                 value={input}
@@ -346,7 +456,7 @@ function ChatInner({ threadId }: { threadId: string }) {
                     submit(e as unknown as React.FormEvent);
                   }
                 }}
-                placeholder="Tell Foreman about a deal, run feasibility, place an order…"
+                placeholder="Tell Foreman about a deal, run feasibility, or ask to upload a document…"
                 rows={2}
                 disabled={loading}
                 className="flex-1 bg-transparent text-sm resize-none focus:outline-none px-2 py-1.5 max-h-40"
@@ -354,7 +464,7 @@ function ChatInner({ threadId }: { threadId: string }) {
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="brand-gradient text-white font-display font-bold text-xs uppercase tracking-wider px-4 rounded-lg disabled:opacity-40 hover:opacity-90"
+                className="brand-gradient text-white font-display font-bold text-xs uppercase tracking-wider px-4 py-2 rounded-lg disabled:opacity-40 hover:opacity-90 self-center shrink-0"
               >
                 Send
               </button>

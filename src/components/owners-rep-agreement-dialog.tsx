@@ -264,6 +264,10 @@ export function OwnersRepAgreementDialog({
             signatureDataUrl: signatureDataUrl,
             signedAt: agreement.signed_at || new Date().toISOString(),
           },
+          {
+            clientName: clientName ?? signerName,
+            companyName: companyName ?? null,
+          },
         );
 
         const pdfBlob = pdfRes.getBlob();
@@ -478,6 +482,10 @@ export function OwnersRepAgreementDialog({
                 quote,
                 propertyAddress ?? null,
                 signedData,
+                {
+                  clientName: signedName.trim() || clientName || null,
+                  companyName: companyName ?? null,
+                },
               );
               res.download();
             }}
@@ -537,8 +545,9 @@ export async function downloadAgreementPdf(
   },
   propertyAddress: string | null,
   signed?: { name: string; initials: string; signatureDataUrl: string; signedAt: string } | null,
+  options?: { clientName?: string | null; companyName?: string | null },
 ) {
-  const res = await buildOwnersRepAgreementPdf(sections, quote, propertyAddress, signed);
+  const res = await buildOwnersRepAgreementPdf(sections, quote, propertyAddress, signed, options);
   return res.download();
 }
 

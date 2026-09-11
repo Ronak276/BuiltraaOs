@@ -16,6 +16,7 @@ import {
   Truck,
   Clock,
   CheckCircle,
+  ChevronRight,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
@@ -304,8 +305,8 @@ export function DailyLogChat({
       setSuggestedTask(res.suggestedTask ?? null);
       if (res.suggestedTask) setTaskTitle(res.suggestedTask.title);
 
-      // Enforce termination: cap follow-ups at 2-3 and complete immediately after round 1
-      if (res.complete || nextRound >= 1 || res.questions.length === 0) {
+      // Transition to questions or review
+      if (nextRound > 0 || !res.questions || res.questions.length === 0) {
         setQuestions([]);
         say("That covers it. Here's the log — edit anything before you post it.");
         if (res.suggestedTask && job?.kind === "project") {
@@ -313,11 +314,53 @@ export function DailyLogChat({
         }
         setStep("review");
       } else {
-        const capped = res.questions.slice(0, 2);
+        // Expand to at least 4-5 reasonable questions
+        let qList: Question[] = [...res.questions];
+        if (qList.length < 5) {
+          const standardPool: Question[] = [
+            {
+              field: "crew_on_site",
+              question: "Who was on site today — which trades, contractors, or crew members?",
+              suggestions: ["General Contractor (2)", "Framing crew (4)", "Subcontractors", "Just myself / Site visit", "No crew on site"],
+            },
+            {
+              field: "work_completed",
+              question: "What specific work was completed or worked on site today?",
+              suggestions: ["Framing progress", "Rough-in ongoing", "Site inspection completed", "Demolition in progress", "Cleanup & prep"],
+            },
+            {
+              field: "deliveries",
+              question: "Were there any material deliveries or equipment arrivals today?",
+              suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Drywall / supplies arrived", "Equipment rental"],
+            },
+            {
+              field: "inspections",
+              question: "Were any municipal or safety inspections held or scheduled?",
+              suggestions: ["No inspections scheduled", "Passed framing", "Passed rough-in", "Inspection scheduled tomorrow", "Failed - needs rework"],
+            },
+            {
+              field: "delays",
+              question: "Any delays, weather issues, or safety incidents to note?",
+              suggestions: ["No delays / Good weather", "Rain delay", "Waiting on materials", "Waiting on trade / sub", "No incidents observed"],
+            },
+          ];
+
+          const existingFields = new Set(qList.map((q) => q.field));
+          for (const sq of standardPool) {
+            if (qList.length >= 5) break;
+            if (!existingFields.has(sq.field)) {
+              qList.push(sq);
+              existingFields.add(sq.field);
+            }
+          }
+        }
+
+        const capped = qList.slice(0, 5);
         setQuestions(capped);
         setQIndex(0);
-        setRound(nextRound + 1);
-        say(capped[0].question);
+        setRound(1);
+        const upNext = capped.length - 1;
+        say(`[Question 1 of ${capped.length} · ${upNext} up next]\n${capped[0].question}`);
         setStep("questions");
       }
     } catch (err) {
@@ -336,10 +379,10 @@ export function DailyLogChat({
     const nextNotes = text ? [...notes, text] : notes;
     setNotes(nextNotes);
     say("Reading that…");
-    await runDraft(nextNotes, answers, round);
+    await runDraft(nextNotes, answers, 0);
   };
 
-  // Exchanges 4 & 5: User answers follow-up questions
+  // Follow-up questions flow (up to 5 questions with skip & finish early)
   const submitAnswer = async (value: string) => {
     const text = value.trim();
     if (!text) return;
@@ -350,13 +393,45 @@ export function DailyLogChat({
     const nextAnswers = { ...answers, [q.field]: text };
     setAnswers(nextAnswers);
 
-    if (qIndex + 1 < questions.length && qIndex + 1 < 3) {
-      setQIndex(qIndex + 1);
-      say(questions[qIndex + 1].question);
+    if (qIndex + 1 < questions.length) {
+      const nextIdx = qIndex + 1;
+      setQIndex(nextIdx);
+      const remaining = questions.length - nextIdx - 1;
+      const upNextStr = remaining === 0 ? "Final question" : `${remaining} up next`;
+      say(`[Question ${nextIdx + 1} of ${questions.length} · ${upNextStr}]\n${questions[nextIdx].question}`);
       return;
     }
+
     say("Got it — putting the log together…");
-    await runDraft(notes, nextAnswers, round);
+    await runDraft(notes, nextAnswers, 1);
+  };
+
+  const skipQuestion = async () => {
+    const q = questions[qIndex];
+    if (!q) return;
+    echo("⏭️ Skipped this question");
+    setInput("");
+    const nextAnswers = { ...answers, [q.field]: "None reported" };
+    setAnswers(nextAnswers);
+
+    if (qIndex + 1 < questions.length) {
+      const nextIdx = qIndex + 1;
+      setQIndex(nextIdx);
+      const remaining = questions.length - nextIdx - 1;
+      const upNextStr = remaining === 0 ? "Final question" : `${remaining} up next`;
+      say(`[Question ${nextIdx + 1} of ${questions.length} · ${upNextStr}]\n${questions[nextIdx].question}`);
+      return;
+    }
+
+    say("Got it — putting the log together…");
+    await runDraft(notes, nextAnswers, 1);
+  };
+
+  const finishLogNow = async () => {
+    echo("Create log now with answers so far");
+    setInput("");
+    say("Got it — compiling your log now…");
+    await runDraft(notes, answers, 1);
   };
 
   /* ------------------------------- saving ------------------------------- */
@@ -464,8 +539,8 @@ export function DailyLogChat({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent className="max-w-2xl p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-5 py-3.5 border-b border-border pr-12 min-w-0">
+      <DialogContent className="max-w-2xl p-0 gap-0 overflow-hidden max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
+        <DialogHeader className="px-5 py-3.5 border-b border-border pr-12 min-w-0 shrink-0">
           <DialogTitle className="flex items-center gap-2 text-base min-w-0">
             <ClipboardList className="size-4 text-primary shrink-0" />
             <span className="shrink-0 font-display">New daily log</span>
@@ -474,10 +549,22 @@ export function DailyLogChat({
                 · {job.label}
               </span>
             )}
+            {step === "questions" && questions.length > 0 && (
+              <span className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-primary/10 text-primary border border-primary/20 shrink-0">
+                <Sparkles className="size-3" /> Question {qIndex + 1}/{questions.length} ({questions.length - qIndex - 1} up next)
+              </span>
+            )}
           </DialogTitle>
         </DialogHeader>
 
-        <div ref={scrollRef} className="max-h-[50vh] overflow-y-auto px-5 py-4 space-y-3 min-w-0">
+        <div
+          ref={scrollRef}
+          className={
+            step === "review" || step === "saving"
+              ? "max-h-[20vh] overflow-y-auto px-5 py-3 space-y-2 min-w-0 shrink-0 bg-muted/10 border-b border-border/60"
+              : "max-h-[50vh] overflow-y-auto px-5 py-4 space-y-3 min-w-0 flex-1"
+          }
+        >
           {bubbles.map((b) => (
             <div key={b.id} className={b.role === "user" ? "flex justify-end min-w-0" : "flex min-w-0"}>
               <div
@@ -500,7 +587,7 @@ export function DailyLogChat({
 
         {/* Unified Conversational Composer across all steps */}
         {(step === "pick-job" || step === "date" || step === "note" || step === "questions") && (
-          <div className="border-t border-border p-4 space-y-2.5 bg-muted/10 w-full min-w-0">
+          <div className="border-t border-border p-4 space-y-2.5 bg-muted/10 w-full min-w-0 shrink-0">
             {/* Tap-to-answer chips */}
             {step === "pick-job" && jobOptions.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none min-w-0">
@@ -550,21 +637,53 @@ export function DailyLogChat({
               </div>
             )}
 
-            {step === "questions" && currentQuestion?.suggestions?.length ? (
-              <div className="flex flex-wrap gap-1.5 pb-1">
-                {currentQuestion.suggestions.map((s) => (
+            {step === "questions" && (
+              <div className="space-y-2 pb-1">
+                <div className="flex items-center justify-between text-[11px] font-mono px-0.5">
+                  <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <span className="size-2 rounded-full bg-primary animate-pulse" />
+                    Question {qIndex + 1} of {questions.length}
+                    <span className="text-muted-foreground font-normal">
+                      · {questions.length - qIndex - 1 === 0 ? "Final question" : `${questions.length - qIndex - 1} up next`}
+                    </span>
+                  </span>
                   <button
-                    key={s}
                     type="button"
                     disabled={busy}
-                    onClick={() => void submitAnswer(s)}
-                    className="rounded-full border border-border bg-card px-3 py-1 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50 font-medium shadow-2xs"
+                    onClick={() => void finishLogNow()}
+                    className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1 disabled:opacity-50"
+                    title="Skip remaining questions and generate log now"
                   >
-                    {s}
+                    <CheckCircle2 className="size-3.5 text-emerald-500" />
+                    <span>Create log now ({qIndex} answered)</span>
                   </button>
-                ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {currentQuestion?.suggestions?.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void submitAnswer(s)}
+                      className="rounded-full border border-border bg-card px-3 py-1 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50 font-medium shadow-2xs"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void skipQuestion()}
+                    className="rounded-full border border-dashed border-border bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition disabled:opacity-50 font-medium flex items-center gap-1 ml-auto sm:ml-0"
+                    title="Skip this question"
+                  >
+                    <ChevronRight className="size-3" />
+                    <span>Skip this question</span>
+                  </button>
+                </div>
               </div>
-            ) : null}
+            )}
 
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -635,7 +754,7 @@ export function DailyLogChat({
                       ? "Type date (e.g. Today, Yesterday) or pick date above..."
                       : step === "note"
                         ? "Crew poured the slab today, inspection passed, waiting on windows…"
-                        : "Type your answer (or tap a chip above)…"
+                        : "Type your answer (or tap a chip / skip above)…"
                 }
                 className="flex-1 min-w-0 resize-none rounded-lg border border-border bg-card px-3 py-2 text-sm focus:border-primary/50 focus:outline-none disabled:opacity-60"
               />
@@ -660,7 +779,7 @@ export function DailyLogChat({
 
         {/* Review & Post Step with Explicit Unknowns */}
         {(step === "review" || step === "saving") && (
-          <div className="border-t border-border p-4 space-y-3 w-full min-w-0">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 w-full min-w-0">
             <div className="flex items-center justify-between gap-2 min-w-0">
               <label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 shrink-0">
                 <CheckCircle2 className="size-3.5 text-emerald-500" />
@@ -670,11 +789,11 @@ export function DailyLogChat({
             </div>
 
             <textarea
-              rows={6}
+              rows={3}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}
               disabled={step === "saving"}
-              className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm leading-relaxed focus:border-primary/50 focus:outline-none disabled:opacity-60"
+              className="w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm leading-relaxed focus:border-primary/50 focus:outline-none disabled:opacity-60 min-h-[64px]"
             />
 
             {/* Explicit Unknowns Structured Record Display */}
@@ -752,7 +871,7 @@ export function DailyLogChat({
               </p>
             )}
 
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="sticky bottom-0 bg-card/95 backdrop-blur-xs py-2.5 -mx-4 -mb-4 px-4 border-t border-border flex justify-end gap-2 shrink-0 z-10">
               <button
                 type="button"
                 onClick={() => setStep("note")}
@@ -765,7 +884,7 @@ export function DailyLogChat({
                 type="button"
                 onClick={() => void save()}
                 disabled={step === "saving"}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-60 shadow-sm"
               >
                 {step === "saving" ? (
                   <>

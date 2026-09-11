@@ -26,9 +26,12 @@ import {
   Calendar,
   Hash,
   ShieldAlert,
+  RefreshCw,
 } from "lucide-react";
 import {
   extractDocumentDataWithGeminiPro,
+  getStoredExtraction,
+  saveStoredExtraction,
   postExtractedLinesToEstimate,
   postExtractedLinesToProjectActuals,
   getOrCreateEstimateForDeal,
@@ -111,32 +114,39 @@ export function DocumentExtractionModal({
   const [isPosting, setIsPosting] = useState(false);
 
   useEffect(() => {
-    setItems([]);
-    setDocMeta({
-      detectedType: undefined,
-      vendor: null,
-      docDate: null,
-      docNumber: null,
-      subtotal: null,
-      tax: null,
-      discount: null,
-      freight: null,
-      grandTotal: null,
-      blueprintSpecs: null,
-      contractSpecs: null,
-      customFields: [],
-      isRelevant: true,
-      irrelevanceReason: null,
-    });
     if (projectId) setTargetDestination("project");
     else setTargetDestination("estimate");
 
-    if (open && docId) {
-      handleRunExtraction();
+    if (open && (docId || docName)) {
+      // 1. Check if we already have auto-extracted data in cache (instant load)
+      const cached = getStoredExtraction(docId) || getStoredExtraction(docName);
+      if (cached && cached.items && cached.items.length > 0) {
+        setItems(cached.items);
+        setDocMeta({
+          detectedType: cached.detectedType,
+          vendor: cached.vendor,
+          docDate: cached.docDate,
+          docNumber: cached.docNumber,
+          subtotal: cached.subtotal ?? null,
+          tax: cached.taxPct ?? null,
+          discount: cached.discount ?? null,
+          freight: cached.freight ?? null,
+          grandTotal: cached.grandTotal ?? null,
+          blueprintSpecs: cached.blueprintSpecs,
+          contractSpecs: cached.contractSpecs,
+          customFields: cached.customFields || [],
+          isRelevant: cached.isRelevant,
+          irrelevanceReason: cached.irrelevanceReason,
+        });
+        setIsExtracting(false);
+      } else {
+        // 2. Not cached yet: run extraction
+        handleRunExtraction();
+      }
     }
-  }, [open, docId, projectId]);
+  }, [open, docId, docName, projectId]);
 
-  const handleRunExtraction = async () => {
+  const handleRunExtraction = async (forceRefresh = false) => {
     setIsExtracting(true);
     try {
       const data = await extractDocumentDataWithGeminiPro({
@@ -146,6 +156,7 @@ export function DocumentExtractionModal({
         storagePath,
         docCategory: category,
       });
+      saveStoredExtraction(docId, data, docName);
       setItems(data.items);
       setDocMeta({
         detectedType: data.detectedType,
@@ -163,6 +174,9 @@ export function DocumentExtractionModal({
         isRelevant: data.isRelevant,
         irrelevanceReason: data.irrelevanceReason,
       });
+      if (forceRefresh) {
+        toast.success("Document re-extracted");
+      }
     } catch (err) {
       toast.error("Failed to extract line items from document.");
     } finally {
@@ -332,15 +346,33 @@ export function DocumentExtractionModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[95vw] sm:max-w-5xl lg:max-w-6xl rounded-2xl p-6 bg-card border border-border shadow-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
               <Sparkles className="size-5 text-amber-500" /> Extracted Financial Lines & Spine Routing
             </DialogTitle>
-            {docMeta.detectedType && (
-              <Badge variant="outline" className="font-mono text-[10px] uppercase text-primary border-primary/30">
-                {docMeta.detectedType.replace(/_/g, " ")}
-              </Badge>
-            )}
+            <div className="flex items-center gap-2">
+              {!isExtracting && items.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center gap-1">
+                  <CheckCircle2 className="size-3" /> Auto-Extracted
+                </span>
+              )}
+              {docMeta.detectedType && (
+                <Badge variant="outline" className="font-mono text-[10px] uppercase text-primary border-primary/30">
+                  {docMeta.detectedType.replace(/_/g, " ")}
+                </Badge>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleRunExtraction(true)}
+                disabled={isExtracting}
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                title="Re-run AI extraction"
+              >
+                <RefreshCw className={`size-3 ${isExtracting ? "animate-spin" : ""}`} />
+                <span>Re-extract</span>
+              </Button>
+            </div>
           </div>
           <DialogDescription className="text-xs text-muted-foreground flex items-center gap-1.5 pt-1">
             <FileText className="size-3.5 text-primary shrink-0" />

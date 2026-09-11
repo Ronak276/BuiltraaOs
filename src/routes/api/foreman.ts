@@ -43,6 +43,11 @@ PORTFOLIO ANALYST: You are also the account's project manager, head of finance, 
 - Be precise with numbers and always state the source ("from the Aug 12 estimate", "from the construction schedule"). If a record doesn't exist yet (no estimate, no schedule), say so plainly instead of estimating.
 - Keep data answers short and readable: a one-line headline, then a few plain bullets. Never a table.
 
+DOCUMENT UPLOADS: When the user asks to upload a document, file, plan, blueprint, drawing, invoice, bill, permit, or contract (e.g. "I want to upload a document", "upload a file", "add a plan"):
+1. If the user did not specify which project/deal, call prompt_document_upload without a project_id. The tool will return their active projects and deals.
+2. Present the projects as a simple numbered list, one per line (e.g. 1. 1194 W Harriet St: feasibility) and tell them they can select one from the card below or reply with the number.
+3. If the user mentions a specific project/deal (or when they reply with their selection), call prompt_document_upload with that project_id or project_name. Confirm in one short line that they can drop or browse their file in the upload card below.
+
 REPORTS: After any substantive answer — anything with data, numbers, a task list or an analysis — end with one short closing line offering the PDF, e.g. "Want this as a PDF? Tap Download PDF below." Do not offer it after a one-word acknowledgement, a clarifying question, or an order-flow step.
 
 VOICE & FORMATTING (always):
@@ -286,6 +291,30 @@ const TOOLS = [
       required: ["vendor_id", "target", "work_match"],
     },
   },
+  {
+    name: "prompt_document_upload",
+    description:
+      "Initiate document upload flow. If project_id or project_name is provided, pre-selects that project for upload. Otherwise, fetches the user's projects and deals and presents them for the user to select. Activates the in-chat document upload card.",
+    input_schema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", description: "Optional project or deal ID to upload to if specified." },
+        project_name: { type: "string", description: "Optional property address or project name if specified." },
+        category: {
+          type: "string",
+          enum: [
+            "Blueprints & Plans",
+            "Permits & Compliance",
+            "Contracts & Legal",
+            "Surveys & Environmental",
+            "Estimates & Invoices",
+            "Other",
+          ],
+          description: "Optional document category if specified.",
+        },
+      },
+    },
+  },
   ...ANALYTICS_TOOLS,
 ];
 
@@ -396,6 +425,87 @@ function priceLineItems(args: {
   return { line_items: items, total };
 }
 
+async function getUserProjectUploadOptions(supabase: any) {
+  const [dealsRes, projectsRes] = await Promise.all([
+    supabase
+      .from("deals")
+      .select("id, address, city, state, status, project_id")
+      .order("created_at", { ascending: false })
+      .limit(30),
+    supabase
+      .from("projects")
+      .select("id, name, status, phase, deal_id, current_phase")
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
+
+  const deals = (dealsRes.data ?? []) as Array<{
+    id: string;
+    address: string | null;
+    city: string | null;
+    state: string | null;
+    status: string | null;
+    project_id: string | null;
+  }>;
+  const projects = (projectsRes.data ?? []) as Array<{
+    id: string;
+    name: string | null;
+    status: string | null;
+    phase: string | null;
+    deal_id: string | null;
+    current_phase: string | null;
+  }>;
+
+  const options: Array<{
+    id: string;
+    deal_id: string | null;
+    project_id: string | null;
+    name: string;
+    address: string | null;
+    status: string | null;
+    phase: string | null;
+    type: "deal" | "project";
+  }> = [];
+
+  const seenDealIds = new Set<string>();
+
+  // Add active construction projects first
+  for (const p of projects) {
+    const linkedDeal = deals.find((d) => d.id === p.deal_id || d.project_id === p.id);
+    if (linkedDeal) seenDealIds.add(linkedDeal.id);
+    const displayName = p.name || linkedDeal?.address || "Untitled Project";
+    options.push({
+      id: linkedDeal?.id || p.id,
+      deal_id: linkedDeal?.id || p.deal_id || null,
+      project_id: p.id,
+      name: displayName,
+      address: linkedDeal?.address || p.name || null,
+      status: p.status || linkedDeal?.status || "Active",
+      phase: p.current_phase || p.phase || null,
+      type: "project",
+    });
+  }
+
+  // Add pipeline deals that don't have a separate project row yet
+  for (const d of deals) {
+    if (!seenDealIds.has(d.id)) {
+      const fullAddr = [d.address, d.city, d.state].filter(Boolean).join(", ") || "Untitled Property";
+      options.push({
+        id: d.id,
+        deal_id: d.id,
+        project_id: d.project_id || null,
+        name: fullAddr,
+        address: d.address || null,
+        status: d.status || "Pipeline",
+        phase: null,
+        type: "deal",
+      });
+    }
+  }
+
+  return options;
+}
+
 
 export const Route = createFileRoute("/api/foreman")({
   server: {
@@ -446,6 +556,86 @@ export const Route = createFileRoute("/api/foreman")({
           // Fallback deal creation when Claude API key is not configured in database or env
           const lastUserMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
           const rawText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
+
+          // Fallback document upload handling when Claude API key is not configured
+          const isDocUploadIntent =
+            /\b(upload|add|attach|store)\s+(a\s+)?(document|file|plan|blueprint|drawing|pdf|invoice|bill|receipt|contract|permit)\b/i.test(rawText) ||
+            /\b(document\s+upload|upload\s+doc|upload\s+document)\b/i.test(rawText) ||
+            /^upload(\s+to\s+.*)?$/i.test(rawText.trim());
+
+          const prevAssistantMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "assistant");
+          const prevAssistantText = typeof prevAssistantMsg?.content === "string" ? prevAssistantMsg.content : "";
+          const wasPromptingDocUpload = prevAssistantText.includes("upload the document to") || prevAssistantText.includes("upload documents to");
+
+          if (isDocUploadIntent || wasPromptingDocUpload) {
+            const projectOptions = await getUserProjectUploadOptions(supabase);
+            let selectedProj: typeof projectOptions[0] | undefined;
+
+            // Check if user replied with a number (e.g. "1", "2", "#1")
+            const numMatch = rawText.match(/^\s*#?(\d+)\s*$/);
+            if (numMatch) {
+              const idx = parseInt(numMatch[1], 10) - 1;
+              if (idx >= 0 && idx < projectOptions.length) {
+                selectedProj = projectOptions[idx];
+              }
+            }
+
+            if (!selectedProj) {
+              selectedProj = projectOptions.find((p) => {
+                const nameLow = p.name.toLowerCase();
+                const addrLow = (p.address || "").toLowerCase();
+                return (
+                  (nameLow.length > 2 && rawText.toLowerCase().includes(nameLow)) ||
+                  (addrLow.length > 3 && rawText.toLowerCase().includes(addrLow)) ||
+                  p.id === rawText.trim()
+                );
+              });
+            }
+
+            if (selectedProj) {
+              return Response.json({
+                text: `Ready to upload a document to **${selectedProj.name}**.\n\nPlease select or drop your document in the card below.`,
+                created_deal_id: null,
+                queued_feasibility_deal_id: null,
+                draft_order_id: null,
+                confirmed_order_id: null,
+                created_estimate_id: null,
+                document_upload_prompt: {
+                  projects: projectOptions,
+                  selected_project_id: selectedProj.id,
+                },
+              });
+            }
+
+            if (projectOptions.length === 0) {
+              return Response.json({
+                text: `I can help you upload documents, but you don't have any projects or deals created yet.\n\nTell me an address first (e.g. "Add deal 123 Main St") and I'll set up your project vault!`,
+                created_deal_id: null,
+                queued_feasibility_deal_id: null,
+                draft_order_id: null,
+                confirmed_order_id: null,
+                created_estimate_id: null,
+                document_upload_prompt: null,
+              });
+            }
+
+            const listText = projectOptions
+              .map((p, idx) => `${idx + 1}. **${p.name}**${p.phase ? `: ${p.phase}` : p.status ? `: ${p.status}` : ""}`)
+              .join("\n");
+
+            return Response.json({
+              text: `Which project would you like to upload the document to?\n\n${listText}\n\nYou can select one directly from the card below or reply with the project number or name.`,
+              created_deal_id: null,
+              queued_feasibility_deal_id: null,
+              draft_order_id: null,
+              confirmed_order_id: null,
+              created_estimate_id: null,
+              document_upload_prompt: {
+                projects: projectOptions,
+                selected_project_id: null,
+              },
+            });
+          }
 
           // Check if it's a request to run feasibility on an existing deal ID
           const dealIdMatch = rawText.match(/\bdeal[-_ ]?id\s*[:=]?\s*([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i) ||
@@ -555,6 +745,7 @@ export const Route = createFileRoute("/api/foreman")({
         let queuedFeasibilityDealId: string | null = null;
         let createdEstimateId: string | null = null;
         let justCreatedDealId: string | null = null;
+        let documentUploadPrompt: any = null;
         let finalText = "";
 
         for (let i = 0; i < 10; i++) {
@@ -927,6 +1118,44 @@ export const Route = createFileRoute("/api/foreman")({
                 }
 
                 out = { estimate_items_updated: estimateItems, schedule_tasks_updated: scheduleTasks };
+              } else if (block.name === "prompt_document_upload") {
+                const input = (block.input ?? {}) as {
+                  project_id?: string;
+                  project_name?: string;
+                  category?: string;
+                };
+                const projectOptions = await getUserProjectUploadOptions(supabase);
+                let matchedId: string | null = input.project_id ?? null;
+                if (!matchedId && input.project_name) {
+                  const target = input.project_name.toLowerCase().trim();
+                  const match = projectOptions.find(
+                    (p) =>
+                      p.name.toLowerCase().includes(target) ||
+                      (p.address && p.address.toLowerCase().includes(target)) ||
+                      p.id === target
+                  );
+                  if (match) matchedId = match.id;
+                }
+
+                documentUploadPrompt = {
+                  projects: projectOptions,
+                  selected_project_id: matchedId,
+                  category: input.category ?? null,
+                };
+
+                out = {
+                  ok: true,
+                  projects_count: projectOptions.length,
+                  projects: projectOptions.map((p, i) => ({
+                    index: i + 1,
+                    id: p.id,
+                    name: p.name,
+                    status: p.status,
+                    phase: p.phase,
+                  })),
+                  selected_project_id: matchedId,
+                  selected_project: matchedId ? projectOptions.find((p) => p.id === matchedId)?.name : null,
+                };
               } else if (ANALYTICS_TOOL_NAMES.has(block.name!)) {
                 out = await runAnalyticsTool(block.name!, block.input, supabase);
               } else {
@@ -959,6 +1188,7 @@ export const Route = createFileRoute("/api/foreman")({
           draft_order_id: lastDraftOrderId,
           confirmed_order_id: lastConfirmedOrderId,
           created_estimate_id: createdEstimateId,
+          document_upload_prompt: documentUploadPrompt,
         });
       },
     },
