@@ -2,6 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
+import { usePermissions } from "@/hooks/use-permissions";
+import type { PermissionKey } from "@/lib/permissions";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -18,8 +20,15 @@ import {
   CheckCircle2,
   Sparkles,
   Lock,
+  ShieldCheck,
+  CalendarDays,
+  Timer,
 } from "lucide-react";
 import { CompanyProfilePane } from "@/components/settings/company-profile";
+import { CompliancePane } from "@/components/settings/compliance";
+import { WorkdaysPane } from "@/components/settings/workdays";
+import { TimeManagementPane } from "@/components/settings/time-management";
+import { Subscriptions } from "@/components/settings/subscriptions";
 import { TeamMembersPane } from "@/components/settings/team-members";
 import { ServicesCatalogPane } from "@/components/settings/services-catalog";
 import { VendorsDirectoryPane } from "@/components/settings/vendors-directory";
@@ -35,11 +44,17 @@ export const Route = createFileRoute("/_authenticated/settings")({
 
 type TabId =
   | "profile" | "billing" | "notifications"
-  | "company" | "team"
+  | "company" | "compliance" | "workdays" | "time" | "team"
   | "services" | "vendors" | "estimate-defaults"
   | "pipedrive" | "stripe" | "ai";
 
-type TabDef = { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> };
+type TabDef = {
+  id: TabId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  /** Restricted areas — only shown when the person's role allows it. */
+  needs?: PermissionKey;
+};
 type Group = { label: string; items: TabDef[] };
 
 const GROUPS: Group[] = [
@@ -47,22 +62,25 @@ const GROUPS: Group[] = [
     label: "Account",
     items: [
       { id: "profile", label: "My Profile", icon: User },
-      { id: "billing", label: "Membership & Billing", icon: CreditCard },
+      { id: "billing", label: "Subscriptions", icon: CreditCard, needs: "billing" },
       { id: "notifications", label: "Notifications", icon: Bell },
     ],
   },
   {
     label: "Company",
     items: [
-      { id: "company", label: "Company Profile", icon: Building2 },
-      { id: "team", label: "Team Members", icon: Users },
+      { id: "company", label: "Company Profile", icon: Building2, needs: "company_settings" },
+      { id: "compliance", label: "Licenses & Insurance", icon: ShieldCheck, needs: "company_settings" },
+      { id: "workdays", label: "Workdays & Holidays", icon: CalendarDays, needs: "company_settings" },
+      { id: "time", label: "Time Management", icon: Timer, needs: "time_management" },
+      { id: "team", label: "Team Members", icon: Users, needs: "team_manage" },
     ],
   },
   {
     label: "Platform",
     items: [
       { id: "services", label: "Services & Pricing", icon: Wrench },
-      { id: "vendors", label: "Vendors", icon: Truck },
+      { id: "vendors", label: "Vendors", icon: Truck, needs: "vendors_manage" },
       { id: "estimate-defaults", label: "Estimate & Cash-Flow Defaults", icon: Calculator },
     ],
   },
@@ -78,6 +96,15 @@ const GROUPS: Group[] = [
 
 function SettingsPage() {
   const [tab, setTab] = useState<TabId>("profile");
+  const { can } = usePermissions();
+
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => !i.needs || can[i.needs]),
+  })).filter((g) => g.items.length > 0);
+
+  const allowed = groups.some((g) => g.items.some((i) => i.id === tab));
+  const visibleTab: TabId = allowed ? tab : "profile";
 
   return (
     <>
@@ -87,14 +114,14 @@ function SettingsPage() {
           {/* ============ LEFT SUB-NAV ============ */}
           <aside className="lg:sticky lg:top-6 self-start">
             <nav className="space-y-6">
-              {GROUPS.map((g) => (
+              {groups.map((g) => (
                 <div key={g.label}>
                   <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground px-3 mb-2">
                     {g.label}
                   </div>
                   <ul className="space-y-0.5">
                     {g.items.map((item) => {
-                      const active = tab === item.id;
+                      const active = visibleTab === item.id;
                       return (
                         <li key={item.id}>
                           <button
@@ -119,17 +146,20 @@ function SettingsPage() {
 
           {/* ============ MAIN PANE ============ */}
           <main className="min-w-0">
-            {tab === "profile" && <MyProfile />}
-            {tab === "billing" && <MembershipBilling />}
-            {tab === "notifications" && <ComingSoon title="Notifications" body="Choose what email and in-app alerts you receive." icon={Bell} />}
-            {tab === "company" && <CompanyProfilePane />}
-            {tab === "team" && <TeamMembersPane />}
-            {tab === "services" && <ServicesCatalogPane />}
-            {tab === "vendors" && <VendorsDirectoryPane />}
-            {tab === "estimate-defaults" && <EstimateDefaultsPane />}
-            {tab === "pipedrive" && <PipedrivePane />}
-            {tab === "stripe" && <StripePane />}
-            {tab === "ai" && <AIPane />}
+            {visibleTab === "profile" && <MyProfile />}
+            {visibleTab === "billing" && <Subscriptions />}
+            {visibleTab === "notifications" && <ComingSoon title="Notifications" body="Choose what email and in-app alerts you receive." icon={Bell} />}
+            {visibleTab === "company" && <CompanyProfilePane />}
+            {visibleTab === "compliance" && <CompliancePane />}
+            {visibleTab === "workdays" && <WorkdaysPane />}
+            {visibleTab === "time" && <TimeManagementPane />}
+            {visibleTab === "team" && <TeamMembersPane />}
+            {visibleTab === "services" && <ServicesCatalogPane />}
+            {visibleTab === "vendors" && <VendorsDirectoryPane />}
+            {visibleTab === "estimate-defaults" && <EstimateDefaultsPane />}
+            {visibleTab === "pipedrive" && <PipedrivePane />}
+            {visibleTab === "stripe" && <StripePane />}
+            {visibleTab === "ai" && <AIPane />}
           </main>
         </div>
       </div>
@@ -312,178 +342,6 @@ function MyProfile() {
 /* ============================================================
    MEMBERSHIP & BILLING
    ============================================================ */
-type Plan = {
-  id: "starter" | "pro" | "team";
-  name: string;
-  price: string;
-  cadence: string;
-  blurb: string;
-  features: string[];
-  highlight?: boolean;
-};
-
-const PLANS: Plan[] = [
-  {
-    id: "starter",
-    name: "Starter",
-    price: "Free",
-    cadence: "during launch",
-    blurb: "Everything you need to evaluate your first deals.",
-    features: [
-      "Up to 3 active deals",
-      "Feasibility Lite",
-      "1 user",
-      "Marketplace access",
-    ],
-  },
-  {
-    id: "pro",
-    name: "Pro",
-    price: "$79",
-    cadence: "/ month",
-    blurb: "For active developers running multiple deals at once.",
-    features: [
-      "Unlimited deals & projects",
-      "Feasibility Enhanced + Dev Memos",
-      "Pro-forma & Capital Pitch Decks",
-      "Document vault & contract extraction",
-      "Up to 3 users",
-    ],
-    highlight: true,
-  },
-  {
-    id: "team",
-    name: "Team",
-    price: "$249",
-    cadence: "/ month",
-    blurb: "Builders and GCs coordinating across a portfolio.",
-    features: [
-      "Everything in Pro",
-      "Unlimited users",
-      "Project scheduling & cash-flow",
-      "Vendor & estimate tooling",
-      "Priority support",
-    ],
-  },
-];
-
-function MembershipBilling() {
-  const currentPlan: Plan["id"] = "starter";
-  const current = useMemo(() => PLANS.find((p) => p.id === currentPlan)!, [currentPlan]);
-
-  return (
-    <div className="space-y-6">
-      <PaneHeader title="Membership & Billing" subtitle="Your plan, features, and payment methods." />
-
-      {/* Current Plan */}
-      <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Current Plan</div>
-            <h3 className="font-display font-bold text-2xl mt-1">{current.name}</h3>
-            <p className="text-sm text-muted-foreground mt-1">{current.blurb}</p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-emerald-700 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20">
-            <CheckCircle2 className="size-3" /> Active
-          </span>
-        </div>
-        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 mt-4">
-          {current.features.map((f) => (
-            <li key={f} className="flex items-start gap-2 text-sm text-foreground">
-              <CheckCircle2 className="size-4 text-primary shrink-0 mt-0.5" /> {f}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-5 flex items-center gap-3 p-3 rounded-xl bg-accent-amber/10 border border-accent-amber/30">
-          <Sparkles className="size-4 text-accent-amber shrink-0" />
-          <p className="text-xs text-foreground">
-            All Pro and Team features are currently available during launch — pricing tiers shown here are display-only.
-          </p>
-        </div>
-      </Card>
-
-      {/* Available Plans */}
-      <div>
-        <h2 className="font-display font-bold text-lg mb-3">Available Plans</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {PLANS.map((p) => {
-            const isCurrent = p.id === currentPlan;
-            return (
-              <div
-                key={p.id}
-                className={`relative bg-card border rounded-2xl p-6 shadow-sm flex flex-col ${
-                  p.highlight ? "border-accent-amber/60 ring-1 ring-accent-amber/30" : "border-border"
-                }`}
-              >
-                {p.highlight && (
-                  <span className="absolute -top-2.5 left-6 bg-accent-amber text-background text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded-full">
-                    Most popular
-                  </span>
-                )}
-                <div className="font-display font-bold text-lg">{p.name}</div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="font-display font-bold text-3xl text-foreground">{p.price}</span>
-                  <span className="text-xs font-mono text-muted-foreground">{p.cadence}</span>
-                </div>
-                <p className="text-xs text-muted-foreground mt-2 min-h-[2.5rem]">{p.blurb}</p>
-
-                <ul className="mt-4 space-y-2 flex-1">
-                  {p.features.map((f) => (
-                    <li key={f} className="flex items-start gap-2 text-xs text-foreground">
-                      <CheckCircle2 className="size-3.5 text-primary shrink-0 mt-0.5" /> {f}
-                    </li>
-                  ))}
-                </ul>
-
-                <button
-                  disabled={isCurrent}
-                  onClick={() => toast.message("Tiers are display-only during launch — all features are unlocked.")}
-                  className={`mt-5 w-full px-4 py-2.5 rounded-lg font-display font-bold text-xs uppercase tracking-wider transition ${
-                    isCurrent
-                      ? "bg-muted text-muted-foreground cursor-default"
-                      : p.highlight
-                      ? "bg-accent-amber text-background hover:opacity-90"
-                      : "bg-primary text-primary-foreground hover:bg-primary/90"
-                  }`}
-                >
-                  {isCurrent ? "Current Plan" : "Upgrade"}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Payment Method */}
-      <Card>
-        <CardTitle icon={CreditCard}>Payment Method</CardTitle>
-        <div className="flex items-center justify-between gap-4 flex-wrap p-5 border border-dashed border-border rounded-xl bg-muted/20">
-          <div>
-            <div className="text-sm font-medium">No payment method on file</div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Add a card to upgrade when paid plans go live.
-            </p>
-          </div>
-          <button
-            onClick={() => toast.message("Payment methods open when paid tiers launch.")}
-            className="px-4 py-2 rounded-lg border border-border bg-background hover:border-primary/40 text-xs font-display font-bold uppercase tracking-wider"
-          >
-            + Add Payment Method
-          </button>
-        </div>
-      </Card>
-
-      {/* Billing History */}
-      <Card>
-        <CardTitle icon={CreditCard}>Billing History</CardTitle>
-        <div className="text-center py-8 text-sm text-muted-foreground">
-          No invoices yet. You're on the Starter plan.
-        </div>
-      </Card>
-    </div>
-  );
-}
-
 /* ============================================================
    SHARED PIECES
    ============================================================ */

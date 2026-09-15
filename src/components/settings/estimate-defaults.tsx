@@ -19,6 +19,7 @@ type Defaults = {
   material_split_first: number;
   material_split_second: number;
   vendor_net_terms_days: number;
+  material_lead_days: number;
   draw_funding_lag_days: number;
 };
 
@@ -31,6 +32,7 @@ const DEFAULTS: Defaults = {
   material_split_first: 50,
   material_split_second: 50,
   vendor_net_terms_days: 15,
+  material_lead_days: 5,
   draw_funding_lag_days: 7,
 };
 
@@ -59,6 +61,7 @@ export function EstimateDefaultsPane() {
         material_split_first: Number(data.material_split_first),
         material_split_second: Number(data.material_split_second),
         vendor_net_terms_days: Number(data.vendor_net_terms_days),
+        material_lead_days: Number(data.material_lead_days ?? 5),
         draw_funding_lag_days: Number(data.draw_funding_lag_days),
       } as Defaults;
     },
@@ -143,8 +146,11 @@ export function EstimateDefaultsPane() {
             <Info className="size-3.5" /> Material split adds to {matSum}% — should equal 100%.
           </p>
         )}
-        <Field label="Vendor net terms (days)" hint="Default payment terms to vendors">
+        <Field label="Vendor net terms (days)" hint="Used when a vendor has no terms on file">
           <NumInput value={form.vendor_net_terms_days} onChange={(v) => set("vendor_net_terms_days", v)} suffix="days" />
+        </Field>
+        <Field label="Material lead (days before delivery)" hint="How early material money must be in hand when the vendor has no terms on file">
+          <NumInput value={form.material_lead_days} onChange={(v) => set("material_lead_days", v)} suffix="days" />
         </Field>
         <Field label="Draw funding lag (days)" hint="Bank funding delay built into the draw schedule">
           <NumInput value={form.draw_funding_lag_days} onChange={(v) => set("draw_funding_lag_days", v)} suffix="days" />

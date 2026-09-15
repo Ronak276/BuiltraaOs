@@ -1,15 +1,18 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import {
-  Users, UserPlus, Crown, Shield, User as UserIcon, X, MoreVertical, Mail, Clock,
+  Users, UserPlus, Crown, Shield, User as UserIcon, X, Mail, Clock,
+  ChevronDown, ChevronRight, ArrowLeft, Info,
 } from "lucide-react";
 import { confirm } from "@/components/confirm-dialog";
 import { PaneHeader, EmptyState } from "./shared";
+import {
+  type CompanyRole, type PermissionKey, type PermissionMap,
+  ASSIGNABLE_ROLES, PERMISSION_GROUPS, ROLE_DESC, ROLE_LABEL, ROLE_PRESET, resolvePermissions,
+} from "@/lib/permissions";
 
-
-type Role = "super_admin" | "admin" | "member";
 type Status = "pending" | "active" | "disabled";
 
 type Member = {
@@ -17,34 +20,25 @@ type Member = {
   company_id: string;
   user_id: string | null;
   email: string;
-  role: Role;
+  display_name: string | null;
+  role: CompanyRole;
   status: Status;
+  permissions: PermissionMap | null;
   invited_at: string;
   joined_at: string | null;
 };
 
-const ROLE_LABEL: Record<Role, string> = {
-  super_admin: "Super Admin",
-  admin: "Admin",
-  member: "Member",
-};
-
-const ROLE_ICON: Record<Role, React.ComponentType<{ className?: string }>> = {
+const ROLE_ICON: Record<CompanyRole, React.ComponentType<{ className?: string }>> = {
   super_admin: Crown,
   admin: Shield,
   member: UserIcon,
-};
-
-const ROLE_DESC: Record<Role, string> = {
-  super_admin: "Full access to everything, including billing and team.",
-  admin: "Manage deals, projects, and estimates. No billing.",
-  member: "View and contribute to assigned work.",
+  limited: UserIcon,
 };
 
 export function TeamMembersPane() {
   const qc = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const { data: ctx } = useQuery({
     queryKey: ["company"],
@@ -61,7 +55,7 @@ export function TeamMembersPane() {
     },
   });
 
-  const companyId = ctx?.company?.id;
+  const companyId = ctx?.company?.id as string | undefined;
   const ownerEmail = ctx?.user?.email ?? "";
 
   const { data: members = [] } = useQuery({
@@ -74,52 +68,36 @@ export function TeamMembersPane() {
         .eq("company_id", companyId!)
         .order("invited_at", { ascending: false });
       if (error) throw error;
-      return (data ?? []) as Member[];
+      return (data ?? []) as unknown as Member[];
     },
   });
 
-  // Owner is always shown first as a synthetic "Super Admin / Active" row
-  const rows = useMemo(() => {
-    const ownerRow: Member = {
-      id: "__owner__",
-      company_id: companyId ?? "",
-      user_id: ctx?.user?.id ?? null,
-      email: ownerEmail,
-      role: "super_admin",
-      status: "active",
-      invited_at: "",
-      joined_at: ctx?.user?.created_at ?? null,
-    };
-    return [ownerRow, ...members];
-  }, [members, companyId, ownerEmail, ctx]);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["company_members", companyId] });
 
-  const counts = useMemo(() => {
-    const admin = rows.filter((m) => m.role === "super_admin" || m.role === "admin").length;
-    const member = rows.filter((m) => m.role === "member").length;
-    return { admin, member };
-  }, [rows]);
+  const editing = members.find((m) => m.id === editingId) ?? null;
 
-  const updateRow = async (id: string, patch: Partial<Member>) => {
-    const { error } = await supabase.from("company_members").update(patch).eq("id", id);
-    if (error) toast.error(error.message);
-    else { qc.invalidateQueries({ queryKey: ["company_members", companyId] }); }
-    setMenuFor(null);
-  };
+  const counts = useMemo(() => ({
+    people: members.length + 1,
+    pending: members.filter((m) => m.status === "pending").length,
+  }), [members]);
 
-  const removeRow = async (id: string) => {
-    if (!(await confirm({ title: "Remove team member?", confirmLabel: "Remove", destructive: true }))) return;
-    const { error } = await supabase.from("company_members").delete().eq("id", id);
-    if (error) toast.error(error.message);
-    else { qc.invalidateQueries({ queryKey: ["company_members", companyId] }); toast.success("Removed"); }
-    setMenuFor(null);
-  };
+  if (editing) {
+    return (
+      <MemberEditor
+        member={editing}
+        onBack={() => setEditingId(null)}
+        onSaved={() => { refresh(); setEditingId(null); }}
+        onRemoved={() => { refresh(); setEditingId(null); }}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
       <PaneHeader
         icon={Users}
         title="Team Members"
-        subtitle="Invite teammates, set roles, and manage access to your workspace."
+        subtitle="Everyone here works in the same account — same deals, schedules and estimates. Roles decide who sees the money and company side."
         actions={
           <button
             onClick={() => setInviteOpen(true)}
@@ -130,106 +108,35 @@ export function TeamMembersPane() {
         }
       />
 
-      {/* Seat counters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <SeatCard label="Admin seats used" count={counts.admin} icon={Shield} accent />
-        <SeatCard label="Member seats used" count={counts.member} icon={Users} />
+        <StatCard label="People on the account" count={counts.people} icon={Users} />
+        <StatCard label="Invites waiting" count={counts.pending} icon={Clock} accent />
       </div>
 
-
-      {/* Table */}
       <div className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
-        <div className="hidden md:grid grid-cols-[1.5fr_1.5fr_1fr_1fr_1fr_40px] gap-4 px-5 py-3 border-b border-border/60 bg-muted/30 text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
-          <div>Name</div>
-          <div>Email</div>
-          <div>Role</div>
-          <div>Status</div>
-          <div>Invite Date</div>
-          <div></div>
+        <div className="hidden md:grid grid-cols-[1.4fr_1.6fr_1fr_1fr_0.9fr] gap-4 px-5 py-3 border-b border-border/60 bg-muted/30 text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
+          <div>Name</div><div>Email</div><div>Role</div><div>Status</div><div>Invited</div>
         </div>
         <ul className="divide-y divide-border/60">
-          {rows.map((m) => {
-            const RoleIcon = ROLE_ICON[m.role];
-            const isOwner = m.id === "__owner__";
-            return (
-              <li
-                key={m.id}
-                className="grid grid-cols-1 md:grid-cols-[1.5fr_1.5fr_1fr_1fr_1fr_40px] gap-4 px-5 py-4 items-center"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="size-9 rounded-full bg-primary/10 text-primary grid place-items-center font-display font-bold text-sm shrink-0">
-                    {m.email.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium truncate">{m.email.split("@")[0]}</div>
-                    {isOwner && (
-                      <div className="text-[10px] font-mono uppercase tracking-widest text-accent-amber">Owner</div>
-                    )}
-                  </div>
-                </div>
-                <div className="text-sm text-muted-foreground truncate flex items-center gap-1.5">
-                  <Mail className="size-3 shrink-0" /> {m.email}
-                </div>
-                <div>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-1 rounded-md bg-muted text-foreground">
-                    <RoleIcon className="size-3" /> {ROLE_LABEL[m.role]}
-                  </span>
-                </div>
-                <div>
-                  <StatusPill status={m.status} />
-                </div>
-                <div className="text-[11px] font-mono text-muted-foreground">
-                  {m.invited_at ? new Date(m.invited_at).toLocaleDateString() : "—"}
-                </div>
-                <div className="relative justify-self-end">
-                  {!isOwner && (
-                    <>
-                      <button
-                        onClick={() => setMenuFor(menuFor === m.id ? null : m.id)}
-                        className="size-8 grid place-items-center rounded-lg hover:bg-muted text-muted-foreground"
-                        aria-label="Member actions"
-                      >
-                        <MoreVertical className="size-4" />
-                      </button>
-                      {menuFor === m.id && (
-                        <div
-                          className="absolute right-0 top-9 z-10 w-48 bg-card border border-border rounded-xl shadow-lg py-1.5 text-sm"
-                          onMouseLeave={() => setMenuFor(null)}
-                        >
-                          <MenuLabel>Change role</MenuLabel>
-                          {(["super_admin", "admin", "member"] as Role[]).map((r) => (
-                            <button
-                              key={r}
-                              onClick={() => updateRow(m.id, { role: r })}
-                              className={`w-full text-left px-3 py-1.5 hover:bg-muted text-xs flex items-center gap-2 ${m.role === r ? "text-primary font-semibold" : ""}`}
-                            >
-                              {ROLE_LABEL[r]}
-                            </button>
-                          ))}
-                          <div className="border-t border-border/60 my-1" />
-                          {m.status === "active" ? (
-                            <button onClick={() => updateRow(m.id, { status: "disabled" })}
-                              className="w-full text-left px-3 py-1.5 hover:bg-muted text-xs">
-                              Disable access
-                            </button>
-                          ) : (
-                            <button onClick={() => updateRow(m.id, { status: "active", joined_at: new Date().toISOString() })}
-                              className="w-full text-left px-3 py-1.5 hover:bg-muted text-xs">
-                              Activate
-                            </button>
-                          )}
-                          <button onClick={() => removeRow(m.id)}
-                            className="w-full text-left px-3 py-1.5 hover:bg-muted text-xs text-red-600">
-                            Remove
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+          <MemberRow
+            name={ownerEmail.split("@")[0]}
+            email={ownerEmail}
+            role="super_admin"
+            status="active"
+            invitedAt={null}
+            owner
+          />
+          {members.map((m) => (
+            <MemberRow
+              key={m.id}
+              name={m.display_name || m.email.split("@")[0]}
+              email={m.email}
+              role={m.role}
+              status={m.status}
+              invitedAt={m.invited_at}
+              onClick={() => setEditingId(m.id)}
+            />
+          ))}
         </ul>
       </div>
 
@@ -237,7 +144,7 @@ export function TeamMembersPane() {
         <EmptyState
           icon={UserPlus}
           title="It's just you in here"
-          body="Invite teammates so they can help move deals, run estimates, and share the workload."
+          body="Invite teammates so they can move deals, run estimates and share the workload — all on the same projects."
           action={
             <button
               onClick={() => setInviteOpen(true)}
@@ -249,10 +156,8 @@ export function TeamMembersPane() {
         />
       )}
 
-
-      {/* Role legend */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {(["super_admin", "admin", "member"] as Role[]).map((r) => {
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        {(["super_admin", ...ASSIGNABLE_ROLES] as CompanyRole[]).map((r) => {
           const Icon = ROLE_ICON[r];
           return (
             <div key={r} className="bg-card border border-border rounded-xl p-4 shadow-sm">
@@ -268,19 +173,236 @@ export function TeamMembersPane() {
         })}
       </div>
 
-      {/* Invite modal */}
       {inviteOpen && companyId && (
-        <InviteModal
-          companyId={companyId}
-          onClose={() => setInviteOpen(false)}
-          onCreated={() => qc.invalidateQueries({ queryKey: ["company_members", companyId] })}
-        />
+        <InviteModal companyId={companyId} onClose={() => setInviteOpen(false)} onCreated={refresh} />
       )}
     </div>
   );
 }
 
-function SeatCard({
+function MemberRow({
+  name, email, role, status, invitedAt, owner, onClick,
+}: {
+  name: string; email: string; role: CompanyRole; status: Status;
+  invitedAt: string | null; owner?: boolean; onClick?: () => void;
+}) {
+  const RoleIcon = ROLE_ICON[role];
+  const body = (
+    <>
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="size-9 rounded-full bg-primary/10 text-primary grid place-items-center font-display font-bold text-sm shrink-0">
+          {(name || email).charAt(0).toUpperCase()}
+        </div>
+        <div className="min-w-0">
+          <div className="text-sm font-medium truncate capitalize">{name}</div>
+          {owner && <div className="text-[10px] font-mono uppercase tracking-widest text-accent-amber">Account owner</div>}
+        </div>
+      </div>
+      <div className="text-sm text-muted-foreground truncate flex items-center gap-1.5">
+        <Mail className="size-3 shrink-0" /> {email}
+      </div>
+      <div>
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-1 rounded-md bg-muted text-foreground">
+          <RoleIcon className="size-3" /> {ROLE_LABEL[role]}
+        </span>
+      </div>
+      <div><StatusPill status={status} /></div>
+      <div className="text-[11px] font-mono text-muted-foreground">
+        {invitedAt ? new Date(invitedAt).toLocaleDateString() : "—"}
+      </div>
+    </>
+  );
+
+  if (!onClick) {
+    return <li className="grid grid-cols-1 md:grid-cols-[1.4fr_1.6fr_1fr_1fr_0.9fr] gap-4 px-5 py-4 items-center">{body}</li>;
+  }
+  return (
+    <li>
+      <button
+        onClick={onClick}
+        className="w-full text-left grid grid-cols-1 md:grid-cols-[1.4fr_1.6fr_1fr_1fr_0.9fr] gap-4 px-5 py-4 items-center hover:bg-muted/40 transition-colors"
+      >
+        {body}
+      </button>
+    </li>
+  );
+}
+
+function MemberEditor({
+  member, onBack, onSaved, onRemoved,
+}: { member: Member; onBack: () => void; onSaved: () => void; onRemoved: () => void }) {
+  const [name, setName] = useState(member.display_name ?? "");
+  const [role, setRole] = useState<CompanyRole>(member.role);
+  const [perms, setPerms] = useState<Record<PermissionKey, boolean>>(
+    resolvePermissions(member.role, member.permissions),
+  );
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Changing the role resets the toggles to that role's sensible defaults.
+  useEffect(() => { setPerms(resolvePermissions(role, null)); }, [role]);
+
+  const dirty =
+    role !== member.role ||
+    (member.display_name ?? "") !== name ||
+    JSON.stringify(perms) !== JSON.stringify(resolvePermissions(member.role, member.permissions));
+
+  const save = async () => {
+    setBusy(true);
+    // Store only what differs from the role preset, so preset changes carry through.
+    const base = ROLE_PRESET[role];
+    const overrides: PermissionMap = {};
+    (Object.keys(perms) as PermissionKey[]).forEach((k) => {
+      if (perms[k] !== base[k]) overrides[k] = perms[k];
+    });
+    const { error } = await supabase
+      .from("company_members")
+      .update({ role, display_name: name.trim() || null, permissions: overrides })
+      .eq("id", member.id);
+    setBusy(false);
+    if (error) return toast.error(error.message);
+    toast.success("Access updated");
+    onSaved();
+  };
+
+  const setStatus = async (status: Status) => {
+    const { error } = await supabase
+      .from("company_members")
+      .update({ status, joined_at: status === "active" ? new Date().toISOString() : member.joined_at })
+      .eq("id", member.id);
+    if (error) return toast.error(error.message);
+    toast.success(status === "disabled" ? "Access paused" : "Access restored");
+    onSaved();
+  };
+
+  const remove = async () => {
+    if (!(await confirm({
+      title: "Remove team member?",
+      description: "They lose access straight away. Their work stays on the account.",
+      confirmLabel: "Remove",
+      destructive: true,
+    }))) return;
+    const { error } = await supabase.from("company_members").delete().eq("id", member.id);
+    if (error) return toast.error(error.message);
+    toast.success("Removed");
+    onRemoved();
+  };
+
+  return (
+    <div className="space-y-6">
+      <button onClick={onBack} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="size-3.5" /> Back to Team Members
+      </button>
+
+      <div className="bg-card border border-border rounded-2xl shadow-sm p-5 space-y-5">
+        <div>
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Editing</div>
+          <h2 className="font-display font-bold text-xl">{member.email}</h2>
+          <div className="mt-2"><StatusPill status={member.status} /></div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <label className="block">
+            <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Name</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="How they show up on the team"
+              className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Role</span>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as CompanyRole)}
+              className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            >
+              {ASSIGNABLE_ROLES.map((r) => (
+                <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+              ))}
+            </select>
+            <span className="mt-1.5 block text-xs text-muted-foreground">{ROLE_DESC[role]}</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-5 py-4 border-b border-border/60">
+          <h3 className="font-display font-bold text-sm">Fine-tune access</h3>
+          <p className="text-xs text-muted-foreground mt-1">
+            The role above already sets these sensibly. Open a section only if this person is an exception.
+          </p>
+        </div>
+        {PERMISSION_GROUPS.map((g) => {
+          const isOpen = open === g.label;
+          const on = g.items.filter((i) => perms[i.key]).length;
+          return (
+            <div key={g.label} className="border-b border-border/60 last:border-0">
+              <button
+                onClick={() => setOpen(isOpen ? null : g.label)}
+                className="w-full flex items-center justify-between gap-3 px-5 py-3.5 hover:bg-muted/40"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {isOpen ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
+                  <span className="text-left min-w-0">
+                    <span className="block text-sm font-medium">{g.label}</span>
+                    <span className="block text-xs text-muted-foreground truncate">{g.help}</span>
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground shrink-0">
+                  {on} of {g.items.length} on
+                </span>
+              </button>
+              {isOpen && (
+                <div className="px-5 pb-4 grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {g.items.map((item) => (
+                    <label key={item.key} className="flex gap-3 items-start rounded-xl border border-border/60 p-3 cursor-pointer hover:bg-muted/30">
+                      <input
+                        type="checkbox"
+                        checked={!!perms[item.key]}
+                        onChange={(e) => setPerms((p) => ({ ...p, [item.key]: e.target.checked }))}
+                        className="mt-0.5 size-4 accent-[hsl(var(--primary))]"
+                      />
+                      <span>
+                        <span className="block text-sm font-medium">{item.label}</span>
+                        <span className="block text-xs text-muted-foreground leading-relaxed">{item.help}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          disabled={!dirty || busy}
+          onClick={save}
+          className="px-4 py-2.5 rounded-lg bg-primary text-primary-foreground text-xs font-display font-bold uppercase tracking-wider disabled:opacity-40"
+        >
+          {busy ? "Saving…" : "Save changes"}
+        </button>
+        {member.status === "active" ? (
+          <button onClick={() => setStatus("disabled")} className="px-4 py-2.5 rounded-lg border border-border text-xs font-medium hover:bg-muted">
+            Pause access
+          </button>
+        ) : (
+          <button onClick={() => setStatus("active")} className="px-4 py-2.5 rounded-lg border border-border text-xs font-medium hover:bg-muted">
+            Restore access
+          </button>
+        )}
+        <button onClick={remove} className="px-4 py-2.5 rounded-lg border border-destructive/30 text-destructive text-xs font-medium hover:bg-destructive/10">
+          Remove from team
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({
   label, count, icon: Icon, accent,
 }: { label: string; count: number; icon: React.ComponentType<{ className?: string }>; accent?: boolean }) {
   return (
@@ -296,15 +418,11 @@ function SeatCard({
   );
 }
 
-function MenuLabel({ children }: { children: React.ReactNode }) {
-  return <div className="px-3 pt-1.5 pb-1 text-[9px] font-mono uppercase tracking-widest text-muted-foreground">{children}</div>;
-}
-
 function StatusPill({ status }: { status: Status }) {
   const map: Record<Status, { label: string; cls: string; icon: React.ComponentType<{ className?: string }> }> = {
-    pending: { label: "Pending", cls: "bg-accent-amber/15 text-accent-amber border-accent-amber/30", icon: Clock },
+    pending: { label: "Invited", cls: "bg-accent-amber/15 text-accent-amber border-accent-amber/30", icon: Clock },
     active: { label: "Active", cls: "bg-emerald-500/15 text-emerald-700 border-emerald-500/30", icon: UserIcon },
-    disabled: { label: "Disabled", cls: "bg-muted text-muted-foreground border-border", icon: X },
+    disabled: { label: "Paused", cls: "bg-muted text-muted-foreground border-border", icon: X },
   };
   const s = map[status];
   const Icon = s.icon;
@@ -319,7 +437,7 @@ function InviteModal({
   companyId, onClose, onCreated,
 }: { companyId: string; onClose: () => void; onCreated: () => void }) {
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Role>("member");
+  const [role, setRole] = useState<CompanyRole>("member");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -334,83 +452,68 @@ function InviteModal({
         role,
         status: "pending",
         invited_by: user?.id ?? null,
+        permissions: {},
       });
       if (error) throw error;
-      toast.success(`Invite sent to ${trimmed}`);
+      toast.success(`${trimmed} is invited`);
       onCreated();
       onClose();
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Could not send invite");
-    } finally { setBusy(false); }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not send the invite");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-sm grid place-items-center p-4" onClick={onClose}>
-      <div
-        className="bg-card border border-border rounded-2xl shadow-xl w-full max-w-md p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-4 mb-5">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-md bg-card border border-border rounded-2xl shadow-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-display font-bold text-lg">Invite Team Member</h2>
-            <p className="text-xs text-muted-foreground mt-0.5">They'll get access once they accept and sign in.</p>
+            <h3 className="font-display font-bold text-lg">Invite a team member</h3>
+            <p className="text-xs text-muted-foreground mt-1">
+              They join this account and see the same deals, schedules and estimates you do.
+            </p>
           </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground">
-            <X className="size-5" />
-          </button>
+          <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
         </div>
 
-        <div className="space-y-4">
-          <div>
-            <label className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Email</label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="teammate@company.com"
-              className="mt-1.5 w-full bg-background border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/10"
-            />
-          </div>
+        <label className="block">
+          <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Work email</span>
+          <input
+            autoFocus
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="name@company.com"
+            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          />
+        </label>
 
-          <div>
-            <label className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Role</label>
-            <div className="mt-1.5 space-y-2">
-              {(["super_admin", "admin", "member"] as Role[]).map((r) => {
-                const Icon = ROLE_ICON[r];
-                const active = role === r;
-                return (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRole(r)}
-                    className={`w-full flex items-start gap-3 p-3 rounded-xl border text-left transition ${
-                      active ? "border-primary bg-primary/5" : "border-border bg-background hover:border-primary/40"
-                    }`}
-                  >
-                    <div className={`size-8 grid place-items-center rounded-lg shrink-0 ${active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
-                      <Icon className="size-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-display font-bold">{ROLE_LABEL[r]}</div>
-                      <div className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">{ROLE_DESC[r]}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        <label className="block">
+          <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Role</span>
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as CompanyRole)}
+            className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          >
+            {ASSIGNABLE_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+          <span className="mt-1.5 block text-xs text-muted-foreground">{ROLE_DESC[role]}</span>
+        </label>
 
-        <div className="mt-6 flex items-center justify-end gap-2">
-          <button onClick={onClose} className="px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground">
-            Cancel
-          </button>
+        <p className="flex gap-2 text-xs text-muted-foreground bg-muted/40 border border-border/60 rounded-lg p-3">
+          <Info className="size-3.5 shrink-0 mt-0.5" />
+          They show as invited until they sign up with this email — then they join automatically. You can fine-tune their access any time.
+        </p>
+
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-border text-xs font-medium hover:bg-muted">Cancel</button>
           <button
             onClick={submit}
             disabled={busy}
-            className="px-5 py-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-display font-bold uppercase tracking-wider shadow-sm disabled:opacity-60"
+            className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-display font-bold uppercase tracking-wider disabled:opacity-40"
           >
-            {busy ? "Sending…" : "Send Invite"}
+            {busy ? "Inviting…" : "Send invite"}
           </button>
         </div>
       </div>
