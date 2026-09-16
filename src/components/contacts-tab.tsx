@@ -1,0 +1,225 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Plus, Trash2, Search, Contact as ContactIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { confirm } from "@/components/confirm-dialog";
+import { supabase } from "@/integrations/supabase/client";
+import { CONTACT_TYPES, useContacts, useContactActions, type Contact } from "@/hooks/use-contacts";
+
+type DealOption = { id: string; address: string | null; city: string | null };
+
+const FIELDS: { key: keyof Contact; label: string; width?: string }[] = [
+  { key: "name", label: "Name", width: "w-52 min-w-[200px]" },
+  { key: "company_name", label: "Company", width: "w-40" },
+  { key: "email", label: "Email", width: "w-48" },
+  { key: "phone", label: "Phone", width: "w-36" },
+  { key: "city", label: "City", width: "w-32" },
+  { key: "state", label: "State", width: "w-16" },
+];
+
+export function ContactsTab() {
+  const { data: contacts = [], isLoading } = useContacts();
+  const { create, update, remove } = useContactActions();
+  const [drafts, setDrafts] = useState<Record<string, Partial<Contact>>>({});
+  const [q, setQ] = useState("");
+
+  const { data: deals = [] } = useQuery({
+    queryKey: ["contacts-deal-options"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deals")
+        .select("id, address, city")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (error) throw error;
+      return (data ?? []) as DealOption[];
+    },
+  });
+
+  const merged = useMemo(
+    () =>
+      contacts
+        .map((c) => ({ ...c, ...drafts[c.id] }))
+        .filter((c) =>
+          q.trim()
+            ? [c.name, c.company_name, c.email, c.phone, c.city, c.state, c.contact_type]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase()
+                .includes(q.trim().toLowerCase())
+            : true,
+        ),
+    [contacts, drafts, q],
+  );
+
+  const setDraft = (id: string, patch: Partial<Contact>) =>
+    setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
+
+  const save = async (id: string) => {
+    const patch = drafts[id];
+    if (!patch) return;
+    try {
+      await update(id, patch);
+      setDrafts((d) => {
+        const { [id]: _drop, ...rest } = d;
+        return rest;
+      });
+      toast.success("Contact saved");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save contact");
+    }
+  };
+
+  const addContact = async () => {
+    try {
+      await create({ name: "New contact", contact_type: "client" });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not add contact");
+    }
+  };
+
+  const deleteContact = async (id: string) => {
+    if (!(await confirm({ title: "Remove contact?", confirmLabel: "Remove", destructive: true }))) return;
+    try {
+      await remove(id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not remove contact");
+    }
+  };
+
+  const dealLabel = (d: DealOption) => [d.address, d.city].filter(Boolean).join(", ") || "Untitled deal";
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold flex items-center gap-2">
+            <ContactIcon className="size-5 text-primary" /> Contacts
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            The people you build for — clients, prospects, lenders, architects and agents. Link them to a deal so
+            everyone knows who the estimate or analysis is for.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="size-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search contacts…"
+              className="h-10 pl-8 w-full sm:w-56"
+            />
+          </div>
+          <Button onClick={addContact} className="gap-1.5 min-h-[44px]">
+            <Plus className="size-4" /> Add contact
+          </Button>
+        </div>
+      </header>
+
+      <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1100px] text-sm">
+            <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+              <tr>
+                {FIELDS.map((f) => (
+                  <th key={String(f.key)} className={`text-left px-4 py-3 font-medium whitespace-nowrap ${f.width ?? ""}`}>
+                    {f.label}
+                  </th>
+                ))}
+                <th className="text-left px-4 py-3 font-medium whitespace-nowrap">Type</th>
+                <th className="text-left px-4 py-3 font-medium whitespace-nowrap">Linked deal</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {isLoading &&
+                Array.from({ length: 4 }).map((_, i) => (
+                  <tr key={i} className="border-t border-border/60">
+                    <td colSpan={FIELDS.length + 3} className="px-4 py-3">
+                      <Skeleton className="h-6 w-full" />
+                    </td>
+                  </tr>
+                ))}
+              {merged.map((c) => (
+                <tr key={c.id} className="border-t border-border/60 hover:bg-muted/20">
+                  {FIELDS.map((f) => (
+                    <td key={String(f.key)} className={`px-4 py-2 ${f.width ?? ""}`}>
+                      <Input
+                        value={(c[f.key] as string | null) ?? ""}
+                        onChange={(e) => setDraft(c.id, { [f.key]: e.target.value } as Partial<Contact>)}
+                        className={`h-9 border-transparent hover:border-input focus:border-input ${f.width ?? ""}`}
+                      />
+                    </td>
+                  ))}
+                  <td className="px-4 py-2">
+                    <select
+                      value={c.contact_type ?? "client"}
+                      onChange={(e) => update(c.id, { contact_type: e.target.value })}
+                      className="h-9 w-40 rounded-md border border-input bg-background px-2 text-sm"
+                      aria-label="Contact type"
+                    >
+                      {CONTACT_TYPES.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-2">
+                    <select
+                      value={c.deal_id ?? ""}
+                      onChange={(e) => update(c.id, { deal_id: e.target.value || null })}
+                      className="h-9 w-52 rounded-md border border-input bg-background px-2 text-sm"
+                      aria-label="Linked deal"
+                    >
+                      <option value="">No deal linked</option>
+                      {deals.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {dealLabel(d)}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-4 py-2 text-right whitespace-nowrap">
+                    {drafts[c.id] && (
+                      <Button size="sm" onClick={() => save(c.id)} className="mr-1">
+                        Save
+                      </Button>
+                    )}
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => deleteContact(c.id)}
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label="Remove contact"
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+              {!isLoading && merged.length === 0 && (
+                <tr>
+                  <td colSpan={FIELDS.length + 3} className="px-4 py-14 text-center">
+                    <p className="font-semibold">No contacts yet</p>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Add the clients and partners you work with — then link them to the deal you're estimating or
+                      analyzing for them.
+                    </p>
+                    <Button onClick={addContact} className="mt-4 gap-1.5">
+                      <Plus className="size-4" /> Add your first contact
+                    </Button>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

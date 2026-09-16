@@ -14,6 +14,301 @@ export type Database = {
   }
   public: {
     Tables: {
+      company_contacts: {
+        Row: {
+          city: string | null
+          company_id: string | null
+          company_name: string | null
+          contact_type: string
+          created_at: string
+          deal_id: string | null
+          email: string | null
+          id: string
+          name: string
+          notes: string | null
+          owner_id: string
+          phone: string | null
+          state: string | null
+          updated_at: string
+        }
+        Insert: {
+          city?: string | null
+          company_id?: string | null
+          company_name?: string | null
+          contact_type?: string
+          created_at?: string
+          deal_id?: string | null
+          email?: string | null
+          id?: string
+          name: string
+          notes?: string | null
+          owner_id?: string
+          phone?: string | null
+          state?: string | null
+          updated_at?: string
+        }
+        Update: {
+          city?: string | null
+          company_id?: string | null
+          company_name?: string | null
+          contact_type?: string
+          created_at?: string
+          deal_id?: string | null
+          email?: string | null
+          id?: string
+          name?: string
+          notes?: string | null
+          owner_id?: string
+          phone?: string | null
+          state?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_contacts_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_contacts_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      finance_saved_reports: {
+        Row: {
+          created_at: string
+          deal_id: string | null
+          id: string
+          name: string
+          owner_id: string
+          params: Json
+          scope: string
+          template: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          deal_id?: string | null
+          id?: string
+          name: string
+          owner_id?: string
+          params?: Json
+          scope?: string
+          template: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deal_id?: string | null
+          id?: string
+          name?: string
+          owner_id?: string
+          params?: Json
+          scope?: string
+          template?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "finance_saved_reports_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      funding_draws: {
+        Row: {
+          amount_approved: number | null
+          amount_funded: number | null
+          amount_requested: number
+          created_at: string
+          date_expected: string | null
+          date_funded: string | null
+          date_requested: string | null
+          description: string | null
+          draw_number: number
+          funding_id: string
+          id: string
+          loan_id: string | null
+          note: string | null
+          owner_id: string
+          schedule_task_id: string | null
+          status: string
+          trigger_label: string | null
+          updated_at: string
+        }
+        Insert: {
+          amount_approved?: number | null
+          amount_funded?: number | null
+          amount_requested?: number
+          created_at?: string
+          date_expected?: string | null
+          date_funded?: string | null
+          date_requested?: string | null
+          description?: string | null
+          draw_number?: number
+          funding_id: string
+          id?: string
+          loan_id?: string | null
+          note?: string | null
+          owner_id?: string
+          schedule_task_id?: string | null
+          status?: string
+          trigger_label?: string | null
+          updated_at?: string
+        }
+        Update: {
+          amount_approved?: number | null
+          amount_funded?: number | null
+          amount_requested?: number
+          created_at?: string
+          date_expected?: string | null
+          date_funded?: string | null
+          date_requested?: string | null
+          description?: string | null
+          draw_number?: number
+          funding_id?: string
+          id?: string
+          loan_id?: string | null
+          note?: string | null
+          owner_id?: string
+          schedule_task_id?: string | null
+          status?: string
+          trigger_label?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "funding_draws_funding_id_fkey"
+            columns: ["funding_id"]
+            isOneToOne: false
+            referencedRelation: "project_funding"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "funding_draws_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "funding_loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "funding_draws_schedule_task_id_fkey"
+            columns: ["schedule_task_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      funding_loans: {
+        Row: {
+          budget_lines: Json
+          budget_total: number
+          created_at: string
+          days_to_fund: number
+          draw_cadence: string | null
+          funding_id: string
+          holdback_amount: number
+          id: string
+          label: string
+          lender_name: string | null
+          owner_id: string
+          reimbursement_pct: number
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          budget_lines?: Json
+          budget_total?: number
+          created_at?: string
+          days_to_fund?: number
+          draw_cadence?: string | null
+          funding_id: string
+          holdback_amount?: number
+          id?: string
+          label?: string
+          lender_name?: string | null
+          owner_id?: string
+          reimbursement_pct?: number
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          budget_lines?: Json
+          budget_total?: number
+          created_at?: string
+          days_to_fund?: number
+          draw_cadence?: string | null
+          funding_id?: string
+          holdback_amount?: number
+          id?: string
+          label?: string
+          lender_name?: string | null
+          owner_id?: string
+          reimbursement_pct?: number
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "funding_loans_funding_id_fkey"
+            columns: ["funding_id"]
+            isOneToOne: false
+            referencedRelation: "project_funding"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      project_funding: {
+        Row: {
+          created_at: string
+          days_to_fund: number
+          deal_id: string
+          id: string
+          mode: string
+          notes: string | null
+          owner_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          days_to_fund?: number
+          deal_id: string
+          id?: string
+          mode?: string
+          notes?: string | null
+          owner_id?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          days_to_fund?: number
+          deal_id?: string
+          id?: string
+          mode?: string
+          notes?: string | null
+          owner_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_funding_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: true
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       chat_messages: {
         Row: {
           content: string

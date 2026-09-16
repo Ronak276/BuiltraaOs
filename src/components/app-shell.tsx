@@ -1,5 +1,5 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag } from "lucide-react";
+import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag, Receipt } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useRef, type ReactNode } from "react";
@@ -16,6 +16,7 @@ function useNav() {
     isHomeowner
       ? { to: "/deals", label: "My Property", icon: Home }
       : { to: "/deals", label: LAUNCH_FLAGS.PORTFOLIO_ROLLUP ? "Portfolio" : "Properties", icon: Target },
+    { to: "/finance", label: "Finance", icon: Receipt },
     { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
     ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList } as const]),
     { to: "/cost-codes", label: "Cost Codes", icon: Tag },

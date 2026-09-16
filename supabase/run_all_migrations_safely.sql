@@ -111,6 +111,31 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.user_company_ids(uuid) TO authenticated, service_role;
 
+CREATE OR REPLACE FUNCTION public.workspace_user_ids(_user_id uuid)
+RETURNS SETOF uuid
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path TO 'public'
+AS $$
+  SELECT _user_id
+  UNION
+  SELECT cm.user_id 
+  FROM public.company_members cm
+  WHERE cm.company_id IN (
+    SELECT id FROM public.companies WHERE owner_id = _user_id
+    UNION
+    SELECT company_id FROM public.company_members WHERE user_id = _user_id AND status = 'active'
+  )
+  UNION
+  SELECT c.owner_id
+  FROM public.companies c
+  WHERE c.id IN (
+    SELECT company_id FROM public.company_members WHERE user_id = _user_id AND status = 'active'
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.workspace_user_ids(uuid) TO authenticated, service_role;
+
 -- ---------------------------------------------------------------------
 -- 4. COMPANY VENDORS
 -- ---------------------------------------------------------------------
@@ -733,3 +758,197 @@ CREATE POLICY "Users can view time entries" ON public.time_entries FOR SELECT TO
 DROP POLICY IF EXISTS "Users can manage own time entries" ON public.time_entries;
 CREATE POLICY "Users can manage own time entries" ON public.time_entries FOR ALL TO authenticated
   USING (user_id = auth.uid());
+
+
+-- ---------------------------------------------------------------------
+-- FINANCE MODULE TABLES
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.project_funding (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL DEFAULT auth.uid(),
+  deal_id uuid NOT NULL REFERENCES public.deals(id) ON DELETE CASCADE,
+  mode text NOT NULL DEFAULT 'client',
+  days_to_fund integer NOT NULL DEFAULT 10,
+  notes text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (deal_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.funding_loans (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL DEFAULT auth.uid(),
+  funding_id uuid NOT NULL REFERENCES public.project_funding(id) ON DELETE CASCADE,
+  lender_name text,
+  label text NOT NULL DEFAULT 'Loan',
+  budget_total numeric NOT NULL DEFAULT 0,
+  budget_lines jsonb NOT NULL DEFAULT '[]'::jsonb,
+  holdback_amount numeric NOT NULL DEFAULT 0,
+  draw_cadence text,
+  reimbursement_pct numeric NOT NULL DEFAULT 100,
+  days_to_fund integer NOT NULL DEFAULT 10,
+  status text NOT NULL DEFAULT 'active',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.funding_draws (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL DEFAULT auth.uid(),
+  funding_id uuid NOT NULL REFERENCES public.project_funding(id) ON DELETE CASCADE,
+  loan_id uuid REFERENCES public.funding_loans(id) ON DELETE SET NULL,
+  draw_number integer NOT NULL DEFAULT 1,
+  description text,
+  trigger_label text,
+  amount_requested numeric NOT NULL DEFAULT 0,
+  amount_approved numeric,
+  amount_funded numeric,
+  date_expected date,
+  date_requested date,
+  date_funded date,
+  status text NOT NULL DEFAULT 'future',
+  note text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.finance_saved_reports (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL DEFAULT auth.uid(),
+  name text NOT NULL,
+  scope text NOT NULL DEFAULT 'project',
+  deal_id uuid REFERENCES public.deals(id) ON DELETE SET NULL,
+  template text NOT NULL,
+  params jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.project_funding TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.funding_loans TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.funding_draws TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.finance_saved_reports TO authenticated;
+GRANT ALL ON public.project_funding TO service_role;
+GRANT ALL ON public.funding_loans TO service_role;
+GRANT ALL ON public.funding_draws TO service_role;
+GRANT ALL ON public.finance_saved_reports TO service_role;
+
+ALTER TABLE public.project_funding ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.funding_loans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.funding_draws ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.finance_saved_reports ENABLE ROW LEVEL SECURITY;
+
+-- Helper function for workspace members
+CREATE OR REPLACE FUNCTION public.workspace_user_ids(_user_id uuid)
+RETURNS SETOF uuid
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path TO 'public'
+AS $$
+  SELECT _user_id
+  UNION
+  SELECT cm.user_id 
+  FROM public.company_members cm
+  WHERE cm.company_id IN (
+    SELECT id FROM public.companies WHERE owner_id = _user_id
+    UNION
+    SELECT company_id FROM public.company_members WHERE user_id = _user_id AND status = 'active'
+  )
+  UNION
+  SELECT c.owner_id
+  FROM public.companies c
+  WHERE c.id IN (
+    SELECT company_id FROM public.company_members WHERE user_id = _user_id AND status = 'active'
+  );
+$$;
+GRANT EXECUTE ON FUNCTION public.workspace_user_ids(uuid) TO authenticated, service_role;
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'project_funding' AND policyname = 'Workspace manages project funding') THEN
+    CREATE POLICY "Workspace manages project funding" ON public.project_funding
+      FOR ALL TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+      WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'funding_loans' AND policyname = 'Workspace manages funding loans') THEN
+    CREATE POLICY "Workspace manages funding loans" ON public.funding_loans
+      FOR ALL TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+      WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'funding_draws' AND policyname = 'Workspace manages funding draws') THEN
+    CREATE POLICY "Workspace manages funding draws" ON public.funding_draws
+      FOR ALL TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+      WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'finance_saved_reports' AND policyname = 'Workspace manages saved reports') THEN
+    CREATE POLICY "Workspace manages saved reports" ON public.finance_saved_reports
+      FOR ALL TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+      WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS project_funding_deal_idx ON public.project_funding (deal_id);
+CREATE INDEX IF NOT EXISTS funding_loans_funding_idx ON public.funding_loans (funding_id);
+CREATE INDEX IF NOT EXISTS funding_draws_funding_idx ON public.funding_draws (funding_id);
+CREATE INDEX IF NOT EXISTS finance_saved_reports_owner_idx ON public.finance_saved_reports (owner_id);
+
+
+-- ---------------------------------------------------------------------
+-- COMPANY CONTACTS TABLE
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.company_contacts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL DEFAULT auth.uid(),
+  company_id uuid REFERENCES public.companies(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  contact_type text NOT NULL DEFAULT 'client',
+  company_name text,
+  email text,
+  phone text,
+  city text,
+  state text,
+  notes text,
+  deal_id uuid REFERENCES public.deals(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.company_contacts TO authenticated;
+GRANT ALL ON public.company_contacts TO service_role;
+
+ALTER TABLE public.company_contacts ENABLE ROW LEVEL SECURITY;
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'company_contacts' AND policyname = 'Workspace can view contacts') THEN
+    CREATE POLICY "Workspace can view contacts" ON public.company_contacts
+      FOR SELECT TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'company_contacts' AND policyname = 'Workspace can add contacts') THEN
+    CREATE POLICY "Workspace can add contacts" ON public.company_contacts
+      FOR INSERT TO authenticated
+      WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'company_contacts' AND policyname = 'Workspace can update contacts') THEN
+    CREATE POLICY "Workspace can update contacts" ON public.company_contacts
+      FOR UPDATE TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'company_contacts' AND policyname = 'Workspace can delete contacts') THEN
+    CREATE POLICY "Workspace can delete contacts" ON public.company_contacts
+      FOR DELETE TO authenticated
+      USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS company_contacts_owner_idx ON public.company_contacts (owner_id);
+CREATE INDEX IF NOT EXISTS company_contacts_deal_idx ON public.company_contacts (deal_id);

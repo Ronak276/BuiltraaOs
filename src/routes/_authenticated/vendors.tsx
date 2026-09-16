@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, Truck, Search } from "lucide-react";
+import { Plus, Trash2, Truck, Search, Contact as ContactIcon } from "lucide-react";
 import { TopBar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,32 +9,63 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { confirm } from "@/components/confirm-dialog";
 import { useCompanyVendors, useVendorActions, type CompanyVendor } from "@/hooks/use-company-vendors";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ContactsTab } from "@/components/contacts-tab";
 
 export const Route = createFileRoute("/_authenticated/vendors")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Vendors" },
+      { title: "BuildOS — Directory" },
       { name: "description", content: "Your company's vendor directory — subs, suppliers and trade partners you assign to estimate line items and schedule tasks." },
-      { property: "og:title", content: "BuildOS — Vendors" },
+      { property: "og:title", content: "BuildOS — Directory" },
       { property: "og:description", content: "Manage the vendors your team assigns to estimates and schedules." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  component: VendorsPage,
+  component: DirectoryPage,
 });
 
-const FIELDS: { key: keyof CompanyVendor; label: string; width?: string }[] = [
-  { key: "name", label: "Name" },
+const FIELDS: { key: keyof CompanyVendor; label: string; width?: string; numeric?: boolean }[] = [
+  { key: "name", label: "Name", width: "w-56 min-w-[220px]" },
   { key: "category", label: "Trade / Category", width: "w-40" },
   { key: "contact_name", label: "Primary contact", width: "w-40" },
   { key: "phone", label: "Phone", width: "w-36" },
   { key: "email", label: "Email", width: "w-48" },
+  { key: "deposit_pct", label: "Deposit %", width: "w-24", numeric: true },
+  { key: "net_days", label: "Net days", width: "w-24", numeric: true },
+  { key: "payment_terms", label: "Payment notes", width: "w-40" },
   { key: "city", label: "City", width: "w-32" },
   { key: "state", label: "State", width: "w-16" },
 ];
 
-function VendorsPage() {
+function DirectoryPage() {
+  return (
+    <div>
+      <TopBar title="Directory" />
+      <div className="p-4 sm:p-6">
+        <Tabs defaultValue="vendors" className="space-y-6">
+          <TabsList>
+            <TabsTrigger value="vendors" className="gap-1.5">
+              <Truck className="size-4" /> Vendors
+            </TabsTrigger>
+            <TabsTrigger value="contacts" className="gap-1.5">
+              <ContactIcon className="size-4" /> Contacts
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="vendors">
+            <VendorsPanel />
+          </TabsContent>
+          <TabsContent value="contacts">
+            <ContactsTab />
+          </TabsContent>
+        </Tabs>
+      </div>
+    </div>
+  );
+}
+
+function VendorsPanel() {
   const { data: vendors = [], isLoading } = useCompanyVendors();
   const { create, update, remove } = useVendorActions();
   const [drafts, setDrafts] = useState<Record<string, Partial<CompanyVendor>>>({});
@@ -92,9 +123,7 @@ function VendorsPage() {
   };
 
   return (
-    <div>
-      <TopBar title="Vendors" />
-      <div className="p-4 sm:p-6 space-y-6">
+    <div className="space-y-6">
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold flex items-center gap-2">
@@ -122,11 +151,11 @@ function VendorsPage() {
 
         <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[1200px] text-sm">
               <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
                   {FIELDS.map((f) => (
-                    <th key={String(f.key)} className="text-left px-4 py-3 font-medium whitespace-nowrap">
+                    <th key={String(f.key)} className={`text-left px-4 py-3 font-medium whitespace-nowrap ${f.width ?? ""}`}>
                       {f.label}
                     </th>
                   ))}
@@ -146,10 +175,20 @@ function VendorsPage() {
                 {merged.map((v) => (
                   <tr key={v.id} className="border-t border-border/60 hover:bg-muted/20">
                     {FIELDS.map((f) => (
-                      <td key={String(f.key)} className="px-4 py-2">
+                      <td key={String(f.key)} className={`px-4 py-2 ${f.width ?? ""}`}>
                         <Input
-                          value={(v[f.key] as string | null) ?? ""}
-                          onChange={(e) => setDraft(v.id, { [f.key]: e.target.value } as Partial<CompanyVendor>)}
+                          type={f.numeric ? "number" : "text"}
+                          value={(v[f.key] as string | number | null) ?? ""}
+                          placeholder={f.numeric ? "—" : undefined}
+                          onChange={(e) =>
+                            setDraft(v.id, {
+                              [f.key]: f.numeric
+                                ? e.target.value === ""
+                                  ? null
+                                  : Number(e.target.value)
+                                : e.target.value,
+                            } as Partial<CompanyVendor>)
+                          }
                           className={`h-9 border-transparent hover:border-input focus:border-input ${f.width ?? ""}`}
                         />
                       </td>
@@ -195,7 +234,6 @@ function VendorsPage() {
             </table>
           </div>
         </div>
-      </div>
     </div>
   );
 }

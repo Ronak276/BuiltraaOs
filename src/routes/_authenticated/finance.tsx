@@ -1,0 +1,359 @@
+import { useMemo, useState } from "react";
+import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { FileText, Play, Receipt, Settings2, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
+import {
+  useAllDealFinance,
+  useCompanyBranding,
+  useDealFinance,
+  useDeleteReport,
+  useFinanceDeals,
+  useSavedReports,
+  useSaveReport,
+} from "@/hooks/use-finance";
+import { usePermissions } from "@/hooks/use-permissions";
+import { SCOPE_LABEL, usd, type FinanceReport, type FinanceScope } from "@/lib/finance/types";
+import { buildCashFlowReport, CADENCE_LABEL, type Cadence } from "@/lib/finance/cash-flow";
+import { buildCostStatement, buildRolledStatement } from "@/lib/finance/cost-statement";
+import { buildCustomReport, type ReportParams } from "@/lib/finance/custom-report";
+import { ReportView } from "@/components/finance/report-view";
+import { FundingSetup } from "@/components/finance/funding-setup";
+import { ForemanPanel } from "@/components/finance/foreman-panel";
+
+type Search = { project?: string; view?: string };
+
+export const Route = createFileRoute("/_authenticated/finance")({
+  validateSearch: (s: Record<string, unknown>): Search => ({
+    project: typeof s.project === "string" ? s.project : undefined,
+    view: typeof s.view === "string" ? s.view : undefined,
+  }),
+  head: () => ({
+    meta: [
+      { title: "BuildOS — Finance" },
+      { name: "description", content: "Pull BuildOS financial reports for a project, your portfolio or the whole company." },
+      { property: "og:title", content: "BuildOS — Finance" },
+      { property: "og:description", content: "Cash flow and cost statements built from the numbers already on your deals." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: FinancePage,
+});
+
+function FinancePage() {
+  const search = useSearch({ from: "/_authenticated/finance" });
+  const navigate = useNavigate();
+  const { can } = usePermissions();
+
+  const [scope, setScope] = useState<FinanceScope>(search.project ? "project" : "portfolio");
+  const [dealId, setDealId] = useState<string | null>(search.project ?? null);
+  const [showFunding, setShowFunding] = useState(search.view === "funding");
+  const [report, setReport] = useState<FinanceReport | null>(null);
+  const [lastTemplate, setLastTemplate] = useState<{ template: string; params: Record<string, unknown> }>({
+    template: "cost-statement",
+    params: {},
+  });
+
+  const deals = useFinanceDeals();
+  const branding = useCompanyBranding();
+  const dealFinance = useDealFinance(scope === "project" ? dealId : null);
+  const allFinance = useAllDealFinance(scope !== "project");
+  const saved = useSavedReports();
+  const saveReport = useSaveReport();
+  const deleteReport = useDeleteReport();
+
+  const companyName = branding.data?.name || "your company";
+  const f = dealFinance.data ?? null;
+  const hasFunding = !!f?.funding;
+
+  const setProject = (id: string) => {
+    setDealId(id);
+    setReport(null);
+    void navigate({ to: "/finance", search: { project: id }, replace: true });
+  };
+
+  const run = (r: FinanceReport, template: string, params: Record<string, unknown> = {}) => {
+    setReport(r);
+    setLastTemplate({ template, params });
+  };
+
+  const runCashFlow = (cadence: Cadence) => {
+    if (!f) return;
+    run(buildCashFlowReport(f, { cadence, companyName }), "cash-flow", { cadence });
+  };
+
+  const runCostStatement = () => {
+    if (scope === "project") {
+      if (!f) return;
+      run(buildCostStatement(f, { companyName }), "cost-statement");
+      return;
+    }
+    const list = allFinance.data ?? [];
+    if (!list.length) return toast.error("No projects with cost data yet");
+    run(
+      buildRolledStatement(list, {
+        companyName,
+        rollIntoOne: scope === "company",
+        title: scope === "company" ? "Company Cost Statement" : "Portfolio Cost Statement",
+      }),
+      "cost-statement",
+    );
+  };
+
+  const runCustom = (params: ReportParams) => {
+    const list = scope === "project" ? (f ? [f] : []) : allFinance.data ?? [];
+    if (!list.length) return toast.error("No project data to report on yet");
+    run(buildCustomReport(list, params, { companyName }), "custom", params as unknown as Record<string, unknown>);
+  };
+
+  const rerun = (r: { template: string; deal_id: string | null; scope: string; params: Record<string, unknown> }) => {
+    if (r.template === "custom") return runCustom({ ...(r.params as unknown as ReportParams) });
+    if (r.template === "cash-flow") {
+      if (r.deal_id && r.deal_id !== dealId) {
+        setScope("project");
+        setProject(r.deal_id);
+        return toast.message("Loading that project — tap Run again once it's ready.");
+      }
+      return runCashFlow(((r.params.cadence as Cadence) ?? "biweekly") as Cadence);
+    }
+    return runCostStatement();
+  };
+
+  const loading = scope === "project" ? dealFinance.isLoading : allFinance.isLoading;
+
+  const templates = useMemo(
+    () => [
+      {
+        key: "cash-flow-biweekly",
+        name: "Cash Flow Report — Bi-weekly",
+        desc: "Previous two weeks of spend against the next two weeks of committed work.",
+        cadence: "Bi-weekly" as const,
+        projectOnly: true,
+        needsFunding: true,
+        run: () => runCashFlow("biweekly"),
+      },
+      {
+        key: "cash-flow-monthly",
+        name: "Cash Flow Report — Monthly",
+        desc: "Previous four weeks of spend against the next four weeks of committed work.",
+        cadence: "Monthly" as const,
+        projectOnly: true,
+        needsFunding: true,
+        run: () => runCashFlow("monthly"),
+      },
+      {
+        key: "cost-statement",
+        name: "Project Cost Statement",
+        desc: "Baseline budget against cost to date, cost to complete and projected final, by category.",
+        cadence: "Monthly" as const,
+        projectOnly: false,
+        needsFunding: false,
+        run: runCostStatement,
+      },
+    ],
+    [f, allFinance.data, scope, companyName],
+  );
+
+  if (!can.deal_financials) {
+    return (
+      <div className="mx-auto max-w-2xl p-6">
+        <div className="rounded-xl border border-dashed bg-card p-10 text-center">
+          <Receipt className="mx-auto h-8 w-8 text-muted-foreground" />
+          <h1 className="mt-3 text-lg font-semibold">Finance is restricted</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Your role doesn't include project financials. Ask an account admin if you need access.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Finance</h1>
+          <p className="text-sm text-muted-foreground">
+            Reports built from the numbers already on your deals, estimates and schedules.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border bg-card p-0.5">
+            {(["project", "portfolio", "company"] as FinanceScope[]).map((s) => (
+              <button
+                key={s}
+                onClick={() => {
+                  setScope(s);
+                  setReport(null);
+                }}
+                className={`rounded-md px-3 py-1.5 text-sm ${scope === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {SCOPE_LABEL[s]}
+              </button>
+            ))}
+          </div>
+          {scope === "project" && (
+            <Select value={dealId ?? ""} onValueChange={setProject}>
+              <SelectTrigger className="h-9 w-64"><SelectValue placeholder="Pick a deal" /></SelectTrigger>
+              <SelectContent>
+                {(deals.data ?? []).map((d) => (
+                  <SelectItem key={d.id} value={d.id}>{d.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      </div>
+
+      {showFunding && f ? (
+        <FundingSetup f={f} onDone={() => setShowFunding(false)} />
+      ) : report ? (
+        <ReportView
+          report={report}
+          branding={branding.data ?? null}
+          onBack={() => setReport(null)}
+          onSave={(name) =>
+            saveReport.mutate(
+              {
+                name,
+                scope,
+                template: lastTemplate.template,
+                dealId: scope === "project" ? dealId : null,
+                params: lastTemplate.params,
+              },
+              {
+                onSuccess: () => toast.success("Saved to My Reports"),
+                onError: () => toast.error("Could not save the report"),
+              },
+            )
+          }
+        />
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+          <div className="space-y-6">
+            {scope === "project" && !dealId && (
+              <div className="rounded-xl border border-dashed bg-card p-10 text-center">
+                <p className="text-sm text-muted-foreground">Pick a deal to run project reports.</p>
+              </div>
+            )}
+
+            {scope === "project" && dealId && (
+              <div className="rounded-xl border bg-card p-4">
+                {loading ? (
+                  <Skeleton className="h-10 w-full" />
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">Funding setup</div>
+                      <div className="text-sm font-medium">
+                        {hasFunding
+                          ? ["loan", "lender"].includes(f?.funding?.mode ?? "")
+                            ? `Loan · ${f.loans.length} loan${f.loans.length === 1 ? "" : "s"} · ${f.draws.length} draw${f.draws.length === 1 ? "" : "s"}`
+                            : ["contract", "client"].includes(f?.funding?.mode ?? "")
+                              ? `Contract · ${f?.draws.length ?? 0} scheduled payment${(f?.draws.length ?? 0) === 1 ? "" : "s"}`
+                              : `Self-funded · ${f?.draws.length ?? 0} planned transfer${(f?.draws.length ?? 0) === 1 ? "" : "s"}`
+                          : "Not set up yet"}
+                      </div>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => setShowFunding(true)}>
+                      <Settings2 className="mr-1.5 h-4 w-4" /> Manage
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold">Template Reports</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {templates.map((t) => {
+                  const wrongScope = t.projectOnly && scope !== "project";
+                  const noDeal = t.projectOnly && !dealId;
+                  const missingFunding = t.needsFunding && scope === "project" && !!dealId && !loading && !hasFunding;
+                  const disabled = wrongScope || noDeal || missingFunding || loading;
+                  return (
+                    <div key={t.key} className="flex flex-col rounded-xl border bg-card p-5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-sm font-semibold">{t.name}</h3>
+                        <Badge variant="outline" className="font-mono text-[10px] uppercase">{t.cadence}</Badge>
+                      </div>
+                      <p className="mt-1 flex-1 text-sm text-muted-foreground">{t.desc}</p>
+                      {missingFunding && (
+                        <p className="mt-2 text-xs text-amber-600">Set up funding to run cash flow reports.</p>
+                      )}
+                      {wrongScope && <p className="mt-2 text-xs text-muted-foreground">Project scope only.</p>}
+                      <Button className="mt-4 w-fit" size="sm" disabled={disabled} onClick={t.run}>
+                        <Play className="mr-1.5 h-4 w-4" /> Generate
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold">My Reports</h2>
+              {saved.isLoading ? (
+                <Skeleton className="h-20 w-full" />
+              ) : (saved.data ?? []).length === 0 ? (
+                <div className="rounded-xl border border-dashed bg-card p-8 text-center text-sm text-muted-foreground">
+                  Reports you save from a template or from Foreman appear here.
+                </div>
+              ) : (
+                <div className="divide-y rounded-xl border bg-card">
+                  {(saved.data ?? []).map((r) => (
+                    <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div>
+                        <div className="text-sm font-medium">{r.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {SCOPE_LABEL[(r.scope as FinanceScope) ?? "portfolio"]} · saved{" "}
+                          {new Date(r.created_at).toLocaleDateString("en-US")}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button size="sm" variant="outline" onClick={() => rerun(r)}>
+                          <Play className="mr-1.5 h-4 w-4" /> Run again
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive"
+                          onClick={() => deleteReport.mutate(r.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className="lg:sticky lg:top-6 lg:self-start">
+            <ForemanPanel scope={scope} dealId={dealId} onParams={runCustom} />
+            {scope === "project" && dealId && (
+              <Link
+                to="/deals/$dealId"
+                params={{ dealId }}
+                className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <FileText className="h-3.5 w-3.5" /> Open the deal card
+              </Link>
+            )}
+            {scope !== "project" && (allFinance.data?.length ?? 0) > 0 && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {allFinance.data?.length} projects loaded ·{" "}
+                {usd((allFinance.data ?? []).reduce((s, d) => s + d.roll.actual, 0))} posted to date.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

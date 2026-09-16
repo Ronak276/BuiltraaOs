@@ -18,12 +18,14 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
 import { Route as ApiGeocodeRouteImport } from './routes/api/geocode'
 import { Route as ApiForemanRouteImport } from './routes/api/foreman'
+import { Route as ApiFinanceReportRouteImport } from './routes/api/finance-report'
 import { Route as ApiExtractDocumentRouteImport } from './routes/api/extract-document'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as AuthenticatedVendorsRouteImport } from './routes/_authenticated/vendors'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedPlansRouteImport } from './routes/_authenticated/plans'
 import { Route as AuthenticatedMarketplaceRouteImport } from './routes/_authenticated/marketplace'
+import { Route as AuthenticatedFinanceRouteImport } from './routes/_authenticated/finance'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedDailyLogsRouteImport } from './routes/_authenticated/daily-logs'
 import { Route as AuthenticatedCostCodesRouteImport } from './routes/_authenticated/cost-codes'
@@ -86,6 +88,11 @@ const ApiForemanRoute = ApiForemanRouteImport.update({
   path: '/api/foreman',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiFinanceReportRoute = ApiFinanceReportRouteImport.update({
+  id: '/api/finance-report',
+  path: '/api/finance-report',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiExtractDocumentRoute = ApiExtractDocumentRouteImport.update({
   id: '/api/extract-document',
   path: '/api/extract-document',
@@ -117,6 +124,11 @@ const AuthenticatedMarketplaceRoute =
     path: '/marketplace',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedFinanceRoute = AuthenticatedFinanceRouteImport.update({
+  id: '/finance',
+  path: '/finance',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -223,12 +235,14 @@ export interface FileRoutesByFullPath {
   '/cost-codes': typeof AuthenticatedCostCodesRoute
   '/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/finance': typeof AuthenticatedFinanceRoute
   '/marketplace': typeof AuthenticatedMarketplaceRouteWithChildren
   '/plans': typeof AuthenticatedPlansRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/vendors': typeof AuthenticatedVendorsRoute
   '/api/chat': typeof ApiChatRoute
   '/api/extract-document': typeof ApiExtractDocumentRoute
+  '/api/finance-report': typeof ApiFinanceReportRoute
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/sign/$token': typeof SignTokenRoute
@@ -256,12 +270,14 @@ export interface FileRoutesByTo {
   '/cost-codes': typeof AuthenticatedCostCodesRoute
   '/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/finance': typeof AuthenticatedFinanceRoute
   '/marketplace': typeof AuthenticatedMarketplaceRouteWithChildren
   '/plans': typeof AuthenticatedPlansRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/vendors': typeof AuthenticatedVendorsRoute
   '/api/chat': typeof ApiChatRoute
   '/api/extract-document': typeof ApiExtractDocumentRoute
+  '/api/finance-report': typeof ApiFinanceReportRoute
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/sign/$token': typeof SignTokenRoute
@@ -291,12 +307,14 @@ export interface FileRoutesById {
   '/_authenticated/cost-codes': typeof AuthenticatedCostCodesRoute
   '/_authenticated/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
+  '/_authenticated/finance': typeof AuthenticatedFinanceRoute
   '/_authenticated/marketplace': typeof AuthenticatedMarketplaceRouteWithChildren
   '/_authenticated/plans': typeof AuthenticatedPlansRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/vendors': typeof AuthenticatedVendorsRoute
   '/api/chat': typeof ApiChatRoute
   '/api/extract-document': typeof ApiExtractDocumentRoute
+  '/api/finance-report': typeof ApiFinanceReportRoute
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/sign/$token': typeof SignTokenRoute
@@ -326,12 +344,14 @@ export interface FileRouteTypes {
     | '/cost-codes'
     | '/daily-logs'
     | '/dashboard'
+    | '/finance'
     | '/marketplace'
     | '/plans'
     | '/settings'
     | '/vendors'
     | '/api/chat'
     | '/api/extract-document'
+    | '/api/finance-report'
     | '/api/foreman'
     | '/api/geocode'
     | '/sign/$token'
@@ -359,12 +379,14 @@ export interface FileRouteTypes {
     | '/cost-codes'
     | '/daily-logs'
     | '/dashboard'
+    | '/finance'
     | '/marketplace'
     | '/plans'
     | '/settings'
     | '/vendors'
     | '/api/chat'
     | '/api/extract-document'
+    | '/api/finance-report'
     | '/api/foreman'
     | '/api/geocode'
     | '/sign/$token'
@@ -393,12 +415,14 @@ export interface FileRouteTypes {
     | '/_authenticated/cost-codes'
     | '/_authenticated/daily-logs'
     | '/_authenticated/dashboard'
+    | '/_authenticated/finance'
     | '/_authenticated/marketplace'
     | '/_authenticated/plans'
     | '/_authenticated/settings'
     | '/_authenticated/vendors'
     | '/api/chat'
     | '/api/extract-document'
+    | '/api/finance-report'
     | '/api/foreman'
     | '/api/geocode'
     | '/sign/$token'
@@ -427,6 +451,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiExtractDocumentRoute: typeof ApiExtractDocumentRoute
+  ApiFinanceReportRoute: typeof ApiFinanceReportRoute
   ApiForemanRoute: typeof ApiForemanRoute
   ApiGeocodeRoute: typeof ApiGeocodeRoute
   SignTokenRoute: typeof SignTokenRoute
@@ -500,6 +525,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiForemanRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/finance-report': {
+      id: '/api/finance-report'
+      path: '/api/finance-report'
+      fullPath: '/api/finance-report'
+      preLoaderRoute: typeof ApiFinanceReportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/extract-document': {
       id: '/api/extract-document'
       path: '/api/extract-document'
@@ -540,6 +572,13 @@ declare module '@tanstack/react-router' {
       path: '/marketplace'
       fullPath: '/marketplace'
       preLoaderRoute: typeof AuthenticatedMarketplaceRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/finance': {
+      id: '/_authenticated/finance'
+      path: '/finance'
+      fullPath: '/finance'
+      preLoaderRoute: typeof AuthenticatedFinanceRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/dashboard': {
@@ -682,6 +721,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedCostCodesRoute: typeof AuthenticatedCostCodesRoute
   AuthenticatedDailyLogsRoute: typeof AuthenticatedDailyLogsRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedFinanceRoute: typeof AuthenticatedFinanceRoute
   AuthenticatedMarketplaceRoute: typeof AuthenticatedMarketplaceRouteWithChildren
   AuthenticatedPlansRoute: typeof AuthenticatedPlansRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
@@ -702,6 +742,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedCostCodesRoute: AuthenticatedCostCodesRoute,
   AuthenticatedDailyLogsRoute: AuthenticatedDailyLogsRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedFinanceRoute: AuthenticatedFinanceRoute,
   AuthenticatedMarketplaceRoute: AuthenticatedMarketplaceRouteWithChildren,
   AuthenticatedPlansRoute: AuthenticatedPlansRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
@@ -731,6 +772,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   ApiChatRoute: ApiChatRoute,
   ApiExtractDocumentRoute: ApiExtractDocumentRoute,
+  ApiFinanceReportRoute: ApiFinanceReportRoute,
   ApiForemanRoute: ApiForemanRoute,
   ApiGeocodeRoute: ApiGeocodeRoute,
   SignTokenRoute: SignTokenRoute,
