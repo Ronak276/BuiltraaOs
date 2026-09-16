@@ -71,6 +71,8 @@ export type DealFinanceModuleProps = {
   strategyKey?: string;
   onSelectStrategy?: (strategyKey: string) => void;
   landOverride?: number | "" | null;
+  /** Pre-computed underwriting object from parent for 100% mathematical parity */
+  underwriting?: Underwriting;
 };
 
 export function DealFinanceModule({
@@ -82,6 +84,7 @@ export function DealFinanceModule({
   strategyKey: parentStrategyKey = "build_sell",
   onSelectStrategy,
   landOverride,
+  underwriting: externalUw,
 }: DealFinanceModuleProps) {
   const [internalStrategy, setInternalStrategy] = useState<string>(parentStrategyKey);
   const activeStrategyKey = onSelectStrategy ? parentStrategyKey : internalStrategy;
@@ -96,7 +99,7 @@ export function DealFinanceModule({
 
   // Shared single source of truth hook with exact parity
   const {
-    uw,
+    uw: internalUw,
     estimateFacts,
     scheduleMonths,
     acquisition,
@@ -108,6 +111,8 @@ export function DealFinanceModule({
     strategyKey: activeStrategyKey,
     landOverride,
   });
+
+  const uw = externalUw ?? internalUw;
 
   // Export and email states
   const [exportingPdf, setExportingPdf] = useState(false);

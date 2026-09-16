@@ -1058,8 +1058,8 @@ function DealDetail() {
 
 
           {/* RIGHT TABS */}
-          <main>
-            <Tabs defaultValue="roadmap" className="w-full">
+          <main className="min-w-0 flex-1">
+            <Tabs defaultValue="roadmap" className="w-full min-w-0">
               <TabsList className="flex flex-wrap justify-start bg-card border border-border rounded-xl p-1 h-auto">
                 <TabsTrigger value="roadmap" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <ListChecks className="size-3.5" /> Roadmap
@@ -1073,8 +1073,8 @@ function DealDetail() {
                 <TabsTrigger value="underwriting" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <TrendingUp className="size-3.5" /> Underwriting
                 </TabsTrigger>
-                <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
-                  <BarChart3 className="size-3.5" /> Deal Financials
+                <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <BarChart3 className="size-3.5" /> Project P&amp;L
                 </TabsTrigger>
                 <TabsTrigger value="finance" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <CircleDollarSign className="size-3.5" /> Finance
@@ -1304,6 +1304,7 @@ function DealDetail() {
                   maxBuildableSf={(form.max_buildable_sf as number | null) ?? deal.max_buildable_sf}
                   arvEstimate={(form.arv_estimate as number | null) ?? deal.arv_estimate}
                   strategyKey={strategyKey}
+                  underwriting={dealUw}
                 />
               </TabsContent>
 
@@ -1317,6 +1318,7 @@ function DealDetail() {
                   arvEstimate={(form.arv_estimate as number | null) ?? deal.arv_estimate}
                   strategyKey={strategyKey}
                   onSelectStrategy={setStrategyKey}
+                  underwriting={dealUw}
                 />
               </TabsContent>
 
