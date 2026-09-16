@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Star, MapPin, BedDouble, Bath, Ruler, Sparkles, Compass, Mountain, Leaf, SlidersHorizontal, X } from "lucide-react";
+import { Star, MapPin, BedDouble, Bath, Ruler, Sparkles, Compass, Mountain, Leaf, SlidersHorizontal, X, FolderOpen, CheckCircle2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { openForeman } from "@/components/floating-chat";
 import { OrdersList } from "@/components/orders-list";
@@ -18,6 +18,8 @@ import { RequestDesignDialog } from "@/components/request-design-dialog";
 import { OwnersRepTierDialog, type OwnersRepTier } from "@/components/owners-rep-tiers";
 import { OwnersRepAgreementDialog } from "@/components/owners-rep-agreement-dialog";
 import { money as ownersRepMoney } from "@/lib/owners-rep-agreement";
+import { OwnersRepFolderDialog } from "@/components/owners-rep-folder-dialog";
+import { getOwnersRepDocuments } from "@/lib/owners-rep-storage";
 
 
 
@@ -186,6 +188,7 @@ function DisabledButton({ label, tip }: { label: string; tip: string }) {
 function MarketplacePage() {
   const isHomeowner = useIsHomeowner();
   const [designOpen, setDesignOpen] = useState(false);
+  const [ownersRepFolderOpen, setOwnersRepFolderOpen] = useState(false);
   const [ownersRepService, setOwnersRepService] = useState<Service | null>(null);
   const [ownersRepPending, setOwnersRepPending] = useState<{
     service: Service;
@@ -193,6 +196,12 @@ function MarketplacePage() {
     constructionCost: number;
     summaryLine: string;
   } | null>(null);
+
+  const { data: ownersRepModuleData } = useQuery({
+    queryKey: ["owners-rep-module-documents"],
+    queryFn: () => getOwnersRepDocuments(null),
+  });
+  const ownersRepCount = ownersRepModuleData?.documents?.length ?? 0;
 
   const { data: services = [], isLoading: servicesLoading } = useQuery({
     queryKey: ["marketplace", "services"],
@@ -326,9 +335,28 @@ function MarketplacePage() {
                           Request a Plan Set
                         </Button>
                       ) : isOwnersRep(s.name) ? (
-                        <Button size="sm" onClick={() => setOwnersRepService(s)}>
-                          View Tiers &amp; Quote
-                        </Button>
+                        <div className="flex flex-col gap-2 w-full">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Button size="sm" onClick={() => setOwnersRepService(s)}>
+                              View Tiers &amp; Quote
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setOwnersRepFolderOpen(true)}
+                              className="gap-1.5 border-primary/30 text-primary hover:bg-primary/5 text-xs"
+                            >
+                              <FolderOpen className="size-3.5" />
+                              Contracts Folder {ownersRepCount > 0 ? `(${ownersRepCount})` : ""}
+                            </Button>
+                          </div>
+                          {ownersRepCount > 0 && (
+                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
+                              <CheckCircle2 className="size-3" />
+                              {ownersRepCount} stored {ownersRepCount === 1 ? "contract" : "contracts"} in this module folder
+                            </p>
+                          )}
+                        </div>
                       ) : (
 
                         <Button
@@ -609,24 +637,20 @@ function MarketplacePage() {
         constructionCost={ownersRepPending?.constructionCost ?? 0}
         serviceId={ownersRepPending?.service.id ?? null}
         onSigned={(agreement) => {
-          const p = ownersRepPending;
           setOwnersRepPending(null);
-          if (!p) return;
-          openForeman({
-            orderContext: {
-              service_id: p.service.id,
-              service_name: p.service.name,
-              note: `Selected tier: ${p.summaryLine}\nSigned agreement ID: ${agreement.id} (signed ${new Date(
-                agreement.signed_at ?? Date.now(),
-              ).toLocaleString()} by ${agreement.signed_name}). Contracted fee ${ownersRepMoney(
-                Number(agreement.fee),
-              )}; ${ownersRepMoney(
-                Number(agreement.mobilization_fee) + Number(agreement.onboarding_fee),
-              )} due at signing, then ${ownersRepMoney(Number(agreement.monthly_installment))} × ${
-                agreement.installment_count
-              } monthly.`,
-            },
-          });
+          qc.invalidateQueries({ queryKey: ["owners-rep-module-documents"] });
+          qc.invalidateQueries({ queryKey: ["owners-rep-signed-agreement-module"] });
+          // Open the Owner's Representative folder right here in this module
+          setOwnersRepFolderOpen(true);
+        }}
+      />
+
+      <OwnersRepFolderDialog
+        open={ownersRepFolderOpen}
+        onOpenChange={setOwnersRepFolderOpen}
+        onOpenSignAgreement={() => {
+          const s = services.find((x) => isOwnersRep(x.name));
+          if (s) setOwnersRepService(s);
         }}
       />
 

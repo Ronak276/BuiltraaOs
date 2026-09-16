@@ -78,6 +78,7 @@ import { EmailReportDialog, type ReportAttachment } from "@/components/finance/e
 import { OwnersRepTierDialog, type OwnersRepTier } from "@/components/owners-rep-tiers";
 import { OwnersRepAgreementDialog } from "@/components/owners-rep-agreement-dialog";
 import { money as fmtMoney } from "@/lib/owners-rep-agreement";
+import { OwnersRepSection } from "@/components/owners-rep-section";
 
 
 import { AttachedEstimates } from "@/components/attached-estimates";
@@ -333,6 +334,9 @@ function DealDetail() {
     constructionCost: number;
     summaryLine: string;
   } | null>(null);
+
+  const [activeMainTab, setActiveMainTab] = useState<string>("roadmap");
+  const [vaultInitialFolder, setVaultInitialFolder] = useState<string | null>(null);
 
   const { uw: dealUw, estimateFacts: dealEstimateFacts } = useDealUnderwriting({
     dealId,
@@ -1031,26 +1035,11 @@ function DealDetail() {
               propertyAddress={deal.address}
               clientName={ownerProfile?.display_name ?? null}
               onSigned={(agreement) => {
-                const p = ownersRepPending;
+                qc.invalidateQueries({ queryKey: ["owners-rep-signed-agreement", dealId] });
+                qc.invalidateQueries({ queryKey: ["owners-rep-documents", dealId] });
+                qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+                qc.invalidateQueries({ queryKey: ["deal", dealId] });
                 setOwnersRepPending(null);
-                if (!p) return;
-                openForeman({
-                  orderContext: {
-                    service_id: p.service.id,
-                    service_name: p.service.name,
-                    deal_id: dealId,
-                    deal_address: deal.address,
-                    note: `Selected tier: ${p.summaryLine}\nSigned agreement ID: ${agreement.id} (signed ${new Date(
-                      agreement.signed_at ?? Date.now(),
-                    ).toLocaleString()} by ${agreement.signed_name}). Contracted fee ${fmtMoney(
-                      Number(agreement.fee),
-                    )}; ${fmtMoney(
-                      Number(agreement.mobilization_fee) + Number(agreement.onboarding_fee),
-                    )} due at signing, then ${fmtMoney(Number(agreement.monthly_installment))} × ${
-                      agreement.installment_count
-                    } monthly.`,
-                  },
-                });
               }}
             />
 
@@ -1059,7 +1048,7 @@ function DealDetail() {
 
           {/* RIGHT TABS */}
           <main className="min-w-0 flex-1">
-            <Tabs defaultValue="roadmap" className="w-full min-w-0">
+            <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="w-full min-w-0">
               <TabsList className="flex flex-wrap justify-start bg-card border border-border rounded-xl p-1 h-auto">
                 <TabsTrigger value="roadmap" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <ListChecks className="size-3.5" /> Roadmap
@@ -1209,6 +1198,22 @@ function DealDetail() {
                         {stage.n === 4 && deal && stageState(idx) === "complete" ? (
                           <PlanSetUpload dealId={deal.id} />
                         ) : null}
+                        {stage.n === 6 && deal ? (
+                          <div className="mt-4">
+                            <OwnersRepSection
+                              dealId={deal.id}
+                              dealAddress={deal.address}
+                              onOpenAgreementDialog={() => {
+                                const s = services.find((x) => isOwnersRepService(x.name));
+                                if (s) setOwnersRepService(s);
+                              }}
+                              onNavigateToDocumentsFolder={(folderName) => {
+                                setVaultInitialFolder(folderName);
+                                setActiveMainTab("documents");
+                              }}
+                            />
+                          </div>
+                        ) : null}
 
                       </RoadmapPhase>
                       </Fragment>
@@ -1325,6 +1330,18 @@ function DealDetail() {
 
               {/* SERVICES / ORDERS */}
               <TabsContent value="services" className="mt-5 space-y-6">
+                <OwnersRepSection
+                  dealId={deal.id}
+                  dealAddress={deal.address}
+                  onOpenAgreementDialog={() => {
+                    const s = services.find((x) => isOwnersRepService(x.name));
+                    if (s) setOwnersRepService(s);
+                  }}
+                  onNavigateToDocumentsFolder={(folderName) => {
+                    setVaultInitialFolder(folderName);
+                    setActiveMainTab("documents");
+                  }}
+                />
                 <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
                   <h2 className="font-display font-bold text-lg mb-1">Orders</h2>
                   <p className="text-sm text-muted-foreground mb-5">
@@ -1336,7 +1353,11 @@ function DealDetail() {
 
               {/* DOCUMENTS */}
               <TabsContent value="documents" className="mt-5">
-                <DealDocumentVault dealId={dealId} legacyDocuments={deal.documents} />
+                <DealDocumentVault
+                  dealId={dealId}
+                  legacyDocuments={deal.documents}
+                  initialFolderName={vaultInitialFolder}
+                />
               </TabsContent>
 
 
@@ -1369,7 +1390,11 @@ function DealDetail() {
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="documents" className="mt-5">
-                <DealDocumentVault dealId={dealId} legacyDocuments={deal.documents} />
+                <DealDocumentVault
+                  dealId={dealId}
+                  legacyDocuments={deal.documents}
+                  initialFolderName={vaultInitialFolder}
+                />
               </TabsContent>
               <TabsContent value="orders" className="mt-5">
                 <OrdersList dealId={dealId} />

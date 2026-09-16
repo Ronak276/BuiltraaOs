@@ -19,6 +19,7 @@ import {
   Check,
   CheckCircle2,
   Filter,
+  ShieldCheck,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -86,13 +87,17 @@ function formatSize(bytes: number | null) {
 export function DealDocumentVault({
   dealId,
   legacyDocuments,
+  initialFolderName,
+  initialFolderId,
 }: {
   dealId: string;
   legacyDocuments?: unknown;
+  initialFolderName?: string | null;
+  initialFolderId?: string | null;
 }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [cwd, setCwd] = useState<string | null>(null); // current folder id
+  const [cwd, setCwd] = useState<string | null>(initialFolderId ?? null); // current folder id
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
@@ -191,6 +196,23 @@ export function DealDocumentVault({
       return combined;
     },
   });
+
+  // Deep-link into folder by name or ID if provided
+  useEffect(() => {
+    if (initialFolderId) {
+      setCwd(initialFolderId);
+    } else if (initialFolderName && rows.length > 0) {
+      const match = rows.find(
+        (r) =>
+          r.kind === "folder" &&
+          !r.parent_id &&
+          r.name.toLowerCase() === initialFolderName.toLowerCase(),
+      );
+      if (match) {
+        setCwd(match.id);
+      }
+    }
+  }, [initialFolderId, initialFolderName, rows]);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
@@ -765,12 +787,27 @@ export function DealDocumentVault({
                     className="flex items-center gap-3 flex-1 min-w-0 text-left"
                   >
                     {row.kind === "folder" ? (
-                      <Folder className="size-4 text-accent-amber shrink-0" />
+                      row.name.toLowerCase().includes("owner") && row.name.toLowerCase().includes("rep") ? (
+                        <div className="h-6 w-6 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                          <ShieldCheck className="size-3.5" />
+                        </div>
+                      ) : (
+                        <Folder className="size-4 text-accent-amber shrink-0" />
+                      )
                     ) : (
                       <FileText className="size-4 text-primary shrink-0" />
                     )}
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-medium truncate">{row.name}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="text-sm font-medium truncate">{row.name}</span>
+                        {row.kind === "folder" &&
+                          row.name.toLowerCase().includes("owner") &&
+                          row.name.toLowerCase().includes("rep") && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-primary/10 text-primary font-medium">
+                              Owner's Rep Section
+                            </span>
+                          )}
+                      </span>
                       <span className="block text-[10px] font-mono text-muted-foreground">
                         {row.kind === "folder"
                           ? `${rows.filter((r) => r.parent_id === row.id).length} item(s)`

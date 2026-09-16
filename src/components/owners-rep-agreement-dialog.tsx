@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowDown, Check, Download, PenLine, ShieldCheck } from "lucide-react";
+import { ArrowDown, Check, Download, FolderCheck, PenLine, ShieldCheck } from "lucide-react";
 import {
   buildOwnersRepAgreement,
   money,
@@ -22,6 +22,11 @@ import { signOwnersRepAgreement, type SignedAgreement } from "@/lib/owners-rep.f
 import type { OwnersRepTier } from "@/components/owners-rep-tiers";
 import { buildOwnersRepAgreementPdf } from "@/lib/owners-rep-pdf";
 import { supabase } from "@/integrations/supabase/client";
+import { Switch } from "@/components/ui/switch";
+import {
+  OWNERS_REP_FOLDER_NAME,
+  storeOwnersRepContractInFolder,
+} from "@/lib/owners-rep-storage";
 
 
 type InitialRecord = { sectionId: string; initials: string; at: string };
@@ -77,6 +82,9 @@ export function OwnersRepAgreementDialog({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hasDrawing, setHasDrawing] = useState(false);
 
+  // Option to store contract in Document Vault
+  const [storeInFolder, setStoreInFolder] = useState(true);
+
   useEffect(() => {
     if (open) {
       setPage(0);
@@ -85,6 +93,7 @@ export function OwnersRepAgreementDialog({
       setReadToEnd({});
       setSignedName(clientName ?? "");
       setHasDrawing(false);
+      setStoreInFolder(true);
     }
   }, [open, clientName, savedInitials]);
 
@@ -253,6 +262,7 @@ export function OwnersRepAgreementDialog({
       });
 
       // 2. Generate and store official branded PDF against the account
+      let wasStoredInFolder = false;
       try {
         const pdfRes = await buildOwnersRepAgreementPdf(
           sections,
@@ -271,28 +281,27 @@ export function OwnersRepAgreementDialog({
         );
 
         const pdfBlob = pdfRes.getBlob();
-        const storagePath = `agreements/${agreement.id}.pdf`;
 
-        // Upload to storage
-        await supabase.storage.from("deal-files").upload(storagePath, pdfBlob, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-
-        // Register in deal documents if dealId is provided
-        if (dealId) {
+        // 3. If storage option is enabled, file directly into "Owner's Representative" folder in this module
+        if (storeInFolder) {
           const { data: userAuth } = await supabase.auth.getUser();
-          if (userAuth?.user) {
-            await supabase.from("deal_documents").insert({
-              deal_id: dealId,
-              owner_id: userAuth.user.id,
-              name: `Owner's Rep Agreement — ${quote.tier.tierLabel} (Executed).pdf`,
-              kind: "file",
-              mime_type: "application/pdf",
-              storage_path: storagePath,
-              size_bytes: pdfBlob.size,
-            });
-          }
+          const uid = userAuth?.user?.id || "user";
+          await storeOwnersRepContractInFolder({
+            dealId: dealId ?? null,
+            ownerId: uid,
+            agreementId: agreement.id,
+            tierLabel: quote.tier.tierLabel,
+            pdfBlob,
+            signerName,
+          });
+          wasStoredInFolder = true;
+        } else {
+          // Default backup upload
+          const storagePath = `agreements/${agreement.id}.pdf`;
+          await supabase.storage.from("deal-files").upload(storagePath, pdfBlob, {
+            contentType: "application/pdf",
+            upsert: true,
+          });
         }
 
         // Trigger download of signed PDF for the customer
@@ -303,11 +312,13 @@ export function OwnersRepAgreementDialog({
         console.warn("Could not save PDF to storage:", pdfErr);
       }
 
-      return agreement;
+      return { agreement, wasStoredInFolder };
     },
-    onSuccess: (agreement) => {
-      toast.success("Agreement signed & saved", {
-        description: "Your signed agreement has been stored and downloaded. You can now place your order.",
+    onSuccess: ({ agreement, wasStoredInFolder }) => {
+      toast.success("Agreement signed & recorded", {
+        description: wasStoredInFolder
+          ? `Stored in the "${OWNERS_REP_FOLDER_NAME}" folder in this module. Executed PDF downloaded.`
+          : "Your signed agreement has been recorded and downloaded.",
       });
       onOpenChange(false);
       onSigned(agreement);
@@ -409,6 +420,33 @@ export function OwnersRepAgreementDialog({
                   <button type="button" onClick={clearSig} className="text-[11px] text-muted-foreground underline">
                     Clear signature
                   </button>
+                </div>
+              </div>
+
+              {/* Option to store contract in Owner's Representative folder in this module */}
+              <div className="rounded-xl border border-primary/25 bg-primary/5 p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <FolderCheck className="size-4 text-primary shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-display font-bold text-foreground flex items-center gap-1.5">
+                        Store contract in Owner's Representative folder
+                        <span className="text-[10px] px-1.5 py-0.2 bg-primary/10 text-primary font-mono rounded">
+                          Recommended
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                        Filing your signed legal contract into the dedicated{" "}
+                        <span className="font-semibold text-foreground">"{OWNERS_REP_FOLDER_NAME}"</span> folder
+                        in this module gives you instant access to verified terms, download, and review anytime.
+                      </p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={storeInFolder}
+                    onCheckedChange={setStoreInFolder}
+                    aria-label="Store in Owner's Representative folder"
+                  />
                 </div>
               </div>
             </div>
