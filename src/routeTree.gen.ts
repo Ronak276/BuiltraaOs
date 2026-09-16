@@ -16,6 +16,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
+import { Route as ApiSendReportEmailRouteImport } from './routes/api/send-report-email'
 import { Route as ApiGeocodeRouteImport } from './routes/api/geocode'
 import { Route as ApiForemanRouteImport } from './routes/api/foreman'
 import { Route as ApiFinanceReportRouteImport } from './routes/api/finance-report'
@@ -76,6 +77,11 @@ const IndexRoute = IndexRouteImport.update({
 const SignTokenRoute = SignTokenRouteImport.update({
   id: '/sign/$token',
   path: '/sign/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSendReportEmailRoute = ApiSendReportEmailRouteImport.update({
+  id: '/api/send-report-email',
+  path: '/api/send-report-email',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiGeocodeRoute = ApiGeocodeRouteImport.update({
@@ -245,6 +251,7 @@ export interface FileRoutesByFullPath {
   '/api/finance-report': typeof ApiFinanceReportRoute
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
+  '/api/send-report-email': typeof ApiSendReportEmailRoute
   '/sign/$token': typeof SignTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
@@ -280,6 +287,7 @@ export interface FileRoutesByTo {
   '/api/finance-report': typeof ApiFinanceReportRoute
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
+  '/api/send-report-email': typeof ApiSendReportEmailRoute
   '/sign/$token': typeof SignTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
@@ -317,6 +325,7 @@ export interface FileRoutesById {
   '/api/finance-report': typeof ApiFinanceReportRoute
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
+  '/api/send-report-email': typeof ApiSendReportEmailRoute
   '/sign/$token': typeof SignTokenRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/_authenticated/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
@@ -354,6 +363,7 @@ export interface FileRouteTypes {
     | '/api/finance-report'
     | '/api/foreman'
     | '/api/geocode'
+    | '/api/send-report-email'
     | '/sign/$token'
     | '/chat/$threadId'
     | '/deals/$dealId'
@@ -389,6 +399,7 @@ export interface FileRouteTypes {
     | '/api/finance-report'
     | '/api/foreman'
     | '/api/geocode'
+    | '/api/send-report-email'
     | '/sign/$token'
     | '/chat/$threadId'
     | '/deals/$dealId'
@@ -425,6 +436,7 @@ export interface FileRouteTypes {
     | '/api/finance-report'
     | '/api/foreman'
     | '/api/geocode'
+    | '/api/send-report-email'
     | '/sign/$token'
     | '/_authenticated/chat/$threadId'
     | '/_authenticated/deals/$dealId'
@@ -454,6 +466,7 @@ export interface RootRouteChildren {
   ApiFinanceReportRoute: typeof ApiFinanceReportRoute
   ApiForemanRoute: typeof ApiForemanRoute
   ApiGeocodeRoute: typeof ApiGeocodeRoute
+  ApiSendReportEmailRoute: typeof ApiSendReportEmailRoute
   SignTokenRoute: typeof SignTokenRoute
   ApiFeasibilityStreamRoute: typeof ApiFeasibilityStreamRoute
   ApiPublicForemanBriefingRoute: typeof ApiPublicForemanBriefingRoute
@@ -509,6 +522,13 @@ declare module '@tanstack/react-router' {
       path: '/sign/$token'
       fullPath: '/sign/$token'
       preLoaderRoute: typeof SignTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/send-report-email': {
+      id: '/api/send-report-email'
+      path: '/api/send-report-email'
+      fullPath: '/api/send-report-email'
+      preLoaderRoute: typeof ApiSendReportEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/geocode': {
@@ -775,6 +795,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFinanceReportRoute: ApiFinanceReportRoute,
   ApiForemanRoute: ApiForemanRoute,
   ApiGeocodeRoute: ApiGeocodeRoute,
+  ApiSendReportEmailRoute: ApiSendReportEmailRoute,
   SignTokenRoute: SignTokenRoute,
   ApiFeasibilityStreamRoute: ApiFeasibilityStreamRoute,
   ApiPublicForemanBriefingRoute: ApiPublicForemanBriefingRoute,

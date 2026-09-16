@@ -22,6 +22,8 @@ import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import {
   MapPin,
+  Mail,
+  FileSpreadsheet,
   Ruler,
   ChevronDown,
   ChevronUp,
@@ -64,7 +66,13 @@ import {
   type UwSource,
 
 } from "@/lib/underwriting-model";
-import { exportDevelopmentBudgetPdf } from "@/lib/dev-budget-export";
+import {
+  exportDevelopmentBudgetPdf,
+  generateDevelopmentBudgetPdf,
+  exportDevelopmentBudgetExcel,
+  generateDevelopmentBudgetExcel,
+} from "@/lib/dev-budget-export";
+import { EmailReportDialog, type ReportAttachment } from "@/components/finance/email-report-dialog";
 import { OwnersRepTierDialog, type OwnersRepTier } from "@/components/owners-rep-tiers";
 import { OwnersRepAgreementDialog } from "@/components/owners-rep-agreement-dialog";
 import { money as fmtMoney } from "@/lib/owners-rep-agreement";
@@ -2330,6 +2338,7 @@ function UnderwritingPanel({
   const overrides = readOverrides(feasibilityData);
   const preset = STRATEGY_PRESETS.find((p) => p.id === strategyKey) ?? STRATEGY_PRESETS[0];
   const [exporting, setExporting] = useState(false);
+  const [budgetEmailOpen, setBudgetEmailOpen] = useState(false);
 
   const applyOverride = (key: keyof UwOverrides, raw: string, persist: boolean) => {
     const value = raw === "" ? null : Number(raw);
@@ -2418,30 +2427,72 @@ function UnderwritingPanel({
           </h3>
         </div>
         {!isHomeowner && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-xs"
-            disabled={exporting}
-            onClick={async () => {
-              setExporting(true);
-              try {
-                await exportDevelopmentBudgetPdf(uw, {
-                  propertyLine: propertyLine || (deal.address ?? "Development Budget"),
-                  strategyLabel: preset.label,
-                  estimateName: estimateFacts?.name ?? null,
-                });
-                toast.success("Development budget downloaded");
-              } catch (e) {
-                toast.error(e instanceof Error ? e.message : "Could not create the PDF");
-              } finally {
-                setExporting(false);
-              }
-            }}
-          >
-            {exporting ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Download className="size-3.5 mr-1.5" />}
-            Development Budget PDF
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              disabled={exporting}
+              onClick={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setExporting(true);
+                try {
+                  await exportDevelopmentBudgetPdf(uw, {
+                    propertyLine: propertyLine || (deal.address ?? "Development Budget"),
+                    strategyLabel: preset.label,
+                    estimateName: estimateFacts?.name ?? null,
+                  });
+                  toast.success("Development budget PDF downloaded");
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not create the PDF");
+                } finally {
+                  setExporting(false);
+                }
+              }}
+            >
+              {exporting ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Download className="size-3.5 mr-1.5" />}
+              PDF
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  exportDevelopmentBudgetExcel(uw, {
+                    propertyLine: propertyLine || (deal.address ?? "Development Budget"),
+                    strategyLabel: preset.label,
+                    estimateName: estimateFacts?.name ?? null,
+                  });
+                  toast.success("Development budget Excel downloaded");
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not create Excel");
+                }
+              }}
+            >
+              <FileSpreadsheet className="size-3.5 mr-1.5" />
+              Excel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setBudgetEmailOpen(true);
+              }}
+            >
+              <Mail className="size-3.5 mr-1.5" />
+              Email
+            </Button>
+          </div>
         )}
       </header>
 
@@ -3143,6 +3194,30 @@ function UnderwritingPanel({
           </div>
         )}
       </div>
+
+      <EmailReportDialog
+        open={budgetEmailOpen}
+        onOpenChange={setBudgetEmailOpen}
+        reportTitle={`Development Budget — ${propertyLine || deal.address || "Project"}`}
+        companyName="BuildOS"
+        onGenerateAttachments={async (formats) => {
+          const atts: ReportAttachment[] = [];
+          const opts = {
+            propertyLine: propertyLine || (deal.address ?? "Development Budget"),
+            strategyLabel: preset.label,
+            estimateName: estimateFacts?.name ?? null,
+          };
+          if (formats.includes("pdf")) {
+            const { base64, filename } = await generateDevelopmentBudgetPdf(uw, opts);
+            atts.push({ filename, content: base64, format: "pdf" });
+          }
+          if (formats.includes("xlsx")) {
+            const { base64, filename } = generateDevelopmentBudgetExcel(uw, opts);
+            atts.push({ filename, content: base64, format: "xlsx" });
+          }
+          return atts;
+        }}
+      />
     </section>
   );
 }

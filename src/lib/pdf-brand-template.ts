@@ -281,3 +281,12 @@ export function downloadAndReturnPdfBlob(doc: jsPDF, filename: string): Blob {
   return blob;
 }
 
+/**
+ * Extracts raw base64 string from a jsPDF document for direct email attachments.
+ */
+export function getPdfBase64(doc: jsPDF): string {
+  const dataUri = doc.output("datauristring");
+  const commaIdx = dataUri.indexOf(",");
+  return commaIdx !== -1 ? dataUri.slice(commaIdx + 1) : dataUri;
+}
+

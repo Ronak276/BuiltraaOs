@@ -9,11 +9,18 @@ import { toast } from "sonner";
 import {
   List as ListIcon, GanttChart, CalendarDays, CalendarRange, FileDown,
   LayoutTemplate, Search, ChevronLeft, ChevronRight, Filter, X,
+  FileSpreadsheet, Mail,
 } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { exportScheduleToPdf } from "@/lib/schedule-export";
+import {
+  exportScheduleToPdf,
+  generateSchedulePdf,
+  exportScheduleToExcel,
+  generateScheduleExcel,
+} from "@/lib/schedule-export";
+import { EmailReportDialog, type ReportAttachment } from "@/components/finance/email-report-dialog";
 import { DrawSchedule } from "@/components/draw-schedule";
 import { TaskPanel } from "@/components/schedule/task-panel";
 import { CategoryRail } from "@/components/schedule/category-rail";
@@ -70,6 +77,7 @@ function SchedulePage() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [anchor, setAnchor] = useState<string>(todayISO());
   const [showFilters, setShowFilters] = useState(false);
+  const [scheduleEmailOpen, setScheduleEmailOpen] = useState(false);
 
   const { data: schedule } = useQuery({
     queryKey: ["schedule", scheduleId],
@@ -363,13 +371,41 @@ function SchedulePage() {
             </button>
 
             <button
-              onClick={async () => {
+              type="button"
+              onClick={async (e) => {
+                e.preventDefault();
                 await exportScheduleToPdf({ schedule, tasks: filtered, address: contextLabel || schedule.title });
-                toast.success("PDF exported");
+                toast.success("Schedule PDF exported");
               }}
               className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
+              title="Download Branded PDF Schedule"
             >
-              <FileDown className="size-3.5" /> <span className="hidden sm:inline">Export</span>
+              <FileDown className="size-3.5" /> <span className="hidden sm:inline">PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                exportScheduleToExcel({ schedule, tasks: filtered, address: contextLabel || schedule.title });
+                toast.success("Schedule Excel exported");
+              }}
+              className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
+              title="Download Tabular Excel Schedule"
+            >
+              <FileSpreadsheet className="size-3.5" /> <span className="hidden sm:inline">Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                setScheduleEmailOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
+              title="Email Schedule Directly"
+            >
+              <Mail className="size-3.5" /> <span className="hidden sm:inline">Email</span>
             </button>
           </div>
         </div>
@@ -581,6 +617,30 @@ function SchedulePage() {
         tasks={tasks}
         categories={categories}
         onImported={invalidate}
+      />
+
+      <EmailReportDialog
+        open={scheduleEmailOpen}
+        onOpenChange={setScheduleEmailOpen}
+        reportTitle={`Master Schedule — ${contextLabel || schedule.title || "Project"}`}
+        companyName="BuildOS"
+        onGenerateAttachments={async (formats) => {
+          const atts: ReportAttachment[] = [];
+          const opts = {
+            schedule,
+            tasks: filtered,
+            address: contextLabel || schedule.title,
+          };
+          if (formats.includes("pdf")) {
+            const { base64, filename } = await generateSchedulePdf(opts);
+            atts.push({ filename, content: base64, format: "pdf" });
+          }
+          if (formats.includes("xlsx")) {
+            const { base64, filename } = generateScheduleExcel(opts);
+            atts.push({ filename, content: base64, format: "xlsx" });
+          }
+          return atts;
+        }}
       />
     </>
   );

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Download, FileSpreadsheet, Save } from "lucide-react";
+import { ArrowLeft, Download, FileSpreadsheet, Mail, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,13 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { usd, type FinanceReport, type ReportRow, type ReportSection } from "@/lib/finance/types";
-import { exportReportExcel, exportReportPdf } from "@/lib/finance/report-export";
+import {
+  exportReportExcel,
+  exportReportPdf,
+  generateReportExcel,
+  generateReportPdf,
+} from "@/lib/finance/report-export";
+import { EmailReportDialog, type ReportAttachment } from "./email-report-dialog";
 import type { CompanyBranding } from "@/lib/company-branding";
 
 const statusTone = (s?: string | null) => {
@@ -55,6 +61,7 @@ export function ReportView({
   const [vendor, setVendor] = useState("all");
   const [status, setStatus] = useState("all");
   const [saveName, setSaveName] = useState("");
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
 
   const companyName = branding?.name || "your company";
 
@@ -90,6 +97,7 @@ export function ReportView({
         </button>
         <div className="flex flex-wrap items-center gap-2">
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={async () => {
@@ -102,8 +110,11 @@ export function ReportView({
           >
             <Download className="mr-1.5 h-4 w-4" /> PDF
           </Button>
-          <Button variant="outline" size="sm" onClick={() => exportReportExcel(report, companyName)}>
+          <Button type="button" variant="outline" size="sm" onClick={() => exportReportExcel(report, companyName)}>
             <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Excel
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setEmailDialogOpen(true)}>
+            <Mail className="mr-1.5 h-4 w-4" /> Email
           </Button>
           {onSave && (
             <div className="flex items-center gap-1.5">
@@ -278,6 +289,28 @@ export function ReportView({
       })}
 
       <p className="pt-2 text-xs text-muted-foreground">Underwritten on BuildOS.</p>
+
+      <EmailReportDialog
+        open={emailDialogOpen}
+        onOpenChange={setEmailDialogOpen}
+        reportTitle={report.title}
+        companyName={companyName}
+        onGenerateAttachments={async (formats) => {
+          const atts: ReportAttachment[] = [];
+          if (formats.includes("pdf")) {
+            const { base64, filename } = await generateReportPdf(report, [
+              companyName,
+              ...(branding?.contactLines ?? []),
+            ]);
+            atts.push({ filename, content: base64, format: "pdf" });
+          }
+          if (formats.includes("xlsx")) {
+            const { base64, filename } = generateReportExcel(report, companyName);
+            atts.push({ filename, content: base64, format: "xlsx" });
+          }
+          return atts;
+        }}
+      />
     </div>
   );
 }
