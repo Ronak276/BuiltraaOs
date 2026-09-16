@@ -51,12 +51,14 @@ import {
   ShieldAlert,
   Pencil,
   BarChart3,
+  CircleDollarSign,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { usePipelineStages } from "@/hooks/use-pipeline-stages";
 import { getLocalActivities } from "@/lib/activity-logger";
 import { DealFinancialReport } from "@/components/deal-financial-report";
+import { DealFinanceModule } from "@/components/deal-finance-module";
 import { monthsBetween } from "@/lib/deal-budget";
 import {
   computeUnderwriting,
@@ -1074,6 +1076,9 @@ function DealDetail() {
                 <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <BarChart3 className="size-3.5" /> Deal Financials
                 </TabsTrigger>
+                <TabsTrigger value="finance" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                  <CircleDollarSign className="size-3.5" /> Finance
+                </TabsTrigger>
                 <TabsTrigger value="services" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
                   <ShoppingBag className="size-3.5" /> Services & Orders
                 </TabsTrigger>
@@ -1299,6 +1304,19 @@ function DealDetail() {
                   maxBuildableSf={(form.max_buildable_sf as number | null) ?? deal.max_buildable_sf}
                   arvEstimate={(form.arv_estimate as number | null) ?? deal.arv_estimate}
                   strategyKey={strategyKey}
+                />
+              </TabsContent>
+
+              {/* FINANCE MODULE (SPRINT 4 TASK R15) */}
+              <TabsContent value="finance" className="mt-5 space-y-4">
+                <DealFinanceModule
+                  deal={deal}
+                  dealId={dealId}
+                  feasibilityData={form.feasibility_data ?? deal.feasibility_data}
+                  maxBuildableSf={(form.max_buildable_sf as number | null) ?? deal.max_buildable_sf}
+                  arvEstimate={(form.arv_estimate as number | null) ?? deal.arv_estimate}
+                  strategyKey={strategyKey}
+                  onSelectStrategy={setStrategyKey}
                 />
               </TabsContent>
 
