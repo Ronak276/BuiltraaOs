@@ -2,15 +2,29 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { MODEL } from "@/lib/ai-model";
+import {
+  planDraws,
+  PLANNER_DEFAULTS,
+  type PlannerItem,
+  type PlannerTask,
+  type VendorTerms,
+  type PlannerDefaults,
+} from "@/lib/draw-planner";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
-// ---------- Draw schedule generator (Foreman) ----------
+// ---------- Draw schedule generator (computed, Foreman narrates) ----------
 
+/**
+ * Foreman may only NAME and EXPLAIN the draws. Amounts, dates and terms
+ * sources are computed from the estimate, the build schedule and vendor
+ * payment terms — the model cannot change them.
+ */
 const DRAW_TOOL = {
-  name: "emit_draw_schedule",
-  description: "Emit a payment draw schedule for the construction estimate.",
+  name: "emit_draw_labels",
+  description:
+    "Name and explain each pre-computed draw. Do not change any amount or date.",
   input_schema: {
     type: "object",
     properties: {
@@ -20,14 +34,11 @@ const DRAW_TOOL = {
           type: "object",
           properties: {
             number: { type: "number" },
-            name: { type: "string" },
-            milestone: { type: "string" },
-            percent: { type: "number" },
-            amount: { type: "number" },
-            target_week: { type: "number" },
-            description: { type: "string" },
+            name: { type: "string", description: "Short draw name, e.g. 'Foundation & long-lead windows'" },
+            milestone: { type: "string", description: "The construction milestone this draw covers" },
+            description: { type: "string", description: "One line explaining why this money is needed by this date" },
           },
-          required: ["number", "name", "milestone", "percent", "amount", "description"],
+          required: ["number", "name", "milestone", "description"],
         },
       },
       notes: { type: "string" },
@@ -42,11 +53,8 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
     z.object({ estimateId: z.string().uuid() }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { getClaudeApiKey } = await import("@/lib/ai-config.server");
-    const apiKey = await getClaudeApiKey({ userId: context.userId });
-    if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
+    const { supabase, userId } = context;
 
-    const { supabase } = context;
     const { data: estimate, error: estErr } = await supabase
       .from("estimates")
       .select("*")
@@ -56,76 +64,164 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
 
     const { data: items } = await supabase
       .from("estimate_items")
-      .select("category_name, description, quantity, unit_cost, markup_pct")
+      .select("id, category_name, description, line_type, quantity, unit_cost, markup_pct, vendor_id")
       .eq("estimate_id", data.estimateId);
 
-    const subtotal = (items ?? []).reduce(
-      (s, i) => s + Number(i.quantity) * Number(i.unit_cost) * (1 + Number((i as { markup_pct?: number }).markup_pct ?? 0) / 100),
-      0,
-    );
-    const tax = subtotal * (Number(estimate.tax_pct ?? 0) / 100);
-    const margin = (subtotal + tax) * (Number(estimate.margin_pct ?? 0) / 100);
-    const total = subtotal + tax + margin;
+    if (!items?.length) throw new Error("Add estimate lines before generating a draw schedule.");
 
-    const catTotals: Record<string, number> = {};
-    for (const i of items ?? []) {
-      const key = (i.category_name as string) ?? "Uncategorized";
-      catTotals[key] = (catTotals[key] ?? 0) +
-        Number(i.quantity) * Number(i.unit_cost) *
-        (1 + Number((i as { markup_pct?: number }).markup_pct ?? 0) / 100);
+    // Build schedule linked to this estimate (or to the same deal).
+    let scheduleQuery = supabase.from("schedules").select("id, start_date").limit(1);
+    scheduleQuery = estimate.deal_id
+      ? scheduleQuery.or(`estimate_id.eq.${data.estimateId},deal_id.eq.${estimate.deal_id}`)
+      : scheduleQuery.eq("estimate_id", data.estimateId);
+    const { data: schedules } = await scheduleQuery;
+    const schedule = schedules?.[0] ?? null;
+
+    let tasks: PlannerTask[] = [];
+    if (schedule) {
+      const { data: t } = await supabase
+        .from("schedule_tasks")
+        .select("id, phase, name, task_type, start_date, end_date")
+        .eq("schedule_id", schedule.id)
+        .order("sort_order");
+      tasks = (t ?? []) as PlannerTask[];
+    }
+    if (!tasks.length) {
+      throw new Error(
+        "This estimate has no build schedule yet. Create the schedule first — draws are timed from it.",
+      );
     }
 
-    const SYSTEM = `You are Foreman, a senior construction project manager. Produce a clean residential construction DRAW SCHEDULE (lender-friendly, milestone-based) that totals exactly the estimate total. Use 6-10 draws aligned to standard SFR construction sequence: 1) Deposit / Mobilization, 2) Foundation complete, 3) Framing complete (dry-in), 4) Rough mechanicals (plumbing/electrical/HVAC), 5) Drywall & insulation, 6) Interior finishes (cabinets/counters/paint), 7) Flooring & tile, 8) Final/punch & CO. Round nicely, ensure percentages sum to 100 and amounts sum to total. Provide target_week assuming a typical SFR build duration. You MUST call emit_draw_schedule.`;
+    const { data: vendorRows } = await supabase
+      .from("company_vendors")
+      .select("id, name, deposit_pct, net_days");
+    const vendors: VendorTerms[] = (vendorRows ?? []).map((v) => ({
+      id: v.id as string,
+      name: v.name as string,
+      deposit_pct: v.deposit_pct == null ? null : Number(v.deposit_pct),
+      net_days: v.net_days == null ? null : Number(v.net_days),
+    }));
 
-    const userPrompt = `Estimate total: $${total.toFixed(2)}
-Project: ${estimate.name}
-Category totals (marked-up):
-${Object.entries(catTotals).map(([k, v]) => `- ${k}: $${v.toFixed(2)}`).join("\n")}
-
-${estimate.schedule_notes ? `Project schedule notes: ${estimate.schedule_notes}` : "No specific schedule provided — assume a standard 6-9 month SFR build."}
-
-Call emit_draw_schedule now.`;
-
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: 2000,
-        system: SYSTEM,
-        tools: [DRAW_TOOL],
-        tool_choice: { type: "tool", name: DRAW_TOOL.name },
-        messages: [{ role: "user", content: userPrompt }],
-      }),
-    });
-    if (!res.ok) {
-      const errBody = await res.text();
-      throw new Error(`Foreman error ${res.status}: ${errBody.slice(0, 300)}`);
-    }
-    const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };
-    const emit = json.content.find((b) => b.type === "tool_use" && b.name === "emit_draw_schedule");
-    if (!emit?.input) throw new Error("Foreman returned no schedule");
-    type DrawItem = {
-      number: number;
-      name: string;
-      milestone: string;
-      percent: number;
-      amount: number;
-      target_week?: number;
-      description: string;
+    const { data: defRow } = await supabase
+      .from("platform_defaults")
+      .select("material_lead_days, vendor_net_terms_days, material_split_first, draw_funding_lag_days")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const defaults: PlannerDefaults = {
+      materialLeadDays: Number(defRow?.material_lead_days ?? PLANNER_DEFAULTS.materialLeadDays),
+      vendorNetDays: Number(defRow?.vendor_net_terms_days ?? PLANNER_DEFAULTS.vendorNetDays),
+      materialDepositPct: Number(defRow?.material_split_first ?? PLANNER_DEFAULTS.materialDepositPct),
+      drawFundingLagDays: Number(defRow?.draw_funding_lag_days ?? PLANNER_DEFAULTS.drawFundingLagDays),
     };
-    const schedule = emit.input as { draws: DrawItem[]; notes?: string };
+
+    const plan = planDraws(items as PlannerItem[], tasks, vendors, defaults);
+    if (!plan.draws.length) throw new Error("No fundable cost lines found on this estimate.");
+
+    // Foreman names the draws — amounts and dates stay exactly as computed.
+    let labels: Record<number, { name: string; milestone: string; description: string }> = {};
+    let notes: string | undefined;
+    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    if (apiKey) {
+      const SYSTEM = `You are Foreman, a senior construction project manager. You are given a draw schedule that has ALREADY been computed from the estimate lines, the build schedule dates and vendor payment terms. Your only job is to name each draw and write one plain-language line explaining what it covers and why the money is needed by that date. Never restate or alter amounts, percentages or dates. Call out long-lead material money that sits in an earlier draw than the work it belongs to. No markdown tables, no dividers. You MUST call emit_draw_labels.`;
+
+      const userPrompt = `Project: ${estimate.name}
+Total: $${plan.total.toFixed(2)}
+${estimate.schedule_notes ? `Schedule notes: ${estimate.schedule_notes}\n` : ""}
+Computed draws:
+${plan.draws
+  .map(
+    (d) =>
+      `#${d.number} request ${d.requestDate}, money needed by ${d.neededByDate}, $${d.amount.toFixed(0)} (${d.percent.toFixed(1)}%), phases: ${d.milestone}\n  lines: ${d.lines
+        .slice(0, 12)
+        .map((l) => `${l.label} [${l.kind}, ${l.termsNote}]`)
+        .join("; ")}`,
+  )
+  .join("\n")}
+
+Call emit_draw_labels now.`;
+
+      try {
+        const res = await fetch(ANTHROPIC_URL, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": apiKey,
+            "anthropic-version": ANTHROPIC_VERSION,
+          },
+          body: JSON.stringify({
+            model: MODEL,
+            max_tokens: 2000,
+            system: SYSTEM,
+            tools: [DRAW_TOOL],
+            tool_choice: { type: "tool", name: DRAW_TOOL.name },
+            messages: [{ role: "user", content: userPrompt }],
+          }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            content: Array<{ type: string; name?: string; input?: unknown }>;
+          };
+          const emit = json.content.find(
+            (b) => b.type === "tool_use" && b.name === DRAW_TOOL.name,
+          );
+          const out = emit?.input as
+            | { draws?: Array<{ number: number; name: string; milestone: string; description: string }>; notes?: string }
+            | undefined;
+          for (const d of out?.draws ?? []) {
+            labels[d.number] = { name: d.name, milestone: d.milestone, description: d.description };
+          }
+          notes = out?.notes;
+        }
+      } catch {
+        labels = {};
+      }
+    }
+
+    const draws = plan.draws.map((d) => {
+      const l = labels[d.number];
+      return {
+        number: d.number,
+        name: l?.name || d.name,
+        milestone: l?.milestone || d.milestone,
+        description: [l?.description, d.description].filter(Boolean).join(" "),
+        percent: Number(d.percent.toFixed(2)),
+        amount: Number(d.amount.toFixed(2)),
+        request_date: d.requestDate,
+        needed_by_date: d.neededByDate,
+        terms_source: d.termsSource,
+        vendor_terms_count: d.vendorTermsCount,
+        assumed_terms_count: d.assumedTermsCount,
+        lines: d.lines.map((r) => ({
+          item_id: r.itemId,
+          label: r.label,
+          phase: r.phase,
+          kind: r.kind,
+          amount: Number(r.amount.toFixed(2)),
+          due_date: r.dueDate,
+          vendor_name: r.vendorName,
+          terms_source: r.termsSource,
+          terms_note: r.termsNote,
+        })),
+      };
+    });
+
+    const stored = {
+      draws,
+      notes,
+      total: Number(plan.total.toFixed(2)),
+      max_self_funded: Number(plan.maxSelfFunded.toFixed(2)),
+      max_self_funded_date: plan.maxSelfFundedDate,
+      exposure_draw_number: plan.exposureDrawNumber,
+      missing_terms_vendors: plan.missingTermsVendors,
+      generated_at: new Date().toISOString(),
+    };
 
     await supabase
       .from("estimates")
-      .update({ draw_schedule: schedule as never })
+      .update({ draw_schedule: stored as never })
       .eq("id", data.estimateId);
 
-    return schedule;
+    return stored;
   });
 
 

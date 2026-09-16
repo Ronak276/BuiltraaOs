@@ -14,297 +14,172 @@ export type Database = {
   }
   public: {
     Tables: {
-      company_contacts: {
+      account_subscriptions: {
         Row: {
-          city: string | null
+          autopay_enabled: boolean
+          billing_cycle: string
+          cancel_at_period_end: boolean
+          cancel_reason: string | null
+          canceled_at: string | null
           company_id: string | null
-          company_name: string | null
-          contact_type: string
           created_at: string
-          deal_id: string | null
-          email: string | null
+          current_period_end: string
+          current_period_start: string
+          discount_label: string | null
+          discount_months: number | null
+          discount_pct: number | null
+          discount_started_on: string | null
           id: string
-          name: string
-          notes: string | null
           owner_id: string
-          phone: string | null
-          state: string | null
+          past_due_since: string | null
+          paused_until: string | null
+          pending_billing_cycle: string | null
+          pending_effective_on: string | null
+          pending_plan_id: string | null
+          plan_id: string
+          seats: number
+          started_at: string
+          status: string
+          suspended_at: string | null
           updated_at: string
         }
         Insert: {
-          city?: string | null
+          autopay_enabled?: boolean
+          billing_cycle?: string
+          cancel_at_period_end?: boolean
+          cancel_reason?: string | null
+          canceled_at?: string | null
           company_id?: string | null
-          company_name?: string | null
-          contact_type?: string
           created_at?: string
-          deal_id?: string | null
-          email?: string | null
+          current_period_end?: string
+          current_period_start?: string
+          discount_label?: string | null
+          discount_months?: number | null
+          discount_pct?: number | null
+          discount_started_on?: string | null
           id?: string
-          name: string
-          notes?: string | null
-          owner_id?: string
-          phone?: string | null
-          state?: string | null
+          owner_id: string
+          past_due_since?: string | null
+          paused_until?: string | null
+          pending_billing_cycle?: string | null
+          pending_effective_on?: string | null
+          pending_plan_id?: string | null
+          plan_id?: string
+          seats?: number
+          started_at?: string
+          status?: string
+          suspended_at?: string | null
           updated_at?: string
         }
         Update: {
-          city?: string | null
+          autopay_enabled?: boolean
+          billing_cycle?: string
+          cancel_at_period_end?: boolean
+          cancel_reason?: string | null
+          canceled_at?: string | null
           company_id?: string | null
-          company_name?: string | null
-          contact_type?: string
           created_at?: string
-          deal_id?: string | null
-          email?: string | null
+          current_period_end?: string
+          current_period_start?: string
+          discount_label?: string | null
+          discount_months?: number | null
+          discount_pct?: number | null
+          discount_started_on?: string | null
           id?: string
-          name?: string
-          notes?: string | null
           owner_id?: string
-          phone?: string | null
-          state?: string | null
+          past_due_since?: string | null
+          paused_until?: string | null
+          pending_billing_cycle?: string | null
+          pending_effective_on?: string | null
+          pending_plan_id?: string | null
+          plan_id?: string
+          seats?: number
+          started_at?: string
+          status?: string
+          suspended_at?: string | null
           updated_at?: string
         }
         Relationships: [
           {
-            foreignKeyName: "company_contacts_company_id_fkey"
+            foreignKeyName: "account_subscriptions_company_id_fkey"
             columns: ["company_id"]
             isOneToOne: false
             referencedRelation: "companies"
             referencedColumns: ["id"]
           },
-          {
-            foreignKeyName: "company_contacts_deal_id_fkey"
-            columns: ["deal_id"]
-            isOneToOne: false
-            referencedRelation: "deals"
-            referencedColumns: ["id"]
-          },
         ]
       }
-      finance_saved_reports: {
+      billing_disputes: {
         Row: {
+          amount: number
+          attachments: Json
+          charge_label: string
+          charged_on: string | null
           created_at: string
-          deal_id: string | null
+          desired_outcome: string | null
+          details: string
           id: string
-          name: string
+          invoice_id: string | null
+          order_id: string | null
           owner_id: string
-          params: Json
-          scope: string
-          template: string
-          updated_at: string
-        }
-        Insert: {
-          created_at?: string
-          deal_id?: string | null
-          id?: string
-          name: string
-          owner_id?: string
-          params?: Json
-          scope?: string
-          template: string
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          deal_id?: string | null
-          id?: string
-          name?: string
-          owner_id?: string
-          params?: Json
-          scope?: string
-          template?: string
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "finance_saved_reports_deal_id_fkey"
-            columns: ["deal_id"]
-            isOneToOne: false
-            referencedRelation: "deals"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      funding_draws: {
-        Row: {
-          amount_approved: number | null
-          amount_funded: number | null
-          amount_requested: number
-          created_at: string
-          date_expected: string | null
-          date_funded: string | null
-          date_requested: string | null
-          description: string | null
-          draw_number: number
-          funding_id: string
-          id: string
-          loan_id: string | null
-          note: string | null
-          owner_id: string
-          schedule_task_id: string | null
-          status: string
-          trigger_label: string | null
-          updated_at: string
-        }
-        Insert: {
-          amount_approved?: number | null
-          amount_funded?: number | null
-          amount_requested?: number
-          created_at?: string
-          date_expected?: string | null
-          date_funded?: string | null
-          date_requested?: string | null
-          description?: string | null
-          draw_number?: number
-          funding_id: string
-          id?: string
-          loan_id?: string | null
-          note?: string | null
-          owner_id?: string
-          schedule_task_id?: string | null
-          status?: string
-          trigger_label?: string | null
-          updated_at?: string
-        }
-        Update: {
-          amount_approved?: number | null
-          amount_funded?: number | null
-          amount_requested?: number
-          created_at?: string
-          date_expected?: string | null
-          date_funded?: string | null
-          date_requested?: string | null
-          description?: string | null
-          draw_number?: number
-          funding_id?: string
-          id?: string
-          loan_id?: string | null
-          note?: string | null
-          owner_id?: string
-          schedule_task_id?: string | null
-          status?: string
-          trigger_label?: string | null
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "funding_draws_funding_id_fkey"
-            columns: ["funding_id"]
-            isOneToOne: false
-            referencedRelation: "project_funding"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "funding_draws_loan_id_fkey"
-            columns: ["loan_id"]
-            isOneToOne: false
-            referencedRelation: "funding_loans"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "funding_draws_schedule_task_id_fkey"
-            columns: ["schedule_task_id"]
-            isOneToOne: false
-            referencedRelation: "schedule_tasks"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      funding_loans: {
-        Row: {
-          budget_lines: Json
-          budget_total: number
-          created_at: string
-          days_to_fund: number
-          draw_cadence: string | null
-          funding_id: string
-          holdback_amount: number
-          id: string
-          label: string
-          lender_name: string | null
-          owner_id: string
-          reimbursement_pct: number
+          reason: string
+          resolution: string | null
+          resolved_at: string | null
+          response_due_at: string
           status: string
           updated_at: string
         }
         Insert: {
-          budget_lines?: Json
-          budget_total?: number
+          amount?: number
+          attachments?: Json
+          charge_label: string
+          charged_on?: string | null
           created_at?: string
-          days_to_fund?: number
-          draw_cadence?: string | null
-          funding_id: string
-          holdback_amount?: number
+          desired_outcome?: string | null
+          details: string
           id?: string
-          label?: string
-          lender_name?: string | null
-          owner_id?: string
-          reimbursement_pct?: number
+          invoice_id?: string | null
+          order_id?: string | null
+          owner_id: string
+          reason: string
+          resolution?: string | null
+          resolved_at?: string | null
+          response_due_at?: string
           status?: string
           updated_at?: string
         }
         Update: {
-          budget_lines?: Json
-          budget_total?: number
+          amount?: number
+          attachments?: Json
+          charge_label?: string
+          charged_on?: string | null
           created_at?: string
-          days_to_fund?: number
-          draw_cadence?: string | null
-          funding_id?: string
-          holdback_amount?: number
+          desired_outcome?: string | null
+          details?: string
           id?: string
-          label?: string
-          lender_name?: string | null
+          invoice_id?: string | null
+          order_id?: string | null
           owner_id?: string
-          reimbursement_pct?: number
+          reason?: string
+          resolution?: string | null
+          resolved_at?: string | null
+          response_due_at?: string
           status?: string
           updated_at?: string
         }
         Relationships: [
           {
-            foreignKeyName: "funding_loans_funding_id_fkey"
-            columns: ["funding_id"]
+            foreignKeyName: "billing_disputes_invoice_id_fkey"
+            columns: ["invoice_id"]
             isOneToOne: false
-            referencedRelation: "project_funding"
+            referencedRelation: "subscription_invoices"
             referencedColumns: ["id"]
           },
-        ]
-      }
-      project_funding: {
-        Row: {
-          created_at: string
-          days_to_fund: number
-          deal_id: string
-          id: string
-          mode: string
-          notes: string | null
-          owner_id: string
-          updated_at: string
-        }
-        Insert: {
-          created_at?: string
-          days_to_fund?: number
-          deal_id: string
-          id?: string
-          mode?: string
-          notes?: string | null
-          owner_id?: string
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          days_to_fund?: number
-          deal_id?: string
-          id?: string
-          mode?: string
-          notes?: string | null
-          owner_id?: string
-          updated_at?: string
-        }
-        Relationships: [
           {
-            foreignKeyName: "project_funding_deal_id_fkey"
-            columns: ["deal_id"]
-            isOneToOne: true
-            referencedRelation: "deals"
+            foreignKeyName: "billing_disputes_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
             referencedColumns: ["id"]
           },
         ]
@@ -371,51 +246,238 @@ export type Database = {
       companies: {
         Row: {
           address: string | null
+          address_line2: string | null
+          bid_limit: number | null
+          city: string | null
           created_at: string
+          dba_name: string | null
+          documents_logo_url: string | null
+          email: string | null
+          entity_type: string | null
           id: string
+          legal_name: string | null
+          license_expires_on: string | null
           license_number: string | null
+          license_state: string | null
           logo_url: string | null
           name: string
           owner_id: string
           phone: string | null
+          postal_code: string | null
+          state: string | null
+          tax_id: string | null
+          trade_focus: string | null
           updated_at: string
           website: string | null
+          work_days: number[]
+          year_founded: number | null
         }
         Insert: {
           address?: string | null
+          address_line2?: string | null
+          bid_limit?: number | null
+          city?: string | null
           created_at?: string
+          dba_name?: string | null
+          documents_logo_url?: string | null
+          email?: string | null
+          entity_type?: string | null
           id?: string
+          legal_name?: string | null
+          license_expires_on?: string | null
           license_number?: string | null
+          license_state?: string | null
           logo_url?: string | null
           name?: string
           owner_id: string
           phone?: string | null
+          postal_code?: string | null
+          state?: string | null
+          tax_id?: string | null
+          trade_focus?: string | null
           updated_at?: string
           website?: string | null
+          work_days?: number[]
+          year_founded?: number | null
         }
         Update: {
           address?: string | null
+          address_line2?: string | null
+          bid_limit?: number | null
+          city?: string | null
           created_at?: string
+          dba_name?: string | null
+          documents_logo_url?: string | null
+          email?: string | null
+          entity_type?: string | null
           id?: string
+          legal_name?: string | null
+          license_expires_on?: string | null
           license_number?: string | null
+          license_state?: string | null
           logo_url?: string | null
           name?: string
           owner_id?: string
           phone?: string | null
+          postal_code?: string | null
+          state?: string | null
+          tax_id?: string | null
+          trade_focus?: string | null
           updated_at?: string
           website?: string | null
+          work_days?: number[]
+          year_founded?: number | null
         }
         Relationships: []
+      }
+      company_compliance_items: {
+        Row: {
+          annual_premium: number | null
+          carrier: string | null
+          company_id: string
+          coverage_limit: number | null
+          created_at: string
+          effective_on: string | null
+          expires_on: string | null
+          file_name: string | null
+          id: string
+          kind: string
+          label: string | null
+          notes: string | null
+          owner_id: string
+          policy_number: string | null
+          review: Json | null
+          reviewed_at: string | null
+          storage_path: string | null
+          updated_at: string
+        }
+        Insert: {
+          annual_premium?: number | null
+          carrier?: string | null
+          company_id: string
+          coverage_limit?: number | null
+          created_at?: string
+          effective_on?: string | null
+          expires_on?: string | null
+          file_name?: string | null
+          id?: string
+          kind?: string
+          label?: string | null
+          notes?: string | null
+          owner_id: string
+          policy_number?: string | null
+          review?: Json | null
+          reviewed_at?: string | null
+          storage_path?: string | null
+          updated_at?: string
+        }
+        Update: {
+          annual_premium?: number | null
+          carrier?: string | null
+          company_id?: string
+          coverage_limit?: number | null
+          created_at?: string
+          effective_on?: string | null
+          expires_on?: string | null
+          file_name?: string | null
+          id?: string
+          kind?: string
+          label?: string | null
+          notes?: string | null
+          owner_id?: string
+          policy_number?: string | null
+          review?: Json | null
+          reviewed_at?: string | null
+          storage_path?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_compliance_items_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_contacts: {
+        Row: {
+          city: string | null
+          company_id: string | null
+          company_name: string | null
+          contact_type: string
+          created_at: string
+          deal_id: string | null
+          email: string | null
+          id: string
+          name: string
+          notes: string | null
+          owner_id: string
+          phone: string | null
+          state: string | null
+          updated_at: string
+        }
+        Insert: {
+          city?: string | null
+          company_id?: string | null
+          company_name?: string | null
+          contact_type?: string
+          created_at?: string
+          deal_id?: string | null
+          email?: string | null
+          id?: string
+          name: string
+          notes?: string | null
+          owner_id?: string
+          phone?: string | null
+          state?: string | null
+          updated_at?: string
+        }
+        Update: {
+          city?: string | null
+          company_id?: string | null
+          company_name?: string | null
+          contact_type?: string
+          created_at?: string
+          deal_id?: string | null
+          email?: string | null
+          id?: string
+          name?: string
+          notes?: string | null
+          owner_id?: string
+          phone?: string | null
+          state?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_contacts_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_contacts_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       company_members: {
         Row: {
           company_id: string
           created_at: string
+          display_name: string | null
           email: string
           id: string
           invited_at: string
           invited_by: string | null
           joined_at: string | null
+          permissions: Json
           role: Database["public"]["Enums"]["company_role"]
           status: Database["public"]["Enums"]["member_status"]
           updated_at: string
@@ -424,11 +486,13 @@ export type Database = {
         Insert: {
           company_id: string
           created_at?: string
+          display_name?: string | null
           email: string
           id?: string
           invited_at?: string
           invited_by?: string | null
           joined_at?: string | null
+          permissions?: Json
           role?: Database["public"]["Enums"]["company_role"]
           status?: Database["public"]["Enums"]["member_status"]
           updated_at?: string
@@ -437,11 +501,13 @@ export type Database = {
         Update: {
           company_id?: string
           created_at?: string
+          display_name?: string | null
           email?: string
           id?: string
           invited_at?: string
           invited_by?: string | null
           joined_at?: string | null
+          permissions?: Json
           role?: Database["public"]["Enums"]["company_role"]
           status?: Database["public"]["Enums"]["member_status"]
           updated_at?: string
@@ -465,13 +531,16 @@ export type Database = {
           company_id: string | null
           contact_name: string | null
           created_at: string
+          deposit_pct: number | null
           email: string | null
           id: string
           is_active: boolean
           license_number: string | null
           name: string
+          net_days: number | null
           notes: string | null
           owner_id: string
+          payment_terms: string | null
           phone: string | null
           state: string | null
           updated_at: string
@@ -484,13 +553,16 @@ export type Database = {
           company_id?: string | null
           contact_name?: string | null
           created_at?: string
+          deposit_pct?: number | null
           email?: string | null
           id?: string
           is_active?: boolean
           license_number?: string | null
           name: string
+          net_days?: number | null
           notes?: string | null
           owner_id?: string
+          payment_terms?: string | null
           phone?: string | null
           state?: string | null
           updated_at?: string
@@ -503,13 +575,16 @@ export type Database = {
           company_id?: string | null
           contact_name?: string | null
           created_at?: string
+          deposit_pct?: number | null
           email?: string | null
           id?: string
           is_active?: boolean
           license_number?: string | null
           name?: string
+          net_days?: number | null
           notes?: string | null
           owner_id?: string
+          payment_terms?: string | null
           phone?: string | null
           state?: string | null
           updated_at?: string
@@ -518,6 +593,56 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "company_vendors_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_workday_exceptions: {
+        Row: {
+          company_id: string
+          created_at: string
+          end_date: string | null
+          exception_date: string
+          id: string
+          is_observed: boolean
+          kind: string
+          label: string
+          owner_id: string
+          source: string
+          updated_at: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          end_date?: string | null
+          exception_date: string
+          id?: string
+          is_observed?: boolean
+          kind?: string
+          label: string
+          owner_id: string
+          source?: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          end_date?: string | null
+          exception_date?: string
+          id?: string
+          is_observed?: boolean
+          kind?: string
+          label?: string
+          owner_id?: string
+          source?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_workday_exceptions_company_id_fkey"
             columns: ["company_id"]
             isOneToOne: false
             referencedRelation: "companies"
@@ -1115,6 +1240,10 @@ export type Database = {
           amount: number
           bill_date: string
           created_at: string
+          document_file_name: string | null
+          document_mime_type: string | null
+          document_size_bytes: number | null
+          document_storage_path: string | null
           estimate_id: string
           id: string
           item_id: string
@@ -1130,6 +1259,10 @@ export type Database = {
           amount?: number
           bill_date?: string
           created_at?: string
+          document_file_name?: string | null
+          document_mime_type?: string | null
+          document_size_bytes?: number | null
+          document_storage_path?: string | null
           estimate_id: string
           id?: string
           item_id: string
@@ -1145,6 +1278,10 @@ export type Database = {
           amount?: number
           bill_date?: string
           created_at?: string
+          document_file_name?: string | null
+          document_mime_type?: string | null
+          document_size_bytes?: number | null
+          document_storage_path?: string | null
           estimate_id?: string
           id?: string
           item_id?: string
@@ -1416,6 +1553,50 @@ export type Database = {
           },
         ]
       }
+      finance_saved_reports: {
+        Row: {
+          created_at: string
+          deal_id: string | null
+          id: string
+          name: string
+          owner_id: string
+          params: Json
+          scope: string
+          template: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          deal_id?: string | null
+          id?: string
+          name: string
+          owner_id?: string
+          params?: Json
+          scope?: string
+          template: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deal_id?: string | null
+          id?: string
+          name?: string
+          owner_id?: string
+          params?: Json
+          scope?: string
+          template?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "finance_saved_reports_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       foreman_briefing_runs: {
         Row: {
           accounts_processed: number
@@ -1510,6 +1691,150 @@ export type Database = {
             columns: ["company_id"]
             isOneToOne: false
             referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      funding_draws: {
+        Row: {
+          amount_approved: number | null
+          amount_funded: number | null
+          amount_requested: number
+          created_at: string
+          date_expected: string | null
+          date_funded: string | null
+          date_requested: string | null
+          description: string | null
+          draw_number: number
+          funding_id: string
+          id: string
+          loan_id: string | null
+          note: string | null
+          owner_id: string
+          schedule_task_id: string | null
+          status: string
+          trigger_label: string | null
+          updated_at: string
+        }
+        Insert: {
+          amount_approved?: number | null
+          amount_funded?: number | null
+          amount_requested?: number
+          created_at?: string
+          date_expected?: string | null
+          date_funded?: string | null
+          date_requested?: string | null
+          description?: string | null
+          draw_number?: number
+          funding_id: string
+          id?: string
+          loan_id?: string | null
+          note?: string | null
+          owner_id?: string
+          schedule_task_id?: string | null
+          status?: string
+          trigger_label?: string | null
+          updated_at?: string
+        }
+        Update: {
+          amount_approved?: number | null
+          amount_funded?: number | null
+          amount_requested?: number
+          created_at?: string
+          date_expected?: string | null
+          date_funded?: string | null
+          date_requested?: string | null
+          description?: string | null
+          draw_number?: number
+          funding_id?: string
+          id?: string
+          loan_id?: string | null
+          note?: string | null
+          owner_id?: string
+          schedule_task_id?: string | null
+          status?: string
+          trigger_label?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "funding_draws_funding_id_fkey"
+            columns: ["funding_id"]
+            isOneToOne: false
+            referencedRelation: "project_funding"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "funding_draws_loan_id_fkey"
+            columns: ["loan_id"]
+            isOneToOne: false
+            referencedRelation: "funding_loans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "funding_draws_schedule_task_id_fkey"
+            columns: ["schedule_task_id"]
+            isOneToOne: false
+            referencedRelation: "schedule_tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      funding_loans: {
+        Row: {
+          budget_lines: Json
+          budget_total: number
+          created_at: string
+          days_to_fund: number
+          draw_cadence: string | null
+          funding_id: string
+          holdback_amount: number
+          id: string
+          label: string
+          lender_name: string | null
+          owner_id: string
+          reimbursement_pct: number
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          budget_lines?: Json
+          budget_total?: number
+          created_at?: string
+          days_to_fund?: number
+          draw_cadence?: string | null
+          funding_id: string
+          holdback_amount?: number
+          id?: string
+          label?: string
+          lender_name?: string | null
+          owner_id?: string
+          reimbursement_pct?: number
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          budget_lines?: Json
+          budget_total?: number
+          created_at?: string
+          days_to_fund?: number
+          draw_cadence?: string | null
+          funding_id?: string
+          holdback_amount?: number
+          id?: string
+          label?: string
+          lender_name?: string | null
+          owner_id?: string
+          reimbursement_pct?: number
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "funding_loans_funding_id_fkey"
+            columns: ["funding_id"]
+            isOneToOne: false
+            referencedRelation: "project_funding"
             referencedColumns: ["id"]
           },
         ]
@@ -1720,6 +2045,63 @@ export type Database = {
           },
         ]
       }
+      payment_methods: {
+        Row: {
+          account_type: string | null
+          bank_name: string | null
+          billing_address: string | null
+          brand: string | null
+          created_at: string
+          exp_month: number | null
+          exp_year: number | null
+          holder_name: string
+          id: string
+          is_default: boolean
+          kind: string
+          last4: string
+          owner_id: string
+          provider_ref: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          account_type?: string | null
+          bank_name?: string | null
+          billing_address?: string | null
+          brand?: string | null
+          created_at?: string
+          exp_month?: number | null
+          exp_year?: number | null
+          holder_name: string
+          id?: string
+          is_default?: boolean
+          kind?: string
+          last4: string
+          owner_id: string
+          provider_ref?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          account_type?: string | null
+          bank_name?: string | null
+          billing_address?: string | null
+          brand?: string | null
+          created_at?: string
+          exp_month?: number | null
+          exp_year?: number | null
+          holder_name?: string
+          id?: string
+          is_default?: boolean
+          kind?: string
+          last4?: string
+          owner_id?: string
+          provider_ref?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       plan_models: {
         Row: {
           baths: number
@@ -1767,6 +2149,7 @@ export type Database = {
           developer_fee_pct: number
           draw_funding_lag_days: number
           hard_cost_per_sf: number
+          material_lead_days: number
           material_split_first: number
           material_split_second: number
           soft_cost_pct: number
@@ -1781,6 +2164,7 @@ export type Database = {
           developer_fee_pct?: number
           draw_funding_lag_days?: number
           hard_cost_per_sf?: number
+          material_lead_days?: number
           material_split_first?: number
           material_split_second?: number
           soft_cost_pct?: number
@@ -1795,6 +2179,7 @@ export type Database = {
           developer_fee_pct?: number
           draw_funding_lag_days?: number
           hard_cost_per_sf?: number
+          material_lead_days?: number
           material_split_first?: number
           material_split_second?: number
           soft_cost_pct?: number
@@ -1869,6 +2254,47 @@ export type Database = {
           user_type?: string | null
         }
         Relationships: []
+      }
+      project_funding: {
+        Row: {
+          created_at: string
+          days_to_fund: number
+          deal_id: string
+          id: string
+          mode: string
+          notes: string | null
+          owner_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          days_to_fund?: number
+          deal_id: string
+          id?: string
+          mode?: string
+          notes?: string | null
+          owner_id?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          days_to_fund?: number
+          deal_id?: string
+          id?: string
+          mode?: string
+          notes?: string | null
+          owner_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "project_funding_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: true
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       projects: {
         Row: {
@@ -2522,6 +2948,115 @@ export type Database = {
         }
         Relationships: []
       }
+      subscription_events: {
+        Row: {
+          created_at: string
+          from_plan_id: string | null
+          id: string
+          kind: string
+          note: string | null
+          offer_accepted: string | null
+          owner_id: string
+          proration_amount: number | null
+          subscription_id: string | null
+          to_plan_id: string | null
+          via_foreman: boolean
+        }
+        Insert: {
+          created_at?: string
+          from_plan_id?: string | null
+          id?: string
+          kind: string
+          note?: string | null
+          offer_accepted?: string | null
+          owner_id: string
+          proration_amount?: number | null
+          subscription_id?: string | null
+          to_plan_id?: string | null
+          via_foreman?: boolean
+        }
+        Update: {
+          created_at?: string
+          from_plan_id?: string | null
+          id?: string
+          kind?: string
+          note?: string | null
+          offer_accepted?: string | null
+          owner_id?: string
+          proration_amount?: number | null
+          subscription_id?: string | null
+          to_plan_id?: string | null
+          via_foreman?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "subscription_events_subscription_id_fkey"
+            columns: ["subscription_id"]
+            isOneToOne: false
+            referencedRelation: "account_subscriptions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      subscription_invoices: {
+        Row: {
+          created_at: string
+          discount: number
+          id: string
+          invoice_number: string
+          issued_on: string
+          owner_id: string
+          paid_on: string | null
+          period_end: string
+          period_start: string
+          plan_name: string
+          status: string
+          subscription_id: string | null
+          subtotal: number
+          total: number
+        }
+        Insert: {
+          created_at?: string
+          discount?: number
+          id?: string
+          invoice_number: string
+          issued_on?: string
+          owner_id: string
+          paid_on?: string | null
+          period_end: string
+          period_start: string
+          plan_name: string
+          status?: string
+          subscription_id?: string | null
+          subtotal?: number
+          total?: number
+        }
+        Update: {
+          created_at?: string
+          discount?: number
+          id?: string
+          invoice_number?: string
+          issued_on?: string
+          owner_id?: string
+          paid_on?: string | null
+          period_end?: string
+          period_start?: string
+          plan_name?: string
+          status?: string
+          subscription_id?: string | null
+          subtotal?: number
+          total?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "subscription_invoices_subscription_id_fkey"
+            columns: ["subscription_id"]
+            isOneToOne: false
+            referencedRelation: "account_subscriptions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tasks: {
         Row: {
           assignee: string | null
@@ -2562,6 +3097,316 @@ export type Database = {
             columns: ["project_id"]
             isOneToOne: false
             referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      team_activity_reports: {
+        Row: {
+          company_id: string
+          created_at: string
+          highlights: Json
+          id: string
+          model: string | null
+          owner_id: string
+          period_end: string
+          period_start: string
+          stats: Json
+          summary: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          highlights?: Json
+          id?: string
+          model?: string | null
+          owner_id: string
+          period_end: string
+          period_start: string
+          stats?: Json
+          summary: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          highlights?: Json
+          id?: string
+          model?: string | null
+          owner_id?: string
+          period_end?: string
+          period_start?: string
+          stats?: Json
+          summary?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "team_activity_reports_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_activities: {
+        Row: {
+          billable: boolean
+          company_id: string
+          cost_code: string | null
+          cost_rate: number
+          created_at: string
+          description: string | null
+          id: string
+          is_active: boolean
+          markup_pct: number
+          name: string
+          owner_id: string
+          taxable: boolean
+          updated_at: string
+        }
+        Insert: {
+          billable?: boolean
+          company_id: string
+          cost_code?: string | null
+          cost_rate?: number
+          created_at?: string
+          description?: string | null
+          id?: string
+          is_active?: boolean
+          markup_pct?: number
+          name: string
+          owner_id: string
+          taxable?: boolean
+          updated_at?: string
+        }
+        Update: {
+          billable?: boolean
+          company_id?: string
+          cost_code?: string | null
+          cost_rate?: number
+          created_at?: string
+          description?: string | null
+          id?: string
+          is_active?: boolean
+          markup_pct?: number
+          name?: string
+          owner_id?: string
+          taxable?: boolean
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_activities_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_activity_members: {
+        Row: {
+          activity_id: string
+          company_id: string
+          cost_rate: number | null
+          created_at: string
+          display_name: string
+          id: string
+          markup_pct: number | null
+          member_id: string | null
+          updated_at: string
+          user_id: string | null
+        }
+        Insert: {
+          activity_id: string
+          company_id: string
+          cost_rate?: number | null
+          created_at?: string
+          display_name: string
+          id?: string
+          markup_pct?: number | null
+          member_id?: string | null
+          updated_at?: string
+          user_id?: string | null
+        }
+        Update: {
+          activity_id?: string
+          company_id?: string
+          cost_rate?: number | null
+          created_at?: string
+          display_name?: string
+          id?: string
+          markup_pct?: number | null
+          member_id?: string | null
+          updated_at?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_activity_members_activity_id_fkey"
+            columns: ["activity_id"]
+            isOneToOne: false
+            referencedRelation: "time_activities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_activity_members_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_activity_members_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "company_members"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_entries: {
+        Row: {
+          activity_id: string | null
+          billable: boolean
+          billable_amount: number
+          company_id: string
+          cost_amount: number
+          cost_rate: number
+          created_at: string
+          deal_id: string | null
+          entry_date: string
+          hours: number
+          id: string
+          markup_pct: number
+          member_id: string | null
+          notes: string | null
+          owner_id: string
+          person_name: string
+          project_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          activity_id?: string | null
+          billable?: boolean
+          billable_amount?: number
+          company_id: string
+          cost_amount?: number
+          cost_rate?: number
+          created_at?: string
+          deal_id?: string | null
+          entry_date?: string
+          hours?: number
+          id?: string
+          markup_pct?: number
+          member_id?: string | null
+          notes?: string | null
+          owner_id: string
+          person_name: string
+          project_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          activity_id?: string | null
+          billable?: boolean
+          billable_amount?: number
+          company_id?: string
+          cost_amount?: number
+          cost_rate?: number
+          created_at?: string
+          deal_id?: string | null
+          entry_date?: string
+          hours?: number
+          id?: string
+          markup_pct?: number
+          member_id?: string | null
+          notes?: string | null
+          owner_id?: string
+          person_name?: string
+          project_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_entries_activity_id_fkey"
+            columns: ["activity_id"]
+            isOneToOne: false
+            referencedRelation: "time_activities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_entries_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_entries_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_entries_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "company_members"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_entries_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_sessions: {
+        Row: {
+          company_id: string | null
+          display_name: string | null
+          ended_at: string | null
+          id: string
+          last_path: string | null
+          last_seen_at: string
+          page_views: number
+          started_at: string
+          user_agent: string | null
+          user_id: string
+        }
+        Insert: {
+          company_id?: string | null
+          display_name?: string | null
+          ended_at?: string | null
+          id?: string
+          last_path?: string | null
+          last_seen_at?: string
+          page_views?: number
+          started_at?: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          company_id?: string | null
+          display_name?: string | null
+          ended_at?: string | null
+          id?: string
+          last_path?: string | null
+          last_seen_at?: string
+          page_views?: number
+          started_at?: string
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_sessions_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
             referencedColumns: ["id"]
           },
         ]
@@ -2615,9 +3460,10 @@ export type Database = {
     Functions: {
       trigger_foreman_briefing_job: { Args: never; Returns: undefined }
       user_company_ids: { Args: { _user_id: string }; Returns: string[] }
+      workspace_user_ids: { Args: { _user_id: string }; Returns: string[] }
     }
     Enums: {
-      company_role: "super_admin" | "admin" | "member"
+      company_role: "super_admin" | "admin" | "member" | "limited"
       estimate_category: "labor" | "materials" | "equipment"
       member_status: "pending" | "active" | "disabled"
       schedule_task_type:
@@ -2754,7 +3600,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      company_role: ["super_admin", "admin", "member"],
+      company_role: ["super_admin", "admin", "member", "limited"],
       estimate_category: ["labor", "materials", "equipment"],
       member_status: ["pending", "active", "disabled"],
       schedule_task_type: [

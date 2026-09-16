@@ -8,6 +8,9 @@ import { BrandLogo } from "@/components/brand-logo";
 import { DemoBanner } from "@/components/demo-banner";
 import { useIsHomeowner } from "@/hooks/use-user-type";
 import { LAUNCH_FLAGS } from "@/lib/feature-flags";
+import { useSessionTracker } from "@/hooks/use-session-tracker";
+import { useAccountAccess } from "@/hooks/use-account-access";
+import { AccountHold, PastDueBanner } from "@/components/account-hold";
 
 function useNav() {
   const isHomeowner = useIsHomeowner();
@@ -15,7 +18,7 @@ function useNav() {
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     isHomeowner
       ? { to: "/deals", label: "My Property", icon: Home }
-      : { to: "/deals", label: LAUNCH_FLAGS.PORTFOLIO_ROLLUP ? "Portfolio" : "Properties", icon: Target },
+      : { to: "/deals", label: "Portfolio", icon: Target },
     { to: "/finance", label: "Finance", icon: Receipt },
     { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
     ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList } as const]),
@@ -38,6 +41,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const nav = useNav();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const access = useAccountAccess();
+
+  // Records sign-in sessions for the Team Activity report in Settings.
+  useSessionTracker();
 
   // Close mobile drawer on route change
   useEffect(() => { setMobileOpen(false); }, [pathname]);

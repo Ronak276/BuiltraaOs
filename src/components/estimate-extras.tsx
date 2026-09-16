@@ -11,9 +11,31 @@ import { toast } from "sonner";
 import { Trash2, Upload, Sparkles, Send, Link as LinkIcon } from "lucide-react";
 import { generateDrawSchedule, createSignatureRequest, revokeSignatureRequest } from "@/lib/estimate-extras.functions";
 
-type Draw = { number: number; name: string; milestone: string; percent: number; amount: number; target_week?: number; description: string };
+type Draw = {
+  number: number;
+  name: string;
+  milestone: string;
+  percent: number;
+  amount: number;
+  target_week?: number;
+  description: string;
+  request_date?: string;
+  needed_by_date?: string;
+  terms_source?: "vendor" | "assumed" | "mixed";
+  vendor_terms_count?: number;
+  assumed_terms_count?: number;
+};
 
-export function EstimateExtras({ estimateId, estimate }: { estimateId: string; estimate: { terms_and_conditions: string | null; draw_schedule: { draws?: Draw[]; notes?: string } | null; schedule_notes: string | null } }) {
+type DrawSchedule = {
+  draws?: Draw[];
+  notes?: string;
+  max_self_funded?: number;
+  max_self_funded_date?: string | null;
+  exposure_draw_number?: number | null;
+  missing_terms_vendors?: string[];
+};
+
+export function EstimateExtras({ estimateId, estimate }: { estimateId: string; estimate: { terms_and_conditions: string | null; draw_schedule: DrawSchedule | null; schedule_notes: string | null } }) {
   const qc = useQueryClient();
 
   // Files
@@ -74,7 +96,10 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
     a.click();
   };
 
-  const draws = estimate.draw_schedule?.draws ?? [];
+  const schedule = estimate.draw_schedule;
+  const draws = schedule?.draws ?? [];
+  const fmtDate = (iso?: string | null) =>
+    iso ? new Date(iso + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—";
 
   return (
     <>
@@ -83,7 +108,7 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
         <div className="px-6 py-4 border-b border-border flex justify-between items-center">
           <div>
             <h3 className="font-display font-bold text-sm uppercase tracking-widest">Payment Draw Schedule</h3>
-            <p className="text-xs text-muted-foreground mt-1">Foreman calculates a milestone-based draw schedule from this estimate.</p>
+            <p className="text-xs text-muted-foreground mt-1">Computed from your estimate lines, the build schedule dates and each vendor's payment terms — so no phase is self-funded.</p>
           </div>
           <Button size="sm" onClick={() => drawMut.mutate()} disabled={drawMut.isPending} className="gap-1.5">
             <Sparkles className="size-3.5" /> {drawMut.isPending ? "Calculating…" : draws.length ? "Regenerate with Foreman" : "Calculate with Foreman"}
@@ -91,30 +116,62 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
         </div>
         <div className="p-6 space-y-3">
           <div className="space-y-1.5">
-            <Label className="text-xs">Schedule notes (used by Foreman):</Label>
+            <Label className="text-xs">Schedule notes (sent to Foreman)</Label>
             <Textarea
               defaultValue={estimate.schedule_notes ?? ""}
               onBlur={(e) => { if (e.currentTarget.value !== (estimate.schedule_notes ?? "")) saveEstimate({ schedule_notes: e.currentTarget.value }); }}
-              placeholder="e.g. 7 draw requests: foundation to week 5, dry-in by week 14..."
+              placeholder="e.g. 7-month build, foundation by week 6, dry-in by week 14…"
               rows={2}
             />
           </div>
           {draws.length === 0 ? (
             <p className="text-sm text-muted-foreground">No draw schedule yet.</p>
           ) : (
-            <div className="border border-border rounded divide-y divide-border">
-              {draws.map((d, i) => (
-                <div key={i} className="p-3 flex justify-between items-start gap-4 text-sm">
-                  <div>
-                    <div className="font-medium">#{d.number} {d.name} <span className="text-muted-foreground">— {d.milestone}</span>{typeof d.target_week === "number" && <span className="text-xs text-muted-foreground"> · week {d.target_week}</span>}</div>
-                    <div className="text-xs text-muted-foreground">{d.description}</div>
-                  </div>
-                  <div className="text-right tabular-nums whitespace-nowrap">
-                    <div className="font-semibold text-accent-yellow">${Number(d.amount).toLocaleString()}</div>
-                    <div className="text-xs text-muted-foreground">{d.percent}%</div>
-                  </div>
+            <div className="space-y-3">
+              {typeof schedule?.max_self_funded === "number" && (
+                <div className={`text-xs rounded border px-3 py-2 ${schedule.max_self_funded > 0 ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}`}>
+                  {schedule.max_self_funded > 0
+                    ? `Out of pocket at worst point: $${Math.round(schedule.max_self_funded).toLocaleString()} around ${fmtDate(schedule.max_self_funded_date)}${schedule.exposure_draw_number ? ` — request draw #${schedule.exposure_draw_number} earlier to close it.` : "."}`
+                    : "No self-funding — every draw lands before the money is due."}
                 </div>
-              ))}
+              )}
+              {schedule?.missing_terms_vendors?.length ? (
+                <div className="text-xs text-muted-foreground">
+                  Using assumed terms for: {schedule.missing_terms_vendors.join(", ")}. Add deposit % and net days in the Directory for exact timing.
+                </div>
+              ) : null}
+              <div className="border border-border rounded overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="text-[10px] font-mono uppercase text-muted-foreground border-b border-border">
+                    <tr>
+                      <th className="text-left p-3">Draw</th>
+                      <th className="text-left p-3">Request by</th>
+                      <th className="text-left p-3">Money needed</th>
+                      <th className="text-left p-3">Terms source</th>
+                      <th className="text-right p-3">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {draws.map((d, i) => (
+                      <tr key={i} className="border-b border-border/50 last:border-0 align-top">
+                        <td className="p-3">
+                          <div className="font-medium">#{d.number} {d.name} <span className="text-muted-foreground">— {d.milestone}</span></div>
+                          {d.description && <div className="text-xs text-muted-foreground">{d.description}</div>}
+                        </td>
+                        <td className="p-3 whitespace-nowrap text-xs">{fmtDate(d.request_date)}</td>
+                        <td className="p-3 whitespace-nowrap text-xs">{fmtDate(d.needed_by_date)}</td>
+                        <td className="p-3 whitespace-nowrap">
+                          <TermsPill draw={d} />
+                        </td>
+                        <td className="p-3 text-right tabular-nums whitespace-nowrap">
+                          <div className="font-semibold text-accent-yellow">${Number(d.amount).toLocaleString()}</div>
+                          <div className="text-xs text-muted-foreground">{d.percent}%</div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -270,5 +327,25 @@ function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function TermsPill({ draw }: { draw: Draw }) {
+  const src = draw.terms_source;
+  if (!src) return <span className="text-xs text-muted-foreground">—</span>;
+  const map = {
+    vendor: { label: "Vendor terms", cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
+    assumed: { label: "Assumed", cls: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
+    mixed: { label: "Mixed", cls: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
+  } as const;
+  const { label, cls } = map[src];
+  const detail =
+    src === "mixed"
+      ? ` · ${draw.vendor_terms_count ?? 0} vendor / ${draw.assumed_terms_count ?? 0} assumed`
+      : "";
+  return (
+    <span className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-mono uppercase ${cls}`}>
+      {label}{detail}
+    </span>
   );
 }
