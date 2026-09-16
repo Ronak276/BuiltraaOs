@@ -897,7 +897,9 @@ function EstimateDetail() {
                     </thead>
                     <SortableContext items={itemIds} strategy={verticalListSortingStrategy}>
                       <DroppableTbody groupName={grp.code}>
-                        {grp.items.map((it) => (
+                        {grp.items.map((it) => {
+                          const itemBills = billsByItem[it.id] ?? [];
+                          return (
                           <SortableRow key={it.id} id={it.id}>
                             {(handle) => (
                               <>
@@ -924,9 +926,24 @@ function EstimateDetail() {
                                           placeholder="Description"
                                           title={it.description}
                                         />
-                                        {(it as any).details && (
+                                        {itemBills.length > 0 ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              e.preventDefault();
+                                              void openBillDocument(itemBills[0]);
+                                            }}
+                                            title={`Open source bill: ${itemBills[0].document_name || "Invoice"} — ${money(Number(itemBills[0].amount || 0))} (Click to view)`}
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/35 hover:bg-emerald-500/25 transition cursor-pointer shrink-0 shadow-2xs group"
+                                          >
+                                            <FileText className="size-3 text-emerald-500 shrink-0" />
+                                            <span className="max-w-[85px] truncate text-left">{itemBills[0].document_name || "Source Bill"}</span>
+                                            <ExternalLink className="size-2.5 opacity-60 group-hover:opacity-100 shrink-0" />
+                                          </button>
+                                        ) : (it as any).details ? (
                                           <SourceDocIcon details={(it as any).details} dealId={(estimate as any).deal_id} />
-                                        )}
+                                        ) : null}
                                       </div>
                                     </div>
                                   </td>
@@ -979,6 +996,7 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle">
                                     <VendorPicker
                                       value={(it as any).vendor_id ?? null}
+                                      fallbackName={itemBills[0]?.vendor_name || (it as any).vendor_name || null}
                                       onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
                                     />
                                   </td>
@@ -1193,7 +1211,8 @@ function EstimateDetail() {
                               </>
                             )}
                           </SortableRow>
-                        ))}
+                          );
+                        })}
                         {grp.items.length === 0 && (
                           <tr>
                             <td colSpan={24} className="px-6 py-6 text-center text-muted-foreground font-mono text-xs">

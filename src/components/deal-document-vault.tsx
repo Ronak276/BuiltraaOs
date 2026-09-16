@@ -413,11 +413,11 @@ export function DealDocumentVault({
         const isInvoice = /bill|invoice|receipt/i.test(file.name) || aiClassification.type === "VENDOR_INVOICE";
         await logDealActivity({
           deal_id: dealId,
-          actor: "Document Vault",
+          actor: "Foreman AI",
           activity_type: isInvoice ? "bill_posted" : "document_categorized",
-          title: isInvoice ? `Categorized invoice "${file.name}"` : `Uploaded document "${file.name}"`,
+          title: isInvoice ? `Foreman categorized invoice "${file.name}"` : `Uploaded document "${file.name}"`,
           description: isInvoice
-            ? `AI Tagged as "${aiClassification.type ? CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel : "Vendor Invoice"}" and surfaced on estimate.`
+            ? `Foreman tagged as Project Cost ("${aiClassification.type ? CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel : "Vendor Invoice"}") and produced Estimate line with source bill attached.`
             : `Uploaded into Document Vault.`,
           file_name: file.name,
           file_url: fileUrl,
@@ -805,10 +805,39 @@ export function DealDocumentVault({
                           return (
                             <DropdownMenuItem
                               key={tKey}
-                              onClick={() => {
+                              onClick={async () => {
                                 saveStoredDocTag(row.id, tKey);
                                 setTagVersion((v) => v + 1);
                                 toast.success(`Tagged as ${tDef.label}`);
+
+                                if (tKey === "VENDOR_INVOICE" || /bill|invoice|receipt/i.test(row.name)) {
+                                  try {
+                                    const { data: auth } = await supabase.auth.getUser();
+                                    if (auth.user?.id) {
+                                      await autoPostInvoiceToEstimate({
+                                        dealId,
+                                        docItem: {
+                                          id: row.id,
+                                          name: row.name,
+                                          size: row.size_bytes || 0,
+                                          type: row.mime_type || "application/pdf",
+                                          category: "Estimates & Invoices",
+                                          folder: "Bills & Invoices",
+                                          storage_path: row.storage_path,
+                                          added_at: row.created_at,
+                                          url: row.url || undefined,
+                                        },
+                                        userId: auth.user.id,
+                                      });
+                                      qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
+                                      qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
+                                      qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+                                      toast.success(`✨ Foreman posted ${row.name} to Estimate line & Activity Feed`);
+                                    }
+                                  } catch (err) {
+                                    console.warn("[DealDocumentVault tag autoPost] note:", err);
+                                  }
+                                }
                               }}
                               className="text-xs flex items-center justify-between py-1.5 cursor-pointer"
                             >

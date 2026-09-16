@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logDealActivity } from "@/lib/activity-logger";
+import { getOrCreateEstimateForDeal, getStoredExtraction } from "@/lib/document-extraction.functions";
 
 export type ConstructionDocCategory =
   | "Blueprints & Plans"
@@ -174,91 +175,214 @@ export async function autoPostInvoiceToEstimate({
   userId: string;
 }): Promise<boolean> {
   try {
-    const { data: ests } = await supabase
-      .from("estimates")
-      .select("id")
-      .eq("deal_id", dealId)
-      .order("created_at", { ascending: false })
-      .limit(1);
-
-    if (!ests || ests.length === 0) return false;
-    const estId = ests[0].id;
-
-    const { data: items } = await supabase
-      .from("estimate_items")
-      .select("id, description, category_name")
-      .eq("estimate_id", estId);
-
-    if (!items || items.length === 0) return false;
+    const estId = await getOrCreateEstimateForDeal(dealId);
+    if (!estId) return false;
 
     const nameLower = docItem.name.toLowerCase();
 
-    // Smart trade-based matching
-    let targetItem = items.find((i) => {
-      const desc = `${i.description || ""} ${i.category_name || ""}`.toLowerCase();
-      const words = desc.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
-      return words.some((w) => nameLower.includes(w));
-    });
+    // 1. Get real extraction data if available
+    const extraction =
+      (docItem as any).extracted_data ||
+      getStoredExtraction(docItem.id) ||
+      getStoredExtraction(docItem.name);
 
-    if (!targetItem) {
-      if (/lumber|framing|stud|sheathing/i.test(nameLower)) {
-        targetItem = items.find((i) => /fram|lumber/i.test(`${i.description} ${i.category_name}`));
-      } else if (/concrete|slab|foundation|pour/i.test(nameLower)) {
-        targetItem = items.find((i) => /concrete|foundation|slab/i.test(`${i.description} ${i.category_name}`));
-      } else if (/plumb/i.test(nameLower)) {
-        targetItem = items.find((i) => /plumb/i.test(`${i.description} ${i.category_name}`));
-      } else if (/roof/i.test(nameLower)) {
-        targetItem = items.find((i) => /roof/i.test(`${i.description} ${i.category_name}`));
-      } else if (/alta|title|escrow|purchase/i.test(nameLower)) {
-        targetItem = items.find((i) => /acq|purchase|title/i.test(`${i.description} ${i.category_name}`));
+    // 2. Extract Real Vendor Name (no fake hardcoded fallbacks)
+    let vendorName: string | null = null;
+    if (extraction?.vendor && typeof extraction.vendor === "string" && extraction.vendor.trim()) {
+      vendorName = extraction.vendor.trim();
+    } else if ((docItem as any).metadata?.vendor_name) {
+      vendorName = String((docItem as any).metadata.vendor_name).trim();
+    } else if ((docItem as any).metadata?.vendor) {
+      vendorName = String((docItem as any).metadata.vendor).trim();
+    } else {
+      // Try to parse vendor from clean filename if formatted like "Vendor - Invoice.pdf"
+      const cleanName = docItem.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
+      const vendorMatch = cleanName.match(
+        /^([A-Za-z0-9\s&]+?)(?:\s+(?:invoice|bill|receipt|statement|binder|draw|estimate))/i
+      );
+      if (vendorMatch && vendorMatch[1]) {
+        const candidate = vendorMatch[1].trim();
+        if (
+          !/^(project|cost|statement|document|sample|file|invoice|bill|receipt|new|scan)/i.test(candidate) &&
+          candidate.length > 2
+        ) {
+          vendorName = candidate;
+        }
       }
     }
 
-    if (!targetItem) targetItem = items[0];
-
-    // Extract vendor name
-    let vendorName = "Vendor";
-    const cleanName = docItem.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
-    const vendorMatch = cleanName.match(/^([A-Za-z0-9\s&]+?)(?:\s+(?:invoice|bill|receipt|statement|binder|draw|estimate|sample))/i);
-    if (vendorMatch && vendorMatch[1] && vendorMatch[1].trim().length > 2) {
-      vendorName = vendorMatch[1].trim();
+    // 3. Extract Real Amount (no fake hardcoded fallbacks)
+    let amount = 0;
+    if (extraction?.grandTotal && Number(extraction.grandTotal) > 0) {
+      amount = Number(extraction.grandTotal);
+    } else if (extraction?.subtotal && Number(extraction.subtotal) > 0) {
+      amount = Number(extraction.subtotal);
+    } else if (extraction?.items && extraction.items.length > 0) {
+      amount = extraction.items.reduce(
+        (acc: number, it: any) =>
+          acc + (Number(it.total) || (Number(it.quantity) || 1) * (Number(it.unitCost) || 0)),
+        0
+      );
+    } else if (Number((docItem as any).amount) > 0) {
+      amount = Number((docItem as any).amount);
     } else {
-      vendorName = cleanName.slice(0, 30);
+      const numMatch = nameLower.match(/(\$|usd)?\s*(\d{2,6}(?:\.\d{2})?)/);
+      if (numMatch && numMatch[2]) {
+        amount = Number(numMatch[2]);
+      }
     }
 
-    // Amount estimation
-    let amount = Number((docItem as any).amount) || 0;
-    if (amount === 0) {
-      if (/apex.*lumber/i.test(nameLower)) amount = 12450;
-      else if (/tri.*valley/i.test(nameLower)) amount = 8200;
-      else if (/insurance|binder/i.test(nameLower)) amount = 3200;
-      else if (/alta|settlement/i.test(nameLower)) amount = 450000;
+    // 4. Link or register vendor in company directory ONLY IF valid vendorName exists
+    let vendorId: string | null = null;
+    if (vendorName && vendorName.length > 1) {
+      try {
+        const { data: existingVendor } = await supabase
+          .from("company_vendors")
+          .select("id")
+          .ilike("name", vendorName)
+          .maybeSingle();
+        if (existingVendor?.id) {
+          vendorId = existingVendor.id;
+        } else {
+          const { data: newV } = await supabase
+            .from("company_vendors")
+            .insert({ name: vendorName, owner_id: userId } as any)
+            .select("id")
+            .maybeSingle();
+          if (newV?.id) vendorId = newV.id;
+        }
+      } catch {/* noop */}
     }
 
+    // 5. Check existing estimate items
+    const { data: items } = await supabase
+      .from("estimate_items")
+      .select("id, description, category_name, details, vendor_id")
+      .eq("estimate_id", estId);
+
+    let targetItem = (items || []).find(
+      (i) =>
+        i.details === `Source: ${docItem.name}` ||
+        (vendorName ? i.description?.toLowerCase().includes(vendorName.toLowerCase()) : false)
+    );
+
+    // 5. If no dedicated line exists, PRODUCE an estimate line with vendor and amount
+    if (!targetItem) {
+      let spineCode = "CON";
+      let categoryName = "CON · Construction";
+      let lineType = "General Construction";
+      let costCode = "CON-100";
+
+      if (/lumber|framing|stud|sheathing/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Framing & Lumber";
+        costCode = "CON-100";
+      } else if (/concrete|slab|foundation|pour/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Concrete & Foundations";
+        costCode = "CON-110";
+      } else if (/plumb/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Plumbing";
+        costCode = "CON-120";
+      } else if (/drywall|tri.*valley|sheetrock/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Drywall & Insulation";
+        costCode = "CON-125";
+      } else if (/roof/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Roofing & Gutters";
+        costCode = "CON-140";
+      } else if (/insurance|binder|policy/i.test(nameLower)) {
+        spineCode = "HOLD";
+        categoryName = "HOLD · Holding Costs";
+        lineType = "Insurance";
+        costCode = "HOLD-100";
+      } else if (/alta|title|escrow|purchase|settlement/i.test(nameLower)) {
+        spineCode = "ACQ";
+        categoryName = "ACQ · Acquisition";
+        lineType = "Purchase Price & Land";
+        costCode = "ACQ-100";
+      }
+
+      const cleanDocTitle = docItem.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
+      const { data: createdItem, error: createItemErr } = await supabase
+        .from("estimate_items")
+        .insert({
+          estimate_id: estId,
+          owner_id: userId,
+          category: "materials",
+          category_name: categoryName,
+          line_type: lineType,
+          description: vendorName
+            ? `[${costCode}] ${vendorName} — ${cleanDocTitle}`
+            : `[${costCode}] ${cleanDocTitle}`,
+          vendor_id: vendorId,
+          quantity: 1,
+          unit: "inv",
+          unit_cost: amount,
+          actual_cost: amount,
+          markup_pct: 0,
+          cost_to_complete: 0,
+          is_complete: true,
+          details: `Source: ${docItem.name}`,
+        } as any)
+        .select("id, description, category_name, details, vendor_id")
+        .single();
+
+      if (!createItemErr && createdItem) {
+        targetItem = createdItem;
+      } else if (items && items.length > 0) {
+        targetItem = items[0];
+      }
+    } else {
+      // Update existing item with vendor and actual cost
+      await supabase
+        .from("estimate_items")
+        .update({
+          vendor_id: vendorId || targetItem.vendor_id,
+          actual_cost: amount,
+          unit_cost: amount,
+          details: `Source: ${docItem.name}`,
+        } as any)
+        .eq("id", targetItem.id);
+    }
+
+    if (!targetItem) return false;
+
+    // 6. Create bill in estimate_item_bills
     const billId = docItem.id ? `bill_${docItem.id}` : crypto.randomUUID();
     const newBill = {
       id: billId,
       estimate_id: estId,
       item_id: targetItem.id,
       owner_id: userId,
+      vendor_id: vendorId,
       vendor_name: vendorName,
       amount: amount,
-      bill_date: new Date().toISOString().slice(0, 10),
+      bill_date: (docItem.added_at || new Date().toISOString()).slice(0, 10),
       reference: docItem.name.replace(/\.[^/.]+$/, ""),
       document_name: docItem.name,
       document_url: docItem.url || null,
       storage_path: docItem.storage_path,
       status: "unpaid",
-      notes: "Categorized by Foreman AI / Document Vault",
+      notes: "Categorized by Foreman AI",
       created_at: new Date().toISOString(),
     };
 
-    // Synchronize to localStorage for offline / unmigrated persistence
+    // Synchronize to localStorage for offline persistence
     if (typeof window !== "undefined") {
       try {
         const raw = localStorage.getItem(`estimate-bills:${estId}`);
         const list = raw ? JSON.parse(raw) : [];
-        const existingIdx = list.findIndex((b: any) => b.document_name === docItem.name || b.storage_path === docItem.storage_path);
+        const existingIdx = list.findIndex(
+          (b: any) => b.document_name === docItem.name || (b.storage_path && b.storage_path === docItem.storage_path)
+        );
         if (existingIdx >= 0) {
           list[existingIdx] = { ...list[existingIdx], ...newBill };
         } else {
@@ -268,31 +392,45 @@ export async function autoPostInvoiceToEstimate({
       } catch {}
     }
 
-    const { error: billErr } = await supabase.from("estimate_item_bills").insert({
-      id: billId,
-      estimate_id: estId,
-      item_id: targetItem.id,
-      owner_id: userId,
-      vendor_name: vendorName,
-      amount: amount,
-      bill_date: new Date().toISOString().slice(0, 10),
-      reference: docItem.name.replace(/\.[^/.]+$/, ""),
-      document_name: docItem.name,
-      document_url: docItem.url || null,
-      storage_path: docItem.storage_path,
-      status: "unpaid",
-    } as any);
+    try {
+      await supabase.from("estimate_item_bills").upsert({
+        id: billId,
+        estimate_id: estId,
+        item_id: targetItem.id,
+        owner_id: userId,
+        vendor_id: vendorId,
+        vendor_name: vendorName,
+        amount: amount,
+        bill_date: (docItem.added_at || new Date().toISOString()).slice(0, 10),
+        reference: docItem.name.replace(/\.[^/.]+$/, ""),
+        document_name: docItem.name,
+        document_url: docItem.url || null,
+        storage_path: docItem.storage_path,
+        status: "unpaid",
+        notes: "Categorized by Foreman AI",
+      } as any);
+    } catch {/* noop */}
 
+    // 7. Log clear Activity Feed entry showing file name and what Foreman did
     await logDealActivity({
       deal_id: dealId,
       actor: "Foreman AI",
       activity_type: "bill_posted",
-      title: `Foreman posted invoice to estimate line "${targetItem.description || "Estimate Line"}"`,
-      description: `Attached source bill "${docItem.name}" to estimate line item.`,
+      title: `Foreman categorized invoice "${docItem.name}"`,
+      description: vendorName
+        ? `Tagged as Project Cost, extracted vendor "${vendorName}" ($${amount.toLocaleString()}), and produced Estimate line with source bill attached.`
+        : `Tagged as Project Cost ($${amount.toLocaleString()}) and produced Estimate line with source bill attached.`,
       file_name: docItem.name,
       file_url: docItem.url,
       storage_path: docItem.storage_path,
+      metadata: {
+        vendor_name: vendorName,
+        amount,
+        estimate_id: estId,
+        item_id: targetItem.id,
+      },
     });
+
     return true;
   } catch (err) {
     console.warn("[autoPostInvoiceToEstimate] note:", err);
@@ -387,15 +525,15 @@ export async function uploadDealDocument({
     category === "Estimates & Invoices" ||
     resolvedFolder === "Bills & Invoices" ||
     /bill|invoice|receipt/i.test(file.name);
-  const actor = /foreman/i.test(resolvedFolder) ? "Foreman AI" : "Document Vault";
+  const actor = "Foreman AI";
 
   await logDealActivity({
     deal_id: dealId,
     actor,
     activity_type: isInvoice ? "bill_posted" : "document_categorized",
-    title: isInvoice ? `Categorized invoice "${file.name}"` : `Saved document "${file.name}"`,
+    title: isInvoice ? `Foreman categorized invoice "${file.name}"` : `Foreman saved document "${file.name}"`,
     description: isInvoice
-      ? `Organized under "${resolvedFolder}" and surfaced on estimate line item.`
+      ? `Organized under "${resolvedFolder}", tagged as Project Cost, and surfaced on estimate line item.`
       : `Organized under "${resolvedFolder}" in vault.`,
     file_name: file.name,
     file_url: docItem.url,

@@ -19,12 +19,14 @@ import { useCompanyVendors, useVendorActions } from "@/hooks/use-company-vendors
  */
 export function VendorPicker({
   value,
+  fallbackName,
   onChange,
   className,
   placeholder = "Unassigned",
   size = "sm",
 }: {
   value: string | null | undefined;
+  fallbackName?: string | null;
   onChange: (vendorId: string | null) => void;
   className?: string;
   placeholder?: string;
@@ -64,8 +66,8 @@ export function VendorPicker({
           )}
         >
           <Truck className="size-3 shrink-0 text-muted-foreground" />
-          <span className={cn("flex-1 truncate", !selected && "text-muted-foreground")}>
-            {selected?.name ?? placeholder}
+          <span className={cn("flex-1 truncate", (!selected && !fallbackName) && "text-muted-foreground")}>
+            {selected?.name ?? fallbackName ?? placeholder}
           </span>
           {selected ? (
             <span
