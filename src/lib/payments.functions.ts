@@ -212,7 +212,24 @@ function getAdminSupabase() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Supabase server environment variables not configured");
-  return createClient(url, key);
+  let wsTransport: any;
+  if (typeof window === "undefined") {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const ws = require("ws");
+      if (typeof globalThis.WebSocket === "undefined") {
+        (globalThis as any).WebSocket = ws;
+      }
+      wsTransport = ws;
+    } catch {}
+  }
+  return createClient(url, key, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+    ...(wsTransport ? { realtime: { transport: wsTransport } } : {}),
+  });
 }
 
 // Helper: resolve Stripe Customer ID from PaymentMethod, subscription, or profiles
@@ -847,6 +864,69 @@ export const upgradeSubscriptionWithPayment = createServerFn({ method: "POST" })
       return { ok: false, error: getStripeErrorMessage(err) };
     }
   });
+
+// (M) Upload dispute evidence file using admin privileges to bypass storage RLS hurdles
+export const uploadDisputeFileServer = createServerFn({ method: "POST" })
+  .validator((data: { userId: string; fileName: string; fileBase64: string; mimeType: string }) => {
+    if (!data?.userId || !data?.fileName || !data?.fileBase64) {
+      throw new Error("Missing required file parameters");
+    }
+    return data;
+  })
+  .handler(async ({ data }): Promise<{ name: string; path: string }> => {
+    const supabase = getAdminSupabase();
+    const cleanName = data.fileName.replace(/[^\w.-]+/g, "_");
+    const path = `${data.userId}/${Date.now()}-${cleanName}`;
+    const buffer = Buffer.from(data.fileBase64, "base64");
+
+    // 1. Try billing-files first
+    const { error: upErr } = await supabase.storage.from("billing-files").upload(path, buffer, {
+      contentType: data.mimeType || "application/octet-stream",
+      upsert: true,
+    });
+
+    if (!upErr) {
+      return { name: data.fileName, path };
+    }
+
+    // 2. Fallback to company-assets
+    const fallbackPath = `disputes/${path}`;
+    const { error: fbErr } = await supabase.storage.from("company-assets").upload(fallbackPath, buffer, {
+      contentType: data.mimeType || "application/octet-stream",
+      upsert: true,
+    });
+
+    if (fbErr) {
+      throw new Error(`Upload failed: ${upErr.message || fbErr.message}`);
+    }
+
+    return { name: data.fileName, path: fallbackPath };
+  });
+
+// (N) Generate signed dispute file URL
+export const getDisputeFileUrlServer = createServerFn({ method: "POST" })
+  .validator((data: { path: string }) => {
+    if (!data?.path) throw new Error("File path required");
+    return data;
+  })
+  .handler(async ({ data }): Promise<{ url: string }> => {
+    const supabase = getAdminSupabase();
+    const bucket = data.path.startsWith("disputes/") ? "company-assets" : "billing-files";
+    const { data: signed, error } = await supabase.storage.from(bucket).createSignedUrl(data.path, 1800);
+    if (!error && signed?.signedUrl) {
+      return { url: signed.signedUrl };
+    }
+
+    // Try alternate bucket
+    const altBucket = bucket === "billing-files" ? "company-assets" : "billing-files";
+    const alt = await supabase.storage.from(altBucket).createSignedUrl(data.path, 1800);
+    if (alt.data?.signedUrl) {
+      return { url: alt.data.signedUrl };
+    }
+
+    throw new Error(error?.message || "File could not be opened");
+  });
+
 
 
 

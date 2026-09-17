@@ -190,13 +190,23 @@ export function DisputeDialog({
           </div>
 
           <div>
-            <div className={label}>Tell us what happened</div>
+            <div className="flex items-center justify-between">
+              <div className={label}>Tell us what happened</div>
+              <span className={`text-[10px] font-mono ${details.trim().length >= 15 ? "text-emerald-500" : details.trim().length > 0 ? "text-amber-500" : "text-muted-foreground"}`}>
+                {details.trim().length}/15 min chars
+              </span>
+            </div>
             <textarea
               className={`${input} mt-1 min-h-[120px]`}
               value={details}
               onChange={(e) => setDetails(e.target.value)}
               placeholder="Dates, who you dealt with, what was promised and what you received."
             />
+            {details.trim().length > 0 && details.trim().length < 15 && (
+              <p className="text-[11px] text-amber-500 dark:text-amber-400 mt-1">
+                Please enter at least 15 characters ({details.trim().length}/15)
+              </p>
+            )}
           </div>
 
           <div>
@@ -211,16 +221,27 @@ export function DisputeDialog({
 
           <div>
             <div className={label}>Attach anything that helps (optional)</div>
-            <label className="mt-1 flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-border text-sm text-muted-foreground cursor-pointer hover:border-primary/40">
+            <label className="mt-1 flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-border text-sm text-muted-foreground cursor-pointer hover:border-primary/40 transition-colors">
               <Paperclip className="size-4" />
               {uploading ? "Uploading…" : "Photos, emails, documents"}
-              <input type="file" multiple className="hidden" onChange={(e) => pick(e.target.files)} />
+              <input type="file" multiple className="hidden" disabled={uploading} onChange={(e) => pick(e.target.files)} />
             </label>
             {files.length > 0 && (
-              <ul className="mt-2 space-y-1">
-                {files.map((f) => (
-                  <li key={f.path} className="text-xs text-muted-foreground flex items-center gap-1.5">
-                    <Paperclip className="size-3" /> {f.name}
+              <ul className="mt-2 space-y-1.5">
+                {files.map((f, idx) => (
+                  <li key={f.path} className="text-xs text-muted-foreground flex items-center justify-between gap-1.5 p-2 rounded-lg bg-muted/40 border border-border">
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Paperclip className="size-3.5 shrink-0 text-primary" />
+                      <span className="truncate">{f.name}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-muted-foreground hover:text-destructive shrink-0 p-1 rounded hover:bg-destructive/10 transition-colors"
+                      title="Remove attachment"
+                    >
+                      <X className="size-3" />
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -236,14 +257,14 @@ export function DisputeDialog({
         <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-border">
           <button
             onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-border text-xs font-display font-bold uppercase tracking-wider"
+            className="px-4 py-2 rounded-lg border border-border text-xs font-display font-bold uppercase tracking-wider hover:bg-muted/50 transition-colors"
           >
             Cancel
           </button>
           <button
             disabled={details.trim().length < 15 || saving || uploading}
             onClick={submit}
-            className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-display font-bold uppercase tracking-wider disabled:opacity-50"
+            className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-display font-bold uppercase tracking-wider disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-opacity"
           >
             {saving ? "Sending…" : "Submit dispute"}
           </button>

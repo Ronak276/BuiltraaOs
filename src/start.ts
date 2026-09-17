@@ -1,4 +1,9 @@
 import { createStart, createMiddleware } from "@tanstack/react-start";
+import ws from "ws";
+
+if (typeof globalThis.WebSocket === "undefined") {
+  (globalThis as any).WebSocket = ws;
+}
 
 import { renderErrorPage } from "./lib/error-page";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";

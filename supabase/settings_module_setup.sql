@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS public.billing_disputes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_id uuid NOT NULL,
   invoice_id uuid REFERENCES public.subscription_invoices(id) ON DELETE SET NULL,
+  order_id text,
   charge_label text NOT NULL,
   amount numeric NOT NULL DEFAULT 0,
   charged_on date,
@@ -172,6 +173,9 @@ CREATE TABLE IF NOT EXISTS public.billing_disputes (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.billing_disputes 
+  ADD COLUMN IF NOT EXISTS order_id text;
 
 GRANT SELECT, INSERT, UPDATE ON public.billing_disputes TO authenticated;
 GRANT ALL ON public.billing_disputes TO service_role;
@@ -418,3 +422,14 @@ CREATE POLICY "Authenticated users upload company-assets"
   ON storage.objects FOR ALL TO authenticated
   USING (bucket_id = 'company-assets')
   WITH CHECK (bucket_id = 'company-assets');
+
+-- 15. Storage Bucket for Billing Files & Disputes
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('billing-files', 'billing-files', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Authenticated users upload billing-files" ON storage.objects;
+CREATE POLICY "Authenticated users upload billing-files"
+  ON storage.objects FOR ALL TO authenticated
+  USING (bucket_id = 'billing-files')
+  WITH CHECK (bucket_id = 'billing-files');

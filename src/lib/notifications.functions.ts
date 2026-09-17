@@ -25,7 +25,24 @@ export interface SendNotificationResult {
 function getSupabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "";
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || "";
-  return createClient(url, key);
+  let wsTransport: any;
+  if (typeof window === "undefined") {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const ws = require("ws");
+      if (typeof globalThis.WebSocket === "undefined") {
+        (globalThis as any).WebSocket = ws;
+      }
+      wsTransport = ws;
+    } catch {}
+  }
+  return createClient(url, key, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+    ...(wsTransport ? { realtime: { transport: wsTransport } } : {}),
+  });
 }
 
 // Generate premium, responsive HTML email template
