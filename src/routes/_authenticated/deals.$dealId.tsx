@@ -122,14 +122,15 @@ import {
 } from "@/lib/convert-deal";
 
 
-type CheckoutSearch = { order_id?: string; checkout?: "success" | "cancel" };
+type DealSearch = { order_id?: string; checkout?: "success" | "cancel"; tab?: string };
 
 export const Route = createFileRoute("/_authenticated/deals/$dealId")({
   head: () => ({ meta: [{ title: "BuildOS — Deal" }] }),
   component: DealDetail,
-  validateSearch: (s: Record<string, unknown>): CheckoutSearch => ({
+  validateSearch: (s: Record<string, unknown>): DealSearch => ({
     order_id: typeof s.order_id === "string" ? s.order_id : undefined,
     checkout: s.checkout === "success" || s.checkout === "cancel" ? s.checkout : undefined,
+    tab: typeof s.tab === "string" ? s.tab : undefined,
   }),
 });
 
@@ -335,8 +336,14 @@ function DealDetail() {
     summaryLine: string;
   } | null>(null);
 
-  const [activeMainTab, setActiveMainTab] = useState<string>("roadmap");
+  const [activeMainTab, setActiveMainTab] = useState<string>(search.tab || "roadmap");
   const [vaultInitialFolder, setVaultInitialFolder] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (search.tab) {
+      setActiveMainTab(search.tab);
+    }
+  }, [search.tab]);
 
   const { uw: dealUw, estimateFacts: dealEstimateFacts } = useDealUnderwriting({
     dealId,
