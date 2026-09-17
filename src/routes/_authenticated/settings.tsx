@@ -34,6 +34,7 @@ import { ServicesCatalogPane } from "@/components/settings/services-catalog";
 import { VendorsDirectoryPane } from "@/components/settings/vendors-directory";
 import { EstimateDefaultsPane } from "@/components/settings/estimate-defaults";
 import { PipedrivePane, StripePane, AIPane } from "@/components/settings/integrations";
+import { NotificationsPane } from "@/components/settings/notifications-pane";
 import { ROLE_LABEL, isUserRole } from "@/lib/user-role";
 
 export const Route = createFileRoute("/_authenticated/settings")({
@@ -147,7 +148,7 @@ function SettingsPage() {
           <main className="min-w-0">
             {visibleTab === "profile" && <MyProfile />}
             {visibleTab === "billing" && <Subscriptions />}
-            {visibleTab === "notifications" && <ComingSoon title="Notifications" body="Choose what email and in-app alerts you receive." icon={Bell} />}
+            {visibleTab === "notifications" && <NotificationsPane />}
             {visibleTab === "company" && <CompanyProfilePane />}
             {visibleTab === "compliance" && <CompliancePane />}
             {visibleTab === "workdays" && <WorkdaysPane />}

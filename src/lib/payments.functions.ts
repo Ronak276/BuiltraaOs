@@ -8,6 +8,7 @@ import {
   createStripeClient,
   getStripeErrorMessage,
 } from "@/lib/stripe.server";
+import { sendNotificationEmail } from "@/lib/notifications.functions";
 
 type CheckoutResult = { orderId: string; clientSecret: string } | { error: string };
 
@@ -23,10 +24,15 @@ async function openEmbeddedCheckout(params: {
   userId: string;
 }): Promise<{ clientSecret: string }> {
   const stripe = createStripeClient(params.env);
+  const sep = params.returnUrl.includes("?") ? "&" : "?";
+  const finalReturnUrl = params.returnUrl.includes("order_id=")
+    ? params.returnUrl
+    : `${params.returnUrl}${sep}order_id=${params.orderId}`;
+
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
-    ui_mode: "embedded_page",
-    return_url: params.returnUrl,
+    ui_mode: "embedded_page" as any,
+    return_url: finalReturnUrl,
     line_items: [
       {
         quantity: 1,
@@ -91,7 +97,7 @@ export const createOrderAndCheckout = createServerFn({ method: "POST" })
           total: data.amount,
           line_items: (data.line_items ?? []) as any,
           order_details: (data.order_details ?? {}) as any,
-          status: "Pending Payment",
+          status: "pending_payment",
           fulfillment: service.fulfillment,
         })
         .select("id")
@@ -143,7 +149,7 @@ export const promoteDraftAndCheckout = createServerFn({ method: "POST" })
       const { error: uErr } = await supabase
         .from("orders")
         .update({
-          status: "Pending Payment",
+          status: "pending_payment",
           amount,
           fulfillment: svc?.fulfillment ?? null,
         })
@@ -622,5 +628,179 @@ export const processInvoicePayment = createServerFn({ method: "POST" })
       return { ok: false, error: getStripeErrorMessage(err) };
     }
   });
+
+// (I) Settle prorated upgrade charge via default/chosen payment method (Card or Bank) and update plan
+export const upgradeSubscriptionWithPayment = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      userId: string;
+      targetPlan: "lite" | "pro" | "enterprise";
+      targetCycle: "monthly" | "yearly";
+      amountDueToday: number;
+      paymentMethodId?: string;
+      userEmail?: string;
+    }) => {
+      if (!data.userId || !data.targetPlan) throw new Error("userId and targetPlan required");
+      return data;
+    },
+  )
+  .handler(async ({ data }): Promise<{ ok: boolean; error?: string; paymentIntentId?: string }> => {
+    try {
+      const supabase = getAdminSupabase();
+      const stripe = createStripeClient("sandbox");
+
+      // 1. Fetch current subscription
+      const { data: sub, error: subErr } = await supabase
+        .from("account_subscriptions")
+        .select("*")
+        .eq("owner_id", data.userId)
+        .single();
+      if (subErr || !sub) throw new Error("Subscription not found");
+
+      // 2. Fetch payment method (chosen or default)
+      let pmQuery = supabase
+        .from("payment_methods")
+        .select("id, provider_ref, brand, bank_name, last4, kind")
+        .eq("owner_id", data.userId);
+
+      if (data.paymentMethodId) {
+        pmQuery = pmQuery.eq("id", data.paymentMethodId);
+      } else {
+        pmQuery = pmQuery.order("is_default", { ascending: false }).limit(1);
+      }
+
+      const { data: pmRows } = await pmQuery;
+      const pmRow = pmRows?.[0];
+
+      if (!pmRow && data.amountDueToday > 0) {
+        return {
+          ok: false,
+          error: "No payment method found on file. Please add a card or bank account in Payment details before upgrading.",
+        };
+      }
+
+      // 3. Find Stripe Customer ID
+      let customerId: string | undefined;
+      const { data: userProfile } = await supabase
+        .from("profiles")
+        .select("email")
+        .eq("id", data.userId)
+        .maybeSingle();
+
+      if (userProfile?.email) {
+        const existing = await stripe.customers.list({ email: userProfile.email, limit: 1 });
+        if (existing.data.length > 0) customerId = existing.data[0].id;
+      }
+
+      let stripePaymentIntentId: string | undefined;
+
+      // 4. Charge payment method if amount > 0
+      if (data.amountDueToday > 0 && pmRow?.provider_ref && pmRow.provider_ref.startsWith("pm_")) {
+        const descMethod = pmRow.kind === "bank" ? `${pmRow.bank_name || "ACH"} •••• ${pmRow.last4}` : `${pmRow.brand || "Card"} •••• ${pmRow.last4}`;
+        const pi = await stripe.paymentIntents.create({
+          amount: Math.round(data.amountDueToday * 100),
+          currency: "usd",
+          customer: customerId,
+          payment_method: pmRow.provider_ref,
+          off_session: true,
+          confirm: true,
+          description: `BuildOS Plan Upgrade to ${data.targetPlan.toUpperCase()} (${descMethod})`,
+          metadata: {
+            userId: data.userId,
+            fromPlan: sub.plan_id,
+            toPlan: data.targetPlan,
+            cycle: data.targetCycle,
+            paymentMethodId: pmRow.id,
+          },
+        });
+        stripePaymentIntentId = pi.id;
+      }
+
+      // 5. Update subscription in Supabase to new plan
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const periodEndDate = new Date();
+      if (data.targetCycle === "yearly") {
+        periodEndDate.setFullYear(periodEndDate.getFullYear() + 1);
+      } else {
+        periodEndDate.setMonth(periodEndDate.getMonth() + 1);
+      }
+      const endStr = periodEndDate.toISOString().slice(0, 10);
+
+      const { error: updErr } = await supabase
+        .from("account_subscriptions")
+        .update({
+          plan_id: data.targetPlan,
+          billing_cycle: data.targetCycle,
+          status: "active",
+          current_period_start: todayStr,
+          current_period_end: endStr,
+          pending_plan_id: null,
+          pending_billing_cycle: null,
+          pending_effective_on: null,
+          cancel_at_period_end: false,
+          canceled_at: null,
+        })
+        .eq("id", sub.id);
+
+      if (updErr) throw new Error(updErr.message);
+
+      // 6. Record paid invoice
+      if (data.amountDueToday > 0) {
+        const invNumber = `BOS-${todayStr.replace(/-/g, "").slice(2)}-${Math.floor(Math.random() * 9000 + 1000)}`;
+        await supabase.from("subscription_invoices").insert({
+          owner_id: data.userId,
+          subscription_id: sub.id,
+          invoice_number: invNumber,
+          plan_name: `${data.targetPlan.charAt(0).toUpperCase() + data.targetPlan.slice(1)} (${data.targetCycle === "yearly" ? "Annual" : "Monthly"}) — Prorated upgrade`,
+          period_start: todayStr,
+          period_end: endStr,
+          subtotal: data.amountDueToday,
+          discount: 0,
+          total: data.amountDueToday,
+          status: "paid",
+          issued_on: todayStr,
+          paid_on: todayStr,
+        });
+      }
+
+      // 7. Log event in subscription_events
+      await supabase.from("subscription_events").insert({
+        owner_id: data.userId,
+        subscription_id: sub.id,
+        kind: "upgrade",
+        from_plan_id: sub.plan_id,
+        to_plan_id: data.targetPlan,
+        proration_amount: data.amountDueToday,
+        note: `Upgraded to ${data.targetPlan} via ${pmRow ? (pmRow.kind === "bank" ? "Bank " + pmRow.last4 : "Card " + pmRow.last4) : "Credit"} (Stripe PI: ${stripePaymentIntentId || "none"})`,
+      });
+
+      // 8. Trigger billing receipt email if user email is present
+      if (data.userEmail) {
+        sendNotificationEmail({
+          data: {
+            recipientEmail: data.userEmail,
+            userId: data.userId,
+            category: "billing_invoices",
+            title: `⚡ BuildOS Receipt: Upgraded to ${data.targetPlan.charAt(0).toUpperCase() + data.targetPlan.slice(1)} Plan`,
+            message: `Your subscription has been successfully upgraded to ${data.targetPlan} (${data.targetCycle}). Your receipt is attached below.`,
+            details: [
+              { label: "New Plan", value: `${data.targetPlan.toUpperCase()} (${data.targetCycle})` },
+              { label: "Amount Paid", value: `$${data.amountDueToday.toFixed(2)}` },
+              { label: "Date", value: todayStr },
+              { label: "Payment Status", value: "Paid in Full" },
+            ],
+            actionLabel: "View Invoices",
+            actionUrl: "https://buildbuddy.com/settings",
+          },
+        }).catch((err) => console.warn("[notification] upgrade receipt send error:", err));
+      }
+
+      return { ok: true, paymentIntentId: stripePaymentIntentId };
+    } catch (err) {
+      console.error("[upgradeSubscriptionWithPayment error]", err);
+      return { ok: false, error: getStripeErrorMessage(err) };
+    }
+  });
+
 
 

@@ -23,6 +23,9 @@ import { confirm } from "@/components/confirm-dialog";
 import { EmptyState, PaneHeader, SectionCard } from "@/components/settings/shared";
 import { SubscriptionForemanChat } from "@/components/settings/subscription-foreman-chat";
 import { ScheduleCallDialog } from "@/components/settings/schedule-call-dialog";
+import { UpgradeDialog } from "@/components/settings/upgrade-dialog";
+import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
+import { promoteDraftAndCheckout } from "@/lib/payments.functions";
 import {
   type BillingCycle,
   type PlanId,
@@ -75,7 +78,14 @@ export function Subscriptions() {
   const [flow, setFlow] = useState<Flow>(null);
   const [working, setWorking] = useState(false);
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
+  const [marketplaceCheckoutSecret, setMarketplaceCheckoutSecret] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [upgradeTarget, setUpgradeTarget] = useState<{
+    plan: PlanId;
+    cycle: BillingCycle;
+    quote: ReturnType<typeof quoteChange>;
+  } | null>(null);
   const [dispute, setDispute] = useState<DisputeTarget | null>(null);
 
   const account = useQuery({
@@ -145,13 +155,8 @@ export function Subscriptions() {
       setFlow({ kind: "downgrade", plan: target, cycle: targetCycle });
       return;
     }
-    const ok = await confirm({
-      title: `Move to ${quote.toPlan.name}?`,
-      description: `${quote.summary}\n\nYour plan will be upgraded to ${quote.toPlan.name} and the prorated difference will be invoiced to your account.`,
-      confirmLabel: "Confirm change",
-    });
-    if (!ok) return;
-    await run(() => changePlan(row, userId, target, targetCycle), `You're on ${quote.toPlan.name}.`);
+    // For upgrades: open UpgradeDialog for payment selection & real Stripe settlement
+    setUpgradeTarget({ plan: target, cycle: targetCycle, quote });
   }
 
   const flowQuote =
@@ -160,6 +165,28 @@ export function Subscriptions() {
       : flow?.kind === "cancel"
         ? quoteCancellation(row)
         : null;
+
+  async function handlePayPurchase(orderId: string) {
+    setPayingOrderId(orderId);
+    const t = toast.loading("Preparing checkout…");
+    try {
+      const res = await promoteDraftAndCheckout({
+        data: {
+          draft_order_id: orderId,
+          return_url: `${window.location.origin}/settings`,
+          environment: "sandbox",
+        },
+      });
+
+      if ("error" in res) throw new Error(res.error);
+      toast.dismiss(t);
+      setMarketplaceCheckoutSecret(res.clientSecret);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not open checkout", { id: t });
+    } finally {
+      setPayingOrderId(null);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -518,62 +545,92 @@ export function Subscriptions() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[520px]">
+            <table className="w-full text-sm">
               <thead>
                 <tr className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground border-b border-border/60">
-                  <th className="text-left py-3">Service</th>
-                  <th className="text-left py-3">Date</th>
-                  <th className="text-right py-3">Amount</th>
-                  <th className="text-right py-3">Status</th>
-                  <th className="text-right py-3">Actions</th>
+                  <th className="text-left px-4 sm:px-6 py-3.5">Service</th>
+                  <th className="text-left py-3.5 whitespace-nowrap">Date</th>
+                  <th className="text-right py-3.5 whitespace-nowrap">Amount</th>
+                  <th className="text-center py-3.5 whitespace-nowrap">Status</th>
+                  <th className="text-right px-4 sm:px-6 py-3.5 whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {purchases.map((p: PurchaseRow) => (
-                  <tr key={p.id} className="border-b border-border/40 last:border-0">
-                    <td className="py-3 font-medium">{p.label}</td>
-                    <td className="py-3 text-muted-foreground text-xs">{longDate(p.created_at)}</td>
-                    <td className="py-3 text-right font-medium">{usd(p.amount)}</td>
-                    <td className="py-3 text-right text-xs text-muted-foreground">{p.status}</td>
-                    <td className="py-3 text-right whitespace-nowrap">
-                      <button
-                        onClick={() =>
-                          exportInvoicesPdf(
-                            [
-                              {
-                                id: p.id,
-                                invoice_number: `BOS-SVC-${p.id.slice(0, 6).toUpperCase()}`,
-                                plan_name: p.label,
-                                period_start: p.created_at.slice(0, 10),
-                                period_end: p.created_at.slice(0, 10),
-                                subtotal: p.amount,
-                                discount: 0,
-                                total: p.amount,
-                                status: p.status,
-                                issued_on: p.created_at.slice(0, 10),
-                                paid_on: p.created_at.slice(0, 10),
-                              } as InvoiceRow,
-                            ],
-                            email,
-                          )
-                        }
-                        className="text-xs text-primary hover:underline mr-3"
-                      >
-                        Invoice
-                      </button>
-                      <button
-                        onClick={() =>
-                          setDispute({
-                            label: p.label,
-                            amount: p.amount,
-                            chargedOn: p.created_at.slice(0, 10),
-                            orderId: p.id,
-                          })
-                        }
-                        className="text-xs text-muted-foreground hover:text-destructive"
-                      >
-                        Dispute
-                      </button>
+                  <tr key={p.id} className="border-b border-border/40 last:border-0 hover:bg-muted/20 transition">
+                    <td className="px-4 sm:px-6 py-4 font-medium align-middle">{p.label}</td>
+                    <td className="py-4 text-muted-foreground text-xs whitespace-nowrap align-middle">{longDate(p.created_at)}</td>
+                    <td className="py-4 text-right font-medium font-mono whitespace-nowrap align-middle">{usd(p.amount)}</td>
+                    <td className="py-4 text-center whitespace-nowrap align-middle">
+                      {p.status === "pending_payment" ? (
+                        <span className="inline-flex items-center text-[10px] font-mono uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20 font-medium">
+                          Pending Payment
+                        </span>
+                      ) : p.status === "paid" || p.status === "Ordered" || p.status === "Delivered" ? (
+                        <span className="inline-flex items-center text-[10px] font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20 font-medium">
+                          Paid
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center text-[10px] font-mono uppercase tracking-wider text-muted-foreground bg-muted px-2.5 py-0.5 rounded-full border border-border font-medium">
+                          {p.status}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 sm:px-6 py-4 text-right whitespace-nowrap align-middle">
+                      <div className="inline-flex items-center justify-end gap-3">
+                        {p.status === "pending_payment" && (
+                          <button
+                            onClick={() => handlePayPurchase(p.id)}
+                            disabled={payingOrderId === p.id}
+                            className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-display font-bold uppercase tracking-wider shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                          >
+                            {payingOrderId === p.id ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : (
+                              <CreditCard className="size-3" />
+                            )}
+                            Pay Now
+                          </button>
+                        )}
+                        <button
+                          onClick={() =>
+                            exportInvoicesPdf(
+                              [
+                                {
+                                  id: p.id,
+                                  invoice_number: `BOS-SVC-${p.id.slice(0, 6).toUpperCase()}`,
+                                  plan_name: p.label,
+                                  period_start: p.created_at.slice(0, 10),
+                                  period_end: p.created_at.slice(0, 10),
+                                  subtotal: p.amount,
+                                  discount: 0,
+                                  total: p.amount,
+                                  status: p.status,
+                                  issued_on: p.created_at.slice(0, 10),
+                                  paid_on: p.created_at.slice(0, 10),
+                                } as InvoiceRow,
+                              ],
+                              email,
+                            )
+                          }
+                          className="text-xs text-primary hover:underline font-medium cursor-pointer"
+                        >
+                          Invoice
+                        </button>
+                        <button
+                          onClick={() =>
+                            setDispute({
+                              label: p.label,
+                              amount: p.amount,
+                              chargedOn: p.created_at.slice(0, 10),
+                              orderId: p.id,
+                            })
+                          }
+                          className="text-xs text-muted-foreground hover:text-destructive cursor-pointer transition-colors"
+                        >
+                          Dispute
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -595,6 +652,19 @@ export function Subscriptions() {
           subscriptionId={row.id}
           userEmail={email}
           onClose={() => setScheduleOpen(false)}
+        />
+      )}
+
+      {upgradeTarget && (
+        <UpgradeDialog
+          userId={userId}
+          targetPlan={upgradeTarget.plan}
+          targetCycle={upgradeTarget.cycle}
+          quote={upgradeTarget.quote}
+          onClose={() => setUpgradeTarget(null)}
+          onSuccess={() => {
+            refresh();
+          }}
         />
       )}
 
@@ -637,6 +707,19 @@ export function Subscriptions() {
           }}
         />
       )}
+
+      {/* Stripe Checkout Dialog for pending Marketplace orders */}
+      <StripeCheckoutDialog
+        clientSecret={marketplaceCheckoutSecret}
+        open={!!marketplaceCheckoutSecret}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMarketplaceCheckoutSecret(null);
+            refresh();
+          }
+        }}
+        title="Complete Marketplace Purchase"
+      />
     </div>
   );
 }
