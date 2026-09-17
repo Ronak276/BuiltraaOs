@@ -25,9 +25,11 @@ import {
   Check,
   ArrowRight,
   Sparkles,
+  Layers,
 } from "lucide-react";
 import { DeleteDealDialog, type DeletableDeal } from "@/components/delete-deal-dialog";
 import { setDealLifecycle } from "@/lib/convert-deal";
+import { PortfolioRollupTable } from "@/components/portfolio-rollup-table";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { useFirstName } from "@/hooks/use-first-name";
@@ -177,7 +179,8 @@ function DeveloperDealsPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
 
-  const [view, setView] = useState<"board" | "list">("board");
+  type PortfolioView = "board" | "list" | "rollup";
+  const [view, setView] = useState<PortfolioView>("board");
   const [search, setSearch] = useState("");
   const [lifecycle, setLifecycle] = useState<Lifecycle>("pipeline");
   const [pipelineView, setPipelineView] = useState<PipelineView>("active");
@@ -322,8 +325,13 @@ function DeveloperDealsPage() {
   const create = () => openForeman();
 
   // The stage board only makes sense in the evaluation pipeline. Active phases
-  // are a single stage each, so they always render as a flat list.
-  const effectiveView: "board" | "list" = isPipeline && pipelineView === "active" ? view : "list";
+  // are a single stage each, so they default to list unless rollup is chosen.
+  const effectiveView: PortfolioView =
+    view === "rollup"
+      ? "rollup"
+      : isPipeline && pipelineView === "active"
+      ? view
+      : "list";
 
   return (
     <>
@@ -343,7 +351,13 @@ function DeveloperDealsPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            {isPipeline && pipelineView === "active" && <ViewToggle view={view} setView={setView} />}
+            {!showingDeleted && (
+              <ViewToggle
+                view={effectiveView}
+                setView={setView}
+                allowBoard={isPipeline && pipelineView === "active"}
+              />
+            )}
             {isPipeline && (
               <button
                 onClick={() => setStageEditorOpen(true)}
@@ -457,6 +471,11 @@ function DeveloperDealsPage() {
 
       {showingDeleted ? (
         <DeletedArchiveView rows={filteredDeleted} isLoading={deletedLoading} />
+      ) : effectiveView === "rollup" ? (
+        <PortfolioRollupTable
+          searchQuery={search}
+          lifecycleFilter={lifecycle === "pipeline" && pipelineView !== "active" ? "all" : lifecycle}
+        />
       ) : isLoading && deals.length === 0 ? (
         effectiveView === "board" ? <BoardSkeleton /> : <ListSkeleton />
       ) : effectiveView === "board" ? (
@@ -488,20 +507,31 @@ function DeveloperDealsPage() {
 }
 
 
-function ViewToggle({ view, setView }: { view: "board" | "list"; setView: (v: "board" | "list") => void }) {
+function ViewToggle({
+  view,
+  setView,
+  allowBoard = true,
+}: {
+  view: PortfolioView;
+  setView: (v: PortfolioView) => void;
+  allowBoard?: boolean;
+}) {
+  const options = [
+    ...(allowBoard ? [{ id: "board" as const, icon: LayoutGrid, label: "Board" }] : []),
+    { id: "list" as const, icon: ListIcon, label: "List" },
+    { id: "rollup" as const, icon: Layers, label: "Position" },
+  ];
+
   return (
     <div className="inline-flex items-center bg-card border border-border rounded-lg p-1">
-      {[
-        { id: "board", icon: LayoutGrid, label: "Board" },
-        { id: "list", icon: ListIcon, label: "List" },
-      ].map(({ id, icon: Icon, label }) => {
+      {options.map(({ id, icon: Icon, label }) => {
         const active = view === id;
         return (
           <button
             key={id}
-            onClick={() => setView(id as "board" | "list")}
+            onClick={() => setView(id)}
             aria-label={label}
-            title={label}
+            title={label === "Position" ? "Project Position (Portfolio Roll-up)" : label}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-display font-bold uppercase tracking-wider transition ${
               active
                 ? "bg-primary text-primary-foreground shadow-sm"

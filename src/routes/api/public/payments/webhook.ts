@@ -38,7 +38,7 @@ async function handleCheckoutExpired(session: any) {
     .from("orders")
     .update({ status: "cancelled" })
     .eq("id", orderId)
-    .eq("status", "Pending Payment");
+    .in("status", ["pending_payment", "Pending Payment"]);
 }
 
 async function handle(req: Request, env: StripeEnv) {

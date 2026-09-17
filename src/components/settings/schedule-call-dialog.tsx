@@ -1,25 +1,17 @@
 import { useState } from "react";
-import { Calendar, CheckCircle2, Clock, Loader2, PhoneCall, X } from "lucide-react";
+import { format } from "date-fns";
+import {
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  Loader2,
+  PhoneCall,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { SUPPORT } from "@/lib/subscription-plans";
-
-const TIME_SLOTS = [
-  "As soon as possible (Within 1 hour)",
-  "Morning (9:00 AM – 12:00 PM ET)",
-  "Afternoon (12:00 PM – 3:00 PM ET)",
-  "Late Afternoon (3:00 PM – 6:00 PM ET)",
-  "Tomorrow morning (9:00 AM – 12:00 PM ET)",
-];
-
-const TOPICS = [
-  "Product Walkthrough & Onboarding",
-  "Plan Upgrades & Enterprise Features",
-  "Custom AI & Foreman Workflow",
-  "Billing, Invoices & Payment Setup",
-  "Technical Support & Integrations",
-  "Other / General Inquiry",
-];
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar as CalendarPicker } from "@/components/ui/calendar";
 
 export function ScheduleCallDialog({
   userId,
@@ -33,11 +25,28 @@ export function ScheduleCallDialog({
   onClose: () => void;
 }) {
   const [phone, setPhone] = useState("");
-  const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[0]);
-  const [topic, setTopic] = useState(TOPICS[0]);
+  const [selectedDate, setSelectedDate] = useState<Date | undefined>(undefined);
+  const [selectedTime, setSelectedTime] = useState("");
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [topic, setTopic] = useState("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+
+  function formatTime12h(timeStr: string) {
+    if (!timeStr) return "";
+    const [hStr, mStr] = timeStr.split(":");
+    const h = parseInt(hStr, 10);
+    if (isNaN(h)) return timeStr;
+    const ampm = h >= 12 ? "PM" : "AM";
+    const displayH = h % 12 || 12;
+    return `${displayH}:${mStr || "00"} ${ampm} ET`;
+  }
+
+  // Formatted preferred time string
+  const dateStr = selectedDate ? format(selectedDate, "EEE, MMM d, yyyy") : "";
+  const timeStr = selectedTime ? formatTime12h(selectedTime) : "";
+  const preferredTime = dateStr && timeStr ? `${dateStr} at ${timeStr}` : dateStr || timeStr || "Next available window";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,12 +55,23 @@ export function ScheduleCallDialog({
       return;
     }
 
+    if (!selectedDate) {
+      toast.error("Please select a preferred date for the call.");
+      setCalendarOpen(true);
+      return;
+    }
+
+    if (!selectedTime) {
+      toast.error("Please select a preferred time for the call.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const callData = {
         phone: phone.trim(),
-        preferred_time: timeSlot,
-        topic,
+        preferred_time: preferredTime,
+        topic: topic.trim() || "General Inquiry",
         notes: notes.trim() || undefined,
         email: userEmail,
         requested_at: new Date().toISOString(),
@@ -79,6 +99,7 @@ export function ScheduleCallDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-foreground/40 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="w-full max-w-lg bg-background border border-border rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
+        {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-border">
           <div className="flex items-center gap-3">
             <div className="size-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
@@ -108,7 +129,8 @@ export function ScheduleCallDialog({
             <h4 className="text-lg font-display font-bold">Call Request Confirmed!</h4>
             <p className="text-sm text-muted-foreground max-w-sm mx-auto leading-relaxed">
               We received your request. An account specialist will contact you at{" "}
-              <span className="font-medium text-foreground">{phone}</span> during your selected window ({timeSlot}).
+              <span className="font-medium text-foreground">{phone}</span> on{" "}
+              <span className="font-medium text-foreground">{preferredTime}</span>.
             </p>
             <div className="pt-3">
               <button
@@ -121,6 +143,7 @@ export function ScheduleCallDialog({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            {/* Phone Number */}
             <div>
               <label className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block mb-1.5">
                 Contact Phone Number <span className="text-destructive">*</span>
@@ -135,43 +158,67 @@ export function ScheduleCallDialog({
               />
             </div>
 
+            {/* Calendar Date Picker & Time Input */}
             <div>
               <label className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block mb-1.5">
-                Preferred Time Window
+                Preferred Date & Time Window <span className="text-destructive">*</span>
               </label>
-              <div className="relative">
-                <select
-                  value={timeSlot}
-                  onChange={(e) => setTimeSlot(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 appearance-none pr-8 cursor-pointer"
-                >
-                  {TIME_SLOTS.map((slot) => (
-                    <option key={slot} value={slot}>
-                      {slot}
-                    </option>
-                  ))}
-                </select>
-                <Clock className="size-4 text-muted-foreground absolute right-3 top-3 pointer-events-none" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* Visual Calendar Popover Picker */}
+                <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="w-full h-[42px] flex items-center justify-between px-3.5 rounded-xl border border-border bg-background hover:border-primary/40 text-sm text-left font-normal focus:outline-none focus:ring-2 focus:ring-primary/30 transition cursor-pointer"
+                    >
+                      <span className={selectedDate ? "text-foreground font-medium" : "text-muted-foreground"}>
+                        {selectedDate ? format(selectedDate, "EEE, MMM d, yyyy") : "Pick a date"}
+                      </span>
+                      <CalendarIcon className="size-4 text-primary shrink-0" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0 z-50 bg-background border border-border shadow-xl rounded-2xl" align="start">
+                    <CalendarPicker
+                      mode="single"
+                      selected={selectedDate}
+                      onSelect={(d) => {
+                        setSelectedDate(d);
+                        setCalendarOpen(false);
+                      }}
+                      disabled={(d) => d < new Date(new Date().setHours(0, 0, 0, 0))}
+                      className="p-3 pointer-events-auto"
+                    />
+                  </PopoverContent>
+                </Popover>
+
+                {/* Native Time Picker Input */}
+                <div className="relative flex items-center">
+                  <input
+                    type="time"
+                    required
+                    value={selectedTime}
+                    onChange={(e) => setSelectedTime(e.target.value)}
+                    className="w-full h-[42px] px-3.5 rounded-xl border border-border bg-background hover:border-primary/40 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition cursor-pointer dark:[color-scheme:dark]"
+                  />
+                </div>
               </div>
             </div>
 
+            {/* Topic Input */}
             <div>
               <label className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block mb-1.5">
                 What can we help you with?
               </label>
-              <select
+              <input
+                type="text"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer"
-              >
-                {TOPICS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+                placeholder="e.g. Product Walkthrough, Plan Upgrade, or Billing"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
             </div>
 
+            {/* Additional Details */}
             <div>
               <label className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block mb-1.5">
                 Additional Details (Optional)
@@ -185,14 +232,16 @@ export function ScheduleCallDialog({
               />
             </div>
 
+            {/* Support Working Hours Note */}
             <div className="p-3.5 rounded-xl bg-muted/30 border border-border flex items-start gap-2.5 text-xs text-muted-foreground">
-              <Calendar className="size-4 text-primary shrink-0 mt-0.5" />
+              <CalendarIcon className="size-4 text-primary shrink-0 mt-0.5" />
               <p>
                 Our team is active {SUPPORT.hours}. For urgent emergencies, email{" "}
                 <span className="text-foreground font-medium">{SUPPORT.email}</span>.
               </p>
             </div>
 
+            {/* Form Actions */}
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
@@ -204,7 +253,7 @@ export function ScheduleCallDialog({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-display font-bold text-xs uppercase tracking-wider hover:bg-primary/90 transition disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-display font-bold text-xs uppercase tracking-wider hover:bg-primary/90 transition disabled:opacity-50 cursor-pointer"
               >
                 {submitting ? (
                   <>

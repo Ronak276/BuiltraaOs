@@ -911,3 +911,74 @@ CREATE POLICY "Owners manage their deal activities"
   );
 
 CREATE INDEX IF NOT EXISTS deal_activities_deal_id_idx ON public.deal_activities(deal_id, created_at DESC);
+
+-- ==========================================
+-- MIGRATION: 20260917160000_fix_services_rls_and_permissions.sql
+-- ==========================================
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.services TO authenticated;
+GRANT ALL ON public.services TO service_role;
+
+ALTER TABLE public.services ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Services readable by authenticated" ON public.services;
+DROP POLICY IF EXISTS "Services manageable by authenticated" ON public.services;
+DROP POLICY IF EXISTS "Authenticated users can manage services" ON public.services;
+
+CREATE POLICY "Services readable by authenticated"
+  ON public.services
+  FOR SELECT
+  TO authenticated
+  USING (true);
+
+CREATE POLICY "Authenticated users can manage services"
+  ON public.services
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+ALTER TABLE public.services DROP CONSTRAINT IF EXISTS services_fulfillment_check;
+ALTER TABLE public.services ADD CONSTRAINT services_fulfillment_check 
+  CHECK (fulfillment IN ('offshore_team', 'vendor', 'platform'));
+
+ALTER TABLE public.services DROP CONSTRAINT IF EXISTS services_type_check;
+ALTER TABLE public.services ADD CONSTRAINT services_type_check 
+  CHECK (type IN ('buildos', 'vendor', 'service'));
+
+-- ==========================================
+-- MIGRATION: 20260917161000_fix_vendors_rls_and_permissions.sql
+-- ==========================================
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.vendors TO authenticated;
+GRANT ALL ON public.vendors TO service_role;
+
+ALTER TABLE public.vendors ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Vendors readable by authenticated" ON public.vendors;
+DROP POLICY IF EXISTS "Vendors manageable by authenticated" ON public.vendors;
+DROP POLICY IF EXISTS "Authenticated users can manage vendors" ON public.vendors;
+
+CREATE POLICY "Vendors readable by authenticated"
+  ON public.vendors
+  FOR SELECT
+  TO authenticated
+  USING (true);
+
+CREATE POLICY "Authenticated users can manage vendors"
+  ON public.vendors
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+ALTER TABLE public.vendors DROP CONSTRAINT IF EXISTS vendors_category_check;
+ALTER TABLE public.vendors ADD CONSTRAINT vendors_category_check 
+  CHECK (category IN ('survey', 'surveyor', 'geotech', 'environmental', 'general'));
+
+-- ==========================================
+-- MIGRATION: 20260917162000_add_material_lead_days_to_platform_defaults.sql
+-- ==========================================
+ALTER TABLE public.platform_defaults 
+  ADD COLUMN IF NOT EXISTS material_lead_days integer NOT NULL DEFAULT 5;
+
+
+
