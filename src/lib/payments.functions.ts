@@ -215,6 +215,60 @@ function getAdminSupabase() {
   return createClient(url, key);
 }
 
+// Helper: resolve Stripe Customer ID from PaymentMethod, subscription, or profiles
+async function resolveStripeCustomerId(
+  stripe: any,
+  supabase: any,
+  userId: string,
+  paymentMethodRef?: string | null,
+): Promise<string | undefined> {
+  // 1. If we have a Stripe payment method ID (pm_...), retrieve it directly from Stripe
+  // The Stripe PM object always includes .customer if it is attached to a customer
+  if (paymentMethodRef && paymentMethodRef.startsWith("pm_")) {
+    try {
+      const pmObj = await stripe.paymentMethods.retrieve(paymentMethodRef);
+      if (pmObj?.customer) {
+        return typeof pmObj.customer === "string" ? pmObj.customer : pmObj.customer.id;
+      }
+    } catch (e) {
+      console.warn("[resolveStripeCustomerId] Failed to retrieve PM from Stripe:", e);
+    }
+  }
+
+  // 2. Check profiles for email
+  try {
+    const { data: userProfile } = await supabase
+      .from("profiles")
+      .select("email")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (userProfile?.email) {
+      const existing = await stripe.customers.list({ email: userProfile.email, limit: 1 });
+      if (existing.data.length > 0) {
+        return existing.data[0].id;
+      }
+    }
+  } catch (e) {
+    console.warn("[resolveStripeCustomerId] Failed to query profile email:", e);
+  }
+
+  // 4. Try finding customer by userId metadata
+  try {
+    const matched = await stripe.customers.search({
+      query: `metadata['userId']:'${userId}'`,
+      limit: 1,
+    });
+    if (matched?.data?.length > 0) {
+      return matched.data[0].id;
+    }
+  } catch (e) {
+    // Stripe search may not be indexed or fail silently
+  }
+
+  return undefined;
+}
+
 // (C) Create a Stripe SetupIntent to securely register a real card on the customer in Stripe
 export const createCardSetupIntent = createServerFn({ method: "POST" })
   .validator(
@@ -352,6 +406,7 @@ export const saveStripePaymentMethod = createServerFn({ method: "POST" })
       if (dbErr) {
         throw new Error(dbErr.message);
       }
+
 
       return { ok: true, paymentMethod: inserted };
     } catch (err) {
@@ -536,6 +591,7 @@ export const saveStripeBankAccount = createServerFn({ method: "POST" })
         throw new Error(dbErr.message);
       }
 
+
       return { ok: true, paymentMethod: inserted };
     } catch (err) {
       console.error("[saveStripeBankAccount error]", err);
@@ -578,17 +634,12 @@ export const processInvoicePayment = createServerFn({ method: "POST" })
       const { data: pmRow } = await pmQuery.maybeSingle();
 
       // 2. Look up Stripe Customer ID
-      let customerId: string | undefined;
-      const { data: userProfile } = await supabase
-        .from("profiles")
-        .select("email")
-        .eq("id", data.userId)
-        .maybeSingle();
-
-      if (userProfile?.email) {
-        const existing = await stripe.customers.list({ email: userProfile.email, limit: 1 });
-        if (existing.data.length > 0) customerId = existing.data[0].id;
-      }
+      const customerId = await resolveStripeCustomerId(
+        stripe,
+        supabase,
+        data.userId,
+        pmRow?.provider_ref,
+      );
 
       let stripePaymentIntentId: string | undefined;
 
@@ -680,17 +731,12 @@ export const upgradeSubscriptionWithPayment = createServerFn({ method: "POST" })
       }
 
       // 3. Find Stripe Customer ID
-      let customerId: string | undefined;
-      const { data: userProfile } = await supabase
-        .from("profiles")
-        .select("email")
-        .eq("id", data.userId)
-        .maybeSingle();
-
-      if (userProfile?.email) {
-        const existing = await stripe.customers.list({ email: userProfile.email, limit: 1 });
-        if (existing.data.length > 0) customerId = existing.data[0].id;
-      }
+      const customerId = await resolveStripeCustomerId(
+        stripe,
+        supabase,
+        data.userId,
+        pmRow?.provider_ref,
+      );
 
       let stripePaymentIntentId: string | undefined;
 

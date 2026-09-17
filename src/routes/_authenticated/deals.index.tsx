@@ -175,11 +175,12 @@ function DealsPage() {
   return <DeveloperDealsPage />;
 }
 
+type PortfolioView = "board" | "list" | "rollup";
+
 function DeveloperDealsPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
 
-  type PortfolioView = "board" | "list" | "rollup";
   const [view, setView] = useState<PortfolioView>("board");
   const [search, setSearch] = useState("");
   const [lifecycle, setLifecycle] = useState<Lifecycle>("pipeline");
