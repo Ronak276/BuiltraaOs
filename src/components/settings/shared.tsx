@@ -121,11 +121,13 @@ export function FieldLabel({ children }: { children: React.ReactNode }) {
 export function Field({
   label,
   hint,
+  error,
   children,
   className = "",
 }: {
   label: string;
   hint?: string;
+  error?: string | null;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -133,7 +135,14 @@ export function Field({
     <div className={className}>
       <FieldLabel>{label}</FieldLabel>
       <div className="mt-1.5">{children}</div>
-      {hint && <p className="text-[11px] text-muted-foreground mt-1.5">{hint}</p>}
+      {error ? (
+        <p className="text-[11px] text-destructive flex items-center gap-1 mt-1 font-medium animate-in fade-in-50">
+          <span className="size-1 rounded-full bg-destructive" />
+          {error}
+        </p>
+      ) : hint ? (
+        <p className="text-[11px] text-muted-foreground mt-1.5">{hint}</p>
+      ) : null}
     </div>
   );
 }

@@ -1,7 +1,8 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag, Receipt } from "lucide-react";
+import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag, Receipt, Building2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { loadCompanyBranding } from "@/lib/company-branding";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BrandLogo } from "@/components/brand-logo";
@@ -139,6 +140,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     </>
   );
 
+  const { data: branding } = useQuery({
+    queryKey: ["company-branding"],
+    queryFn: loadCompanyBranding,
+    staleTime: 300_000,
+  });
+
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <DemoBanner />
@@ -160,9 +167,32 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex flex-1 min-h-0">
         {/* Desktop sidebar */}
         <aside className="hidden lg:flex w-64 border-r border-border flex-col shrink-0 bg-sidebar">
-          <div className="p-5 pb-3 min-w-0">
+          <div className="p-4 pb-2 min-w-0">
             <Link to="/dashboard" className="inline-block transition-opacity hover:opacity-90">
-              <BrandLogo height={34} />
+              <BrandLogo height={32} />
+            </Link>
+
+            {/* Company Profile Integration Badge */}
+            <Link
+              to="/settings"
+              title="Company Profile Settings"
+              className="mt-3 flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-card border border-border/80 hover:border-primary/50 transition-all shadow-xs group"
+            >
+              <div className="size-8 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center overflow-hidden shrink-0">
+                {branding?.logoDataUrl ? (
+                  <img src={branding.logoDataUrl} alt={branding.name} className="size-full object-contain p-0.5" />
+                ) : (
+                  <Building2 className="size-4 text-primary" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
+                  {branding?.name || "Company Profile"}
+                </p>
+                <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider truncate">
+                  Workspace Settings →
+                </p>
+              </div>
             </Link>
           </div>
           {NavList}
@@ -177,17 +207,40 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-hidden
             />
             <aside className="relative w-72 max-w-[85vw] bg-sidebar border-r border-border flex flex-col shadow-2xl animate-in slide-in-from-left duration-200">
-              <div className="p-5 flex items-center justify-between">
-                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="inline-block">
-                  <BrandLogo height={28} />
-                </Link>
-                <button
+              <div className="p-4 border-b border-border/40 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="inline-block">
+                    <BrandLogo height={28} />
+                  </Link>
+                  <button
+                    onClick={() => setMobileOpen(false)}
+                    aria-label="Close navigation"
+                    className="size-10 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/60"
+                  >
+                    <X className="size-5" />
+                  </button>
+                </div>
+                <Link
+                  to="/settings"
                   onClick={() => setMobileOpen(false)}
-                  aria-label="Close navigation"
-                  className="size-10 grid place-items-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/60"
+                  className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-card border border-border/80"
                 >
-                  <X className="size-5" />
-                </button>
+                  <div className="size-7 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center overflow-hidden shrink-0">
+                    {branding?.logoDataUrl ? (
+                      <img src={branding.logoDataUrl} alt={branding.name} className="size-full object-contain p-0.5" />
+                    ) : (
+                      <Building2 className="size-3.5 text-primary" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold font-display truncate text-foreground">
+                      {branding?.name || "Company Profile"}
+                    </p>
+                    <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
+                      Settings
+                    </p>
+                  </div>
+                </Link>
               </div>
               {NavList}
             </aside>

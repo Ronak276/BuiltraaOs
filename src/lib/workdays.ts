@@ -7,29 +7,60 @@
  */
 
 export const WEEKDAYS = [
-  { value: 1, short: "Mon", label: "Monday" },
-  { value: 2, short: "Tue", label: "Tuesday" },
-  { value: 3, short: "Wed", label: "Wednesday" },
-  { value: 4, short: "Thu", label: "Thursday" },
-  { value: 5, short: "Fri", label: "Friday" },
-  { value: 6, short: "Sat", label: "Saturday" },
-  { value: 0, short: "Sun", label: "Sunday" },
+  { value: 1, short: "Mon", label: "Monday", name: "monday" },
+  { value: 2, short: "Tue", label: "Tuesday", name: "tuesday" },
+  { value: 3, short: "Wed", label: "Wednesday", name: "wednesday" },
+  { value: 4, short: "Thu", label: "Thursday", name: "thursday" },
+  { value: 5, short: "Fri", label: "Friday", name: "friday" },
+  { value: 6, short: "Sat", label: "Saturday", name: "saturday" },
+  { value: 0, short: "Sun", label: "Sunday", name: "sunday" },
 ] as const;
 
 export const DEFAULT_WORK_DAYS = [1, 2, 3, 4, 5];
 
-export type WorkdayExceptionKind = "holiday" | "closure" | "working_day";
+export function normalizeWorkDays(raw: unknown): number[] {
+  if (!raw || !Array.isArray(raw)) return DEFAULT_WORK_DAYS;
+  const nameToNum: Record<string, number> = {
+    monday: 1, mon: 1, "1": 1,
+    tuesday: 2, tue: 2, "2": 2,
+    wednesday: 3, wed: 3, "3": 3,
+    thursday: 4, thu: 4, "4": 4,
+    friday: 5, fri: 5, "5": 5,
+    saturday: 6, sat: 6, "6": 6,
+    sunday: 0, sun: 0, "0": 0,
+  };
+  const set = new Set<number>();
+  for (const item of raw) {
+    if (typeof item === "number" && Number.isInteger(item) && item >= 0 && item <= 6) {
+      set.add(item);
+    } else if (typeof item === "string") {
+      const lower = item.toLowerCase().trim();
+      if (nameToNum[lower] !== undefined) {
+        set.add(nameToNum[lower]);
+      } else {
+        const parsed = parseInt(lower, 10);
+        if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 6) {
+          set.add(parsed);
+        }
+      }
+    }
+  }
+  return set.size > 0 ? Array.from(set).sort() : DEFAULT_WORK_DAYS;
+}
+
+export type WorkdayExceptionKind = "holiday" | "closure" | "working_day" | "custom_off" | "working_override";
 
 export type WorkdayException = {
   id: string;
   company_id: string;
-  owner_id: string;
+  owner_id?: string | null;
   exception_date: string;
-  end_date: string | null;
+  end_date?: string | null;
   label: string;
   kind: WorkdayExceptionKind;
-  is_observed: boolean;
-  source: "builtin" | "custom";
+  is_observed?: boolean;
+  source: "builtin" | "custom" | "us_federal";
+  notes?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -81,9 +112,9 @@ export function buildCalendar(
     forced: new Set(),
   };
   for (const ex of exceptions ?? []) {
-    if (ex.kind === "working_day") {
+    if (ex.kind === "working_day" || ex.kind === "working_override") {
       for (const d of spanDates(ex)) cal.forced.add(d);
-    } else if (ex.is_observed) {
+    } else if (ex.is_observed ?? (ex.kind === "holiday" || ex.kind === "custom_off" || ex.kind === "closure")) {
       for (const d of spanDates(ex)) cal.blocked.add(d);
     }
   }

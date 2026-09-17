@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Plus, Timer, ChevronDown, ChevronRight, Pencil, Trash2, Check, Info, X } from "lucide-react";
+import { Plus, Timer, ChevronDown, ChevronRight, Pencil, Trash2, Check, Info, X, Sparkles } from "lucide-react";
 import { confirm } from "@/components/confirm-dialog";
 import { EmptyState, Field } from "./shared";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,12 @@ import {
 } from "@/components/ui/dialog";
 import { useTimeCompany } from "@/hooks/use-time-company";
 import { billableRate, effectiveRates, num, usd } from "@/lib/time-tracking";
+import {
+  getTimeActivities,
+  saveTimeActivity,
+  deleteTimeActivity,
+  seedStandardActivities,
+} from "@/lib/time-tracking.functions";
 
 export type Activity = {
   id: string;
@@ -51,10 +58,21 @@ type MemberDraft = {
 export const ACTIVITIES_KEY = ["time-activities"];
 
 export function useActivities(companyId?: string) {
+  const fetchActivitiesFn = useServerFn(getTimeActivities);
+
   return useQuery({
     queryKey: [...ACTIVITIES_KEY, companyId],
     enabled: !!companyId,
     queryFn: async () => {
+      try {
+        const res = await fetchActivitiesFn({ data: { companyId } });
+        if (res?.activities) {
+          return { activities: res.activities as Activity[], members: res.members as ActivityMember[] };
+        }
+      } catch (err) {
+        console.warn("[useActivities] Server fn fallback to direct query:", err);
+      }
+
       const { data: activities, error } = await supabase
         .from("time_activities")
         .select("*")
@@ -75,12 +93,16 @@ export function useActivities(companyId?: string) {
 
 export function TimeActivitiesTab() {
   const qc = useQueryClient();
-  const { data: ctx } = useTimeCompany();
+  const { data: ctx, isLoading: isCompanyLoading } = useTimeCompany();
   const companyId = ctx?.company?.id;
   const { data, isLoading } = useActivities(companyId);
   const [dialogFor, setDialogFor] = useState<Activity | "new" | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [personFilter, setPersonFilter] = useState("all");
+  const [seeding, setSeeding] = useState(false);
+
+  const deleteActivityFn = useServerFn(deleteTimeActivity);
+  const seedFn = useServerFn(seedStandardActivities);
 
   const activities = data?.activities ?? [];
   const members = data?.members ?? [];
@@ -99,11 +121,45 @@ export function TimeActivitiesTab() {
       destructive: true,
     });
     if (!ok) return;
-    const { error } = await supabase.from("time_activities").delete().eq("id", a.id);
-    if (error) return toast.error(error.message);
+    try {
+      await deleteActivityFn({ data: { id: a.id, companyId } });
+    } catch {
+      const { error } = await supabase.from("time_activities").delete().eq("id", a.id);
+      if (error) return toast.error(error.message);
+    }
     void qc.invalidateQueries({ queryKey: ACTIVITIES_KEY });
     toast.success("Activity deleted");
   };
+
+  const handleSeedStandard = async () => {
+    setSeeding(true);
+    try {
+      await seedFn();
+      void qc.invalidateQueries({ queryKey: ACTIVITIES_KEY });
+      toast.success("Standard construction activities added successfully");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to seed activities");
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  // While company is loading, show animated skeletons instead of flashing "Set up company first"
+  if (isCompanyLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="flex justify-between items-center">
+          <div className="h-9 w-48 bg-muted/40 animate-pulse rounded-lg" />
+          <div className="h-9 w-32 bg-muted/40 animate-pulse rounded-lg" />
+        </div>
+        <div className="space-y-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-16 rounded-2xl bg-muted/30 animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!companyId) {
     return (
@@ -130,12 +186,24 @@ export function TimeActivitiesTab() {
           </SelectContent>
         </Select>
 
-        <button
-          onClick={() => setDialogFor("new")}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3.5 h-9 text-sm font-semibold hover:opacity-90"
-        >
-          <Plus className="size-4" /> Create New
-        </button>
+        <div className="flex items-center gap-2">
+          {activities.length > 0 && (
+            <button
+              onClick={() => void handleSeedStandard()}
+              disabled={seeding}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 h-9 text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors disabled:opacity-50"
+              title="Add standard trade activities (Carpentry, Electrical, Plumbing, etc.)"
+            >
+              <Sparkles className="size-3.5 text-primary" /> {seeding ? "Adding…" : "Add Standard Trades"}
+            </button>
+          )}
+          <button
+            onClick={() => setDialogFor("new")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3.5 h-9 text-sm font-semibold hover:opacity-90"
+          >
+            <Plus className="size-4" /> Create New
+          </button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -146,14 +214,23 @@ export function TimeActivitiesTab() {
         <EmptyState
           icon={Timer}
           title="Start creating activities"
-          body="Create activities to track costs, markup, and billing across your projects."
+          body="Create activities to track costs, markup, and billing across your projects, or populate standard construction trades in one click."
           action={
-            <button
-              onClick={() => setDialogFor("new")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-4 h-9 text-sm font-semibold hover:opacity-90"
-            >
-              <Plus className="size-4" /> Add Activity
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={() => setDialogFor("new")}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-4 h-9 text-sm font-semibold hover:opacity-90"
+              >
+                <Plus className="size-4" /> Add Activity
+              </button>
+              <button
+                onClick={() => void handleSeedStandard()}
+                disabled={seeding}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 text-primary px-4 h-9 text-sm font-semibold hover:bg-primary/15 transition-colors disabled:opacity-50"
+              >
+                <Sparkles className="size-4" /> {seeding ? "Adding trades…" : "Add Standard Construction Activities"}
+              </button>
+            </div>
           }
         />
       ) : (
@@ -253,6 +330,8 @@ function ActivityDialog({
 }) {
   const qc = useQueryClient();
   const { data: ctx } = useTimeCompany();
+  const saveActivityFn = useServerFn(saveTimeActivity);
+
   const [name, setName] = useState(activity?.name ?? "");
   const [description, setDescription] = useState(activity?.description ?? "");
   const [costCode, setCostCode] = useState(activity?.cost_code ?? "");
@@ -288,42 +367,69 @@ function ActivityDialog({
     if (!name.trim()) return toast.error("Give the activity a name");
     setSaving(true);
     try {
-      const payload = {
-        company_id: companyId,
-        owner_id: ownerId,
-        name: name.trim(),
-        description: description.trim() || null,
-        cost_code: costCode.trim() || null,
-        cost_rate: num(costRate),
-        markup_pct: num(markup),
-        taxable,
-        billable,
-      };
-      let activityId = activity?.id;
-      if (activityId) {
-        const { error } = await supabase.from("time_activities").update(payload as never).eq("id", activityId);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from("time_activities").insert(payload as never).select("id").single();
-        if (error) throw error;
-        activityId = data.id;
-      }
+      const payloadMembers = people.map((p) => ({
+        memberId: p.memberId,
+        userId: p.userId,
+        display_name: p.display_name,
+        cost_rate: p.cost_rate === "" ? null : num(p.cost_rate),
+        markup_pct: p.markup_pct === "" ? null : num(p.markup_pct),
+      }));
 
-      await supabase.from("time_activity_members").delete().eq("activity_id", activityId!);
-      if (people.length) {
-        const { error } = await supabase.from("time_activity_members").insert(
-          people.map((p) => ({
-            activity_id: activityId!,
-            company_id: companyId,
-            member_id: p.memberId,
-            user_id: p.userId,
-            display_name: p.display_name,
-            cost_rate: p.cost_rate === "" ? null : num(p.cost_rate),
-            markup_pct: p.markup_pct === "" ? null : num(p.markup_pct),
-          })) as never,
-        );
-        if (error) throw error;
+      try {
+        await saveActivityFn({
+          data: {
+            id: activity?.id,
+            companyId,
+            name: name.trim(),
+            description: description.trim() || null,
+            cost_code: costCode.trim() || null,
+            cost_rate: num(costRate),
+            markup_pct: num(markup),
+            taxable,
+            billable,
+            members: payloadMembers,
+          },
+        });
+      } catch (srvErr) {
+        console.warn("[ActivityDialog] Server fn save failed, attempting client fallback:", srvErr);
+        // Fallback to client query
+        const payload = {
+          company_id: companyId,
+          owner_id: ownerId,
+          name: name.trim(),
+          description: description.trim() || null,
+          cost_code: costCode.trim() || null,
+          cost_rate: num(costRate),
+          markup_pct: num(markup),
+          taxable,
+          billable,
+        };
+        let activityId = activity?.id;
+        if (activityId) {
+          const { error } = await supabase.from("time_activities").update(payload as never).eq("id", activityId);
+          if (error) throw error;
+        } else {
+          const { data, error } = await supabase
+            .from("time_activities").insert(payload as never).select("id").single();
+          if (error) throw error;
+          activityId = data.id;
+        }
+
+        await supabase.from("time_activity_members").delete().eq("activity_id", activityId!);
+        if (payloadMembers.length) {
+          const { error } = await supabase.from("time_activity_members").insert(
+            payloadMembers.map((p) => ({
+              activity_id: activityId!,
+              company_id: companyId,
+              member_id: p.memberId,
+              user_id: p.userId,
+              display_name: p.display_name,
+              cost_rate: p.cost_rate,
+              markup_pct: p.markup_pct,
+            })) as never,
+          );
+          if (error) throw error;
+        }
       }
 
       void qc.invalidateQueries({ queryKey: ACTIVITIES_KEY });

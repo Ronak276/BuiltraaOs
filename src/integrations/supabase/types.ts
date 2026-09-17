@@ -333,63 +333,90 @@ export type Database = {
       company_compliance_items: {
         Row: {
           annual_premium: number | null
-          carrier: string | null
+          carrier?: string | null
           company_id: string
-          coverage_limit: number | null
+          coverage_amount: string | null
+          coverage_limit?: number | null
           created_at: string
-          effective_on: string | null
+          effective_date: string | null
+          effective_on?: string | null
           expires_on: string | null
           file_name: string | null
+          file_size: number | null
           id: string
+          identifier: string | null
+          is_verified: boolean
+          issuer: string | null
           kind: string
-          label: string | null
+          label?: string | null
           notes: string | null
-          owner_id: string
-          policy_number: string | null
-          review: Json | null
+          owner_id?: string | null
+          policy_number?: string | null
+          review?: Json | null
           reviewed_at: string | null
+          state: string | null
           storage_path: string | null
+          title: string
           updated_at: string
+          verified_at: string | null
         }
         Insert: {
           annual_premium?: number | null
           carrier?: string | null
           company_id: string
+          coverage_amount?: string | null
           coverage_limit?: number | null
           created_at?: string
+          effective_date?: string | null
           effective_on?: string | null
           expires_on?: string | null
           file_name?: string | null
+          file_size?: number | null
           id?: string
+          identifier?: string | null
+          is_verified?: boolean
+          issuer?: string | null
           kind?: string
           label?: string | null
           notes?: string | null
-          owner_id: string
+          owner_id?: string | null
           policy_number?: string | null
           review?: Json | null
           reviewed_at?: string | null
+          state?: string | null
           storage_path?: string | null
+          title?: string
           updated_at?: string
+          verified_at?: string | null
         }
         Update: {
           annual_premium?: number | null
           carrier?: string | null
           company_id?: string
+          coverage_amount?: string | null
           coverage_limit?: number | null
           created_at?: string
+          effective_date?: string | null
           effective_on?: string | null
           expires_on?: string | null
           file_name?: string | null
+          file_size?: number | null
           id?: string
+          identifier?: string | null
+          is_verified?: boolean
+          issuer?: string | null
           kind?: string
           label?: string | null
           notes?: string | null
-          owner_id?: string
+          owner_id?: string | null
           policy_number?: string | null
           review?: Json | null
           reviewed_at?: string | null
+          state?: string | null
           storage_path?: string | null
+          title?: string
           updated_at?: string
+          verified_at?: string | null
         }
         Relationships: [
           {
@@ -604,13 +631,14 @@ export type Database = {
         Row: {
           company_id: string
           created_at: string
-          end_date: string | null
+          end_date?: string | null
           exception_date: string
           id: string
-          is_observed: boolean
+          is_observed?: boolean
           kind: string
           label: string
-          owner_id: string
+          notes?: string | null
+          owner_id?: string | null
           source: string
           updated_at: string
         }
@@ -621,9 +649,10 @@ export type Database = {
           exception_date: string
           id?: string
           is_observed?: boolean
-          kind?: string
+          kind: string
           label: string
-          owner_id: string
+          notes?: string | null
+          owner_id?: string | null
           source?: string
           updated_at?: string
         }
@@ -636,7 +665,8 @@ export type Database = {
           is_observed?: boolean
           kind?: string
           label?: string
-          owner_id?: string
+          notes?: string | null
+          owner_id?: string | null
           source?: string
           updated_at?: string
         }

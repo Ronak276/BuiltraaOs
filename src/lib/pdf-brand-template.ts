@@ -137,6 +137,9 @@ export type BrandedHeaderOpts = {
   propertyLine?: string | null;
   margin?: number;
   logoDataUrl?: string | null;
+  companyName?: string | null;
+  companyContactLines?: string[];
+  companyLicense?: string | null;
 };
 
 /**
@@ -150,9 +153,6 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
 
   if (logo) {
     try {
-      // The trimmed BuildOS logo mark has aspect ratio ~3.44.
-      // At x = margin (48), the left-most tip of the blue glyph aligns 100% flush
-      // with the content margin, section titles, and table left border.
       const logoH = 28;
       const logoW = Math.round(logoH * 3.44); // ~96pt
       doc.addImage(logo, "PNG", margin, margin - 4, logoW, logoH);
@@ -171,11 +171,12 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
   doc.setTextColor(...PDF_COLORS.INK);
   doc.text(opts.documentType.toUpperCase(), rightX, margin + 4, { align: "right" });
 
-  if (opts.documentSubtitle) {
+  const subtitle = opts.documentSubtitle || opts.companyName;
+  if (subtitle) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(...PDF_COLORS.MUTED);
-    doc.text(opts.documentSubtitle.toUpperCase(), rightX, margin + 17, { align: "right" });
+    doc.text(subtitle.toUpperCase(), rightX, margin + 17, { align: "right" });
   }
 
   // Header Divider
@@ -183,7 +184,38 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
   doc.setLineWidth(0.65);
   doc.line(margin, margin + 30, pageW - margin, margin + 30);
 
-  let startY = margin + 50;
+  let startY = margin + 46;
+
+  if (opts.companyName || opts.companyContactLines?.length || opts.companyLicense) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...PDF_COLORS.INK);
+    if (opts.companyName) {
+      doc.text(opts.companyName, margin, startY);
+      startY += 11;
+    }
+
+    if (opts.companyContactLines?.length) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(...PDF_COLORS.MUTED);
+      const contactText = opts.companyContactLines.join("   ·   ");
+      const splitLines = doc.splitTextToSize(contactText, pageW - margin * 2);
+      doc.text(splitLines, margin, startY);
+      startY += splitLines.length * 9.5;
+    }
+
+    if (opts.companyLicense) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(...PDF_COLORS.BRAND);
+      doc.text(opts.companyLicense, margin, startY);
+      startY += 10;
+    }
+
+    startY += 6;
+  }
+
   if (opts.propertyLine) {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);

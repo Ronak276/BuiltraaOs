@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
@@ -186,6 +186,7 @@ function DisabledButton({ label, tip }: { label: string; tip: string }) {
 }
 
 function MarketplacePage() {
+  const qc = useQueryClient();
   const isHomeowner = useIsHomeowner();
   const [designOpen, setDesignOpen] = useState(false);
   const [ownersRepFolderOpen, setOwnersRepFolderOpen] = useState(false);

@@ -35,41 +35,79 @@ async function toDataUrl(path: string): Promise<string | null> {
   }
 }
 
-/** Returns null when the user has no company record yet. */
 export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
   try {
-    const { data } = await supabase
+    // 1. Try selecting existing company record
+    let data: any = null;
+    const { data: direct, error } = await supabase
       .from("companies")
-      .select(
-        "name, legal_name, dba_name, address, address_line2, city, state, postal_code, phone, email, website, license_number, license_state, logo_url, documents_logo_url",
-      )
+      .select("*")
       .limit(1)
       .maybeSingle();
-    if (!data) return null;
 
-    const cityLine = [data.city, data.state, data.postal_code].filter(Boolean).join(", ");
+    if (!error && direct) {
+      data = direct;
+    }
+
+    // If direct failed or returned null, try getting profile fallback from app_settings
+    let extended: Record<string, any> = {};
+    if (data?.id) {
+      try {
+        const { data: setting } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `company_profile_${data.id}`)
+          .maybeSingle();
+        if (setting?.value) {
+          extended = JSON.parse(setting.value);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!data && !extended.name) {
+      return null;
+    }
+
+    const name = extended.name || data?.name || "";
+    const legalName = extended.legal_name || data?.legal_name || null;
+    const dbaName = extended.dba_name || data?.dba_name || null;
+    const address = extended.address || data?.address || null;
+    const address2 = extended.address_line2 || data?.address_line2 || null;
+    const city = extended.city || data?.city || null;
+    const state = extended.state || data?.state || null;
+    const postalCode = extended.postal_code || data?.postal_code || null;
+    const phone = extended.phone || data?.phone || null;
+    const email = extended.email || data?.email || null;
+    const website = extended.website || data?.website || null;
+    const licenseNum = extended.license_number || data?.license_number || null;
+    const licenseState = extended.license_state || data?.license_state || null;
+    const logoPath = extended.documents_logo_url || data?.documents_logo_url || extended.logo_url || data?.logo_url;
+
+    const cityLine = [city, state, postalCode].filter(Boolean).join(", ");
     const contactLines = [
-      data.address,
-      data.address_line2,
+      address,
+      address2,
       cityLine || null,
-      data.phone,
-      data.email,
-      data.website,
+      phone,
+      email,
+      website,
     ].filter((v): v is string => !!v && String(v).trim().length > 0);
 
-    const logoPath = data.documents_logo_url || data.logo_url;
-    const license = data.license_number
-      ? `License ${data.license_number}${data.license_state ? ` (${data.license_state})` : ""}`
+    const license = licenseNum
+      ? `License ${licenseNum}${licenseState ? ` (${licenseState})` : ""}`
       : null;
 
     return {
-      name: data.dba_name || data.name || "",
-      legalName: data.legal_name && data.legal_name !== data.name ? data.legal_name : null,
+      name: dbaName || name || "Company",
+      legalName: legalName && legalName !== name ? legalName : null,
       contactLines,
       license,
       logoDataUrl: logoPath ? await toDataUrl(logoPath) : null,
     };
-  } catch {
+  } catch (err) {
+    console.warn("[loadCompanyBranding] Error resolving branding:", err);
     return null;
   }
 }

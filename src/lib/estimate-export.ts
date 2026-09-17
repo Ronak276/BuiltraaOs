@@ -2,6 +2,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import logoAsset from "@/assets/buildos-logo.png.asset.json";
+import { loadCompanyBranding } from "@/lib/company-branding";
 import {
   SpineCategory,
   SPINE_CATEGORIES,
@@ -121,7 +122,11 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   const margin = 48;
 
   // ===== Branded header =====
-  const logo = await loadLogo();
+  const branding = await loadCompanyBranding();
+  const logo = branding?.logoDataUrl || (await loadLogo());
+  const companyTitle = branding?.name || "BUILDOS";
+  const docSubtitle = isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE";
+
   if (logo) {
     try {
       doc.addImage(logo, "PNG", margin, margin - 4, 34, 34);
@@ -130,16 +135,16 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
     }
   }
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
+  doc.setFontSize(14);
   doc.setTextColor(...INK);
-  doc.text("BUILDOS", margin + 44, margin + 10);
+  doc.text(companyTitle, margin + 44, margin + 8);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
-    isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE",
+    `${docSubtitle}${branding?.license ? `  ·  ${branding.license}` : ""}`,
     margin + 44,
-    margin + 23,
+    margin + 22,
   );
 
   // Right block: estimate title + date
@@ -163,7 +168,19 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   doc.setLineWidth(0.5);
   doc.line(margin, margin + 38, pageW - margin, margin + 38);
 
-  let y = margin + 58;
+  let y = margin + 50;
+
+  if (branding?.contactLines?.length) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    const contactText = branding.contactLines.join("   ·   ");
+    const splitLines = doc.splitTextToSize(contactText, pageW - margin * 2);
+    doc.text(splitLines, margin, y);
+    y += splitLines.length * 10 + 6;
+  } else {
+    y += 8;
+  }
   const groups = groupItems(items, isConstruction);
 
   for (const [cat, list] of groups) {

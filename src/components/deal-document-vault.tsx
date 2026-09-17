@@ -860,7 +860,7 @@ export function DealDocumentVault({
                                           type: row.mime_type || "application/pdf",
                                           category: "Estimates & Invoices",
                                           folder: "Bills & Invoices",
-                                          storage_path: row.storage_path,
+                                          storage_path: row.storage_path || "",
                                           added_at: row.created_at,
                                           url: row.url || undefined,
                                         },

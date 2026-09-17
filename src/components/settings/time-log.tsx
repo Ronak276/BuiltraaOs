@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Plus, Clock, Trash2 } from "lucide-react";
@@ -16,6 +17,11 @@ import {
 import { useTimeCompany } from "@/hooks/use-time-company";
 import { useActivities } from "./time-activities";
 import { effectiveRates, entryTotals, num, usd } from "@/lib/time-tracking";
+import {
+  getTimeEntries,
+  saveTimeEntry,
+  deleteTimeEntry,
+} from "@/lib/time-tracking.functions";
 
 type Entry = {
   id: string;
@@ -36,11 +42,14 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 export function TimeLogTab() {
   const qc = useQueryClient();
-  const { data: ctx } = useTimeCompany();
+  const { data: ctx, isLoading: isCompanyLoading } = useTimeCompany();
   const companyId = ctx?.company?.id;
   const { data: activityData } = useActivities(companyId);
   const [open, setOpen] = useState(false);
   const [personFilter, setPersonFilter] = useState("all");
+
+  const fetchEntriesFn = useServerFn(getTimeEntries);
+  const deleteEntryFn = useServerFn(deleteTimeEntry);
 
   const { data: projects = [] } = useQuery({
     queryKey: ["time-projects", companyId],
@@ -55,6 +64,15 @@ export function TimeLogTab() {
     queryKey: ["time-entries", companyId],
     enabled: !!companyId,
     queryFn: async () => {
+      try {
+        const res = await fetchEntriesFn({ data: { companyId } });
+        if (res?.entries) {
+          return res.entries as Entry[];
+        }
+      } catch (err) {
+        console.warn("[TimeLogTab] Server function fallback to client query:", err);
+      }
+
       const { data, error } = await supabase
         .from("time_entries")
         .select("*")
@@ -92,11 +110,38 @@ export function TimeLogTab() {
       destructive: true,
     });
     if (!ok) return;
-    const { error } = await supabase.from("time_entries").delete().eq("id", e.id);
-    if (error) return toast.error(error.message);
+
+    try {
+      await deleteEntryFn({ data: { id: e.id, companyId } });
+    } catch {
+      const { error } = await supabase.from("time_entries").delete().eq("id", e.id);
+      if (error) return toast.error(error.message);
+    }
     void qc.invalidateQueries({ queryKey: ["time-entries"] });
     toast.success("Time entry deleted");
   };
+
+  // While company is loading, show animated skeletons instead of flashing "Set up company first"
+  if (isCompanyLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="flex justify-between items-center">
+          <div className="h-9 w-48 bg-muted/40 animate-pulse rounded-lg" />
+          <div className="h-9 w-28 bg-muted/40 animate-pulse rounded-lg" />
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-20 rounded-xl bg-muted/30 animate-pulse" />
+          ))}
+        </div>
+        <div className="space-y-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-14 rounded-xl bg-muted/30 animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!companyId) {
     return (
@@ -226,13 +271,21 @@ function LogTimeDialog({
   const activities = activityData?.activities ?? [];
   const members = activityData?.members ?? [];
 
-  const [person, setPerson] = useState(ctx?.people?.[0]?.name ?? "");
+  const saveEntryFn = useServerFn(saveTimeEntry);
+
+  const [person, setPerson] = useState(ctx?.people?.[0]?.name || ctx?.user?.email || "");
   const [activityId, setActivityId] = useState("");
   const [projectId, setProjectId] = useState("");
   const [date, setDate] = useState(today());
   const [hours, setHours] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!person && ctx?.people?.[0]?.name) {
+      setPerson(ctx.people[0].name);
+    }
+  }, [ctx, person]);
 
   const activity = activities.find((a) => a.id === activityId);
   const override = members.find((m) => m.activity_id === activityId && m.display_name === person);
@@ -246,26 +299,47 @@ function LogTimeDialog({
     setSaving(true);
     try {
       const p = (ctx?.people ?? []).find((x) => x.name === person);
-      const { error } = await supabase.from("time_entries").insert({
-        company_id: ctx!.company!.id,
-        owner_id: ctx!.user.id,
-        activity_id: activity.id,
-        project_id: projectId || null,
-        member_id: p?.memberId ?? null,
-        user_id: p?.userId ?? null,
-        person_name: person,
-        entry_date: date,
-        hours: totals.hours,
-        notes: notes.trim() || null,
-        cost_rate: rates.costRate,
-        markup_pct: rates.markupPct,
-        cost_amount: totals.cost_amount,
-        billable_amount: activity.billable ? totals.billable_amount : 0,
-        billable: activity.billable,
-      } as never);
-      if (error) throw error;
+
+      try {
+        await saveEntryFn({
+          data: {
+            companyId: ctx?.company?.id,
+            activity_id: activity.id,
+            project_id: projectId || null,
+            member_id: p?.memberId || null,
+            person_name: person,
+            entry_date: date,
+            hours: totals.hours,
+            notes: notes.trim() || null,
+            cost_rate: rates.costRate,
+            markup_pct: rates.markupPct,
+            billable: activity.billable,
+          },
+        });
+      } catch (srvErr) {
+        console.warn("[LogTimeDialog] Server fn save failed, attempting client fallback:", srvErr);
+        const { error } = await supabase.from("time_entries").insert({
+          company_id: ctx!.company!.id,
+          owner_id: ctx!.company!.owner_id || ctx!.user.id,
+          activity_id: activity.id,
+          project_id: projectId || null,
+          member_id: p?.memberId ?? null,
+          user_id: p?.userId ?? null,
+          person_name: person,
+          entry_date: date,
+          hours: totals.hours,
+          notes: notes.trim() || null,
+          cost_rate: rates.costRate,
+          markup_pct: rates.markupPct,
+          cost_amount: totals.cost_amount,
+          billable_amount: activity.billable ? totals.billable_amount : 0,
+          billable: activity.billable,
+        } as never);
+        if (error) throw error;
+      }
+
       void qc.invalidateQueries({ queryKey: ["time-entries"] });
-      toast.success("Time logged");
+      toast.success("Time logged successfully");
       onClose();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not log the time");

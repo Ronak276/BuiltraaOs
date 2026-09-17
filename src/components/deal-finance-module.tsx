@@ -72,7 +72,7 @@ export type DealFinanceModuleProps = {
   onSelectStrategy?: (strategyKey: string) => void;
   landOverride?: number | "" | null;
   /** Pre-computed underwriting object from parent for 100% mathematical parity */
-  underwriting?: Underwriting;
+  underwriting?: any;
 };
 
 export function DealFinanceModule({

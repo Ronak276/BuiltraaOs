@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Activity, Sparkles, Loader2 } from "lucide-react";
 import { EmptyState, SectionCard } from "./shared";
 import { useTimeCompany } from "@/hooks/use-time-company";
-import { generateTeamActivityReport } from "@/lib/team-activity.functions";
+import { generateTeamActivityReport, getTeamActivityReport } from "@/lib/team-activity.functions";
 import {
   isLive, minutesLabel, relativeTime, summarizeSessions, type SessionRow,
 } from "@/lib/time-tracking";
@@ -22,11 +22,12 @@ const startOf = (days: number) =>
 
 export function TeamActivityTab() {
   const qc = useQueryClient();
-  const { data: ctx } = useTimeCompany();
+  const { data: ctx, isLoading: isCompanyLoading } = useTimeCompany();
   const companyId = ctx?.company?.id;
   const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("30");
   const [running, setRunning] = useState(false);
   const runReport = useServerFn(generateTeamActivityReport);
+  const fetchReportFn = useServerFn(getTeamActivityReport);
 
   const periodStart = startOf(Number(range));
   const periodEnd = new Date().toISOString().slice(0, 10);
@@ -50,14 +51,13 @@ export function TeamActivityTab() {
     queryKey: ["team-activity-report", companyId],
     enabled: !!companyId,
     queryFn: async () => {
-      const { data } = await supabase
-        .from("team_activity_reports")
-        .select("*")
-        .eq("company_id", companyId!)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      return data;
+      try {
+        const res = await fetchReportFn({ data: { companyId } });
+        if (res) return res;
+      } catch (err) {
+        console.warn("[TeamActivityTab] Error loading report:", err);
+      }
+      return null;
     },
   });
 
@@ -67,7 +67,7 @@ export function TeamActivityTab() {
   const generate = async () => {
     setRunning(true);
     try {
-      await runReport({ data: { periodStart, periodEnd } });
+      await runReport({ data: { periodStart, periodEnd, companyId } });
       void qc.invalidateQueries({ queryKey: ["team-activity-report"] });
       toast.success("Foreman finished the team review");
     } catch (e) {
@@ -76,6 +76,28 @@ export function TeamActivityTab() {
       setRunning(false);
     }
   };
+
+  // While company is loading, show animated skeletons instead of flashing "Set up company first"
+  if (isCompanyLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="flex justify-between items-center">
+          <div className="h-9 w-64 bg-muted/40 animate-pulse rounded-lg" />
+          <div className="h-9 w-32 bg-muted/40 animate-pulse rounded-lg" />
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-20 rounded-xl bg-muted/30 animate-pulse" />
+          ))}
+        </div>
+        <div className="space-y-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-14 rounded-xl bg-muted/30 animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!companyId) {
     return (
