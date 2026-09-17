@@ -85,9 +85,22 @@ export function EstimateDefaultsPane() {
       setSaving(false);
       return toast.error("Not signed in");
     }
-    const { error } = await supabase
+    let { error } = await supabase
       .from("platform_defaults")
       .upsert({ user_id: user.id, ...form });
+
+    // Graceful fallback if database migration hasn't been applied yet
+    if (error && error.message?.includes("material_lead_days")) {
+      const { material_lead_days: _, ...fallbackForm } = form;
+      const retry = await supabase
+        .from("platform_defaults")
+        .upsert({ user_id: user.id, ...fallbackForm });
+      if (!retry.error) {
+        error = null;
+        toast.info("Defaults saved. Please apply the Supabase migration to store material lead days.");
+      }
+    }
+
     setSaving(false);
     if (error) return toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["settings", "platform-defaults"] });

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Trash2, Wrench } from "lucide-react";
 import { confirm } from "@/components/confirm-dialog";
 import { PaneHeader, SectionCard, EmptyState } from "./shared";
@@ -84,14 +85,16 @@ export function ServicesCatalogPane() {
     const { error } = await supabase.from("services").insert({
       name: "New service",
       category: "general",
-      type: "service",
+      type: "buildos",
       base_price: 0,
       price_unit: "flat",
-      fulfillment: "platform",
+      fulfillment: "offshore_team",
       pre_dev_stage: 1,
+      is_active: true,
     });
     if (error) return toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["settings", "services"] });
+    toast.success("Service added");
   };
 
   const hasRows = !isLoading && merged.length > 0;
@@ -167,18 +170,33 @@ export function ServicesCatalogPane() {
                       />
                     </td>
                     <td className="px-4 py-2">
-                      <Input
-                        value={s.price_unit}
-                        onChange={(e) => update(s.id, { price_unit: e.target.value })}
-                        className="h-9 w-24 border-transparent hover:border-input focus:border-input"
-                      />
+                      <Select
+                        value={s.price_unit || "flat"}
+                        onValueChange={(val) => update(s.id, { price_unit: val })}
+                      >
+                        <SelectTrigger className="h-9 w-28 border-transparent hover:border-input focus:border-input">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="flat">flat</SelectItem>
+                          <SelectItem value="per_sf">per_sf</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </td>
                     <td className="px-4 py-2">
-                      <Input
-                        value={s.fulfillment}
-                        onChange={(e) => update(s.id, { fulfillment: e.target.value })}
-                        className="h-9 w-28 border-transparent hover:border-input focus:border-input"
-                      />
+                      <Select
+                        value={s.fulfillment || "offshore_team"}
+                        onValueChange={(val) => update(s.id, { fulfillment: val })}
+                      >
+                        <SelectTrigger className="h-9 w-36 border-transparent hover:border-input focus:border-input">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="offshore_team">offshore_team</SelectItem>
+                          <SelectItem value="platform">platform</SelectItem>
+                          <SelectItem value="vendor">vendor</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </td>
                     <td className="px-4 py-2 text-center">
                       <Switch

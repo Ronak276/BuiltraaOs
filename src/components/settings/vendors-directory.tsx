@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Trash2, Truck } from "lucide-react";
 import { confirm } from "@/components/confirm-dialog";
 
@@ -74,11 +75,13 @@ export function VendorsDirectoryPane() {
   const addNew = async () => {
     const { error } = await supabase.from("vendors").insert({
       name: "New vendor",
-      category: "surveyor",
+      category: "survey",
       service_area: "",
+      is_active: true,
     });
     if (error) return toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["settings", "vendors"] });
+    toast.success("Vendor added");
   };
 
   return (
@@ -129,11 +132,19 @@ export function VendorsDirectoryPane() {
                     />
                   </td>
                   <td className="px-4 py-2">
-                    <Input
-                      value={v.category}
-                      onChange={(e) => update(v.id, { category: e.target.value })}
-                      className="h-9 w-36 border-transparent hover:border-input focus:border-input"
-                    />
+                    <Select
+                      value={v.category || "survey"}
+                      onValueChange={(val) => update(v.id, { category: val })}
+                    >
+                      <SelectTrigger className="h-9 w-36 border-transparent hover:border-input focus:border-input">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="survey">Survey</SelectItem>
+                        <SelectItem value="geotech">Geotechnical</SelectItem>
+                        <SelectItem value="environmental">Environmental</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </td>
                   <td className="px-4 py-2">
                     <Input
