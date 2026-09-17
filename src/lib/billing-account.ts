@@ -24,11 +24,12 @@ export type PaymentMethodRow = {
   billing_address: string | null;
   is_default: boolean;
   status: string;
+  provider_ref?: string | null;
   created_at: string;
 };
 
 const PM_SELECT =
-  "id, kind, brand, last4, exp_month, exp_year, holder_name, bank_name, account_type, billing_address, is_default, status, created_at";
+  "id, kind, brand, last4, exp_month, exp_year, holder_name, bank_name, account_type, billing_address, is_default, status, provider_ref, created_at";
 
 export async function loadPaymentMethods(userId: string): Promise<PaymentMethodRow[]> {
   const { data, error } = await supabase

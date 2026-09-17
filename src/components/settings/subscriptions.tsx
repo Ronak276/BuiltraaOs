@@ -5,11 +5,14 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  CreditCard,
   Download,
   FileText,
   Headphones,
   Loader2,
   Mail,
+  PhoneCall,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Undo2,
@@ -19,6 +22,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { confirm } from "@/components/confirm-dialog";
 import { EmptyState, PaneHeader, SectionCard } from "@/components/settings/shared";
 import { SubscriptionForemanChat } from "@/components/settings/subscription-foreman-chat";
+import { ScheduleCallDialog } from "@/components/settings/schedule-call-dialog";
 import {
   type BillingCycle,
   type PlanId,
@@ -49,6 +53,7 @@ import {
   loadInvoices,
   loadSubscription,
   resumeSubscription,
+  payInvoiceWithStripe,
 } from "@/lib/subscription-actions";
 import { exportInvoicesPdf } from "@/lib/invoice-export";
 import { PaymentMethods } from "@/components/settings/payment-methods";
@@ -69,6 +74,8 @@ export function Subscriptions() {
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
   const [flow, setFlow] = useState<Flow>(null);
   const [working, setWorking] = useState(false);
+  const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [dispute, setDispute] = useState<DisputeTarget | null>(null);
 
   const account = useQuery({
@@ -140,7 +147,7 @@ export function Subscriptions() {
     }
     const ok = await confirm({
       title: `Move to ${quote.toPlan.name}?`,
-      description: `${quote.summary}\n\nBilling isn't live yet, so no card will be charged — this records the change on your account.`,
+      description: `${quote.summary}\n\nYour plan will be upgraded to ${quote.toPlan.name} and the prorated difference will be invoiced to your account.`,
       confirmLabel: "Confirm change",
     });
     if (!ok) return;
@@ -256,10 +263,9 @@ export function Subscriptions() {
         </ul>
 
         <div className="mt-5 flex items-center gap-3 p-3 rounded-xl bg-muted/30 border border-border">
-          <Clock className="size-4 text-muted-foreground shrink-0" />
+          <ShieldCheck className="size-4 text-emerald-500 shrink-0" />
           <p className="text-xs text-muted-foreground">
-            Paid billing isn't switched on yet. Changes you make here are recorded on your account and no
-            card is charged.
+            Stripe live sandbox billing is active. Membership charges and invoice settlements are securely processed via your attached payment methods.
           </p>
         </div>
       </SectionCard>
@@ -389,12 +395,12 @@ export function Subscriptions() {
               {SUPPORT.responseWindow}. Send us a note and we'll come back with an answer or a call
               invite.
             </p>
-            <a
-              href={SUPPORT.scheduleUrl}
-              className="mt-3 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-display font-bold uppercase tracking-wider"
+            <button
+              onClick={() => setScheduleOpen(true)}
+              className="mt-3 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition text-xs font-display font-bold uppercase tracking-wider cursor-pointer"
             >
-              Schedule a call
-            </a>
+              <PhoneCall className="size-3.5" /> Schedule a call
+            </button>
           </div>
         </div>
       </SectionCard>
@@ -438,11 +444,42 @@ export function Subscriptions() {
                     </td>
                     <td className="py-3 text-right font-medium">{usd(Number(i.total))}</td>
                     <td className="py-3 text-right">
-                      <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-700 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                        {i.status}
-                      </span>
+                      {i.status === "paid" ? (
+                        <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                          Paid
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-mono uppercase tracking-widest text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
+                          Due
+                        </span>
+                      )}
                     </td>
-                    <td className="px-4 sm:px-6 py-3 text-right whitespace-nowrap">
+                    <td className="px-4 sm:px-6 py-3 text-right whitespace-nowrap space-x-2">
+                      {i.status !== "paid" && (
+                        <button
+                          disabled={payingInvoiceId === i.id}
+                          onClick={async () => {
+                            setPayingInvoiceId(i.id);
+                            try {
+                              await payInvoiceWithStripe(i.id, userId, Number(i.total));
+                              await refresh();
+                              toast.success(`Invoice ${i.invoice_number} settled successfully via Stripe!`);
+                            } catch (err: any) {
+                              toast.error(err?.message || "Failed to process payment with Stripe.");
+                            } finally {
+                              setPayingInvoiceId(null);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-display font-semibold uppercase tracking-wider text-primary hover:text-primary/80 bg-primary/10 hover:bg-primary/20 px-2.5 py-1 rounded-md border border-primary/20 transition-all disabled:opacity-50"
+                        >
+                          {payingInvoiceId === i.id ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <CreditCard className="size-3" />
+                          )}
+                          Pay Now
+                        </button>
+                      )}
                       <button
                         onClick={() =>
                           setDispute({
@@ -550,6 +587,15 @@ export function Subscriptions() {
 
       {dispute && (
         <DisputeDialog userId={userId} target={dispute} onClose={() => setDispute(null)} />
+      )}
+
+      {scheduleOpen && (
+        <ScheduleCallDialog
+          userId={userId}
+          subscriptionId={row.id}
+          userEmail={email}
+          onClose={() => setScheduleOpen(false)}
+        />
       )}
 
       {/* Cancel */}

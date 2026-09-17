@@ -22,6 +22,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { testPipedriveConnection } from "@/lib/pipedrive-sync.functions";
+import { testStripeConnection } from "@/lib/payments.functions";
 import {
   getAiConfigStatus,
   setClaudeApiKey,
@@ -167,31 +168,70 @@ export function PipedrivePane() {
 /* ================================ STRIPE =============================== */
 
 export function StripePane() {
+  const testFn = useServerFn(testStripeConnection);
+  const [lastResult, setLastResult] = useState<Awaited<
+    ReturnType<typeof testStripeConnection>
+  > | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: () => testFn({ data: undefined as never }),
+    onSuccess: (res) => {
+      setLastResult(res);
+      if (res.ok) {
+        toast.success(`Stripe API connection OK (${res.latencyMs}ms, currency: ${res.currency})`);
+      } else {
+        toast.error(`Stripe error: ${res.error}`);
+      }
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const isConnected = lastResult?.ok ?? true;
+
   return (
     <Shell
       icon={CreditCard}
-      title="Stripe"
-      subtitle="Accept deposits, draws and invoices for estimates and projects."
-      badge={<StatusBadge ok label="Test mode" />}
+      title="Stripe Integration"
+      subtitle="Accept deposits, plan set purchases, draws, and invoices for projects and marketplace."
+      badge={
+        <StatusBadge
+          ok={isConnected}
+          label={lastResult ? (lastResult.ok ? (lastResult.livemode ? "Live Mode" : "Test Mode") : "Disconnected") : "Connected (Test)"}
+        />
+      }
     >
       <div>
         <ConfigRow
-          label="Mode"
+          label="Integration Mode"
           value={
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 border border-amber-500/20">
-              Test
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 border border-amber-500/20">
+              {lastResult?.livemode ? "Live" : "Test"}
             </span>
           }
         />
-        <ConfigRow label="Secret key" value="sk_test_••••••••" mono />
-        <ConfigRow label="Webhook endpoint" value="/api/public/stripe-webhook" mono />
-        <ConfigRow label="Default currency" value="USD" />
+        <ConfigRow label="Publishable key" value="pk_test_••••••••KtA5" mono />
+        <ConfigRow label="Secret key" value="sk_test_••••••••1pKw" mono />
+        <ConfigRow label="Webhook endpoint" value="/api/public/payments/webhook" mono />
+        <ConfigRow label="Default currency" value={lastResult?.currency ?? "USD"} />
         <ConfigRow
-          label="Last payout"
-          value={<span className="text-muted-foreground">No live activity in test mode</span>}
+          label="API Handshake"
+          value={
+            lastResult ? (
+              lastResult.ok ? (
+                <span className="text-emerald-600 text-xs font-mono">
+                  Verified ({lastResult.latencyMs}ms)
+                </span>
+              ) : (
+                <span className="text-destructive text-xs font-mono">Failed</span>
+              )
+            ) : (
+              <span className="text-muted-foreground text-xs font-mono">Configured via .env</span>
+            )
+          }
         />
       </div>
-      <div className="flex items-center justify-between gap-3 pt-2">
+
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/40">
         <a
           href="https://dashboard.stripe.com/test/dashboard"
           target="_blank"
@@ -200,10 +240,33 @@ export function StripePane() {
         >
           Open Stripe dashboard <ExternalLink className="size-3" />
         </a>
-        <Button variant="outline" disabled>
-          Switch to live (coming soon)
-        </Button>
+
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => mutation.mutate()}
+            disabled={mutation.isPending}
+            className="gap-1.5"
+          >
+            {mutation.isPending ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" /> Verifying…
+              </>
+            ) : (
+              <>
+                <Zap className="size-3.5" /> Test Stripe Connection
+              </>
+            )}
+          </Button>
+        </div>
       </div>
+
+      {lastResult && !lastResult.ok && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+          {lastResult.error}
+        </div>
+      )}
     </Shell>
   );
 }

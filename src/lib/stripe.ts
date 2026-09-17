@@ -3,22 +3,25 @@ import { loadStripe, type Stripe } from "@stripe/stripe-js";
 
 type StripeEnv = "sandbox" | "live";
 
-const clientToken = import.meta.env.VITE_PAYMENTS_CLIENT_TOKEN as string | undefined;
+const clientToken = (import.meta.env.VITE_PAYMENTS_CLIENT_TOKEN ||
+  import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY ||
+  "pk_test_51UGXa7CVdYVxO2DEtQlfp4waG5IL8lSnMqYqMdsUnvLUB29q7d6e7WDPBioAFiGTyFXP7We1pTPMus5fnMKQn8MB00w7N0KtA5") as string;
 
 function paymentsEnvironment(): StripeEnv {
   if (clientToken?.startsWith("pk_test_")) return "sandbox";
   if (clientToken?.startsWith("pk_live_")) return "live";
   throw new Error(
-    "Payments are not configured for this build. Complete Stripe go-live in your Lovable project to enable production checkout.",
+    "Payments are not configured for this build. Add VITE_PAYMENTS_CLIENT_TOKEN to your .env file.",
   );
 }
 
 let stripePromise: Promise<Stripe | null> | null = null;
 
-export function getStripe(): Promise<Stripe | null> {
-  if (!stripePromise) {
-    paymentsEnvironment();
-    stripePromise = loadStripe(clientToken as string);
+export function getStripe(overrideKey?: string): Promise<Stripe | null> {
+  const token = overrideKey || clientToken;
+  if (!token) return Promise.resolve(null);
+  if (!stripePromise || (overrideKey && overrideKey !== clientToken)) {
+    stripePromise = loadStripe(token);
   }
   return stripePromise;
 }

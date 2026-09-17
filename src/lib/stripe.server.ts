@@ -13,33 +13,43 @@ export type StripeEnv = "sandbox" | "live";
 const GATEWAY_STRIPE_BASE = "https://connector-gateway.lovable.dev/stripe";
 
 export function getConnectionApiKey(env: StripeEnv): string {
-  return env === "sandbox"
-    ? getEnv("STRIPE_SANDBOX_API_KEY")
-    : getEnv("STRIPE_LIVE_API_KEY");
+  const key =
+    (env === "sandbox" ? process.env.STRIPE_SANDBOX_API_KEY : process.env.STRIPE_LIVE_API_KEY) ||
+    process.env.STRIPE_SECRET_KEY;
+  if (!key) throw new Error(`Stripe ${env} API key is not configured`);
+  return key;
 }
 
 export function createStripeClient(env: StripeEnv): Stripe {
-  const connectionApiKey = getConnectionApiKey(env);
-  const lovableApiKey = getEnv("LOVABLE_API_KEY");
+  const secretKey = getConnectionApiKey(env);
+  const lovableApiKey = process.env.LOVABLE_API_KEY;
 
-  return new Stripe(connectionApiKey, {
-    apiVersion: "2026-03-25.dahlia",
-    httpClient: Stripe.createFetchHttpClient((input, init) => {
-      const stripeUrl = input instanceof Request ? input.url : input.toString();
-      const gatewayUrl = stripeUrl.replace("https://api.stripe.com", GATEWAY_STRIPE_BASE);
-      return fetch(gatewayUrl, {
-        ...init,
-        headers: {
-          ...Object.fromEntries(
-            new Headers(
-              init?.headers ?? (input instanceof Request ? input.headers : undefined),
-            ).entries(),
-          ),
-          "X-Connection-Api-Key": connectionApiKey,
-          "Lovable-API-Key": lovableApiKey,
-        },
-      });
-    }),
+  // If Lovable gateway is configured, route through it:
+  if (lovableApiKey) {
+    return new Stripe(secretKey, {
+      apiVersion: "2026-03-25.dahlia",
+      httpClient: Stripe.createFetchHttpClient((input, init) => {
+        const stripeUrl = input instanceof Request ? input.url : input.toString();
+        const gatewayUrl = stripeUrl.replace("https://api.stripe.com", GATEWAY_STRIPE_BASE);
+        return fetch(gatewayUrl, {
+          ...init,
+          headers: {
+            ...Object.fromEntries(
+              new Headers(
+                init?.headers ?? (input instanceof Request ? input.headers : undefined),
+              ).entries(),
+            ),
+            "X-Connection-Api-Key": secretKey,
+            "Lovable-API-Key": lovableApiKey,
+          },
+        });
+      }),
+    });
+  }
+
+  // Direct standard Stripe integration
+  return new Stripe(secretKey, {
+    apiVersion: "2026-03-25.dahlia" as any,
   });
 }
 

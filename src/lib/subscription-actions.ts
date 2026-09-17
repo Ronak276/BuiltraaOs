@@ -242,9 +242,11 @@ async function recordInvoice(
     discount: number;
     total: number;
     note?: string;
+    status?: "paid" | "due";
   },
 ) {
   const num = `BOS-${i.periodStart.replace(/-/g, "").slice(2)}-${Math.floor(Math.random() * 9000 + 1000)}`;
+  const status = i.status ?? "paid";
   await supabase.from("subscription_invoices").insert({
     owner_id: userId,
     subscription_id: subscriptionId,
@@ -255,21 +257,24 @@ async function recordInvoice(
     subtotal: round2(i.subtotal),
     discount: round2(i.discount),
     total: round2(i.total),
-    status: "paid",
+    status,
     issued_on: i.periodStart,
-    paid_on: i.periodStart,
+    paid_on: status === "paid" ? i.periodStart : null,
   });
 }
 
 /**
- * Ensures the current paid period has an invoice on file, so billing history
- * is never empty for an active account.
+ * Ensures the current billing period has an invoice on file.
+ * If autopay is ON, invoice is created as paid.
+ * If autopay is OFF, invoice is created as due (with 5-day grace period).
  */
 export async function ensureCurrentInvoice(row: SubscriptionRow, userId: string, existing: InvoiceRow[]) {
   if (existing.some((i) => i.period_start === row.current_period_start)) return;
   const plan = getPlan(row.plan_id);
   const gross = periodPrice(plan, row.billing_cycle as BillingCycle);
   const net = effectivePeriodPrice(row);
+  const isAutopay = row.autopay_enabled ?? true;
+
   await recordInvoice(userId, row.id, {
     planName: `${plan.name} (${row.billing_cycle === "yearly" ? "annual" : "monthly"})`,
     periodStart: row.current_period_start,
@@ -277,5 +282,21 @@ export async function ensureCurrentInvoice(row: SubscriptionRow, userId: string,
     subtotal: gross,
     discount: round2(gross - net),
     total: net,
+    status: isAutopay ? "paid" : "due",
   });
 }
+
+/** Pay an unpaid/due invoice using default payment method */
+export async function payInvoiceWithStripe(invoiceId: string, userId: string, amount: number) {
+  const { processInvoicePayment } = await import("@/lib/payments.functions");
+  const res = await processInvoicePayment({
+    data: {
+      userId,
+      invoiceId,
+      amount,
+    },
+  });
+  if (!res.ok) throw new Error(res.error || "Payment processing failed");
+  return res;
+}
+

@@ -126,11 +126,10 @@ function SettingsPage() {
                         <li key={item.id}>
                           <button
                             onClick={() => setTab(item.id)}
-                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-left transition ${
-                              active
+                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-left transition ${active
                                 ? "bg-primary text-primary-foreground font-semibold shadow-sm"
                                 : "text-foreground hover:bg-muted/60"
-                            }`}
+                              }`}
                           >
                             <item.icon className="size-4 shrink-0" />
                             <span className="truncate">{item.label}</span>
@@ -292,11 +291,10 @@ function MyProfile() {
                   key={t.value}
                   type="button"
                   onClick={() => setUserType(t.value)}
-                  className={`border rounded-md px-3 py-2 text-xs font-medium text-left transition ${
-                    userType === t.value
+                  className={`border rounded-md px-3 py-2 text-xs font-medium text-left transition ${userType === t.value
                       ? "border-primary bg-primary/10 text-foreground"
                       : "border-border bg-background hover:border-primary/40"
-                  }`}
+                    }`}
                 >
                   {t.label}
                 </button>
