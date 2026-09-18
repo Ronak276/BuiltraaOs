@@ -6,6 +6,8 @@ import {
   drawBrandedFooters,
   loadBuildOsLogo,
   downloadAndReturnPdfBlob,
+  createBrandedPdf,
+  getActiveBrandFont,
 } from "@/lib/pdf-brand-template";
 
 const BRAND_DEEP = PDF_COLORS.BRAND_DEEP;
@@ -52,7 +54,8 @@ const lastY = (doc: jsPDF) =>
   (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
 
 export async function exportBriefingToPdf(briefing: BriefingForExport) {
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 48;
 
@@ -66,7 +69,7 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
   });
 
   const wrap = (text: string, size: number, color: [number, number, number]) => {
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(size);
     doc.setTextColor(...color);
     const lines = doc.splitTextToSize(text, pageW - margin * 2);
@@ -94,9 +97,9 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
     head: [[{ content: "PORTFOLIO SNAPSHOT", colSpan: 2, styles: { fontStyle: "bold" } }]],
     body: statRows,
     theme: "striped",
-    styles: { fontSize: 9, textColor: INK, lineColor: RULE, lineWidth: 0.25 },
+    styles: { font: fontName, fontSize: 9, textColor: INK, lineColor: RULE, lineWidth: 0.25 },
     alternateRowStyles: { fillColor: ZEBRA },
-    headStyles: { fillColor: BRAND_DEEP, textColor: [255, 255, 255], fontSize: 9 },
+    headStyles: { font: fontName, fillColor: BRAND_DEEP, textColor: [255, 255, 255], fontSize: 9, fontStyle: "bold" },
     columnStyles: { 1: { halign: "right" } },
     margin: { left: margin, right: margin },
   });
@@ -118,6 +121,7 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
       : [["—", "—", "Nothing needed attention on this review."]],
     theme: "striped",
     styles: {
+      font: fontName,
       fontSize: 8.5,
       cellPadding: { top: 6, right: 6, bottom: 6, left: 6 },
       textColor: INK,
@@ -126,7 +130,7 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
       valign: "top",
     },
     alternateRowStyles: { fillColor: ZEBRA },
-    headStyles: { fillColor: BRAND_DEEP, textColor: [255, 255, 255], fontSize: 8.5 },
+    headStyles: { font: fontName, fillColor: BRAND_DEEP, textColor: [255, 255, 255], fontSize: 8.5, fontStyle: "bold" },
     columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 130 } },
     margin: { left: margin, right: margin },
   });
@@ -148,6 +152,7 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
       : [["—", "—", "No actions recommended."]],
     theme: "striped",
     styles: {
+      font: fontName,
       fontSize: 8.5,
       cellPadding: { top: 6, right: 6, bottom: 6, left: 6 },
       textColor: INK,
@@ -156,7 +161,7 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
       valign: "top",
     },
     alternateRowStyles: { fillColor: ZEBRA },
-    headStyles: { fillColor: BRAND_DEEP, textColor: [255, 255, 255], fontSize: 8.5 },
+    headStyles: { font: fontName, fillColor: BRAND_DEEP, textColor: [255, 255, 255], fontSize: 8.5, fontStyle: "bold" },
     columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: 130 } },
     margin: { left: margin, right: margin },
   });

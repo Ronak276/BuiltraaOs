@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
-import { CalendarDays, Hammer, Truck, ClipboardCheck, Star, ArrowRight } from "lucide-react";
+import { CalendarDays, Hammer, Truck, ClipboardCheck, Star, ArrowRight, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
 
 type Task = {
   id: string;
@@ -29,6 +31,7 @@ export function AttachedSchedule({
   dealId,
   projectId,
 }: { dealId?: string | null; projectId?: string | null }) {
+  const [chatOpen, setChatOpen] = useState(false);
   const { data: schedules = [] } = useQuery({
     queryKey: ["attached-schedules", { dealId, projectId }],
     enabled: !!(dealId || projectId),
@@ -55,7 +58,38 @@ export function AttachedSchedule({
     },
   });
 
-  if (!schedule) return null;
+  if (!schedule) {
+    return (
+      <>
+        <div className="bg-card border border-border p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="size-9 bg-accent-yellow/15 border border-accent-yellow/30 flex items-center justify-center rounded">
+              <CalendarDays className="size-4 text-accent-yellow" />
+            </div>
+            <div>
+              <h4 className="font-display font-bold text-xs uppercase tracking-wider text-foreground">
+                Project Schedule
+              </h4>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                No schedule attached to this deal yet. Generate one from raw land to CO with Foreman AI.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setChatOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider bg-accent-yellow text-black hover:bg-accent-yellow/90 rounded transition"
+          >
+            <Sparkles className="size-3.5" /> Generate Schedule
+          </button>
+        </div>
+        <ScheduleBuilderChat
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+          preselectedDealId={dealId}
+        />
+      </>
+    );
+  }
 
   // Phase progress
   const phases = new Map<string, { total: number; done: number }>();

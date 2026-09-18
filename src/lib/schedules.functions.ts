@@ -43,11 +43,30 @@ const SCHEDULE_TOOL = {
   },
 } as const;
 
-const SYSTEM_PROMPT = `You are the Hivesta Construction scheduling engine. Produce a realistic single-family-home construction schedule following this proven sequence and including THREE task types: build tasks, material_order tasks (placed AHEAD of the work that needs them), and inspection tasks (gating the next phase). Also emit milestone markers.
+const SYSTEM_PROMPT = `You are the Hivesta Construction scheduling engine. Produce a comprehensive, realistic residential construction schedule spanning from RAW LAND to CERTIFICATE OF OCCUPANCY (CO).
 
-Sequence (phases): SITE PREP (lot clearing, silt fence, dirt fill, house pad, compact test→INSPECTION), FOUNDATION (block/slab prep, slab pour + healing, slab INSPECTION + compact test, bond beam INSPECTION), FRAMING (blocks/lintels, MATERIAL ORDER: trusses/lumber/straps placed ~1-2 weeks before truss hanging, truss placement, trusses hanging, roof sheathing, tie-down + roof sheathing INSPECTION), DRY-IN (window buck install, buck INSPECTION, MATERIAL ORDER: windows, dry-in, roof underlayment), MEP ROUGH-IN (plumbing rough, electrical rough, mechanical rough, each followed by its INSPECTION), then INSULATION/DRYWALL, INTERIOR FINISHES, EXTERIOR/FINAL, and CLOSEOUT (final inspections, CO).
+You must emit FOUR task types:
+- "build": Construction activities on site.
+- "material_order": Procurement tasks for long-lead items (e.g. trusses, framing lumber, windows, doors, mechanical equipment) placed AHEAD of the work that needs them.
+- "inspection": Municipal or engineering inspections gating the next phase.
+- "milestone": Phased draw requests (Mobilization Draw, Foundation Complete Draw, Dry-In Draw, Drywall Complete Draw, Final Closeout Draw) and the Certificate of Occupancy (CO) Issued marker.
 
-Rules: material_order tasks must START earlier than the build task they supply (long-lead items like trusses and windows ordered ahead). Each major phase ends with the required inspection before the next begins. Set realistic duration_days per task. Use depends_on_name to chain tasks. Typical SFR runs ~5-7 months. You MUST call emit_schedule.`;
+Standard Phased Sequence:
+1. PRE-CONSTRUCTION & PERMITTING: Survey & Geotech, Builder's Risk Insurance, Permit Plan Review & Issuance, Mobilization Draw Request (milestone).
+2. SITE PREP (Raw Land to Pad): Raw land clearing & tree grubbing, silt fence & erosion control, house pad dirt fill & compaction, compaction test (inspection).
+3. FOUNDATION: Footing excavation, underground plumbing rough-in & inspection, slab formwork & pour, curing, foundation & slab inspection, Foundation Complete Draw Request (milestone).
+4. FRAMING: Material order for trusses & lumber (material_order ~10-14 days before hanging), exterior/interior framing, tie beams, truss erection, roof sheathing, framing & tie-down inspection.
+5. DRY-IN & ROOFING: Material order for windows & exterior doors (material_order ~14 days before install), peel-and-stick underlayment, window & door install, dry-in & flashing inspection, Dry-In Milestone Draw Request (milestone).
+6. MEP ROUGH-IN: Plumbing top-out, electrical rough, HVAC ductwork & equipment rough, rough combo inspection.
+7. INSULATION & DRYWALL: Batt/spray foam insulation, insulation inspection, drywall hang, tape & sand, Drywall Complete Draw Request (milestone).
+8. INTERIOR FINISHES: Trim & interior doors, primer & paint, cabinets & countertops, tile & flooring, plumbing & electrical trim-out.
+9. EXTERIOR & FLATWORK: Roof shingle/metal installation, exterior siding/stucco & paint, concrete driveway/walkway flatwork, final grading & sod.
+10. CLOSEOUT & CO: Final MEP inspections, final building inspection, Certificate of Occupancy (CO) Issued (milestone), Final Closeout Draw Request (milestone).
+
+Rules:
+- Long-lead material_order tasks must START earlier than the build task they supply.
+- Use depends_on_name to chain tasks chronologically.
+- Typical SFR runs ~5-8 months. You MUST call emit_schedule.`;
 
 type ModelTask = {
   phase: string;
@@ -72,62 +91,73 @@ function addDays(iso: string, days: number): string {
 
 export function getFallbackConstructionScheduleTasks(): ModelTask[] {
   return [
-    // SITE PREP
-    { phase: "SITE PREP", name: "Lot Clearing & Staking", task_type: "build", duration_days: 3, depends_on_name: null },
-    { phase: "SITE PREP", name: "Silt Fence & Erosion Control", task_type: "build", duration_days: 2, depends_on_name: "Lot Clearing & Staking" },
-    { phase: "SITE PREP", name: "Dirt Fill & House Pad Prep", task_type: "build", duration_days: 4, depends_on_name: "Silt Fence & Erosion Control" },
-    { phase: "SITE PREP", name: "Compaction Test Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Dirt Fill & House Pad Prep" },
+    // PRE-CONSTRUCTION & PERMITTING
+    { phase: "PRE-CONSTRUCTION", name: "Boundary Survey & Soil Borings", task_type: "build", duration_days: 4, depends_on_name: null },
+    { phase: "PRE-CONSTRUCTION", name: "Builder's Risk Insurance Placement", task_type: "build", duration_days: 2, depends_on_name: "Boundary Survey & Soil Borings" },
+    { phase: "PRE-CONSTRUCTION", name: "Building Permit Plan Review & Issuance", task_type: "build", duration_days: 10, depends_on_name: "Builder's Risk Insurance Placement" },
+    { phase: "PRE-CONSTRUCTION", name: "Mobilization & Deposit Draw Request", task_type: "milestone", duration_days: 1, depends_on_name: "Building Permit Plan Review & Issuance" },
+
+    // SITE PREP (Raw land to pad)
+    { phase: "SITE PREP", name: "Raw Land Clearing & Tree Grubbing", task_type: "build", duration_days: 4, depends_on_name: "Mobilization & Deposit Draw Request" },
+    { phase: "SITE PREP", name: "Silt Fence & Erosion Control Installation", task_type: "build", duration_days: 2, depends_on_name: "Raw Land Clearing & Tree Grubbing" },
+    { phase: "SITE PREP", name: "Dirt Fill Import & House Pad Compaction", task_type: "build", duration_days: 5, depends_on_name: "Silt Fence & Erosion Control Installation" },
+    { phase: "SITE PREP", name: "Compaction Test & Soil Bearing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Dirt Fill Import & House Pad Compaction" },
 
     // FOUNDATION
-    { phase: "FOUNDATION", name: "Footing Dig & Trenching", task_type: "build", duration_days: 3, depends_on_name: "Compaction Test Inspection" },
-    { phase: "FOUNDATION", name: "Rebar & In-Slab Plumbing Rough", task_type: "build", duration_days: 4, depends_on_name: "Footing Dig & Trenching" },
-    { phase: "FOUNDATION", name: "Under-Slab Plumbing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Rebar & In-Slab Plumbing Rough" },
-    { phase: "FOUNDATION", name: "Monolithic Slab Pour & Cure", task_type: "build", duration_days: 5, depends_on_name: "Under-Slab Plumbing Inspection" },
-    { phase: "FOUNDATION", name: "Slab & Foundation Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Monolithic Slab Pour & Cure" },
+    { phase: "FOUNDATION", name: "Footing Excavation & Trenching", task_type: "build", duration_days: 3, depends_on_name: "Compaction Test & Soil Bearing Inspection" },
+    { phase: "FOUNDATION", name: "Under-Slab Plumbing Groundwork", task_type: "build", duration_days: 4, depends_on_name: "Footing Excavation & Trenching" },
+    { phase: "FOUNDATION", name: "Under-Slab Plumbing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Under-Slab Plumbing Groundwork" },
+    { phase: "FOUNDATION", name: "Monolithic Concrete Slab Pour & Cure", task_type: "build", duration_days: 5, depends_on_name: "Under-Slab Plumbing Inspection" },
+    { phase: "FOUNDATION", name: "Foundation & Slab Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Monolithic Concrete Slab Pour & Cure" },
+    { phase: "FOUNDATION", name: "Foundation Milestone Draw Request", task_type: "milestone", duration_days: 1, depends_on_name: "Foundation & Slab Inspection" },
 
     // FRAMING
-    { phase: "FRAMING", name: "Material Order: Trusses & Framing Lumber", task_type: "material_order", duration_days: 10, depends_on_name: "Exterior & Interior Wall Framing" },
-    { phase: "FRAMING", name: "Exterior & Interior Wall Framing", task_type: "build", duration_days: 7, depends_on_name: "Slab & Foundation Inspection" },
-    { phase: "FRAMING", name: "Wall Sheathing & Strapping", task_type: "build", duration_days: 4, depends_on_name: "Exterior & Interior Wall Framing" },
-    { phase: "FRAMING", name: "Truss Delivery & Crane Placement", task_type: "build", duration_days: 3, depends_on_name: "Wall Sheathing & Strapping" },
-    { phase: "FRAMING", name: "Roof Sheathing & Tie-Downs", task_type: "build", duration_days: 4, depends_on_name: "Truss Delivery & Crane Placement" },
-    { phase: "FRAMING", name: "Framing & Tie-Down Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Roof Sheathing & Tie-Downs" },
+    { phase: "FRAMING", name: "Material Order: Trusses & Framing Lumber", task_type: "material_order", duration_days: 12, depends_on_name: "Exterior & Interior Wall Framing" },
+    { phase: "FRAMING", name: "Exterior & Interior Wall Framing", task_type: "build", duration_days: 8, depends_on_name: "Foundation Milestone Draw Request" },
+    { phase: "FRAMING", name: "Wall Sheathing, Lintels & Strapping", task_type: "build", duration_days: 4, depends_on_name: "Exterior & Interior Wall Framing" },
+    { phase: "FRAMING", name: "Truss Delivery & Crane Erection", task_type: "build", duration_days: 3, depends_on_name: "Wall Sheathing, Lintels & Strapping" },
+    { phase: "FRAMING", name: "Roof Deck Sheathing & Tie-Downs", task_type: "build", duration_days: 4, depends_on_name: "Truss Delivery & Crane Erection" },
+    { phase: "FRAMING", name: "Framing & Roof Tie-Down Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Roof Deck Sheathing & Tie-Downs" },
 
     // DRY-IN
-    { phase: "DRY-IN", name: "Material Order: Windows & Exterior Doors", task_type: "material_order", duration_days: 14, depends_on_name: "Window & Door Installation" },
-    { phase: "DRY-IN", name: "Roof Underlayment & Drip Edge", task_type: "build", duration_days: 3, depends_on_name: "Framing & Tie-Down Inspection" },
-    { phase: "DRY-IN", name: "Window & Door Buck Installation", task_type: "build", duration_days: 3, depends_on_name: "Roof Underlayment & Drip Edge" },
-    { phase: "DRY-IN", name: "Window & Door Installation", task_type: "build", duration_days: 3, depends_on_name: "Window & Door Buck Installation" },
-    { phase: "DRY-IN", name: "Dry-In & Flashing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Window & Door Installation" },
+    { phase: "DRY-IN", name: "Material Order: Windows & Exterior Doors", task_type: "material_order", duration_days: 14, depends_on_name: "Window & Exterior Door Installation" },
+    { phase: "DRY-IN", name: "Roof Peel-and-Stick Underlayment Dry-In", task_type: "build", duration_days: 3, depends_on_name: "Framing & Roof Tie-Down Inspection" },
+    { phase: "DRY-IN", name: "Window & Door Buck Installation", task_type: "build", duration_days: 3, depends_on_name: "Roof Peel-and-Stick Underlayment Dry-In" },
+    { phase: "DRY-IN", name: "Window & Exterior Door Installation", task_type: "build", duration_days: 3, depends_on_name: "Window & Door Buck Installation" },
+    { phase: "DRY-IN", name: "Dry-In & Flashing Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Window & Exterior Door Installation" },
+    { phase: "DRY-IN", name: "Dry-In Milestone Draw Request", task_type: "milestone", duration_days: 1, depends_on_name: "Dry-In & Flashing Inspection" },
 
     // MEP ROUGH-IN
-    { phase: "MEP ROUGH-IN", name: "Plumbing Top-Out Rough", task_type: "build", duration_days: 5, depends_on_name: "Dry-In & Flashing Inspection" },
-    { phase: "MEP ROUGH-IN", name: "HVAC Ductwork & Equipment Rough", task_type: "build", duration_days: 5, depends_on_name: "Dry-In & Flashing Inspection" },
-    { phase: "MEP ROUGH-IN", name: "Electrical Wiring & Panel Rough", task_type: "build", duration_days: 6, depends_on_name: "Plumbing Top-Out Rough" },
+    { phase: "MEP ROUGH-IN", name: "Plumbing Top-Out Supply & Waste Lines", task_type: "build", duration_days: 5, depends_on_name: "Dry-In Milestone Draw Request" },
+    { phase: "MEP ROUGH-IN", name: "HVAC Ductwork & Equipment Rough", task_type: "build", duration_days: 5, depends_on_name: "Dry-In Milestone Draw Request" },
+    { phase: "MEP ROUGH-IN", name: "Electrical Wiring & Panel Rough", task_type: "build", duration_days: 6, depends_on_name: "Plumbing Top-Out Supply & Waste Lines" },
     { phase: "MEP ROUGH-IN", name: "Rough MEP Combo Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Electrical Wiring & Panel Rough" },
 
     // INSULATION & DRYWALL
     { phase: "INSULATION & DRYWALL", name: "Batt & Spray Foam Insulation", task_type: "build", duration_days: 3, depends_on_name: "Rough MEP Combo Inspection" },
     { phase: "INSULATION & DRYWALL", name: "Insulation & Air Barrier Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Batt & Spray Foam Insulation" },
-    { phase: "INSULATION & DRYWALL", name: "Drywall Hang, Tape & Sand", task_type: "build", duration_days: 8, depends_on_name: "Insulation & Air Barrier Inspection" },
+    { phase: "INSULATION & DRYWALL", name: "Drywall Hang, Tape, Mud & Sand", task_type: "build", duration_days: 8, depends_on_name: "Insulation & Air Barrier Inspection" },
+    { phase: "INSULATION & DRYWALL", name: "Drywall Milestone Draw Request", task_type: "milestone", duration_days: 1, depends_on_name: "Drywall Hang, Tape, Mud & Sand" },
 
     // INTERIOR FINISHES
-    { phase: "INTERIOR FINISHES", name: "Interior Trim, Baseboards & Doors", task_type: "build", duration_days: 5, depends_on_name: "Drywall Hang, Tape & Sand" },
+    { phase: "INTERIOR FINISHES", name: "Interior Trim, Baseboards & Doors", task_type: "build", duration_days: 5, depends_on_name: "Drywall Milestone Draw Request" },
     { phase: "INTERIOR FINISHES", name: "Interior Primer & Wall Paint", task_type: "build", duration_days: 4, depends_on_name: "Interior Trim, Baseboards & Doors" },
     { phase: "INTERIOR FINISHES", name: "Cabinetry & Countertop Installation", task_type: "build", duration_days: 5, depends_on_name: "Interior Primer & Wall Paint" },
     { phase: "INTERIOR FINISHES", name: "Tile & Hardwood Flooring", task_type: "build", duration_days: 6, depends_on_name: "Cabinetry & Countertop Installation" },
     { phase: "INTERIOR FINISHES", name: "Plumbing & Electrical Fixture Trim", task_type: "build", duration_days: 4, depends_on_name: "Tile & Hardwood Flooring" },
 
     // EXTERIOR & FINAL
-    { phase: "EXTERIOR & FINAL", name: "Roof Shingles / Tile Installation", task_type: "build", duration_days: 4, depends_on_name: "Roof Underlayment & Drip Edge" },
-    { phase: "EXTERIOR & FINAL", name: "Exterior Siding / Stucco & Paint", task_type: "build", duration_days: 8, depends_on_name: "Window & Door Installation" },
-    { phase: "EXTERIOR & FINAL", name: "Driveway & Sidewalk Concrete Flatwork", task_type: "build", duration_days: 4, depends_on_name: "Exterior Siding / Stucco & Paint" },
-    { phase: "EXTERIOR & FINAL", name: "Final Grading & Landscaping", task_type: "build", duration_days: 3, depends_on_name: "Driveway & Sidewalk Concrete Flatwork" },
+    { phase: "EXTERIOR & FINAL", name: "Roof Shingles / Metal Installation", task_type: "build", duration_days: 4, depends_on_name: "Dry-In & Flashing Inspection" },
+    { phase: "EXTERIOR & FINAL", name: "Exterior Siding / Stucco & Paint", task_type: "build", duration_days: 8, depends_on_name: "Window & Exterior Door Installation" },
+    { phase: "EXTERIOR & FINAL", name: "Driveway & Walkway Concrete Flatwork", task_type: "build", duration_days: 4, depends_on_name: "Exterior Siding / Stucco & Paint" },
+    { phase: "EXTERIOR & FINAL", name: "Final Grading & Sod Landscaping", task_type: "build", duration_days: 3, depends_on_name: "Driveway & Walkway Concrete Flatwork" },
 
-    // CLOSEOUT
+    // CLOSEOUT & CERTIFICATE OF OCCUPANCY
     { phase: "CLOSEOUT", name: "HVAC & Electrical Commissioning", task_type: "build", duration_days: 2, depends_on_name: "Plumbing & Electrical Fixture Trim" },
     { phase: "CLOSEOUT", name: "Final MEP Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "HVAC & Electrical Commissioning" },
-    { phase: "CLOSEOUT", name: "Final Building Inspection & CO Issued", task_type: "milestone", duration_days: 1, depends_on_name: "Final MEP Inspection" },
+    { phase: "CLOSEOUT", name: "Final Building Inspection", task_type: "inspection", duration_days: 1, depends_on_name: "Final MEP Inspection" },
+    { phase: "CLOSEOUT", name: "Certificate of Occupancy (CO) Issued", task_type: "milestone", duration_days: 1, depends_on_name: "Final Building Inspection" },
+    { phase: "CLOSEOUT", name: "Final Closeout Draw Request", task_type: "milestone", duration_days: 1, depends_on_name: "Certificate of Occupancy (CO) Issued" },
   ];
 }
 
@@ -491,6 +521,7 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
         /** Answered project questions: label -> answer */
         answers: z.record(z.string(), z.string()).default({}),
         planFiles: z.array(planFileSchema).max(3).default([]),
+        existingDocumentIds: z.array(z.string().uuid()).optional().default([]),
       })
       .parse(input),
   )
@@ -505,6 +536,39 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
     let projectId: string | null = null;
     let contextLines: string[] = [];
 
+    // Load any existing documents directly from deal storage without client needing to re-upload
+    if (data.existingDocumentIds && data.existingDocumentIds.length > 0) {
+      try {
+        const { data: docs } = await supabase
+          .from("deal_documents")
+          .select("id, name, storage_path, mime_type")
+          .in("id", data.existingDocumentIds);
+        for (const doc of docs ?? []) {
+          if (doc.storage_path && data.planFiles.length < 3) {
+            const { data: fileBlob, error: downloadErr } = await supabase.storage
+              .from("deal-files")
+              .download(doc.storage_path);
+            if (!downloadErr && fileBlob) {
+              const buffer = Buffer.from(await fileBlob.arrayBuffer());
+              const base64 = buffer.toString("base64");
+              const mimeType =
+                doc.mime_type ||
+                (doc.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png");
+              if (base64.length <= 28_000_000) {
+                data.planFiles.push({
+                  name: doc.name,
+                  mediaType: mimeType,
+                  dataBase64: base64,
+                });
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[generateScheduleFromBrief] Could not load existing stored document:", err);
+      }
+    }
+
     if (estimateId) {
       const { data: est } = await supabase
         .from("estimates")
@@ -518,12 +582,37 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
         contextLines.push(`Linked estimate: ${est.name}`);
         if (params.total_sf) contextLines.push(`Estimate total SF: ${String(params.total_sf)}`);
         if (params.region) contextLines.push(`Region: ${String(params.region)}`);
+        if (params.strategy) contextLines.push(`Strategy: ${String(params.strategy)}`);
+      }
+
+      // Fetch estimate items for detailed scope, costs and CSI categories
+      const { data: items } = await supabase
+        .from("estimate_items")
+        .select("category_name, description, quantity, unit, cost")
+        .eq("estimate_id", estimateId)
+        .limit(60);
+      if (items && items.length > 0) {
+        const catSet = new Set<string>();
+        const sampleScope: string[] = [];
+        for (const it of items) {
+          if (it.category_name) catSet.add(String(it.category_name));
+          if (sampleScope.length < 15 && it.description) {
+            sampleScope.push(`  - ${it.description}${it.cost ? ` ($${it.cost})` : ""}`);
+          }
+        }
+        if (catSet.size > 0) {
+          contextLines.push(`Estimate Scope Categories: ${[...catSet].join(", ")}`);
+        }
+        if (sampleScope.length > 0) {
+          contextLines.push(`Key Estimate Line Items:\n${sampleScope.join("\n")}`);
+        }
       }
     }
+
     if (dealId) {
       const { data: deal } = await supabase
         .from("deals")
-        .select("id, address, city, state, max_buildable_sf, zoning_code")
+        .select("id, address, city, state, max_buildable_sf, zoning_code, lot_size_sf, strategy, decision")
         .eq("id", dealId)
         .maybeSingle();
       if (deal) {
@@ -532,6 +621,23 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
         );
         if (deal.zoning_code) contextLines.push(`Zoning: ${deal.zoning_code}`);
         if (deal.max_buildable_sf) contextLines.push(`Max buildable SF: ${deal.max_buildable_sf}`);
+        if (deal.lot_size_sf) contextLines.push(`Lot size: ${deal.lot_size_sf} SF`);
+        if (deal.strategy) contextLines.push(`Strategy: ${deal.strategy}`);
+        if (deal.decision) contextLines.push(`Feasibility decision: ${deal.decision}`);
+      }
+
+      // Pull any prior daily logs or conversation notes for this deal ONLY
+      const { data: dealLogs } = await supabase
+        .from("daily_logs")
+        .select("summary, notes")
+        .eq("deal_id", dealId)
+        .order("created_at", { ascending: false })
+        .limit(3);
+      if (dealLogs && dealLogs.length > 0) {
+        const logNotes = dealLogs.map((l) => l.summary || l.notes).filter(Boolean);
+        if (logNotes.length > 0) {
+          contextLines.push(`Prior Deal Notes & History:\n${logNotes.map((n) => `  - ${n}`).join("\n")}`);
+        }
       }
     }
     if (data.address) contextLines.push(`Address: ${data.address}`);
@@ -585,7 +691,6 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
       }
     }
 
-
     const answerLines = Object.entries(data.answers)
       .filter(([, v]) => v && v.trim())
       .map(([k, v]) => `- ${k}: ${v}`);
@@ -609,9 +714,15 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
 
     userBlocks.push({
       type: "text",
-      text: `${hasPlans ? `The attached construction plan set(s) (${data.planFiles.map((f) => f.name).join(", ")}) are the primary source. Read them and determine: property type (single-family, townhome, duplex, multifamily), number of units, total square footage, number of stories, foundation type, roof type, and anything else that drives sequencing.\n\n` : ""}${contextLines.length ? `Project context:\n${contextLines.join("\n")}\n\n` : ""}${answerLines.length ? `Answers the builder gave:\n${answerLines.join("\n")}\n\n` : ""}Start date: ${data.startDate}
+      text: `${hasPlans ? `The attached construction plan set(s) (${data.planFiles.map((f) => f.name).join(", ")}) are the primary source. Read them and extract high-level property details: property type, units, total square footage, stories, foundation type, wall framing, roof structure, and long-lead items.\n\n` : ""}${contextLines.length ? `Project context:\n${contextLines.join("\n")}\n\n` : ""}${answerLines.length ? `Answers the builder gave:\n${answerLines.join("\n")}\n\n` : ""}Start date: ${data.startDate}
 
-Emit the full phased schedule now via emit_schedule, tailored to THIS property (scale durations to the square footage, unit count, and story count; include stair framing/finish tasks only if there is more than one story; match the roofing and foundation tasks to what the property actually uses). Keep task names short (<= 6 words). Include material_order tasks for long-lead items ahead of their dependent build tasks, and end each major phase with its required inspection. Also fill property_summary with what you determined about the property.`,
+Emit the full phased construction schedule from RAW LAND TO CERTIFICATE OF OCCUPANCY (CO) via emit_schedule.
+Requirements:
+1. Complete lifecycle: Pre-construction & Insurance, Site Prep & Raw Land Clearing, Foundation, Framing, Dry-in, MEP Roughs, Insulation/Drywall, Finishes, Exterior Flatwork, and Final CO.
+2. Include material_order tasks for long-lead procurement (trusses, framing lumber, windows, exterior doors) scheduled ahead of installation.
+3. Every major phase must end with the required inspection gating subsequent work.
+4. Include milestone tasks for phased bank draw requests (Mobilization Draw, Foundation Draw, Dry-in Draw, Drywall Draw, Final Closeout Draw) and Certificate of Occupancy (CO) Issued.
+5. Keep task names short (<= 6 words). Scale durations to square footage and complexity. Fill property_summary with a concise property overview.`,
     });
 
     let tasks: ModelTask[] = [];

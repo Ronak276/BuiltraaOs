@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
-import { CalendarDays, ArrowRight, Hammer, ClipboardList, Plus, Trash2, Building2, Link2 } from "lucide-react";
+import { CalendarDays, ArrowRight, Hammer, ClipboardList, Plus, Trash2, Building2, Link2, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { confirm } from "@/components/confirm-dialog";
 import { deleteScheduleCascade } from "@/lib/delete-records";
@@ -207,24 +207,36 @@ function SchedulesIndex() {
                     </div>
                   </Link>
 
-                  <div className="mt-4 border-t border-border pt-3 text-xs">
-                    {s.project ? (
+                  <div className="mt-4 border-t border-border pt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      {s.project ? (
+                        <Link
+                          to="/projects/$projectId"
+                          params={{ projectId: s.project.id }}
+                          className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-accent-yellow"
+                        >
+                          <Building2 className="size-3.5" />
+                          <span className="truncate max-w-[140px]">{s.project.name}</span>
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setAttachTarget(s)}
+                          className="inline-flex items-center gap-1.5 text-accent-yellow hover:underline"
+                        >
+                          <Link2 className="size-3.5" /> Attach to a project
+                        </button>
+                      )}
+                    </div>
+                    {s.estimate_id && (
                       <Link
-                        to="/projects/$projectId"
-                        params={{ projectId: s.project.id }}
-                        className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-accent-yellow"
+                        to="/estimates/$estimateId"
+                        params={{ estimateId: s.estimate_id }}
+                        className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-muted-foreground hover:text-accent-yellow"
+                        title="View linked estimate"
                       >
-                        <Building2 className="size-3.5" />
-                        <span className="truncate">{s.project.name}</span>
+                        <FileText className="size-3" /> Estimate
                       </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setAttachTarget(s)}
-                        className="inline-flex items-center gap-1.5 text-accent-yellow hover:underline"
-                      >
-                        <Link2 className="size-3.5" /> Attach to a project
-                      </button>
                     )}
                   </div>
                 </div>

@@ -8,6 +8,8 @@ import {
   loadBuildOsLogo,
   downloadAndReturnPdfBlob,
   getPdfBase64,
+  createBrandedPdf,
+  getActiveBrandFont,
 } from "@/lib/pdf-brand-template";
 import {
   buildBrandedExcelHeader,
@@ -80,7 +82,8 @@ export async function generateSchedulePdf({
   address,
   companyName = "BuildOS",
 }: ScheduleExportOpts): Promise<{ doc: jsPDF; base64: string; filename: string }> {
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
+  const fontName = getActiveBrandFont(doc);
   const W = doc.internal.pageSize.getWidth();
   const margin = 48;
 
@@ -104,11 +107,11 @@ export async function generateSchedulePdf({
   });
 
   // Summary Metrics Banner
-  doc.setFont("helvetica", "bold").setFontSize(13).setTextColor(...PDF_COLORS.INK);
+  doc.setFont(fontName, "bold").setFontSize(13).setTextColor(...PDF_COLORS.INK);
   doc.text(schedule.title || "Project Schedule", margin, cursorY);
   cursorY += 16;
 
-  doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...PDF_COLORS.MUTED);
+  doc.setFont(fontName, "normal").setFontSize(8.5).setTextColor(...PDF_COLORS.MUTED);
   const metaText = [
     `Timeline: ${fmt(minStart)} → ${fmt(maxEnd)}`,
     `Total Duration: ${totalDays} calendar days`,
@@ -169,6 +172,7 @@ export async function generateSchedulePdf({
       body: [],
       theme: "plain",
       headStyles: {
+        font: fontName,
         fillColor: PDF_COLORS.ZEBRA,
         textColor: PDF_COLORS.BRAND_DEEP,
         fontStyle: "bold",
@@ -207,7 +211,7 @@ export async function generateSchedulePdf({
         ];
       }),
       styles: {
-        font: "helvetica",
+        font: fontName,
         fontSize: 8.5,
         cellPadding: 4,
         lineColor: PDF_COLORS.RULE,
@@ -215,6 +219,7 @@ export async function generateSchedulePdf({
         textColor: PDF_COLORS.INK,
       },
       headStyles: {
+        font: fontName,
         fillColor: [255, 255, 255],
         textColor: PDF_COLORS.MUTED,
         fontStyle: "bold",

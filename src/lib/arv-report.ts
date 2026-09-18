@@ -2,6 +2,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import logoAsset from "@/assets/buildos-logo.png.asset.json";
 import { supabase } from "@/integrations/supabase/client";
+import { ensureBrandFonts, getActiveBrandFont } from "./brand-fonts";
 
 const BRAND_DEEP: [number, number, number] = [40, 48, 110];
 const BRAND: [number, number, number] = [66, 82, 168];
@@ -65,6 +66,8 @@ export async function buildArvReportPdf(opts: {
 }): Promise<Blob> {
   const { address, program, result } = opts;
   const doc = new jsPDF({ unit: "pt", format: "letter" });
+  await ensureBrandFonts(doc);
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const margin = 48;
@@ -77,21 +80,21 @@ export async function buildArvReportPdf(opts: {
       /* ignore */
     }
   }
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(16);
   doc.setTextColor(...INK);
   doc.text("BUILDOS", margin + 44, margin + 10);
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text("PLATFORM ARV REPORT", margin + 44, margin + 23);
 
   const rightX = pageW - margin;
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(11);
   doc.setTextColor(...INK);
   doc.text(address || "Subject property", rightX, margin + 6, { align: "right" });
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(`Prepared by Foreman · ${new Date().toLocaleDateString()}`, rightX, margin + 21, { align: "right" });
@@ -106,13 +109,13 @@ export async function buildArvReportPdf(opts: {
   doc.setFillColor(...BRAND_DEEP);
   doc.roundedRect(margin, y - 22, pageW - margin * 2, 62, 6, 6, "F");
   doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.text("ESTIMATED AS-COMPLETED VALUE (ARV)", margin + 16, y - 4);
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(24);
   doc.text(money(result.arv_estimate), margin + 16, y + 24);
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(9);
   const rangeText = [
     result.arv_low != null && result.arv_high != null
@@ -131,7 +134,7 @@ export async function buildArvReportPdf(opts: {
       doc.addPage();
       y = margin;
     }
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(10);
     doc.setTextColor(...BRAND);
     doc.text(title.toUpperCase(), margin, y);
@@ -142,7 +145,7 @@ export async function buildArvReportPdf(opts: {
   };
 
   const body = (text: string) => {
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(...INK);
     const lines = doc.splitTextToSize(text, pageW - margin * 2);
@@ -170,7 +173,7 @@ export async function buildArvReportPdf(opts: {
     margin: { left: margin, right: margin },
     body: programRows,
     theme: "plain",
-    styles: { fontSize: 9, cellPadding: 3, textColor: INK },
+    styles: { font: fontName, fontSize: 9, cellPadding: 3, textColor: INK },
     columnStyles: { 0: { fontStyle: "bold", cellWidth: 160, textColor: MUTED } },
   });
   y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 22;
@@ -196,14 +199,15 @@ export async function buildArvReportPdf(opts: {
         `${c.beds ?? "—"} / ${c.baths ?? "—"}`,
       ]),
       theme: "striped",
-      headStyles: { fillColor: BRAND, textColor: [255, 255, 255], fontSize: 8.5 },
-      styles: { fontSize: 8.5, cellPadding: 4, textColor: INK },
+      headStyles: { font: fontName, fillColor: BRAND, textColor: [255, 255, 255], fontSize: 8.5, fontStyle: "bold" },
+      styles: { font: fontName, fontSize: 8.5, cellPadding: 4, textColor: INK },
     });
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 20;
 
     const sourced = result.comps.filter((c) => c.source_url);
     if (sourced.length > 0) {
       section("Sources");
+      doc.setFont(fontName, "normal");
       doc.setFontSize(8);
       doc.setTextColor(...MUTED);
       for (const c of sourced) {
@@ -237,7 +241,7 @@ export async function buildArvReportPdf(opts: {
     doc.setPage(i);
     doc.setDrawColor(...RULE);
     doc.line(margin, pageH - 46, pageW - margin, pageH - 46);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
     doc.text("Underwritten on BuildOS.", margin, pageH - 32);

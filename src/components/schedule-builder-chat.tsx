@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Hammer,
@@ -99,6 +99,8 @@ type Step =
   | "link"
   | "pick-deal"
   | "pick-estimate"
+  | "existing-plans"
+  | "pick-existing-doc"
   | "plans"
   | "upload"
   | "questions"
@@ -125,19 +127,25 @@ function fileToBase64(file: File): Promise<string> {
 export function ScheduleBuilderChat({
   open,
   onOpenChange,
+  preselectedEstimateId,
+  preselectedDealId,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  preselectedEstimateId?: string | null;
+  preselectedDealId?: string | null;
 }) {
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   const [step, setStep] = useState<Step>("link");
   const [qIndex, setQIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [dealId, setDealId] = useState<string | null>(null);
-  const [estimateId, setEstimateId] = useState<string | null>(null);
+  const [dealId, setDealId] = useState<string | null>(preselectedDealId ?? null);
+  const [estimateId, setEstimateId] = useState<string | null>(preselectedEstimateId ?? null);
   const [address, setAddress] = useState<string | null>(null);
   const [planFiles, setPlanFiles] = useState<PlanFile[]>([]);
+  const [existingDocIds, setExistingDocIds] = useState<string[]>([]);
   const [startDate, setStartDate] = useState(todayIso());
   const [freeText, setFreeText] = useState("");
   const [newScheduleId, setNewScheduleId] = useState<string | null>(null);
@@ -149,27 +157,124 @@ export function ScheduleBuilderChat({
   const echo = (text: string) =>
     setBubbles((b) => [...b, { id: crypto.randomUUID(), role: "user", text }]);
 
+  // Query details if preselectedEstimateId is provided
+  const { data: preselectedEst } = useQuery({
+    queryKey: ["sched-builder-preselected-est", preselectedEstimateId],
+    enabled: open && !!preselectedEstimateId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("estimates")
+        .select("id, name, deal_id, project_id, params")
+        .eq("id", preselectedEstimateId!)
+        .single();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const effectiveDealId = preselectedDealId || preselectedEst?.deal_id || dealId;
+
+  // Query existing plans / documents for the deal
+  const { data: existingDealDocs = [] } = useQuery({
+    queryKey: ["sched-builder-existing-docs", effectiveDealId],
+    enabled: open && !!effectiveDealId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deal_documents")
+        .select("id, name, mime_type, storage_path, size_bytes, created_at, kind")
+        .eq("deal_id", effectiveDealId!)
+        .eq("kind", "file")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+
   // Reset + greet whenever the builder opens
   useEffect(() => {
     if (!open) return;
-    setBubbles([
-      {
-        id: crypto.randomUUID(),
-        role: "foreman",
-        text: "Let's build your schedule. First — is this tied to a deal or an estimate you already have in BuildOS?",
-      },
-    ]);
-    setStep("link");
     setQIndex(0);
-    setAnswers({});
-    setDealId(null);
-    setEstimateId(null);
-    setAddress(null);
-    setPlanFiles([]);
     setFreeText("");
     setStartDate(todayIso());
     setNewScheduleId(null);
-  }, [open]);
+    setPlanFiles([]);
+    setExistingDocIds([]);
+
+    if (preselectedEstimateId && preselectedEst) {
+      setEstimateId(preselectedEstimateId);
+      const estDealId = preselectedDealId || preselectedEst.deal_id;
+      setDealId(estDealId ?? null);
+
+      const params = (preselectedEst.params ?? {}) as Record<string, unknown>;
+      const initialAnswers: Record<string, string> = {
+        "Property type": "Single-family home",
+      };
+      if (params.total_sf || params.totalSf) {
+        initialAnswers["Total square footage"] = `${String(params.total_sf || params.totalSf)} sf`;
+      }
+      if (params.stories) {
+        initialAnswers["Stories"] = Number(params.stories) > 1 ? "Two story" : "One story";
+      }
+      if (params.foundation) {
+        initialAnswers["Foundation"] = String(params.foundation);
+      }
+      if (params.roof_type || params.roof) {
+        initialAnswers["Roof"] = String(params.roof_type || params.roof);
+      }
+      if (params.finish_level) {
+        initialAnswers["Finish level"] = String(params.finish_level);
+      }
+      setAnswers(initialAnswers);
+
+      // Check if existing plans/drawings are attached to this deal
+      const planCandidateDocs = existingDealDocs.filter((d) => {
+        const name = (d.name || "").toLowerCase();
+        const mime = (d.mime_type || "").toLowerCase();
+        return (
+          mime.includes("pdf") ||
+          mime.startsWith("image/") ||
+          name.endsWith(".pdf") ||
+          name.includes("plan") ||
+          name.includes("drawing") ||
+          name.includes("blueprint") ||
+          name.includes("arch")
+        );
+      });
+
+      if (planCandidateDocs.length > 0) {
+        setStep("existing-plans");
+        setBubbles([
+          {
+            id: crypto.randomUUID(),
+            role: "foreman",
+            text: `Let's build your schedule for "${preselectedEst.name}". I've pulled the specs from your estimate.\n\nI found ${planCandidateDocs.length} uploaded plan document(s) for this project:\n${planCandidateDocs.slice(0, 3).map((d) => `• ${d.name}`).join("\n")}\n\nWould you like to use these existing plans, pick other documents, or build from the estimate scope?`,
+          },
+        ]);
+      } else {
+        setStep("plans");
+        setBubbles([
+          {
+            id: crypto.randomUUID(),
+            role: "foreman",
+            text: `Let's build your schedule for "${preselectedEst.name}". I've pulled the specifications from your estimate. Do you have architectural plans to upload, or should we build directly from the estimate scope?`,
+          },
+        ]);
+      }
+    } else {
+      setBubbles([
+        {
+          id: crypto.randomUUID(),
+          role: "foreman",
+          text: "Let's build your schedule. First — is this tied to a deal or an estimate you already have in BuildOS?",
+        },
+      ]);
+      setStep("link");
+      setAnswers({});
+      setDealId(null);
+      setEstimateId(null);
+      setAddress(null);
+    }
+  }, [open, preselectedEstimateId, preselectedEst, existingDealDocs.length]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -204,7 +309,7 @@ export function ScheduleBuilderChat({
   });
 
   const visibleQuestions = useMemo(
-    () => PROJECT_QUESTIONS.filter((q) => !q.skipIf?.(answers)),
+    () => PROJECT_QUESTIONS.filter((q) => !q.skipIf?.(answers) && !answers[q.key]),
     [answers],
   );
   const currentQuestion = visibleQuestions[qIndex];
@@ -215,10 +320,15 @@ export function ScheduleBuilderChat({
   };
 
   const askQuestions = (fresh: Record<string, string>) => {
+    const remaining = PROJECT_QUESTIONS.filter((q) => !q.skipIf?.(fresh) && !fresh[q.key]);
+    if (remaining.length === 0) {
+      setStep("start-date");
+      say("All property specifications are ready from the estimate scope! When does construction start?");
+      return;
+    }
     setStep("questions");
     setQIndex(0);
-    const first = PROJECT_QUESTIONS.filter((q) => !q.skipIf?.(fresh))[0];
-    say(`No problem — I'll ask a few questions instead. ${first?.prompt ?? ""}`);
+    say(`Let me confirm a couple quick details to fine-tune the timeline. ${remaining[0].prompt}`);
   };
 
   const answerQuestion = (value: string) => {
@@ -227,15 +337,14 @@ export function ScheduleBuilderChat({
     const next = { ...answers, [currentQuestion.key]: value };
     setAnswers(next);
     setFreeText("");
-    const remaining = PROJECT_QUESTIONS.filter((q) => !q.skipIf?.(next));
-    const nextIndex = qIndex + 1;
-    if (nextIndex >= remaining.length) {
+    const remaining = PROJECT_QUESTIONS.filter((q) => !q.skipIf?.(next) && !next[q.key]);
+    if (remaining.length === 0) {
       setStep("start-date");
       say("That's everything I need. When does construction start?");
       return;
     }
-    setQIndex(nextIndex);
-    say(remaining[nextIndex].prompt);
+    setQIndex(0);
+    say(remaining[0].prompt);
   };
 
   const handleFiles = async (files: FileList | null) => {
@@ -268,10 +377,11 @@ export function ScheduleBuilderChat({
 
   const build = async () => {
     setStep("working");
+    const usingPlans = planFiles.length > 0 || existingDocIds.length > 0;
     say(
-      planFiles.length
-        ? "Reading your plans and building the schedule — this takes about a minute."
-        : "Building your schedule now — this takes about a minute.",
+      usingPlans
+        ? "Reading project plans and building your schedule from raw land to CO — this takes about a minute."
+        : "Building your schedule from raw land to CO — this takes about a minute.",
     );
     try {
       const res = await generateScheduleFromBrief({
@@ -286,13 +396,18 @@ export function ScheduleBuilderChat({
             mediaType,
             dataBase64,
           })),
+          existingDocumentIds: existingDocIds,
           title: address ? `${address} — Construction Schedule` : undefined,
         },
       });
       setNewScheduleId(res.scheduleId);
       setStep("done");
+      qc.invalidateQueries({ queryKey: ["schedule_by_estimate"] });
+      qc.invalidateQueries({ queryKey: ["schedules-index"] });
+      qc.invalidateQueries({ queryKey: ["attached-schedules"] });
+      toast.success("Schedule generated successfully!");
       say(
-        `${res.propertySummary ? res.propertySummary + "\n\n" : ""}Done — ${res.taskCount} tasks scheduled across every phase, with material orders and inspections in place.`,
+        `${res.propertySummary ? res.propertySummary + "\n\n" : ""}Done — ${res.taskCount} tasks scheduled from raw land to Certificate of Occupancy (CO), with material orders, draw requests, and milestone inspections in place.`,
       );
     } catch (e) {
       setStep("start-date");
@@ -401,6 +516,89 @@ export function ScheduleBuilderChat({
             />
           )}
 
+          {step === "existing-plans" && (
+            <div className="flex flex-wrap gap-2">
+              <PrimaryBtn
+                onClick={() => {
+                  const planCandidateDocs = existingDealDocs.filter((d) => {
+                    const name = (d.name || "").toLowerCase();
+                    const mime = (d.mime_type || "").toLowerCase();
+                    return (
+                      mime.includes("pdf") ||
+                      mime.startsWith("image/") ||
+                      name.endsWith(".pdf") ||
+                      name.includes("plan") ||
+                      name.includes("drawing") ||
+                      name.includes("blueprint") ||
+                      name.includes("arch")
+                    );
+                  });
+                  const docIds = planCandidateDocs.map((d) => d.id);
+                  setExistingDocIds(docIds);
+                  echo(`Use existing plans (${planCandidateDocs.map((d) => d.name).join(", ")})`);
+                  say("Excellent. I will pull data from your existing plans and estimate. Let's confirm the timeline.");
+                  askQuestions(answers);
+                }}
+              >
+                Use existing plans
+              </PrimaryBtn>
+              <Chip
+                onClick={() => {
+                  echo("Pick from project documents");
+                  setStep("pick-existing-doc");
+                  say("Select which project document you want me to analyze.");
+                }}
+              >
+                Pick from documents
+              </Chip>
+              <Chip
+                onClick={() => {
+                  echo("Upload new plan");
+                  setStep("upload");
+                  say("Upload the plan set (PDF or images) and I'll read it.");
+                }}
+              >
+                Upload new plan
+              </Chip>
+              <Chip
+                onClick={() => {
+                  echo("Build from estimate scope only");
+                  say("No problem — I'll use the full estimate scope and line items.");
+                  askQuestions(answers);
+                }}
+              >
+                Estimate scope only
+              </Chip>
+            </div>
+          )}
+
+          {step === "pick-existing-doc" && (
+            <div className="space-y-3">
+              <PickList
+                empty="No documents found on this project."
+                items={existingDealDocs.map((d) => ({
+                  id: d.id,
+                  label: d.name,
+                  sub: `${(d.mime_type || "file").replace("application/", "")} · ${new Date(d.created_at).toLocaleDateString()}`,
+                }))}
+                onPick={(item) => {
+                  setExistingDocIds([item.id]);
+                  echo(`Selected ${item.label}`);
+                  say(`Got it! I will extract project details from "${item.label}".`);
+                  askQuestions(answers);
+                }}
+              />
+              <Chip
+                onClick={() => {
+                  echo("Back to options");
+                  setStep("existing-plans");
+                }}
+              >
+                ← Back
+              </Chip>
+            </div>
+          )}
+
           {step === "plans" && (
             <div className="flex flex-wrap gap-2">
               <Chip
@@ -414,11 +612,11 @@ export function ScheduleBuilderChat({
               </Chip>
               <Chip
                 onClick={() => {
-                  echo("No plans yet");
+                  echo("No plans — build from estimate scope");
                   askQuestions(answers);
                 }}
               >
-                No plans yet
+                Build from estimate scope
               </Chip>
             </div>
           )}

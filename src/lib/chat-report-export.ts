@@ -1,5 +1,6 @@
 import jsPDF from "jspdf";
 import logoAsset from "@/assets/buildos-logo.png.asset.json";
+import { ensureBrandFonts, getActiveBrandFont } from "./brand-fonts";
 
 const INK: [number, number, number] = [24, 26, 34];
 const MUTED: [number, number, number] = [120, 124, 138];
@@ -66,6 +67,8 @@ export type ChatReportInput = {
 
 export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatReportInput) {
   const doc = new jsPDF({ unit: "pt", format: "letter" });
+  await ensureBrandFonts(doc);
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const margin = 48;
@@ -80,11 +83,11 @@ export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatR
     }
   }
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(16);
   doc.setTextColor(...INK);
   doc.text("BUILDOS", margin + 44, margin + 10);
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text("FOREMAN REPORT", margin + 44, margin + 23);
@@ -111,7 +114,7 @@ export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatR
   };
 
   if (title) {
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(15);
     doc.setTextColor(...INK);
     const lines = doc.splitTextToSize(title, maxW);
@@ -119,7 +122,7 @@ export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatR
     y += lines.length * 19 + 4;
   }
   if (subtitle) {
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(...MUTED);
     const lines = doc.splitTextToSize(subtitle, maxW);
@@ -134,7 +137,7 @@ export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatR
     }
     if (block.kind === "h") {
       ensureRoom(30);
-      doc.setFont("helvetica", "bold");
+      doc.setFont(fontName, "bold");
       doc.setFontSize(block.size);
       doc.setTextColor(...INK);
       const lines = doc.splitTextToSize(block.text, maxW);
@@ -143,7 +146,7 @@ export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatR
       continue;
     }
     const indent = block.kind === "li" ? 16 : 0;
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(10);
     doc.setTextColor(...INK);
     const text = block.kind === "li" ? `•  ${block.text}` : block.text;
@@ -159,7 +162,7 @@ export async function exportChatAnswerToPdf({ markdown, title, subtitle }: ChatR
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.5);
     doc.line(margin, pageH - 46, pageW - margin, pageH - 46);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
     doc.text("Underwritten on BuildOS.", margin, pageH - 32);

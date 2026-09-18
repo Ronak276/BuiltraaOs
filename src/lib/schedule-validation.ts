@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import type { ScheduleTask, TaskLink } from "@/lib/schedule-types";
 
 export type ValidationRuleId =
@@ -59,19 +60,39 @@ export function validateScheduleTask(params: {
   const issues: ValidationIssue[] = [];
 
   // --------------------------------------------------------------------------
-  // Rule 1: Task starting before predecessor finishes
+  // Rule 1: Task starting before predecessor finishes OR marked complete before it started
   // --------------------------------------------------------------------------
-  if (task.start_date) {
+  const effectiveStart = task.actual_start || task.start_date;
+  const effectiveEnd = task.actual_end || task.end_date;
+
+  const isCompleteEarlyCheck =
+    task.status?.toLowerCase() === "complete" ||
+    task.status?.toLowerCase() === "completed" ||
+    task.percent_complete === 100 ||
+    task.end_confirmed;
+
+  // 1a. Task marked complete before it had started
+  if (isCompleteEarlyCheck && effectiveStart && effectiveEnd && effectiveEnd < effectiveStart) {
+    issues.push({
+      ruleId: "predecessor_conflict",
+      title: "Completed Before Start Date",
+      description: `Task is marked complete on ${effectiveEnd}, which is before its scheduled start date (${effectiveStart}).`,
+      severity: "warning",
+    });
+  }
+
+  // 1b. Task starting before predecessor finishes
+  if (effectiveStart) {
     const predecessorLinks = links.filter((l) => l.successor_id === task.id);
     for (const link of predecessorLinks) {
       const pred = tasks.find((t) => t.id === link.predecessor_id);
       if (!pred) continue;
       const predFinish = pred.actual_end || pred.end_date;
-      if (predFinish && task.start_date < predFinish) {
+      if (predFinish && effectiveStart < predFinish) {
         issues.push({
           ruleId: "predecessor_conflict",
           title: "Predecessor Sequence Conflict",
-          description: `Task starts on ${task.start_date}, which is before predecessor "${pred.name}" finishes (${predFinish}).`,
+          description: `Task starts on ${effectiveStart}, which is before predecessor "${pred.name}" finishes (${predFinish}).`,
           severity: "warning",
         });
         break; // One predecessor conflict is sufficient to warn
@@ -229,6 +250,11 @@ export function saveTaskOverride(
     filtered.push(override);
     map[taskId] = filtered;
     localStorage.setItem(getStorageKey(scheduleId), JSON.stringify(map));
+    window.dispatchEvent(
+      new CustomEvent("buildbuddy:schedule-override-change", {
+        detail: { scheduleId, taskId, override },
+      }),
+    );
   } catch (err) {
     console.warn("[schedule-validation] Failed to save override:", err);
   }
@@ -246,7 +272,44 @@ export function removeTaskOverride(
     map[taskId] = map[taskId].filter((o) => o.ruleId !== ruleId);
     if (map[taskId].length === 0) delete map[taskId];
     localStorage.setItem(getStorageKey(scheduleId), JSON.stringify(map));
+    window.dispatchEvent(
+      new CustomEvent("buildbuddy:schedule-override-change", {
+        detail: { scheduleId, taskId, ruleId },
+      }),
+    );
   } catch (err) {
     console.warn("[schedule-validation] Failed to remove override:", err);
   }
 }
+
+/**
+ * React hook that returns all overrides for a schedule and reactively updates
+ * whenever an override is added or removed.
+ */
+export function useScheduleOverrides(scheduleId?: string | null): Record<string, ValidationOverride[]> {
+  const [overrides, setOverrides] = useState<Record<string, ValidationOverride[]>>(() => {
+    return scheduleId ? getAllTaskOverrides(scheduleId) : {};
+  });
+
+  useEffect(() => {
+    if (!scheduleId) return;
+    setOverrides(getAllTaskOverrides(scheduleId));
+
+    const handler = (e: Event) => {
+      const customEvent = e as CustomEvent<{ scheduleId?: string }>;
+      if (!customEvent.detail || customEvent.detail.scheduleId === scheduleId) {
+        setOverrides(getAllTaskOverrides(scheduleId));
+      }
+    };
+
+    window.addEventListener("buildbuddy:schedule-override-change", handler);
+    window.addEventListener("storage", handler);
+    return () => {
+      window.removeEventListener("buildbuddy:schedule-override-change", handler);
+      window.removeEventListener("storage", handler);
+    };
+  }, [scheduleId]);
+
+  return overrides;
+}
+

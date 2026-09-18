@@ -3,6 +3,7 @@ import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
 import logoAsset from "@/assets/buildos-logo.png.asset.json";
 import { loadCompanyBranding } from "@/lib/company-branding";
+import { ensureBrandFonts, getActiveBrandFont } from "@/lib/brand-fonts";
 import {
   SpineCategory,
   SPINE_CATEGORIES,
@@ -118,6 +119,8 @@ function totals(items: Item[], estimate: Estimate) {
 export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   const isConstruction = estimate.estimate_type === "construction";
   const doc = new jsPDF({ unit: "pt", format: "letter" });
+  await ensureBrandFonts(doc);
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 48;
 
@@ -134,11 +137,11 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
       // ignore
     }
   }
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(14);
   doc.setTextColor(...INK);
   doc.text(companyTitle, margin + 44, margin + 8);
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
@@ -149,11 +152,11 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
 
   // Right block: estimate title + date
   const rightX = pageW - margin;
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(12);
   doc.setTextColor(...INK);
   doc.text(estimate.name || "Estimate", rightX, margin + 6, { align: "right" });
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
@@ -171,7 +174,7 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   let y = margin + 50;
 
   if (branding?.contactLines?.length) {
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
     const contactText = branding.contactLines.join("   ·   ");
@@ -293,14 +296,14 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
 
   if (estimate.terms_and_conditions) {
     const finalY = (doc as never as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 26;
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(9);
     doc.setTextColor(...BRAND_DEEP);
     doc.text("TERMS & CONDITIONS", margin, finalY);
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.5);
     doc.line(margin, finalY + 4, pageW - margin, finalY + 4);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(9);
     doc.setTextColor(...INK);
     const lines = doc.splitTextToSize(estimate.terms_and_conditions, pageW - margin * 2);
@@ -315,7 +318,7 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
     doc.setDrawColor(...RULE);
     doc.setLineWidth(0.5);
     doc.line(margin, pageH - 36, pageW - margin, pageH - 36);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
     doc.text("Underwritten on BuildOS.  ·  Project Estimate", margin, pageH - 20);

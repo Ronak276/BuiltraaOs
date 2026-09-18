@@ -55,15 +55,57 @@ export function usePipelineStages() {
   const query = useQuery({
     queryKey: PIPELINE_STAGES_QUERY_KEY,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("deal_pipeline_stages")
-        .select("*")
-        .order("position", { ascending: true });
-      if (error) throw error;
-      let rows = (data ?? []) as PipelineStageRow[];
-      if (rows.length === 0) rows = await seedDefaults();
-      return rows;
+      try {
+        const { data, error } = await supabase
+          .from("deal_pipeline_stages")
+          .select("*")
+          .order("position", { ascending: true });
+        if (error) {
+          console.warn("[usePipelineStages] Table unavailable, using defaults:", error.message);
+          return DEFAULT_STAGE_NAMES.map((name, i) => ({
+            id: `default-${i}`,
+            name,
+            position: i,
+            is_default: true,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            owner_id: "default",
+            company_id: null,
+          }));
+        }
+        let rows = (data ?? []) as PipelineStageRow[];
+        if (rows.length === 0) {
+          try {
+            rows = await seedDefaults();
+          } catch {
+            return DEFAULT_STAGE_NAMES.map((name, i) => ({
+              id: `default-${i}`,
+              name,
+              position: i,
+              is_default: true,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              owner_id: "default",
+              company_id: null,
+            }));
+          }
+        }
+        return rows;
+      } catch (err) {
+        console.warn("[usePipelineStages] Falling back to default stages:", err);
+        return DEFAULT_STAGE_NAMES.map((name, i) => ({
+          id: `default-${i}`,
+          name,
+          position: i,
+          is_default: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          owner_id: "default",
+          company_id: null,
+        }));
+      }
     },
+    retry: false,
   });
 
   const stages = query.data ?? [];

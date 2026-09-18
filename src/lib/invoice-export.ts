@@ -6,6 +6,8 @@ import {
   drawBrandedFooters,
   loadBuildOsLogo,
   downloadAndReturnPdfBlob,
+  createBrandedPdf,
+  getActiveBrandFont,
 } from "@/lib/pdf-brand-template";
 
 export type InvoiceDoc = {
@@ -48,7 +50,8 @@ const day = (iso: string | null | undefined) => {
 export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) {
   if (!invoices || invoices.length === 0) return;
 
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const margin = 48;
@@ -78,17 +81,17 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.setLineWidth(0.75);
   doc.roundedRect(margin, metaBoxY, colW, metaBoxH, 6, 6, "FD");
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text("ISSUED BY", margin + 14, metaBoxY + 18);
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...PDF_COLORS.BRAND_DEEP);
   doc.text("BuildOS Inc.", margin + 14, metaBoxY + 34);
 
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...PDF_COLORS.INK);
   doc.text("Enterprise Real Estate & Construction OS", margin + 14, metaBoxY + 48);
@@ -101,18 +104,18 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.setFillColor(...PDF_COLORS.ZEBRA);
   doc.roundedRect(rightColX, metaBoxY, colW, metaBoxH, 6, 6, "FD");
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text("BILLED TO", rightColX + 14, metaBoxY + 18);
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...PDF_COLORS.INK);
   const cleanBillTo = billTo || "BuildOS Account";
   doc.text(cleanBillTo.length > 32 ? `${cleanBillTo.slice(0, 32)}…` : cleanBillTo, rightColX + 14, metaBoxY + 34);
 
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text(`Issue Date: ${day(single.issued_on || new Date().toISOString())}`, rightColX + 14, metaBoxY + 48);
@@ -128,7 +131,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   const statusPillH = 14;
   doc.roundedRect(rightColX + 14, metaBoxY + 54, statusPillW, statusPillH, 3, 3, "FD");
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(7);
   doc.setTextColor(isPaid ? 5 : 180, isPaid ? 150 : 83, isPaid ? 105 : 9);
   doc.text(isPaid ? "● PAID IN FULL" : `● ${statusUpper}`, rightColX + 18, metaBoxY + 64);
@@ -157,12 +160,12 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
     doc.setLineWidth(0.6);
     doc.roundedRect(boxX, y, statBoxW, statBoxH, 4, 4, "FD");
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(6.5);
     doc.setTextColor(...PDF_COLORS.MUTED);
     doc.text(kpi.label, boxX + 10, y + 15);
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(kpi.highlight ? 11 : 9.5);
     doc.setTextColor(...(kpi.highlight ? PDF_COLORS.BRAND : PDF_COLORS.INK));
     doc.text(kpi.value, boxX + 10, y + 33);
@@ -203,7 +206,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
     body: tableBody,
     theme: "grid",
     styles: {
-      font: "helvetica",
+      font: fontName,
       fontSize: 8.5,
       textColor: PDF_COLORS.INK,
       lineColor: PDF_COLORS.RULE,
@@ -212,6 +215,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
       overflow: "linebreak",
     },
     headStyles: {
+      font: fontName,
       fillColor: PDF_COLORS.BRAND_DEEP,
       textColor: PDF_COLORS.WHITE,
       fontStyle: "bold",
@@ -260,24 +264,24 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.setLineWidth(0.6);
   doc.roundedRect(margin, bottomY, blockW, blockH, 5, 5, "FD");
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text("PAYMENT CONFIRMATION & RECEIPT", margin + 12, bottomY + 16);
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...PDF_COLORS.INK);
   doc.text("Electronic Payment Succeeded", margin + 12, bottomY + 32);
 
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text("Payment Method: Credit Card / Electronic Direct Debit", margin + 12, bottomY + 46);
   doc.text("Transaction Status: Complete (Auto-renewing subscription)", margin + 12, bottomY + 58);
   doc.text("Receipt ID: Registered in BuildOS Accounts Ledger", margin + 12, bottomY + 70);
 
-  doc.setFont("helvetica", "italic");
+  doc.setFont(fontName, "italic");
   doc.setFontSize(7);
   doc.text("Thank you for your business. For billing inquiries, email billing@buildos.com", margin + 12, bottomY + 88);
 
@@ -289,7 +293,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.roundedRect(sumX, bottomY, blockW, blockH, 5, 5, "FD");
 
   const row = (label: string, val: string, curY: number, isBold = false, isAccent = false) => {
-    doc.setFont("helvetica", isBold ? "bold" : "normal");
+    doc.setFont(fontName, isBold ? "bold" : "normal");
     doc.setFontSize(isBold ? 9 : 8);
     doc.setTextColor(...(isAccent ? PDF_COLORS.BRAND_DEEP : isBold ? PDF_COLORS.INK : PDF_COLORS.MUTED));
     doc.text(label, sumX + 14, curY);
@@ -309,13 +313,13 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   row("Grand Total Due", money(totalAmount), bottomY + 68, true);
 
   // Amount Paid & Balance Due
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(5, 150, 105); // Emerald Green
   doc.text("Amount Paid (USD):", sumX + 14, bottomY + 82);
   doc.text(money(totalAmount), sumX + blockW - 14, bottomY + 82, { align: "right" });
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...PDF_COLORS.BRAND_DEEP);
   doc.text("Balance Due:", sumX + 14, bottomY + 94);

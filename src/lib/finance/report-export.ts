@@ -9,6 +9,8 @@ import {
   loadBuildOsLogo,
   downloadAndReturnPdfBlob,
   getPdfBase64,
+  createBrandedPdf,
+  getActiveBrandFont,
 } from "@/lib/pdf-brand-template";
 import {
   buildBrandedExcelHeader,
@@ -36,7 +38,8 @@ export async function generateReportPdf(
   report: FinanceReport,
   companyHeader: string[] = []
 ): Promise<{ doc: jsPDF; base64: string; filename: string }> {
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 48;
 
@@ -52,12 +55,12 @@ export async function generateReportPdf(
   });
 
   // Report Title & Meta
-  doc.setFont("helvetica", "bold").setFontSize(14).setTextColor(...PDF_COLORS.INK);
+  doc.setFont(fontName, "bold").setFontSize(14).setTextColor(...PDF_COLORS.INK);
   doc.text(report.title, margin, y);
   y += 16;
 
   if (report.meta.length) {
-    doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...PDF_COLORS.MUTED);
+    doc.setFont(fontName, "normal").setFontSize(8.5).setTextColor(...PDF_COLORS.MUTED);
     const metaLine = report.meta.map((m) => `${m.label}: ${m.value}`).join("   ·   ");
     const metaLines = doc.splitTextToSize(metaLine, pageW - margin * 2);
     doc.text(metaLines, margin, y);
@@ -71,14 +74,16 @@ export async function generateReportPdf(
       head: [report.cards.map((c) => c.label.toUpperCase())],
       body: [report.cards.map((c) => c.value)],
       theme: "grid",
-      styles: { fontSize: 8, cellPadding: 6, font: "helvetica" },
+      styles: { fontSize: 8, cellPadding: 6, font: fontName },
       headStyles: {
+        font: fontName,
         fillColor: PDF_COLORS.ZEBRA,
         textColor: PDF_COLORS.MUTED,
         fontSize: 7,
         fontStyle: "bold",
       },
       bodyStyles: {
+        font: fontName,
         textColor: PDF_COLORS.INK,
         fontStyle: "bold",
         fontSize: 9,
@@ -95,7 +100,7 @@ export async function generateReportPdf(
       y = margin;
     }
 
-    doc.setFont("helvetica", "bold").setFontSize(10.5).setTextColor(...PDF_COLORS.BRAND_DEEP);
+    doc.setFont(fontName, "bold").setFontSize(10.5).setTextColor(...PDF_COLORS.BRAND_DEEP);
     doc.text(section.title, margin, y);
     y += 6;
 
@@ -105,8 +110,9 @@ export async function generateReportPdf(
         head: [section.columns.map((c) => c.label.toUpperCase())],
         body: section.rows.map((r) => section.columns.map((c) => cellText(section, r, c.key))),
         theme: "plain",
-        styles: { fontSize: 8, cellPadding: 5, textColor: PDF_COLORS.INK },
+        styles: { font: fontName, fontSize: 8, cellPadding: 5, textColor: PDF_COLORS.INK },
         headStyles: {
+          font: fontName,
           fontSize: 7,
           textColor: PDF_COLORS.MUTED,
           fillColor: PDF_COLORS.ZEBRA,
@@ -129,7 +135,7 @@ export async function generateReportPdf(
     }
 
     for (const p of section.paragraphs ?? []) {
-      doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(...PDF_COLORS.MUTED);
+      doc.setFont(fontName, "normal").setFontSize(8.5).setTextColor(...PDF_COLORS.MUTED);
       const lines = doc.splitTextToSize(p, pageW - margin * 2);
       if (y > doc.internal.pageSize.getHeight() - 70) {
         doc.addPage();

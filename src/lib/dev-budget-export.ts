@@ -9,6 +9,8 @@ import {
   loadBuildOsLogo,
   downloadAndReturnPdfBlob,
   getPdfBase64,
+  createBrandedPdf,
+  getActiveBrandFont,
 } from "@/lib/pdf-brand-template";
 import {
   buildBrandedExcelHeader,
@@ -46,7 +48,8 @@ export async function generateDevelopmentBudgetPdf(
   uw: Underwriting,
   opts: DevBudgetExportOpts
 ): Promise<{ doc: jsPDF; base64: string; filename: string }> {
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
+  const fontName = getActiveBrandFont(doc);
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 48;
 
@@ -59,13 +62,13 @@ export async function generateDevelopmentBudgetPdf(
     logoDataUrl: logo,
   });
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(15);
   doc.setTextColor(...PDF_COLORS.BRAND_DEEP);
   doc.text("Development Budget Summary", margin, y);
   y += 18;
 
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(9);
   doc.setTextColor(...PDF_COLORS.MUTED);
   const subtitle = [
@@ -98,8 +101,8 @@ export async function generateDevelopmentBudgetPdf(
     head: [["Category", "Line Item Description", "Modeled Amount", "Status"]],
     body: rows,
     theme: "grid",
-    styles: { font: "helvetica", fontSize: 9, cellPadding: 5, textColor: PDF_COLORS.INK, lineColor: PDF_COLORS.RULE, lineWidth: 0.5 },
-    headStyles: { fillColor: PDF_COLORS.BRAND_DEEP, textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5 },
+    styles: { font: fontName, fontSize: 9, cellPadding: 5, textColor: PDF_COLORS.INK, lineColor: PDF_COLORS.RULE, lineWidth: 0.5 },
+    headStyles: { font: fontName, fillColor: PDF_COLORS.BRAND_DEEP, textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5 },
     columnStyles: {
       0: { fontStyle: "bold" },
       2: { halign: "right", fontStyle: "bold" },
@@ -122,13 +125,13 @@ export async function generateDevelopmentBudgetPdf(
     head: [["Key Pro-Forma Metric", "Value"]],
     body: metrics,
     theme: "striped",
-    styles: { font: "helvetica", fontSize: 9, cellPadding: 5.5, textColor: PDF_COLORS.INK, lineColor: PDF_COLORS.RULE, lineWidth: 0.5 },
-    headStyles: { fillColor: PDF_COLORS.BRAND, textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5 },
+    styles: { font: fontName, fontSize: 9, cellPadding: 5.5, textColor: PDF_COLORS.INK, lineColor: PDF_COLORS.RULE, lineWidth: 0.5 },
+    headStyles: { font: fontName, fillColor: PDF_COLORS.BRAND, textColor: [255, 255, 255], fontStyle: "bold", fontSize: 8.5 },
     columnStyles: { 1: { halign: "right", fontStyle: "bold" } },
   });
   y = ((doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable?.finalY ?? y) + 18;
 
-  doc.setFont("helvetica", "normal");
+  doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...PDF_COLORS.MUTED);
   const notes = doc.splitTextToSize(

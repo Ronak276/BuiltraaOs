@@ -33,6 +33,7 @@ import {
   DEFAULT_FILTERS, TASK_TYPE_META, TASK_TYPES,
   type ScheduleTask, type TaskLink, type ScheduleCategory, type ScheduleFilters, type TaskType,
 } from "@/lib/schedule-types";
+import { type ProjectModelContext } from "@/lib/schedule-validation";
 import { useProvidePageContext } from "@/lib/page-context";
 
 type ViewMode = "list" | "gantt" | "month" | "week" | "draws";
@@ -147,6 +148,85 @@ function SchedulePage() {
     },
   });
 
+  // Model context for Rule 4 (Model scope mismatch)
+  const { data: modelContext } = useQuery<ProjectModelContext | null>({
+    queryKey: ["schedule_model_context", schedule?.deal_id, schedule?.project_id, schedule?.title],
+    enabled: !!schedule,
+    queryFn: async () => {
+      let ctx: ProjectModelContext = {
+        modelName: schedule?.title || null,
+        stories: null,
+        foundationType: null,
+        hasPool: undefined,
+      };
+
+      if (schedule?.deal_id) {
+        const { data: deal } = await supabase
+          .from("deals")
+          .select("*")
+          .eq("id", schedule.deal_id)
+          .maybeSingle();
+
+        if (deal) {
+          const dealAny = deal as any;
+          ctx = {
+            modelName: dealAny.project_name || dealAny.property_type || schedule?.title,
+            stories: dealAny.stories ?? (dealAny.underwrite_data?.stories || null),
+            foundationType: dealAny.foundation_type ?? (dealAny.underwrite_data?.foundation_type || null),
+            hasPool: dealAny.has_pool ?? (dealAny.underwrite_data?.has_pool || undefined),
+            propertyType: dealAny.property_type || null,
+          };
+        }
+      }
+
+      if (schedule?.project_id && (!ctx.stories || !ctx.foundationType)) {
+        const { data: project } = await supabase
+          .from("projects")
+          .select("*")
+          .eq("id", schedule.project_id)
+          .maybeSingle();
+
+        if (project) {
+          const projAny = project as any;
+          ctx.modelName = projAny.model_name || projAny.name || ctx.modelName;
+          if (projAny.stories) ctx.stories = projAny.stories;
+          if (projAny.foundation_type) ctx.foundationType = projAny.foundation_type;
+        }
+      }
+
+      // Default inference if schedule mentions single-story / ranch / slab
+      const titleLower = (schedule?.title || "").toLowerCase();
+      if (!ctx.stories && /single[-\s]?story|1[-\s]?story|ranch/i.test(titleLower)) {
+        ctx.stories = 1;
+      }
+      if (!ctx.foundationType && /slab/i.test(titleLower)) {
+        ctx.foundationType = "slab";
+      }
+
+      return ctx;
+    },
+  });
+
+  // Query file attachment existence for Rule 3 (Complete without cost or photo)
+  const { data: hasPhotosMap = {} } = useQuery<Record<string, boolean>>({
+    queryKey: ["schedule_task_files_map", scheduleId, tasks.map((t) => t.id).join(",")],
+    enabled: tasks.length > 0,
+    queryFn: async () => {
+      const taskIds = tasks.map((t) => t.id);
+      if (taskIds.length === 0) return {};
+      const { data, error } = await supabase
+        .from("schedule_task_files")
+        .select("task_id")
+        .in("task_id", taskIds);
+      if (error || !data) return {};
+      const map: Record<string, boolean> = {};
+      for (const row of data) {
+        if (row.task_id) map[row.task_id] = true;
+      }
+      return map;
+    },
+  });
+
   useProvidePageContext(
     schedule
       ? `The user is viewing the build schedule "${schedule.title}"${
@@ -159,6 +239,7 @@ function SchedulePage() {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["schedule_tasks", scheduleId] });
     qc.invalidateQueries({ queryKey: ["schedule_task_links", scheduleId] });
+    qc.invalidateQueries({ queryKey: ["schedule_task_files_map", scheduleId] });
   };
 
   /* ---------------- mutations ---------------- */
@@ -250,6 +331,7 @@ function SchedulePage() {
     invalidate();
     toast.success("Task deleted");
   };
+
 
   /* ---------------- filtering + grouping ---------------- */
 
@@ -552,6 +634,10 @@ function SchedulePage() {
             ) : view === "list" ? (
               <ListView
                 groups={groups}
+                tasks={tasks}
+                links={links}
+                modelContext={modelContext}
+                hasPhotosMap={hasPhotosMap}
                 collapsed={collapsed}
                 toggleGroup={(key) => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
                 onOpen={(t) => setOpenTaskId(t.id)}
@@ -571,6 +657,8 @@ function SchedulePage() {
                 groups={groups}
                 tasks={filtered}
                 links={links}
+                modelContext={modelContext}
+                hasPhotosMap={hasPhotosMap}
                 onOpen={(t) => setOpenTaskId(t.id)}
                 onMove={(t, newStart, dur) =>
                   changeDates(t.id, { start_date: newStart, duration_days: dur })
@@ -579,6 +667,9 @@ function SchedulePage() {
             ) : (
               <CalendarView
                 tasks={filtered}
+                links={links}
+                modelContext={modelContext}
+                hasPhotosMap={hasPhotosMap}
                 mode={view === "month" ? "month" : "week"}
                 anchor={anchor}
                 onOpen={(t) => setOpenTaskId(t.id)}
@@ -602,6 +693,8 @@ function SchedulePage() {
         categories={categories}
         scheduleId={scheduleId}
         ownerId={schedule.owner_id}
+        modelContext={modelContext}
+        hasPhotosOrFiles={openTask ? !!hasPhotosMap[openTask.id] : false}
         onClose={() => setOpenTaskId(null)}
         onPatch={patchTask}
         onDatesChanged={changeDates}

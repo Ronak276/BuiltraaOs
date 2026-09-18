@@ -1,5 +1,35 @@
 import { jsPDF } from "jspdf";
 import logoAsset from "@/assets/buildos-logo.png.asset.json";
+import { ensureBrandFonts } from "./brand-fonts";
+
+export { ensureBrandFonts };
+
+/**
+ * Creates a pre-configured jsPDF document instance with BuildOS brand fonts (Manrope) registered.
+ */
+export async function createBrandedPdf(opts: {
+  orientation?: "p" | "portrait" | "l" | "landscape";
+  unit?: "pt" | "mm" | "in";
+  format?: string | [number, number];
+} = {}): Promise<jsPDF> {
+  const doc = new jsPDF({
+    orientation: opts.orientation ?? "portrait",
+    unit: opts.unit ?? "pt",
+    format: opts.format ?? "letter",
+  });
+  await ensureBrandFonts(doc);
+  return doc;
+}
+
+export function getActiveBrandFont(doc: jsPDF): string {
+  try {
+    const list = doc.getFontList();
+    if (list && list["Manrope"]) return "Manrope";
+  } catch {
+    // ignore
+  }
+  return "helvetica";
+}
 
 export const PDF_COLORS = {
   BRAND_DEEP: [40, 48, 110] as [number, number, number], // #28306e Deep Navy/Indigo
@@ -165,15 +195,16 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
   }
 
   // Right-aligned Document Classification
+  const fontName = getActiveBrandFont(doc);
   const rightX = pageW - margin;
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(10);
   doc.setTextColor(...PDF_COLORS.INK);
   doc.text(opts.documentType.toUpperCase(), rightX, margin + 4, { align: "right" });
 
   const subtitle = opts.documentSubtitle || opts.companyName;
   if (subtitle) {
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...PDF_COLORS.MUTED);
     doc.text(subtitle.toUpperCase(), rightX, margin + 17, { align: "right" });
@@ -187,7 +218,7 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
   let startY = margin + 46;
 
   if (opts.companyName || opts.companyContactLines?.length || opts.companyLicense) {
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...PDF_COLORS.INK);
     if (opts.companyName) {
@@ -196,7 +227,7 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
     }
 
     if (opts.companyContactLines?.length) {
-      doc.setFont("helvetica", "normal");
+      doc.setFont(fontName, "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...PDF_COLORS.MUTED);
       const contactText = opts.companyContactLines.join("   ·   ");
@@ -206,7 +237,7 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
     }
 
     if (opts.companyLicense) {
-      doc.setFont("helvetica", "normal");
+      doc.setFont(fontName, "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...PDF_COLORS.BRAND);
       doc.text(opts.companyLicense, margin, startY);
@@ -217,7 +248,7 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
   }
 
   if (opts.propertyLine) {
-    doc.setFont("helvetica", "bold");
+    doc.setFont(fontName, "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...PDF_COLORS.MUTED);
     doc.text(opts.propertyLine.toUpperCase(), margin, startY);
@@ -228,15 +259,16 @@ export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
 }
 
 function drawFallbackLogo(doc: jsPDF, margin: number) {
+  const fontName = getActiveBrandFont(doc);
   // Sleek vector mark with "B" monogram + wordmark
   doc.setFillColor(...PDF_COLORS.BRAND_DEEP);
   doc.roundedRect(margin, margin - 4, 22, 22, 3, 3, "F");
   doc.setTextColor(...PDF_COLORS.WHITE);
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(14);
   doc.text("B", margin + 6.5, margin + 12.5);
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(fontName, "bold");
   doc.setFontSize(15);
   doc.setTextColor(...PDF_COLORS.INK);
   doc.text("BUILDOS", margin + 28, margin + 11);
@@ -253,6 +285,7 @@ export type BrandedFooterOpts = {
  * Iterates through all pages in the jsPDF document and draws the standardized BuildOS footer.
  */
 export function drawBrandedFooters(doc: jsPDF, opts?: BrandedFooterOpts) {
+  const fontName = getActiveBrandFont(doc);
   const margin = opts?.margin ?? 48;
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -272,7 +305,7 @@ export function drawBrandedFooters(doc: jsPDF, opts?: BrandedFooterOpts) {
     doc.line(margin, pageH - 46, pageW - margin, pageH - 46);
 
     // Left info
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...PDF_COLORS.MUTED);
     const leftText = opts?.documentTitle
@@ -281,7 +314,7 @@ export function drawBrandedFooters(doc: jsPDF, opts?: BrandedFooterOpts) {
     doc.text(leftText, margin, pageH - 32);
 
     // Center signature
-    doc.setFont("helvetica", "normal");
+    doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...PDF_COLORS.MUTED);
     doc.text("Underwritten on BuildOS.", pageW / 2, pageH - 32, { align: "center" });

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
@@ -6,6 +6,7 @@ import { EstimateExtras } from "@/components/estimate-extras";
 import { DeveloperMetrics } from "@/components/developer-metrics";
 import { EstimateAttach } from "@/components/estimate-attach";
 import { ScheduleTrigger } from "@/components/schedule-trigger";
+import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
 import * as React from "react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -29,6 +30,7 @@ import {
   Check,
   ChevronsUpDown,
   Paperclip,
+  CalendarDays,
 } from "lucide-react";
 import { exportEstimateToPdf, exportEstimateToExcel } from "@/lib/estimate-export";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -286,18 +288,46 @@ function EstimateDetail() {
   const isConstruction = estimate?.estimate_type === "construction";
 
   const { data: attachedDeal } = useQuery({
-    queryKey: ["attached-deal", estimateId, (estimate as any)?.deal_id],
-    enabled: !!(estimate as any)?.deal_id,
+    queryKey: ["attached-deal", estimateId, (estimate as any)?.deal_id, (estimate as any)?.project_id],
+    enabled: !!((estimate as any)?.deal_id || (estimate as any)?.project_id),
     queryFn: async () => {
+      let dealId = (estimate as any)?.deal_id;
+      if (!dealId && (estimate as any)?.project_id) {
+        const { data: proj } = await supabase
+          .from("projects")
+          .select("deal_id, source_deal_id")
+          .eq("id", (estimate as any).project_id)
+          .maybeSingle();
+        dealId = (proj as any)?.deal_id || (proj as any)?.source_deal_id || null;
+      }
+      if (!dealId) return null;
       const { data } = await supabase
         .from("deals")
-        .select("id, address, city, state")
-        .eq("id", (estimate as any).deal_id)
+        .select("id, address, city, state, max_buildable_sf, arv_estimate")
+        .eq("id", dealId)
         .maybeSingle();
       return data;
     },
   });
 
+  const resolvedDealId = (estimate as any)?.deal_id || attachedDeal?.id || null;
+
+  const { data: existingSchedule } = useQuery({
+    queryKey: ["schedule_by_estimate", estimateId],
+    enabled: !!estimateId,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("schedules")
+        .select("id, title")
+        .eq("estimate_id", estimateId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return data;
+    },
+  });
+
+  const [builderOpen, setBuilderOpen] = useState(false);
   const [activeSpineFilter, setActiveSpineFilter] = useState<string>("ALL");
 
   const groupKeyOf = (it: any) => resolveItemSpineCategory(it);
@@ -370,9 +400,8 @@ function EstimateDetail() {
     projected_remaining: true,
   });
 
-  // Tracking columns stay out of the way until the job starts spending — or until
-  // the user turns them on.
-  const [trackingOn, setTrackingOn] = useState(false);
+  // Tracking columns stay active so budget and cost tracking are visible by default
+  const [trackingOn, setTrackingOn] = useState(true);
   const [trackingTouched, setTrackingTouched] = useState(false);
   useEffect(() => {
     if (!trackingTouched && rollup.hasActivity) setTrackingOn(true);
@@ -571,7 +600,29 @@ function EstimateDetail() {
 
   return (
     <>
-      <TopBar title={estimate.name} />
+      <TopBar
+        title={estimate.name}
+        action={
+          existingSchedule ? (
+            <Link
+              to="/schedules/$scheduleId"
+              params={{ scheduleId: existingSchedule.id }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-display font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-lg hover:bg-emerald-500/30 transition shadow-sm"
+            >
+              <CalendarDays className="size-3.5 text-emerald-400" />
+              View Schedule →
+            </Link>
+          ) : (
+            <button
+              onClick={() => setBuilderOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-display font-bold uppercase tracking-wider bg-accent-yellow text-black hover:bg-accent-yellow/90 rounded-lg transition shadow-md shadow-accent-yellow/10"
+            >
+              <Sparkles className="size-3.5" />
+              Generate Schedule with Foreman
+            </button>
+          )
+        }
+      />
       <style>{`
         @media print {
           @page { margin: 14mm; size: letter portrait; }
@@ -595,7 +646,25 @@ function EstimateDetail() {
             LAST EDITED <span className="text-foreground">{fmtDate((estimate as any).updated_at)}</span>
             {editor?.display_name && <> BY <span className="text-foreground">{editor.display_name}</span></>}
           </span>
-          <div className="ml-auto no-print">
+          <div className="ml-auto no-print flex items-center gap-2">
+            {existingSchedule ? (
+              <Link
+                to="/schedules/$scheduleId"
+                params={{ scheduleId: existingSchedule.id }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-mono font-medium border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition"
+              >
+                <CalendarDays className="size-3.5 text-emerald-400" />
+                View Schedule →
+              </Link>
+            ) : (
+              <button
+                onClick={() => setBuilderOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-display font-bold uppercase tracking-wider bg-accent-yellow text-black hover:bg-accent-yellow/90 rounded-md transition shadow-xs"
+              >
+                <Sparkles className="size-3 mr-0.5" />
+                Generate Schedule
+              </button>
+            )}
             <EstimateAttach
               estimateId={estimateId}
               dealId={(estimate as any).deal_id ?? null}
@@ -619,48 +688,22 @@ function EstimateDetail() {
           </div>
         )}
 
-        {isConstruction && (
-          <DeveloperMetrics
-            key={`${estimateId}-${(estimate as any).deal_id ?? (estimate as any).project_id ?? "none"}`}
-            estimateId={estimateId}
-            items={items as never}
-            taxPct={Number(estimate.tax_pct ?? 0)}
-            marginPct={Number(estimate.margin_pct ?? 0)}
-            dealId={(estimate as any).deal_id ?? null}
-          />
-        )}
+        <DeveloperMetrics
+          key={`${estimateId}-${resolvedDealId ?? (estimate as any).project_id ?? "none"}`}
+          estimateId={estimateId}
+          items={localItems as never}
+          taxPct={Number(estimate.tax_pct ?? 0)}
+          marginPct={Number(estimate.margin_pct ?? 0)}
+          dealId={resolvedDealId}
+        />
 
-        {trackingOn ? (
-          <EstimateCostSummary
-            rollup={rollup}
-            revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
-            livingSf={(attachedDeal as any)?.living_area_sf || (estimate as any)?.living_area_sf}
-            marginPct={Number(estimate?.margin_pct || 0)}
-            projectId={(estimate as any)?.project_id}
-          />
-        ) : (
-          <div className="no-print bg-card/60 border border-dashed border-border rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-center gap-2.5">
-              <span className="rounded bg-primary/10 text-primary border border-primary/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider">
-                R6 · THE BUILD SHEET V1
-              </span>
-              <span className="text-xs text-muted-foreground">
-                Real-time Budget vs. Actuals, Net Variance, and Cost Tracking statement.
-              </span>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 text-xs font-mono font-semibold hover:bg-primary/10 hover:text-primary hover:border-primary/40"
-              onClick={() => {
-                setTrackingTouched(true);
-                setTrackingOn(true);
-              }}
-            >
-              <Layers className="size-3.5 mr-1.5 text-primary" /> View Cost Tracking (R6)
-            </Button>
-          </div>
-        )}
+        <EstimateCostSummary
+          rollup={rollup}
+          revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
+          livingSf={(attachedDeal as any)?.max_buildable_sf || (estimate as any)?.living_area_sf}
+          marginPct={Number(estimate?.margin_pct || 0)}
+          projectId={(estimate as any)?.project_id}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <Field label="Tax %" value={String(estimate.tax_pct)} onChange={(v) => updateEstimate({ tax_pct: Number(v) })} />
@@ -772,7 +815,7 @@ function EstimateDetail() {
           </div>
         </div>
 
-        {isConstruction && (() => {
+        {(() => {
           const high = items.filter((i: any) => i.benchmark_flag === "high").length;
           const low = items.filter((i: any) => i.benchmark_flag === "low").length;
           const inRange = items.filter((i: any) => i.benchmark_flag === "in_range").length;
@@ -1249,11 +1292,18 @@ function EstimateDetail() {
           <Row label="Grand Total" value={total} bold />
         </div>
 
-        <ScheduleTrigger estimateId={estimateId} />
+        <div id="estimate-schedule-trigger">
+          <ScheduleTrigger estimateId={estimateId} />
+        </div>
 
         <EstimateExtras estimateId={estimateId} estimate={estimate as never} />
       </div>
 
+      <ScheduleBuilderChat
+        open={builderOpen}
+        onOpenChange={setBuilderOpen}
+        preselectedEstimateId={estimateId}
+      />
     </>
   );
 }

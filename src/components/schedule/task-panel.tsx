@@ -32,6 +32,7 @@ import {
   type ValidationIssue,
   type ValidationOverride,
   type ValidationRuleId,
+  type ProjectModelContext,
 } from "@/lib/schedule-validation";
 
 type ChecklistItem = { id: string; text: string; done: boolean };
@@ -43,6 +44,8 @@ export function TaskPanel({
   categories,
   scheduleId,
   ownerId,
+  modelContext,
+  hasPhotosOrFiles: hasPhotosOrFilesProp,
   onClose,
   onPatch,
   onDatesChanged,
@@ -54,6 +57,8 @@ export function TaskPanel({
   categories: ScheduleCategory[];
   scheduleId: string;
   ownerId: string;
+  modelContext?: ProjectModelContext | null;
+  hasPhotosOrFiles?: boolean;
   onClose: () => void;
   onPatch: (id: string, patch: Partial<ScheduleTask>) => Promise<void>;
   onDatesChanged: (id: string, patch: { start_date?: string; duration_days?: number; end_date?: string }) => Promise<void>;
@@ -98,12 +103,13 @@ export function TaskPanel({
   });
 
   const hasPhotosOrFiles = useMemo(() => {
+    if (hasPhotosOrFilesProp) return true;
     return taskFiles.some(
       (f) =>
         f.mime_type?.startsWith("image/") ||
         /\.(jpe?g|png|webp|heic|pdf)$/i.test(f.file_name),
     );
-  }, [taskFiles]);
+  }, [taskFiles, hasPhotosOrFilesProp]);
 
   const [overridesTick, setOverridesTick] = useState(0);
   const [currentUserEmail, setCurrentUserEmail] = useState<string>("Authorized User");
@@ -128,8 +134,9 @@ export function TaskPanel({
       tasks,
       links,
       hasPhotosOrFiles,
+      modelContext,
     });
-  }, [t, tasks, links, hasPhotosOrFiles]);
+  }, [t, tasks, links, hasPhotosOrFiles, modelContext]);
 
   const activeIssues = useMemo(() => {
     return validationIssues.filter((i) => !overrides.some((o) => o.ruleId === i.ruleId));

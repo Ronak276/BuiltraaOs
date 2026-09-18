@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import {
   loadBuildOsLogo,
   downloadAndReturnPdfBlob,
+  createBrandedPdf,
 } from "@/lib/pdf-brand-template";
 import type { AgreementSection } from "@/lib/owners-rep-agreement";
 
@@ -56,7 +57,7 @@ export async function buildOwnersRepAgreementPdf(
   download: (filename?: string) => Blob;
   getBlob: () => Blob;
 }> {
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
   const pageW = doc.internal.pageSize.getWidth(); // 612
   const margin = 44;
   const contentW = pageW - margin * 2; // 524
