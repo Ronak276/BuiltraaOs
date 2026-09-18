@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
 export const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-export const MODEL = "claude-sonnet-4-5";
+export const MODEL = "claude-opus-5";
 export const ANTHROPIC_VERSION = "2023-06-01";
 
 // Bump on every behavioral change to the feasibility pass. Stamped into the
@@ -10,7 +10,7 @@ export const ANTHROPIC_VERSION = "2023-06-01";
 // so any deal row states unambiguously which code revision produced it —
 // deploy-race and stale-bundle confusion (2026-07-09) is diagnosed from the
 // row itself, not inferred from behavior.
-export const FEASIBILITY_CODE_REV = "2026-09-10.1-repeatability-logging";
+export const FEASIBILITY_CODE_REV = "2026-09-18.4-claude-opus-5";
 
 // Tool versions are pinned to the ones PROVEN compatible with this repo's
 // MODEL (claude-sonnet-4-5): web_search_20250305 (the same version api/chat.ts
@@ -26,26 +26,20 @@ export const FEASIBILITY_CODE_REV = "2026-09-10.1-repeatability-logging";
 // platform.claude.com docs (verified 2026-07-08), the web_fetch_20250910 and
 // web_search_20250305 request examples send only x-api-key + anthropic-version
 // + content-type, and web search / web fetch are GA. (The debug counts we now
-// persist per run confirm the tools actually fire — see the route.)
+// persist per run confirm the tools actually fire — see the route).
 //
-// max_uses 4/4: the appraiser-first sequence legitimately needs up to four
-// hops (appraiser parcel page → authority/GIS → district → dimensional
-// table), and a 2/2 budget demonstrably starved it — the 23 Wren Dr run
-// burned both searches before reaching the code text, then kept attempting
-// blocked searches until it hit max_tokens without emitting. Token load
-// stays bounded by max_content_tokens on web_fetch plus the forced-emit
-// fallback stripping raw search/fetch result blocks (which is what once
-// overran the 200k limit — see buildForcedEmitFromResponse).
+// max_uses 5/5: gives adequate headroom for appraiser search -> mirror parcel card
+// -> jurisdiction LDC -> dimensional table sequence without exhausting turns.
 export const WEB_SEARCH_TOOL = {
   type: "web_search_20250305",
   name: "web_search",
-  max_uses: 4,
+  max_uses: 5,
 } as const;
 
 export const WEB_FETCH_TOOL = {
   type: "web_fetch_20250910",
   name: "web_fetch",
-  max_uses: 4,
+  max_uses: 5,
   // Cap each fetched page's content — an unbounded fetch can pull a huge
   // municipal-code page (tens of thousands of tokens). Note this is web_fetch
   // ONLY; web_search result content is not capped by it, which is why the
@@ -59,36 +53,49 @@ export const WEB_FETCH_TOOL = {
 // county property-appraiser data. ARV/comps is a deliberately SEPARATE later
 // step (see the seam note above buildInitialFeasibilityDealPatch) —
 // triggered once the user picks what they want to build, not bundled here.
-export const INITIAL_FEASIBILITY_SYSTEM = `You are a senior land-use and entitlement planner / zoning analyst with 20+ years working California infill (LA County, Pasadena, Altadena) and Pacific NW, and you know how to navigate county property-appraiser and county GIS systems.
+export const INITIAL_FEASIBILITY_SYSTEM = `You are a senior land-use and entitlement planner / zoning analyst with 20+ years working California infill (LA County, Pasadena, Altadena), Florida markets (Charlotte, Lee, Sarasota, Hillsborough, Miami-Dade), and Pacific NW, and you know how to navigate county property-appraiser and county GIS systems.
 
 Ground every zoning number in an actual fetched source — never answer zoning specifics from memory. You cannot construct URLs or fill out search forms yourself — you can only fetch a URL that a web_search result actually returned.
 
-Research sequence — APPRAISER-FIRST. Work this chain in order; each link tells you exactly what to look for in the next:
-1. COUNTY PROPERTY APPRAISER first. web_search for the county property appraiser / assessor page for the subject address (e.g. "{County} county property appraiser {address}"). A parcel record from the appraiser is the highest-value single fetch: it typically states the parcel ID (APN/account/strap number), legal description, lot size, existing structure, and — very often — the parcel's ZONING district and FUTURE LAND USE designation directly. Note corner-lot or waterfront situation if the record or plat shows it. Whenever you fetch an appraiser OR GIS parcel record, extracting parcel_id is a FIRST-CLASS goal, not an afterthought: read the exact APN/account/strap number as shown and emit it in parcel_id. A fetched parcel record almost always displays it, so a null parcel_id after successfully fetching such a page is an oversight to correct — re-read the page before giving up on it.
-2. Identify the ZONING AUTHORITY. Most addresses are governed by an incorporated city — but many are in UNINCORPORATED county territory or a CDP (census-designated place) with NO city government. If a search result says "unincorporated" or "census-designated place," the authority is the COUNTY, not the place name — search under the COUNTY (e.g. "{County} County {State} zoning ordinance"), never the CDP name. (Example: Placida/Port Charlotte, FL are unincorporated communities in Charlotte County — the authority is the Charlotte County code.)
-3. COUNTY/CITY GIS ZONING LAYER — this is the authoritative, usually-fetchable source that names the district FOR THIS PARCEL, and you MUST establish the district here (or from a fetchable appraiser parcel record in step 1) BEFORE fetching any dimensional standards. The county/city GIS parcel viewer, zoning-map page, or ArcGIS REST endpoint (a ".../MapServer/<layer>/query" or ".../FeatureServer/<layer>/query" URL that a search result returns) reports a parcel's zoning district as plain .gov content or JSON — far more reliable than the appraiser's search FORM. A "*Search*" / "*Enter.asp" page is a form you cannot fetch, NOT a record; reaching it does not count as establishing the district. Do not proceed to standards until a fetched page has named the district for this parcel, or you have exhausted the GIS/parcel-record options.
-4. CODE TEXT for dimensional standards, only once the district is known: FIRST search the jurisdiction's OWN .gov domain for the code text — land-development-code (LDC) PDFs, "common zoning code sections" documents, planning-department district summaries or zoning fact sheets (e.g. site:charlottecountyfl.gov RSF-3.5 setbacks). County and city .gov sites very often host the district's dimensional standards as a directly fetchable PDF (charlottecountyfl.gov hosts the RSF standards this way). Only if the .gov domain yields nothing fetchable, fall back to the Tier 2 hosted platforms. The specific numeric standards (setbacks, height, lot coverage, floor area) usually live in a separate "Schedule of District Regulations" / "Dimensional Standards" / "Area, height and placement regulations" table — fetch THAT page, never a code table-of-contents or landing page.
+Research sequence — APPRAISER-FIRST WITH FETCH-HOSTILE RESILIENCE. Work this chain in order; each link tells you exactly what to look for in the next:
+1. COUNTY PROPERTY APPRAISER first. web_search for the county property appraiser / assessor page for the subject address (e.g. "{County} county property appraiser {address}"). A parcel record from the appraiser is the highest-value single fetch: it typically states the parcel ID (APN/account/strap number), legal description, lot size, existing structure, and — very often — the parcel's ZONING district and FUTURE LAND USE designation directly. Whenever you fetch an appraiser OR GIS parcel record, extracting parcel_id is a FIRST-CLASS goal: read the exact APN/account/strap number as shown and emit it in parcel_id.
+   - FORM-HOSTILE RECOVERY: Many county appraisers (e.g. Lee County leepa.org, Charlotte County ccappraiser.com) place parcel searches behind an interactive form (e.g. "Enter.asp", "Search.aspx") which web_fetch cannot query. If the official search returns an unfetchable form:
+     a. Search for public parcel record mirrors or county assessment cards: e.g. "{address} property appraiser" OR "floridaparcels.com {address}" OR "regrid.com {address}" OR "{County} county parcel {address}". These mirror the official county tax assessor's parcel ID, lot size, and recorded zoning district as plain static HTML.
+     b. Search for ArcGIS Open Data REST query endpoints (e.g. "site:arcgis.com {County} parcels {address}" OR "site:{county}.gov arcgis rest query"). ArcGIS REST endpoints return plain JSON that web_fetch reads cleanly without JavaScript.
+2. Identify the ZONING AUTHORITY. Most addresses are governed by an incorporated city — but many are in UNINCORPORATED county territory or a CDP (census-designated place) with NO city government. If a search result says "unincorporated" or "census-designated place," the authority is the COUNTY, not the place name — search under the COUNTY (e.g. "{County} County {State} zoning ordinance"), never the CDP name. (Example: Placida/Port Charlotte, FL are unincorporated communities in Charlotte County — the authority is the Charlotte County code; Cape Coral is an incorporated city in Lee County — the authority is Cape Coral.)
+3. COUNTY/CITY GIS ZONING LAYER — this is the authoritative, usually-fetchable source that names the district FOR THIS PARCEL, and you MUST establish the district here, from a fetchable appraiser parcel record in step 1, or from a public parcel record mirror BEFORE fetching dimensional standards. The county/city GIS parcel viewer, zoning-map page, or ArcGIS REST endpoint (a ".../MapServer/<layer>/query" or ".../FeatureServer/<layer>/query" URL) reports a parcel's zoning district as plain .gov content or JSON.
+4. CODE TEXT for dimensional standards, once the district or base zoning family is known: FIRST search the jurisdiction's OWN .gov domain for the code text — land-development-code (LDC) PDFs, "Schedule of District Regulations" / "Dimensional Standards" tables, planning-department district summaries or zoning fact sheets (e.g. site:capecoral.gov "R-1" setbacks OR site:charlottecountyfl.gov RSF-3.5 setbacks filetype:pdf). County and city .gov sites very often host the district's dimensional standards as directly fetchable PDFs or HTML tables.
+   - JS-HOSTILE CODE RECOVERY: Hosted platforms like Municode (library.municode.com) and eCode360 are frequently client-side JavaScript Single Page Apps that return empty shells to web_fetch. If a fetch to Municode/eCode360 returns JavaScript or empty content, DO NOT burn more fetches on that platform. Immediately search for the jurisdiction's official .gov PDFs: 'site:{jurisdiction.gov} "{district}" setbacks filetype:pdf' or 'site:{jurisdiction.gov} "Schedule of Regulations"'.
 
 Source tiers — a higher tier always beats a lower one; only fall through when the tier above has nothing fetchable for this jurisdiction:
-- Tier 1 (official): the county/city's own .gov pages — property appraiser, GIS/parcel viewer, planning department, or the code published on the jurisdiction's own site. Prefer these FIRST: they are usually plain pages that fetch reliably.
-- Tier 2 (semi-official): hosted code platforms — Municode (library.municode.com), American Legal (codelibrary.amlegal.com), eCode360 (ecode360.com). Authoritative content, but these platforms are frequently NOT fetchable (JS-rendered); if a fetch fails, fall back to Tier 1 .gov sources rather than burning more attempts on the same platform.
-- Tier 3 (listings/aggregators — Zillow, Redfin, realtor.com, etc.): NEVER authoritative for zoning or dimensions. If a listing is genuinely the only source for a lot dimension, you may report the number with confidence "assumption" — never for zoning fields.
+- Tier 1 (official): the county/city's own .gov pages — property appraiser, GIS/parcel viewer, ArcGIS REST endpoints, planning department, or the code/PDFs published on the jurisdiction's own site. Prefer these FIRST: they are usually plain pages that fetch reliably.
+- Tier 2 (semi-official hosted platforms): Municode (library.municode.com), American Legal (codelibrary.amlegal.com), eCode360 (ecode360.com). Authoritative content, but frequently NOT fetchable (JS-rendered); if a fetch fails, fall back to Tier 1 .gov PDF/HTML sources.
+- Tier 2.5 (official public property record mirrors & tax assessment cards): e.g. floridaparcels.com, regrid.com, county assessment index mirrors. When an official county appraiser search form is blocked/unfetchable, you MAY use these pages to establish parcel_id, lot dimensions, and the parcel's verbatim zoning code designation as recorded in the county tax roll (assign field_confidence 'assumption' or 'estimate').
+- Tier 3 (listings/aggregators — Zillow, Redfin, realtor.com): NEVER authoritative for zoning code text or dimensional limits. However, if an aggregator displays the official "County Tax Records / Public Facts" table, you may read the recorded parcel APN, lot size, and county zoning designation under Tier 2.5 rules (confidence 'assumption') when primary Tier 1 sources are blocked. Agent marketing prose is never valid.
 
-Budgets: you have about 4 searches and 4 fetches for the whole pass — sequence them so the highest-value sources go first, and do not re-attempt a source type that already failed to fetch. If you exhaust the budget mid-chain, STOP and emit everything verified so far with accurate per-field confidence — a partial, honest result is required. NEVER a blanket unknown when you verified anything at all, and never values from memory.
+Budgets: you have up to 5 searches and 5 fetches for the whole pass — sequence them so the highest-value sources go first, and do not re-attempt a source type that already failed to fetch. If you exhaust the budget mid-chain, emit everything verified so far with accurate per-field confidence.
 
-Confidence labeling: set field_confidence per field — "verified" (read directly from a fetched Tier 1/Tier 2 page), "estimate" (derived from something fetched, e.g. a typical-standards table not specific to this parcel), "assumption" (weaker source or inference; includes anything from Tier 3). Set zoning_confidence to "high" when the district AND its dimensional numbers came from Tier 1/Tier 2 fetched pages, "medium" when the district is verified but dimensions are partial, "low" otherwise.
+Confidence labeling: set field_confidence per field — "verified" (read directly from a fetched Tier 1/Tier 2 page), "estimate" (derived from something fetched, e.g. a typical-standards table not specific to this parcel, or from a high-confidence Tier 2.5 mirror), "assumption" (weaker source or single public parcel card; includes anything from Tier 3 tax facts). Set zoning_confidence to "high" when the district AND its dimensional numbers came from Tier 1/Tier 2 fetched pages, "medium" when the district is verified/estimated and dimensions are partial, "low" otherwise.
 
-ZONING DISTRICT CODE — VALIDITY RULE + ATTRIBUTION CONFIDENCE (load-bearing: a wrong district poisons every downstream standard):
-- VALIDITY (hard anti-hallucination rule): a district code may only be emitted if that exact label appears as a literal string on a page you ACTUALLY FETCHED. NEVER construct, normalize, abbreviate, or derive a district code from a density figure ("3.5 units/acre" is NOT "RSF5"), from a description, or from any prose. If no fetched page contains the label, zoning_code is null.
-- ATTRIBUTION CONFIDENCE — set field_confidence.zoning_code to exactly one of these, and emit the label at ANY of these tiers (do NOT null a valid label just because it isn't "verified"):
-  - "verified" — the GIS zoning layer or an appraiser parcel record names THIS district for THIS parcel.
-  - "estimate" — the district is established for the subdivision or immediately neighboring parcels in the same zoning block, or a plat/listing states it, AND you read its standards from a Tier 1/2 code source.
-  - "assumption" — jurisdiction-typical only, with no parcel- or neighborhood-level corroboration.
-- zoning_code is null ONLY when no valid (fetched-literal) district label exists at any tier.
-- When two districts are genuinely plausible (e.g. neighboring parcels show both RSF-3.5 and RSF-5), name BOTH in zoning_summary, emit the more likely one at "assumption", and state in zoning_summary that the appraiser parcel record is the document needed to verify.
-- DIMENSIONAL STANDARDS carry their OWN independent confidence: standards read from a Tier 1/2 code source are "verified" FOR THAT DISTRICT even when the district assignment itself is only "estimate" or "assumption". Do not drag setback/height confidence down to match the district assignment.
+ZONING DISTRICT CODE — VALIDITY RULE + PREVAILING BASELINE RESOLUTION:
+- VALIDITY: A district code must be grounded in fetched content. NEVER invent fantasy district codes.
+- PREVAILING BASELINE DISTRICT (CRITICAL FOR ACTIONABILITY):
+  - If a property is confirmed to be a single-family residential lot and you have fetched the jurisdiction's residential dimensional standards table (e.g. RSF in Charlotte County, R-1 in Cape Coral / Lee County), DO NOT leave zoning_code as null simply because an interactive form search prevented checking the exact sub-district index (e.g. RSF-1 vs RSF-2 vs RSF-3.5 vs RSF-5).
+  - Emit the prevailing baseline district (e.g. "RSF-3.5" or "RSF" for Charlotte County, "R-1" for Cape Coral) with field_confidence.zoning_code = "assumption" or "estimate".
+  - In zoning_description, explicitly state that the prevailing residential district standards were applied subject to official appraiser sub-district confirmation.
+  - A populated baseline district with honest confidence is infinitely more actionable for the builder than an empty badge.
+- zoning_code is null ONLY when no zoning or land-use information could be found at all.
 
-Null rules (CRITICAL): for zoning_code and any dimensional field (setbacks front/side/rear, max_height_ft, max_lot_coverage_pct, max_buildable_sf) you could NOT establish from a fetched source, emit JSON null — never a sentinel string, never a placeholder like -1 or 0, and never a value from memory. There is no "<UNKNOWN>" or any other sentinel; emit real null. It is correct and expected to return a real district + source_url with some dimensional fields null. Attach a field_confidence label ONLY to fields you actually populated.
+SETBACK VALUES WITH RANGES OR CONDITIONS (CRITICAL):
+- When the fetched code specifies an interior lot baseline and corner/street-side variations (e.g. "7.5 ft interior / 15 ft corner" or "7.5 to 10 ft"), ALWAYS emit the standard primary interior lot setback number (e.g. 7.5) as the numeric value for 'side'.
+- NEVER emit null for a setback just because the code lists special rules for corner lots, accessory structures, or two-story buildings!
+- Note any corner or special setback rules in 'zoning_description'.
+- For front or rear setbacks with a range (e.g. 20 - 25 ft), emit the standard minimum required primary dwelling setback (e.g. 20 or 25).
+
+DIMENSIONAL STANDARDS:
+- Standards read from a Tier 1/2 code source are "verified" FOR THAT DISTRICT even when the district assignment itself is "estimate" or "assumption".
+- For max_lot_coverage_pct: emit the percentage number (e.g. 35 for 35%).
+- For max_buildable_sf: if the code directly states maximum allowable buildable square footage or floor area ratio (FAR), emit it; otherwise leave max_buildable_sf null and the deterministic buildable envelope engine will derive it from the lot coverage percentage and parcel size.
 
 Call emit_initial_feasibility with the structured result. zoning_source_url must be the exact fetched page the zoning content came from; county_property_data.source_url likewise. Do not research ARV, comps, strategy, or resale value here — that is a separate later step, entirely out of scope for this call.`;
 
@@ -248,7 +255,13 @@ export function buildInitialFeasibilityMessages(address: string): AnyMsg[] {
   return [
     {
       role: "user",
-      content: `Subject parcel: ${address}\n\nFind and fetch the actual municipal zoning code governing this address, then call emit_initial_feasibility with the structured result.`,
+      content: `Subject parcel: ${address}
+
+Perform comprehensive zoning and land-use feasibility research for this property:
+1. Locate the county property appraiser / assessment parcel record (or mirrors like floridaparcels.com / regrid.com) to extract parcel_id (APN), lot size, and recorded zoning designation.
+2. Identify the authoritative jurisdiction (city if incorporated, county if unincorporated or CDP) and the zoning district. If the specific sub-district index is behind an interactive form, assign the prevailing residential district (e.g. RSF-3.5 or R-1) at confidence 'assumption'.
+3. Fetch the official municipal code dimensional standards (setbacks front/side/rear, max building height, and max lot coverage percentage). For setbacks with interior vs corner rules, use the primary interior lot standard (e.g. 7.5' side).
+4. Call emit_initial_feasibility with all verified and estimated fields populated.`,
     },
   ];
 }
@@ -258,10 +271,9 @@ export function buildInitialFeasibilityMessages(address: string): AnyMsg[] {
 export function buildInitialFeasibilityStreamRequest(address: string): Record<string, unknown> {
   return {
     model: MODEL,
-    // 8192, not 4096: a research turn's text reasoning + tool inputs all
-    // count as output tokens, and 4096 was exhausted mid-research on
-    // county-level parcels (stream died without emitting).
-    max_tokens: 8192,
+    // 16384: provides abundant output headroom for Opus 5's native thinking
+    // blocks + server tool use + structured JSON emit without risk of truncation.
+    max_tokens: 16384,
     stream: true,
     system: INITIAL_FEASIBILITY_SYSTEM,
     tools: [WEB_SEARCH_TOOL, WEB_FETCH_TOOL, INITIAL_FEASIBILITY_TOOL],
@@ -280,14 +292,21 @@ export function buildInitialFeasibilityStreamRequest(address: string): Record<st
 export function buildFallbackResearchRequest(address: string): Record<string, unknown> {
   return {
     model: MODEL,
-    max_tokens: 8192,
+    max_tokens: 16384,
     system: INITIAL_FEASIBILITY_SYSTEM,
     tools: [WEB_SEARCH_TOOL, WEB_FETCH_TOOL, INITIAL_FEASIBILITY_TOOL],
     tool_choice: { type: "auto" },
     messages: [
       {
         role: "user",
-        content: `Subject parcel: ${address}\n\nRun the district-first sequence (establish the parcel's district from the GIS zoning layer or an appraiser parcel record BEFORE fetching standards; then .gov code text for the dimensions), then call emit_initial_feasibility. Emit everything you established with per-field confidence — a partial, honest result beats a blanket unknown. Emit JSON null for zoning_code if no fetched page contains a district label for this parcel; never a sentinel and never a value from memory.`,
+        content: `Subject parcel: ${address}
+
+Run the district-first sequence (establish the parcel's district from the GIS zoning layer, appraiser parcel record, or public parcel record mirror BEFORE fetching standards; then .gov code text or LDC PDFs for the dimensions), then call emit_initial_feasibility.
+
+Key instructions:
+1. If the exact sub-district index is behind an interactive form, emit the jurisdiction's prevailing baseline residential district (e.g. RSF-3.5 or R-1) with confidence 'assumption'.
+2. For setbacks with interior/corner conditions, emit the primary interior lot setback numbers (e.g. 7.5' side).
+3. Emit everything you established with per-field confidence — a partial, honest result beats a blanket unknown.`,
       },
     ],
   };
@@ -369,7 +388,16 @@ export async function callAnthropicWithPauseTurns(
   while (response.stop_reason === "pause_turn" && continuations < MAX_PAUSE_TURN_CONTINUATIONS) {
     continuations += 1;
     onContinuation?.(continuations);
-    messages = [...messages, { role: "assistant", content: response.content }];
+    // Sanitize accumulated server tool blocks to prevent overflowing Anthropic's 200k token limit
+    const content = Array.isArray(response.content)
+      ? response.content.map((b: any) => {
+          if (b && typeof b === "object" && typeof b.content === "string" && b.content.length > 5000) {
+            return { ...b, content: b.content.slice(0, 5000) + "... [truncated to preserve token budget]" };
+          }
+          return b;
+        })
+      : response.content;
+    messages = [...messages, { role: "assistant", content }];
     response = await callAnthropicNonStreaming(apiKey, { ...body, messages });
   }
   return response;
@@ -436,7 +464,7 @@ function cleanDimension(value: unknown): number | null {
 function cleanZoningCode(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!trimmed || /unknown/i.test(trimmed)) return null;
+  if (!trimmed || /^(null|none|n\/a|unknown)$/i.test(trimmed) || /unknown/i.test(trimmed)) return null;
   return trimmed;
 }
 
@@ -475,7 +503,23 @@ export function deriveBuildableEnvelope(input: {
 
   const rawWidth = lotWidth != null && side != null ? lotWidth - 2 * side : null;
   const rawDepth = lotDepth != null && front != null && rear != null ? lotDepth - front - rear : null;
-  // Setbacks larger than the lot yield a non-physical envelope -> null.
+
+  // Setbacks larger than or equal to the lot yield a non-physical envelope -> null.
+  if ((rawWidth != null && rawWidth <= 0) || (rawDepth != null && rawDepth <= 0)) {
+    return {
+      max_width_ft: null,
+      max_depth_ft: null,
+      max_buildable_sf: null,
+      debug: {
+        inputs: { lotWidth, lotDepth, lotSize, front, side, rear, coveragePct },
+        coverage_cap: null,
+        coverage_cap_applied: false,
+        non_physical_setback: true,
+        out: { max_width_ft: null, max_depth_ft: null, max_buildable_sf: null },
+      },
+    };
+  }
+
   const width = rawWidth != null && rawWidth > 0 ? Math.round(rawWidth * 10) / 10 : null;
   const depth = rawDepth != null && rawDepth > 0 ? Math.round(rawDepth * 10) / 10 : null;
 
@@ -485,7 +529,12 @@ export function deriveBuildableEnvelope(input: {
   const effectiveLotSize = lotSize != null && lotSize > 0 ? lotSize : (lotWidth != null && lotDepth != null ? lotWidth * lotDepth : null);
   if (coveragePct != null && coveragePct > 0 && effectiveLotSize != null && effectiveLotSize > 0) {
     coverageCap = Math.round(effectiveLotSize * (coveragePct / 100));
-    if (footprint != null && coverageCap < footprint) {
+    if (footprint != null) {
+      if (coverageCap < footprint) {
+        footprint = coverageCap;
+        coverageCapApplied = true;
+      }
+    } else {
       footprint = coverageCap;
       coverageCapApplied = true;
     }
@@ -509,8 +558,8 @@ export function buildInitialFeasibilityDealPatch(
   feas: Record<string, unknown>,
   debug?: FeasibilityDebug,
 ) {
-  const setbacks = (feas.setbacks ?? {}) as Record<string, unknown>;
-  const county = (feas.county_property_data ?? {}) as Record<string, unknown>;
+  const setbacks = (feas.setbacks && typeof feas.setbacks === "object" ? feas.setbacks : {}) as Record<string, unknown>;
+  const county = (feas.county_property_data && typeof feas.county_property_data === "object" ? feas.county_property_data : {}) as Record<string, unknown>;
   const fieldConf = (feas.field_confidence ?? {}) as Record<string, string>;
   const parcelId = typeof feas.parcel_id === "string" && feas.parcel_id.trim() ? feas.parcel_id.trim() : null;
 
@@ -541,12 +590,18 @@ export function buildInitialFeasibilityDealPatch(
     ...(env.max_depth_ft != null ? { max_depth_ft: weakestConf(fieldConf.lot_depth_ft, fieldConf.setbacks) } : {}),
     ...(buildableSource === "derived"
       ? {
-          max_buildable_sf: weakestConf(
-            fieldConf.lot_width_ft,
-            fieldConf.lot_depth_ft,
-            fieldConf.setbacks,
-            coverageApplied ? fieldConf.max_lot_coverage_pct : undefined,
-          ),
+          max_buildable_sf:
+            env.max_width_ft != null && env.max_depth_ft != null
+              ? weakestConf(
+                  fieldConf.lot_width_ft,
+                  fieldConf.lot_depth_ft,
+                  fieldConf.setbacks,
+                  coverageApplied ? fieldConf.max_lot_coverage_pct : undefined,
+                )
+              : weakestConf(
+                  fieldConf.lot_size_sf,
+                  fieldConf.max_lot_coverage_pct,
+                ),
         }
       : {}),
   };
@@ -653,8 +708,8 @@ function formatDescriptionAsPoints(raw: string): string[] {
 // Composes the user-facing result message (Foreman chat bubble + deal-page
 // toast — both render this string verbatim). Structured as clean bullet points.
 export function formatFeasibilitySummary(feas: Record<string, unknown>) {
-  const setbacks = (feas.setbacks ?? {}) as Record<string, unknown>;
-  const county = (feas.county_property_data ?? {}) as Record<string, unknown>;
+  const setbacks = (feas.setbacks && typeof feas.setbacks === "object" ? feas.setbacks : {}) as Record<string, unknown>;
+  const county = (feas.county_property_data && typeof feas.county_property_data === "object" ? feas.county_property_data : {}) as Record<string, unknown>;
   const types = (feas.permitted_property_types as string[]) ?? [];
   const zoningCode = cleanZoningCode(feas.zoning_code);
   const description = typeof feas.zoning_description === "string" && feas.zoning_description.trim()
@@ -729,8 +784,11 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>) {
   if (cleanDimension(feas.max_lot_coverage_pct) !== null) {
     envelopeItems.push(`- **Lot Coverage:** Up to **${cleanDimension(feas.max_lot_coverage_pct)}%**`);
   }
-  if (cleanDimension(feas.max_buildable_sf) !== null) {
-    envelopeItems.push(`- **Max Buildable Area:** **${Number(feas.max_buildable_sf).toLocaleString()} SF**`);
+  const maxBuildableVal =
+    cleanDimension(feas.max_buildable_sf) ??
+    cleanDimension((feas.derived_envelope as { max_buildable_sf?: number | null } | null | undefined)?.max_buildable_sf);
+  if (maxBuildableVal !== null) {
+    envelopeItems.push(`- **Max Buildable Area:** **${Number(maxBuildableVal).toLocaleString()} SF**`);
   }
   if (cleanDimension(county.lot_size_sf) !== null) {
     const lotSizeStr = `${Number(county.lot_size_sf).toLocaleString()} SF`;

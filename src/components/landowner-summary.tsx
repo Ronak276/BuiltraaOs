@@ -418,7 +418,7 @@ type FeasibilityBlob = {
 function friendlyZoning(code: string | null | undefined): string {
   if (!code) return "your neighborhood";
   const c = code.toUpperCase();
-  if (c.startsWith("R-1") || c === "R1" || c === "RSF") return "a single-family neighborhood";
+  if (c.startsWith("R-1") || c === "R1" || c.startsWith("RSF") || c.startsWith("SFR") || c === "SF") return "a single-family neighborhood";
   if (c.startsWith("R-2") || c === "R2") return "a two-family / duplex zone";
   if (c.startsWith("R-3") || c === "R3") return "a small multifamily zone";
   if (c.startsWith("R-4") || c === "R4") return "a multifamily zone";

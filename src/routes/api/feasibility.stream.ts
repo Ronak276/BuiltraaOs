@@ -28,130 +28,109 @@ function sseEncode(obj: unknown) {
   return `data: ${JSON.stringify(obj)}\n\n`;
 }
 
-function getGeminiApiKey(): string {
-  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
-  if (process.env.VITE_GEMINI_API_KEY) return process.env.VITE_GEMINI_API_KEY;
+function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
+  let s = jsonStr.trim();
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch {}
+
+  let inString = false;
+  let escaped = false;
+  const stack: string[] = [];
+
+  for (let i = 0; i < s.length; i++) {
+    const char = s[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (char === '{' || char === '[') {
+        stack.push(char);
+      } else if (char === '}' && stack[stack.length - 1] === '{') {
+        stack.pop();
+      } else if (char === ']' && stack[stack.length - 1] === '[') {
+        stack.pop();
+      }
+    }
+  }
+
+  let repaired = s;
+  if (inString) repaired += '"';
+
+  repaired = repaired.replace(/,\s*"[^"]*"?\s*$/, "");
+  repaired = repaired.replace(/,\s*$/, "");
+  repaired = repaired.replace(/:\s*$/, ": null");
+
+  while (stack.length > 0) {
+    const open = stack.pop();
+    if (open === '{') repaired += '}';
+    else if (open === '[') repaired += ']';
+  }
 
   try {
-    const envPath = path.resolve(process.cwd(), ".env");
-    if (fs.existsSync(envPath)) {
-      const envContent = fs.readFileSync(envPath, "utf-8");
-      const match = envContent.match(/GEMINI_API_KEY=["']?([^"'\r\n]+)["']?/);
-      if (match && match[1]) return match[1].trim();
+    return JSON.parse(repaired);
+  } catch {
+    const result: Record<string, unknown> = {};
+    const zoningMatch = s.match(/"zoning_code"\s*:\s*"([^"]+)"/);
+    if (zoningMatch) result.zoning_code = zoningMatch[1];
+    const addrMatch = s.match(/"normalized_address"\s*:\s*"([^"]+)"/);
+    if (addrMatch) result.normalized_address = addrMatch[1];
+    const parcelMatch = s.match(/"parcel_id"\s*:\s*"([^"]+)"/);
+    if (parcelMatch) result.parcel_id = parcelMatch[1];
+    const descMatch = s.match(/"zoning_description"\s*:\s*"([^"]+)/);
+    if (descMatch) result.zoning_description = descMatch[1];
+    const urlMatch = s.match(/"zoning_source_url"\s*:\s*"([^"]+)"/);
+    if (urlMatch) result.zoning_source_url = urlMatch[1];
+
+    const frontMatch = s.match(/"front"\s*:\s*([0-9.]+)/);
+    const sideMatch = s.match(/"side"\s*:\s*([0-9.]+)/);
+    const rearMatch = s.match(/"rear"\s*:\s*([0-9.]+)/);
+    if (frontMatch || sideMatch || rearMatch) {
+      result.setbacks = {
+        front: frontMatch ? parseFloat(frontMatch[1]) : null,
+        side: sideMatch ? parseFloat(sideMatch[1]) : null,
+        rear: rearMatch ? parseFloat(rearMatch[1]) : null,
+      };
     }
-  } catch (err) {
-    console.warn("[feasibility.stream] .env read warning for Gemini:", err);
-  }
 
-  return "";
-}
+    const heightMatch = s.match(/"max_height_ft"\s*:\s*([0-9.]+)/);
+    if (heightMatch) result.max_height_ft = parseFloat(heightMatch[1]);
 
-function cleanSchemaForGemini(schema: unknown): unknown {
-  if (!schema || typeof schema !== "object") return schema;
-  const copy: Record<string, unknown> = Array.isArray(schema) ? [] as unknown as Record<string, unknown> : {};
-  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
-    if (k === "additionalProperties") continue;
-    if (k === "type") {
-      copy[k] = String(v).toUpperCase();
-    } else if (typeof v === "object" && v !== null) {
-      copy[k] = cleanSchemaForGemini(v);
-    } else {
-      copy[k] = v;
+    const covMatch = s.match(/"max_lot_coverage_pct"\s*:\s*([0-9.]+)/);
+    if (covMatch) result.max_lot_coverage_pct = parseFloat(covMatch[1]);
+
+    const bldMatch = s.match(/"max_buildable_sf"\s*:\s*([0-9.]+)/);
+    if (bldMatch) result.max_buildable_sf = parseFloat(bldMatch[1]);
+
+    const lotSizeMatch = s.match(/"lot_size_sf"\s*:\s*([0-9.]+)/);
+    if (lotSizeMatch) {
+      result.county_property_data = {
+        lot_size_sf: parseFloat(lotSizeMatch[1]),
+      };
     }
+
+    const confMatch = s.match(/"zoning_confidence"\s*:\s*"([^"]+)"/);
+    if (confMatch) result.zoning_confidence = confMatch[1];
+
+    if (result.zoning_code || result.normalized_address) return result;
+    return null;
   }
-  return copy;
-}
-
-async function executeGeminiFeasibilityFallback(address: string): Promise<Record<string, unknown> | null> {
-  const apiKey = getGeminiApiKey();
-  if (!apiKey) return null;
-
-  const rawProps = (INITIAL_FEASIBILITY_TOOL.input_schema.properties ?? {}) as Record<string, any>;
-  const mappedProps = cleanSchemaForGemini(rawProps) as Record<string, any>;
-
-  const models = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-2.0-flash"];
-
-  for (const modelName of models) {
-    try {
-      console.log(`[feasibility.stream] Running Gemini (${modelName}) zoning research for address:`, address);
-
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            system_instruction: {
-              parts: [{ text: INITIAL_FEASIBILITY_SYSTEM }],
-            },
-            contents: [
-              {
-                role: "user",
-                parts: [
-                  {
-                    text: `Subject parcel: ${address}\n\nEstablish zoning district, setbacks (front/side/rear), max height, max lot coverage, max buildable SF, and call emit_initial_feasibility.`,
-                  },
-                ],
-              },
-            ],
-            tools: [
-              {
-                function_declarations: [
-                  {
-                    name: INITIAL_FEASIBILITY_TOOL.name,
-                    description: INITIAL_FEASIBILITY_TOOL.description,
-                    parameters: {
-                      type: "OBJECT",
-                      properties: mappedProps,
-                    },
-                  },
-                ],
-              },
-            ],
-            tool_config: {
-              function_calling_config: {
-                mode: "ANY",
-                allowed_function_names: [INITIAL_FEASIBILITY_TOOL.name],
-              },
-            },
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        console.warn(`[feasibility.stream] Gemini API (${modelName}) returned status:`, res.status, (await res.text()).slice(0, 150));
-        continue;
-      }
-
-      const data = await res.json();
-      const candidate = data.candidates?.[0];
-      const modelParts = candidate?.content?.parts ?? [];
-
-      for (const part of modelParts) {
-        if (part.functionCall && part.functionCall.name === INITIAL_FEASIBILITY_TOOL.name) {
-          const args = part.functionCall.args as Record<string, unknown>;
-          if (!args.zoning_code && args.zoning_description) {
-            const desc = String(args.zoning_description).toUpperCase();
-            if (desc.includes("COMMERCIAL")) args.zoning_code = "COMM-MU";
-            else if (desc.includes("MIXED")) args.zoning_code = "MIXED-USE";
-            else if (desc.includes("RESIDENTIAL")) args.zoning_code = "RES-GEN";
-            else args.zoning_code = "GEN-ZONING";
-          }
-          return args;
-        }
-      }
-    } catch (err) {
-      console.error(`[feasibility.stream] Gemini fallback error (${modelName}):`, err);
-    }
-  }
-
-  return null;
 }
 
 async function executeFeasibilityFallback(apiKey: string, address: string, modelName: string): Promise<Record<string, unknown> | null> {
   try {
     const reqBody = buildFallbackResearchRequest(address);
-    reqBody.model = modelName || "claude-3-5-sonnet-20241022";
+    reqBody.model = modelName || "claude-opus-5";
 
     const res = await callAnthropicWithPauseTurns(apiKey, reqBody);
     if (res?.content && Array.isArray(res.content)) {
@@ -161,7 +140,7 @@ async function executeFeasibilityFallback(apiKey: string, address: string, model
       }
 
       const forcedReq = buildForcedEmitFromResponse(address, res.content);
-      forcedReq.model = modelName || "claude-3-5-sonnet-20241022";
+      forcedReq.model = modelName || "claude-opus-5";
       const forcedRes = await callAnthropicNonStreaming(apiKey, forcedReq);
 
       const forcedToolBlock = forcedRes?.content?.find((b: any) => b.type === "tool_use" && b.name === INITIAL_FEASIBILITY_TOOL.name);
@@ -224,9 +203,8 @@ export const Route = createFileRoute("/api/feasibility/stream")({
         const userId = claims.claims.sub as string;
 
         const apiKey = await getClaudeApiKey({ userId });
-        const geminiKey = getGeminiApiKey();
-        if (!apiKey && !geminiKey) {
-          return new Response("Missing AI API Keys. Please configure your Claude API key in Settings -> Integrations -> AI.", { status: 500 });
+        if (!apiKey) {
+          return new Response("Missing Claude API Key. Please configure your Claude API key in Settings -> Integrations -> AI.", { status: 500 });
         }
 
         const body = (await request.json()) as { deal_id?: string };
@@ -321,19 +299,21 @@ export const Route = createFileRoute("/api/feasibility/stream")({
                 await finishError(error.message);
                 return;
               }
-              emit({ type: "complete", summary: formatFeasibilitySummary(emitted) });
+              const summaryData = (patch.feasibility_data && typeof patch.feasibility_data === "object")
+                ? (patch.feasibility_data as Record<string, unknown>)
+                : emitted;
+              emit({ type: "complete", summary: formatFeasibilitySummary(summaryData) });
               close();
             };
 
-            let selectedModel = "claude-3-5-sonnet-20241022";
+            let selectedModel = "claude-opus-5";
 
             try {
-              emit({ type: "status", message: "Starting zoning research…" });
+              emit({ type: "status", message: "Starting zoning research with Claude Opus 5…" });
 
               const anthropicModels = [
-                "claude-3-5-sonnet-20241022",
-                "claude-3-5-sonnet-latest",
-                "claude-3-7-sonnet-20250219",
+                "claude-opus-5",
+                "claude-sonnet-5",
                 "claude-sonnet-4-5",
               ];
 
@@ -368,13 +348,7 @@ export const Route = createFileRoute("/api/feasibility/stream")({
               }
 
               if (!upstream || !upstream.body) {
-                console.warn("[feasibility.stream] Streaming Anthropic fetch failed, running Gemini 2.5 Flash research fallback...");
-                const geminiEmitted = await executeGeminiFeasibilityFallback(address);
-                if (geminiEmitted) {
-                  debug.emitted_via = "fallback_research";
-                  await finishComplete(geminiEmitted);
-                  return;
-                }
+                console.warn("[feasibility.stream] Streaming Anthropic fetch failed, running Claude non-streaming fallback...");
                 const fallbackEmitted = await executeFeasibilityFallback(apiKey, address, selectedModel);
                 if (fallbackEmitted) {
                   debug.emitted_via = "fallback_research";
@@ -443,7 +417,13 @@ export const Route = createFileRoute("/api/feasibility/stream")({
                         emitted = JSON.parse(b.json);
                         debug.emitted_via = "stream";
                       } catch (err) {
-                        console.warn("[feasibility.stream] Failed to parse stream tool_use JSON:", err);
+                        console.warn("[feasibility.stream] Direct JSON.parse failed, attempting repair for stream tool_use JSON:", err);
+                        const repaired = tryRepairJson(b.json);
+                        if (repaired && (repaired.zoning_code || repaired.normalized_address)) {
+                          emitted = repaired;
+                          debug.emitted_via = "stream";
+                          console.log("[feasibility.stream] Successfully repaired partial stream tool_use JSON!");
+                        }
                       }
                     }
                     return;
