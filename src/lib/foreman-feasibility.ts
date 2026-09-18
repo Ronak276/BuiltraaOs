@@ -743,7 +743,7 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>) {
     return lines.join("\n");
   }
 
-  const dim = (value: unknown, suffix = "′") => {
+  const dim = (value: unknown, suffix = "'") => {
     const n = cleanDimension(value);
     return n === null ? null : `${n}${suffix}`;
   };

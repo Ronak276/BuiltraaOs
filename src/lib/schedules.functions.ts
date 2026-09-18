@@ -586,7 +586,7 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
       }
 
       // Fetch estimate items for detailed scope, costs and CSI categories
-      const { data: items } = await supabase
+      const { data: items } = await (supabase as any)
         .from("estimate_items")
         .select("category_name, description, quantity, unit, cost")
         .eq("estimate_id", estimateId)
@@ -594,7 +594,7 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
       if (items && items.length > 0) {
         const catSet = new Set<string>();
         const sampleScope: string[] = [];
-        for (const it of items) {
+        for (const it of (items as any[])) {
           if (it.category_name) catSet.add(String(it.category_name));
           if (sampleScope.length < 15 && it.description) {
             sampleScope.push(`  - ${it.description}${it.cost ? ` ($${it.cost})` : ""}`);
@@ -627,16 +627,16 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
       }
 
       // Pull any prior daily logs or conversation notes for this deal ONLY
-      const { data: dealLogs } = await supabase
+      const { data: dealLogs } = await (supabase as any)
         .from("daily_logs")
         .select("summary, notes")
         .eq("deal_id", dealId)
         .order("created_at", { ascending: false })
         .limit(3);
       if (dealLogs && dealLogs.length > 0) {
-        const logNotes = dealLogs.map((l) => l.summary || l.notes).filter(Boolean);
+        const logNotes = (dealLogs as any[]).map((l: any) => l.summary || l.notes).filter(Boolean);
         if (logNotes.length > 0) {
-          contextLines.push(`Prior Deal Notes & History:\n${logNotes.map((n) => `  - ${n}`).join("\n")}`);
+          contextLines.push(`Prior Deal Notes & History:\n${logNotes.map((n: string) => `  - ${n}`).join("\n")}`);
         }
       }
     }
