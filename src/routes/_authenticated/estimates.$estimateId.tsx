@@ -607,9 +607,9 @@ function EstimateDetail() {
             <Link
               to="/schedules/$scheduleId"
               params={{ scheduleId: existingSchedule.id }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-display font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-lg hover:bg-emerald-500/30 transition shadow-sm"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-display font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition shadow-sm"
             >
-              <CalendarDays className="size-3.5 text-emerald-400" />
+              <CalendarDays className="size-3.5 text-white" />
               View Schedule →
             </Link>
           ) : (
@@ -651,9 +651,9 @@ function EstimateDetail() {
               <Link
                 to="/schedules/$scheduleId"
                 params={{ scheduleId: existingSchedule.id }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-mono font-medium border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition"
               >
-                <CalendarDays className="size-3.5 text-emerald-400" />
+                <CalendarDays className="size-3 text-emerald-600 dark:text-emerald-400" />
                 View Schedule →
               </Link>
             ) : (

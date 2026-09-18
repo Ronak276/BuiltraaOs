@@ -94,7 +94,7 @@ export function ScheduleTrigger({
             <Link
               to="/schedules/$scheduleId"
               params={{ scheduleId: existing.id }}
-              className="inline-flex items-center gap-1.5 text-xs font-mono uppercase bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded transition"
+              className="inline-flex items-center gap-1.5 text-xs font-mono font-medium uppercase bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded transition"
             >
               Open Schedule →
             </Link>
