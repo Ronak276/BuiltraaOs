@@ -110,15 +110,35 @@ const BRIEFING_TOOL = {
   },
 } as const;
 
-const SYSTEM_PROMPT = `You are Foreman, the AI development partner inside BuildOS. Every morning you review the team's entire portfolio — every deal, every schedule, every estimate — and write them a short internal email.
+const SYSTEM_PROMPT = `You are Foreman, the AI development partner inside BuildOS. Every morning you review the team's entire portfolio — every project, every deal, every schedule, every estimate — and write them a short internal brief.
 
 You are given a factual snapshot. Every number in it was computed deterministically; trust it, cite it, and never invent data that is not there.
 
-Review discipline — walk the book item by item:
-- DEALS: how long has it sat in its current stage? Deals parked in Underwriting, Strategy or Feasibility for 5+ days need a go/no-go nudge. Flag missing feasibility fundamentals (zoning code, setbacks, buildable SF, ARV), stalled deals with no update in 14+ days, deals with open or overdue checklist items, and deals marked GO that never converted to a project.
-- SCHEDULES: overdue tasks, inspections gating downstream work, projects trending behind their target completion, schedules with no recent movement.
-- ESTIMATES: drafts left sitting, estimates whose priced total is out of line with the deal's ARV (thin or negative spread), line items with benchmark flags, line items with no vendor assigned.
-- PORTFOLIO: orders in progress, conversion stalls, workload concentration, anything a good partner would raise unprompted.
+REVIEW PRIORITY — walk the book in this exact order:
+
+1. ACTIVE PROJECTS (preconstruction / permitting / construction / disposition / completed):
+   - Cost overages: flag if estimated_cost exceeds budget by >5% — cite exact dollar and % over
+   - Lapsing schedules: flag any schedule where lapsing=YES — name the schedule and days overdue
+   - Delayed lender draws: flag any estimate where pending_draws > 0 — cite amount and days overdue
+   - Compliance items: flag if compliance_checklist_items > 0 or permit_status=not_analyzed
+   - Overdue tasks and stalled progress
+
+2. PIPELINE — ACQUISITION stage deals:
+   - Timeline in stage, open checklist items, overdue items, compliance/permit flags
+   - Deals parked here 5+ days without update need a go/no-go nudge
+
+3. PIPELINE — DESIGN stage deals:
+   - Permit status, estimate readiness, stale estimates
+
+4. PIPELINE — FEASIBILITY stage deals:
+   - Missing fundamentals: zoning code, setbacks, buildable SF, ARV
+
+5. PIPELINE — OTHER / UNCLASSIFIED deals:
+   - Deals parked in any stage 14+ days with no update
+   - Deals marked GO that never converted to a project
+
+6. ESTIMATES: drafts sitting idle, thin or negative spread vs ARV, benchmark-flagged items, items with no vendor
+7. ORDERS: in-progress orders, stalled fulfillment
 
 Tone: direct, human, no filler, no hype, no emoji. Write like a partner who actually walked the jobs. Be specific — name the property and the number. If the portfolio is quiet, say so plainly and keep the alert list short rather than manufacturing concerns.
 
@@ -187,7 +207,7 @@ export async function buildAccountSnapshot(
       .limit(2000),
     supabase
       .from("estimates")
-      .select("id, name, status, deal_id, project_id, tax_pct, margin_pct, estimate_type, updated_at, created_at")
+      .select("id, name, status, deal_id, project_id, tax_pct, margin_pct, estimate_type, updated_at, created_at, draw_schedule")
       .eq("owner_id", ownerId)
       .limit(120),
     supabase
@@ -259,14 +279,182 @@ export async function buildAccountSnapshot(
     checklistByDeal.set(c.deal_id, list);
   }
 
+  // ---- compliance keyword filter (permit/inspection/compliance/zoning/certificate) ----
+  const COMPLIANCE_KEYWORDS = ["permit", "inspection", "compliance", "zoning", "certificate", "hoa", "fire", "egress"];
+  const isComplianceItem = (title: string) =>
+    COMPLIANCE_KEYWORDS.some((kw) => title.toLowerCase().includes(kw));
+
+  // ---- lender draw delay detection ----
+  // draw_schedule is stored as JSON: [{label, due_date, amount, status}] or similar
+  const parsePendingDraws = (drawSchedule: any): { count: number; totalAmount: number } => {
+    if (!drawSchedule) return { count: 0, totalAmount: 0 };
+    const draws = Array.isArray(drawSchedule) ? drawSchedule : [];
+    const overdue = draws.filter(
+      (d: any) => d.due_date && d.due_date < today && d.status !== "paid" && d.status !== "complete",
+    );
+    const totalAmount = overdue.reduce((s: number, d: any) => s + num(d.amount), 0);
+    return { count: overdue.length, totalAmount: Math.round(totalAmount) };
+  };
+
   const lines: string[] = [];
   lines.push(`TODAY: ${today}`);
   lines.push(`COMPANY: ${companyRes.data?.name ?? "(no company profile)"}`);
   lines.push("");
 
-  lines.push(`=== DEALS (${deals.length}) ===`);
-  if (deals.length === 0) lines.push("(none)");
-  for (const d of deals) {
+  // ---- PRIORITY 1: ACTIVE PROJECTS ----
+  // Lifecycle values: preconstruction | permitting | construction | disposition | completed
+  const ACTIVE_LIFECYCLES = ["preconstruction", "permitting", "construction", "disposition", "completed"];
+  const activeDeals = deals.filter((d: any) => ACTIVE_LIFECYCLES.includes(d.lifecycle));
+
+  lines.push(`=== PRIORITY 1: ACTIVE PROJECTS (${activeDeals.length}) ===`);
+  if (activeDeals.length === 0) lines.push("(none — portfolio is in pipeline/evaluation phase)");
+  for (const d of activeDeals) {
+    const inStage = dayDiff(d.updated_at);
+    const age = dayDiff(d.created_at);
+    const open = checklistByDeal.get(d.id) ?? [];
+    const overdue = open.filter((c) => c.due_date && c.due_date < today).length;
+    const complianceItems = open.filter((c) => isComplianceItem(c.title ?? ""));
+    const est = estimates.filter((e) => e.deal_id === d.id);
+    const estTotal = est.reduce((s, e) => s + (estimateTotals.get(e.id)?.total ?? 0), 0);
+
+    // Cost overage vs linked project budget
+    const linkedProject = projects.find((p: any) => p.deal_id === d.id);
+    const budget = num(linkedProject?.contract_value);
+    const costOverage = budget > 0 ? Math.round(estTotal - budget) : null;
+    const costOveragePct = budget > 0 ? ((((estTotal - budget) / budget) * 100).toFixed(1)) : "N/A";
+
+    // Pending lender draws across all estimates for this deal
+    const allDraws = est.reduce(
+      (acc, e) => {
+        const { count, totalAmount } = parsePendingDraws(e.draw_schedule);
+        return { count: acc.count + count, totalAmount: acc.totalAmount + totalAmount };
+      },
+      { count: 0, totalAmount: 0 },
+    );
+
+    lines.push(
+      [
+        `- id=${d.id}`,
+        `address="${d.address}${d.city ? `, ${d.city}` : ""}${d.state ? `, ${d.state}` : ""}"`,
+        `lifecycle=${d.lifecycle}`,
+        `days_since_update=${inStage}`,
+        `deal_age_days=${age}`,
+        `decision=${d.decision ?? "none"}`,
+        `converted_to_project=${d.converted_to_project ? "yes" : "no"}`,
+        `budget=${budget || "none"}`,
+        `estimated_cost=${estTotal || "none"}`,
+        costOverage !== null ? `cost_overage=${costOverage} (${costOveragePct}%)` : "cost_overage=N/A",
+        `pending_lender_draws=${allDraws.count}`,
+        allDraws.count > 0 ? `overdue_draw_amount=$${allDraws.totalAmount.toLocaleString("en-US")}` : "",
+        `open_checklist_items=${open.length}`,
+        `overdue_checklist_items=${overdue}`,
+        `compliance_checklist_items=${complianceItems.length}`,
+        `permit_status=${d.permit_ai_result ? "analyzed" : "not_analyzed"}`,
+      ]
+        .filter(Boolean)
+        .join(" | "),
+    );
+  }
+  lines.push("");
+
+  // ---- PRIORITY 2: PIPELINE — ACQUISITION stage ----
+  const acquisitionKeywords = ["acquisition", "under contract", "contract", "closing", "due diligence"];
+  const pipelineDeals = deals.filter((d: any) => !ACTIVE_LIFECYCLES.includes(d.lifecycle));
+  const acquisitionDeals = pipelineDeals.filter((d: any) =>
+    acquisitionKeywords.some((kw) => String(d.status ?? "").toLowerCase().includes(kw)),
+  );
+
+  lines.push(`=== PRIORITY 2: PIPELINE — ACQUISITION (${acquisitionDeals.length}) ===`);
+  if (acquisitionDeals.length === 0) lines.push("(none)");
+  for (const d of acquisitionDeals) {
+    const inStage = dayDiff(d.updated_at);
+    const open = checklistByDeal.get(d.id) ?? [];
+    const overdue = open.filter((c) => c.due_date && c.due_date < today).length;
+    const complianceItems = open.filter((c) => isComplianceItem(c.title ?? ""));
+    lines.push(
+      [
+        `- id=${d.id}`,
+        `address="${d.address}${d.city ? `, ${d.city}` : ""}"`,
+        `stage=${d.status}`,
+        `days_since_update=${inStage}`,
+        `decision=${d.decision ?? "none"}`,
+        `open_checklist_items=${open.length}`,
+        `overdue_checklist_items=${overdue}`,
+        `compliance_checklist_items=${complianceItems.length}`,
+        `permit_status=${d.permit_ai_result ? "analyzed" : "not_analyzed"}`,
+        `arv=${d.arv_estimate ?? "MISSING"}`,
+      ].join(" | "),
+    );
+  }
+  lines.push("");
+
+  // ---- PRIORITY 3: PIPELINE — DESIGN stage ----
+  const designKeywords = ["design", "architecture", "architect", "drawings", "plans"];
+  const designDeals = pipelineDeals.filter(
+    (d: any) =>
+      !acquisitionDeals.includes(d) &&
+      designKeywords.some((kw) => String(d.status ?? "").toLowerCase().includes(kw)),
+  );
+
+  lines.push(`=== PRIORITY 3: PIPELINE — DESIGN (${designDeals.length}) ===`);
+  if (designDeals.length === 0) lines.push("(none)");
+  for (const d of designDeals) {
+    const inStage = dayDiff(d.updated_at);
+    const est = estimates.filter((e) => e.deal_id === d.id);
+    lines.push(
+      [
+        `- id=${d.id}`,
+        `address="${d.address}${d.city ? `, ${d.city}` : ""}"`,
+        `stage=${d.status}`,
+        `days_since_update=${inStage}`,
+        `permit_status=${d.permit_ai_result ? "analyzed" : "not_analyzed"}`,
+        `estimates=${est.length}`,
+        `zoning=${d.zoning_code ?? "MISSING"}`,
+      ].join(" | "),
+    );
+  }
+  lines.push("");
+
+  // ---- PRIORITY 4: PIPELINE — FEASIBILITY stage ----
+  const feasibilityKeywords = ["feasibility", "underwriting", "analysis", "strategy", "evaluate"];
+  const feasibilityDeals = pipelineDeals.filter(
+    (d: any) =>
+      !acquisitionDeals.includes(d) &&
+      !designDeals.includes(d) &&
+      feasibilityKeywords.some((kw) => String(d.status ?? "").toLowerCase().includes(kw)),
+  );
+
+  lines.push(`=== PRIORITY 4: PIPELINE — FEASIBILITY (${feasibilityDeals.length}) ===`);
+  if (feasibilityDeals.length === 0) lines.push("(none)");
+  for (const d of feasibilityDeals) {
+    const inStage = dayDiff(d.updated_at);
+    lines.push(
+      [
+        `- id=${d.id}`,
+        `address="${d.address}${d.city ? `, ${d.city}` : ""}"`,
+        `stage=${d.status}`,
+        `days_since_update=${inStage}`,
+        `decision=${d.decision ?? "none"}`,
+        `zoning=${d.zoning_code ?? "MISSING"}`,
+        `setbacks=${d.setbacks_front == null ? "MISSING" : "present"}`,
+        `max_buildable_sf=${d.max_buildable_sf ?? "MISSING"}`,
+        `arv=${d.arv_estimate ?? "MISSING"}`,
+      ].join(" | "),
+    );
+  }
+  lines.push("");
+
+  // ---- PRIORITY 5: PIPELINE — OTHER / UNCLASSIFIED ----
+  const classifiedPipelineIds = new Set([
+    ...acquisitionDeals.map((d: any) => d.id),
+    ...designDeals.map((d: any) => d.id),
+    ...feasibilityDeals.map((d: any) => d.id),
+  ]);
+  const otherPipelineDeals = pipelineDeals.filter((d: any) => !classifiedPipelineIds.has(d.id));
+
+  lines.push(`=== PRIORITY 5: PIPELINE — OTHER (${otherPipelineDeals.length}) ===`);
+  if (otherPipelineDeals.length === 0) lines.push("(none)");
+  for (const d of otherPipelineDeals) {
     const inStage = dayDiff(d.updated_at);
     const age = dayDiff(d.created_at);
     const open = checklistByDeal.get(d.id) ?? [];
@@ -335,6 +523,15 @@ export async function buildAccountSnapshot(
       .slice(0, 3)
       .map((t) => `${t.name} (${t.task_type}, due ${t.end_date})`);
     const unassigned = st.filter((t) => !t.assignee && !t.vendor_id).length;
+
+    // Lapsing = has overdue tasks AND no task completed in last 7 days
+    const recentlyCompleted = st.some(
+      (t) =>
+        (t.status === "done" || t.status === "complete") &&
+        t.end_date && dayDiff(t.end_date) != null && (dayDiff(t.end_date) ?? 999) <= 7,
+    );
+    const isLapsing = overdue.length > 0 && !recentlyCompleted;
+
     lines.push(
       [
         `- id=${s.id}`,
@@ -347,6 +544,7 @@ export async function buildAccountSnapshot(
         `tasks=${st.length}`,
         `complete=${done}`,
         `overdue=${overdue.length}`,
+        `lapsing=${isLapsing ? "YES" : "no"}`,
         `unassigned_tasks=${unassigned}`,
         `days_since_update=${dayDiff(s.updated_at)}`,
         overdue.length ? `worst_late=[${worst.join("; ")}]` : "",
@@ -364,6 +562,7 @@ export async function buildAccountSnapshot(
     const deal = deals.find((d: any) => d.id === e.deal_id);
     const arv = deal?.arv_estimate == null ? null : Number(deal.arv_estimate);
     const spread = arv != null && t ? Math.round(arv - t.total) : null;
+    const { count: pendingDraws, totalAmount: pendingDrawAmt } = parsePendingDraws(e.draw_schedule);
     lines.push(
       [
         `- id=${e.id}`,
@@ -378,8 +577,12 @@ export async function buildAccountSnapshot(
         `items_without_vendor=${t?.noVendor ?? 0}`,
         `deal_arv=${arv ?? "none"}`,
         `spread_vs_arv=${spread ?? "n/a"}`,
+        `pending_lender_draws=${pendingDraws}`,
+        pendingDraws > 0 ? `overdue_draw_amount=$${pendingDrawAmt.toLocaleString("en-US")}` : "",
         `days_since_update=${dayDiff(e.updated_at)}`,
-      ].join(" | "),
+      ]
+        .filter(Boolean)
+        .join(" | "),
     );
   }
   lines.push("");
@@ -396,6 +599,11 @@ export async function buildAccountSnapshot(
   }
 
   const stats = {
+    active_projects: activeDeals.length,
+    pipeline_acquisition: acquisitionDeals.length,
+    pipeline_design: designDeals.length,
+    pipeline_feasibility: feasibilityDeals.length,
+    pipeline_other: otherPipelineDeals.length,
     deals: deals.length,
     projects: projects.length,
     schedules: schedules.length,
@@ -416,6 +624,8 @@ export async function buildAccountSnapshot(
     isEmpty: deals.length === 0 && projects.length === 0 && estimates.length === 0 && schedules.length === 0,
   };
 }
+
+
 
 /** One Claude call. Throws AiDeniedError on 402/403/429 so callers can trip the breaker. */
 export async function runBriefingModel(snapshot: AccountSnapshot): Promise<BriefingPayload> {

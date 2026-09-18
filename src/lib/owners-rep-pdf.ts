@@ -24,6 +24,26 @@ export type AgreementQuoteSummary = {
   minimumApplied?: boolean;
 };
 
+/**
+ * A single row in the Exhibit A — Scope of Work & Project List table.
+ * Pass an array of these via options.projects when generating the PDF
+ * so each client sees their own projects instead of hardcoded data.
+ */
+export type ExhibitAProject = {
+  /** Row number ("1", "2", etc.) */
+  num: string;
+  /** Short project name, e.g. first part of address */
+  project: string;
+  /** Full address + APN if available */
+  address: string;
+  /** Current stage / lifecycle, e.g. "Framing", "Permitting" */
+  stage: string;
+  /** Construction cost string, e.g. "$336,178" or "TBD — per audit" */
+  cost: string;
+  /** Selected tier label, e.g. "Tier 2 (2.0%)" */
+  tier: string;
+};
+
 // Official BuildOS Colors
 const COLOR_NAVY: [number, number, number] = [23, 35, 56];         // #172338 Dark Navy Banner
 const COLOR_BLUE: [number, number, number] = [30, 99, 214];        // #1e63d6 Royal Accent Blue
@@ -51,6 +71,8 @@ export async function buildOwnersRepAgreementPdf(
   options?: {
     clientName?: string | null;
     companyName?: string | null;
+    /** Dynamic project rows for Exhibit A. If omitted, a blank placeholder row is shown. */
+    projects?: ExhibitAProject[];
   },
 ): Promise<{
   doc: jsPDF;
@@ -1056,56 +1078,25 @@ export async function buildOwnersRepAgreementPdf(
     { label: "Selected Tier", w: 84, align: "left" as const },
   ];
 
-  const tableRows = [
-    {
-      num: "1",
-      project: "Lake Washington",
-      address: "3312 Lake Washington Blvd N, Renton, WA 98056",
-      stage: "Finishing - under contract",
-      cost: "$336,178",
-      tier: "Tier 2 (2.0%)",
-    },
-    {
-      num: "2",
-      project: "Kent 9",
-      address: "City of Kent, WA — 9 homes",
-      stage: "Vertical — House 3",
-      cost: "TBD — per audit",
-      tier: "Tier 2 (2.0%)",
-    },
-    {
-      num: "3",
-      project: "32nd Street",
-      address: "1013 & 1017 N 32nd St, Renton, WA 98056",
-      stage: "Finishes / framing",
-      cost: "$600,000",
-      tier: "Tier 2 (2.0%)",
-    },
-    {
-      num: "4",
-      project: "Bellevue",
-      address: "10789 SE 3rd St, Bellevue, WA 98004",
-      stage: "Framing",
-      cost: "$750,000",
-      tier: "Tier 2 (2.0%)",
-    },
-    {
-      num: "5",
-      project: "Kent 14 (Devonshire)",
-      address: "20603 91st Ave S, Kent, WA 98031 — 14 homes",
-      stage: "House 1 vertical",
-      cost: "TBD — per audit",
-      tier: "Tier 2 (2.0%)",
-    },
-    {
-      num: "6",
-      project: "Kirkland 7",
-      address: "11929 100th Ave NE, Kirkland, WA — 7 townhomes",
-      stage: "Permitting",
-      cost: "TBD — per audit",
-      tier: "Tier 2 (2.0%)",
-    },
-  ];
+  // Exhibit A project rows — populated dynamically from the caller (options.projects).
+  // Falls back to a single blank placeholder row if no projects are provided.
+  const tierLabel = _quote
+    ? `${_quote.tier.tierLabel} (${(_quote.tier.pct < 1 ? (_quote.tier.pct * 100).toFixed(1) : _quote.tier.pct)}%)`
+    : "Tier 2 (2.0%)";
+
+  const tableRows: ExhibitAProject[] =
+    options?.projects && options.projects.length > 0
+      ? options.projects
+      : [
+          {
+            num: "1",
+            project: "___________________________",
+            address: "___________________________",
+            stage: "___________________________",
+            cost: "TBD — per audit",
+            tier: tierLabel,
+          },
+        ];
 
   // Draw Table Header
   const tableHeaderH = 22;

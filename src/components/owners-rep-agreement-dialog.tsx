@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -20,7 +20,7 @@ import {
 } from "@/lib/owners-rep-agreement";
 import { signOwnersRepAgreement, type SignedAgreement } from "@/lib/owners-rep.functions";
 import type { OwnersRepTier } from "@/components/owners-rep-tiers";
-import { buildOwnersRepAgreementPdf } from "@/lib/owners-rep-pdf";
+import { buildOwnersRepAgreementPdf, type ExhibitAProject } from "@/lib/owners-rep-pdf";
 import { supabase } from "@/integrations/supabase/client";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -84,6 +84,24 @@ export function OwnersRepAgreementDialog({
 
   // Option to store contract in Document Vault
   const [storeInFolder, setStoreInFolder] = useState(true);
+
+  // Fetch all deals belonging to this owner so Exhibit A can list them dynamically
+  const { data: ownerDeals } = useQuery({
+    queryKey: ["owner-deals-for-exhibit-a"],
+    queryFn: async () => {
+      const { data: userAuth } = await supabase.auth.getUser();
+      const uid = userAuth?.user?.id;
+      if (!uid) return [];
+      const { data } = await supabase
+        .from("deals")
+        .select("id, address, apn, lifecycle, status, strategy")
+        .eq("owner_id", uid)
+        .order("created_at", { ascending: true });
+      return data ?? [];
+    },
+    enabled: open,
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
     if (open) {
@@ -277,6 +295,31 @@ export function OwnersRepAgreementDialog({
           {
             clientName: clientName ?? signerName,
             companyName: companyName ?? null,
+            // Map the owner's real deals into ExhibitAProject rows for Exhibit A.
+            // For the deal being signed, show actual construction cost from the quote.
+            // For all other deals, show "TBD — per audit" (to be filled during audit).
+            projects: ownerDeals && ownerDeals.length > 0
+              ? ownerDeals.map<ExhibitAProject>((d, i) => {
+                  const tierPct = quote.tier.pct < 1
+                    ? (quote.tier.pct * 100).toFixed(1)
+                    : String(quote.tier.pct);
+                  const isCurrentDeal = d.id === dealId;
+                  const costStr = isCurrentDeal && quote.constructionCost
+                    ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
+                    : "TBD — per audit";
+                  return {
+                    num: String(i + 1),
+                    project: d.address.split(",")[0] ?? d.address,
+                    address: [
+                      d.address,
+                      d.apn ? `APN: ${d.apn}` : "",
+                    ].filter(Boolean).join(" — "),
+                    stage: d.lifecycle ?? d.status ?? "In Progress",
+                    cost: costStr,
+                    tier: `${quote.tier.tierLabel} (${tierPct}%)`,
+                  };
+                })
+              : undefined,
           },
         );
 
