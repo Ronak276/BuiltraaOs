@@ -493,14 +493,31 @@ function DealDetail() {
   const { data: checklist = [] } = useQuery({
     queryKey: ["deal-checklist", dealId],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const res = await supabase
         .from("deal_checklist_items")
         .select("id, deal_id, stage, title, done, position, assignee, due_date")
         .eq("deal_id", dealId)
         .order("stage")
         .order("position");
-      if (error) throw error;
-      return data as ChecklistItem[];
+      if (res.error) {
+        // Fallback for instances where assignee/due_date migration hasn't been executed yet
+        if (res.error.message.includes("assignee") || res.error.message.includes("due_date")) {
+          const fallbackRes = await supabase
+            .from("deal_checklist_items")
+            .select("id, deal_id, stage, title, done, position")
+            .eq("deal_id", dealId)
+            .order("stage")
+            .order("position");
+          if (fallbackRes.error) throw fallbackRes.error;
+          return (fallbackRes.data ?? []).map((row) => ({
+            ...row,
+            assignee: null,
+            due_date: null,
+          })) as ChecklistItem[];
+        }
+        throw res.error;
+      }
+      return res.data as ChecklistItem[];
     },
   });
   const { data: teamMembers = [] } = useQuery({
@@ -547,10 +564,14 @@ function DealDetail() {
         qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
         return;
       }
+      const { data: { user } } = await supabase.auth.getUser();
+      const ownerId = user?.id || deal.owner_id;
+      if (!ownerId) return;
+
       const rows = ROADMAP_STAGES.flatMap((s) =>
         s.defaultTasks.map((title, i) => ({
           deal_id: dealId,
-          owner_id: deal.owner_id,
+          owner_id: ownerId,
           stage: s.n,
           title,
           position: i,
@@ -570,11 +591,79 @@ function DealDetail() {
 
   const addChecklistItem = async (stage: number, title: string) => {
     if (!deal || !title.trim()) return;
+    const { data: { user } } = await supabase.auth.getUser();
+    const ownerId = user?.id || deal.owner_id;
+    if (!ownerId) {
+      toast.error("User session not found. Please log in again.");
+      return;
+    }
+    const cleanTitle = title.trim();
     const pos = (checklistByStage.get(stage)?.length ?? 0);
-    const { error } = await supabase.from("deal_checklist_items").insert({
-      deal_id: dealId, owner_id: deal.owner_id, stage, title: title.trim(), position: pos, done: false,
-    } as never);
-    if (error) { toast.error(error.message); return; }
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    const tempItem: ChecklistItem = {
+      id: tempId,
+      deal_id: dealId,
+      stage,
+      title: cleanTitle,
+      done: false,
+      position: pos,
+      assignee: null,
+      due_date: null,
+    };
+
+    // Optimistically update React Query cache so the task instantly appears in the card view
+    qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) => [
+      ...(prev ?? []),
+      tempItem,
+    ]);
+
+    let insertRes = await supabase
+      .from("deal_checklist_items")
+      .insert({
+        deal_id: dealId,
+        owner_id: ownerId,
+        stage,
+        title: cleanTitle,
+        position: pos,
+        done: false,
+      } as never)
+      .select("id, deal_id, stage, title, done, position, assignee, due_date")
+      .single();
+
+    if (insertRes.error && (insertRes.error.message.includes("assignee") || insertRes.error.message.includes("due_date"))) {
+      insertRes = await supabase
+        .from("deal_checklist_items")
+        .insert({
+          deal_id: dealId,
+          owner_id: ownerId,
+          stage,
+          title: cleanTitle,
+          position: pos,
+          done: false,
+        } as never)
+        .select("id, deal_id, stage, title, done, position")
+        .single();
+    }
+
+    if (insertRes.error) {
+      // Rollback optimistic update
+      qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
+        (prev ?? []).filter((it) => it.id !== tempId),
+      );
+      toast.error(insertRes.error.message);
+      return;
+    }
+
+    if (insertRes.data) {
+      const savedItem: ChecklistItem = {
+        ...insertRes.data,
+        assignee: (insertRes.data as { assignee?: string | null }).assignee ?? null,
+        due_date: (insertRes.data as { due_date?: string | null }).due_date ?? null,
+      };
+      qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
+        (prev ?? []).map((it) => (it.id === tempId ? savedItem : it)),
+      );
+    }
     qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
   };
   const toggleChecklistItem = async (id: string, done: boolean) => {
@@ -920,12 +1009,17 @@ function DealDetail() {
                   dealId={dealId}
                   forceOpen={subjectPanelOpen}
                   onClose={() => setSubjectPanelOpen(false)}
+                  onOpenChat={() => setArvChatOpen(true)}
                 />
                 <ForemanArvChat
                   open={arvChatOpen}
                   onOpenChange={setArvChatOpen}
                   dealId={dealId}
                   deal={deal as Record<string, unknown>}
+                  onOpenDocuments={() => {
+                    setActiveMainTab("documents");
+                    setVaultInitialFolder(FOREMAN_FOLDER_NAME);
+                  }}
                 />
               </div>
             )}
@@ -1006,6 +1100,7 @@ function DealDetail() {
               dealId={dealId}
               forceOpen={subjectPanelOpen}
               onClose={() => setSubjectPanelOpen(false)}
+              onOpenChat={() => setArvChatOpen(true)}
             />
 
             <ForemanArvChat
@@ -1013,6 +1108,10 @@ function DealDetail() {
               onOpenChange={setArvChatOpen}
               dealId={dealId}
               deal={deal as Record<string, unknown>}
+              onOpenDocuments={() => {
+                setActiveMainTab("documents");
+                setVaultInitialFolder(FOREMAN_FOLDER_NAME);
+              }}
             />
 
             <OwnersRepTierDialog
@@ -2403,7 +2502,15 @@ function UnderwritingPanel({
       },
     };
     set("feasibility_data", nextFd);
-    if (persist) void save({ feasibility_data: nextFd });
+    if (key === "land_cost") {
+      set("purchase_price", Number.isFinite(value as number) ? value : null);
+    }
+    if (persist) {
+      void save({
+        feasibility_data: nextFd,
+        ...(key === "land_cost" ? { purchase_price: Number.isFinite(value as number) ? value : null } : {}),
+      });
+    }
   };
 
   const applyRawOverride = (key: keyof UwOverrides, value: string | null) => {
@@ -2418,7 +2525,14 @@ function UnderwritingPanel({
 
   // All underwriting inputs + results come from one shared hook so the
   // Underwriting tab and the Deal Financials tab always agree.
-  const [localAcq, setLocalAcq] = useState<number | "" | null>(null);
+  const dealLand = Number((form.purchase_price as number | null) ?? (deal as Record<string, unknown>).purchase_price) || null;
+  const initialLand = overrides.land_cost ?? dealLand ?? null;
+
+  const [localAcq, setLocalAcq] = useState<number | "" | null>(
+    initialLand != null ? Number(initialLand) : ""
+  );
+
+
   const {
     acquisition,
     estimateFacts,
@@ -2439,17 +2553,24 @@ function UnderwritingPanel({
       ((form.max_buildable_sf as number | null) ?? deal.max_buildable_sf) as number | null,
     arvEstimate: ((form.arv_estimate as number | null) ?? deal.arv_estimate) as number | null,
     strategyKey,
-    landOverride: localAcq,
+    landOverride: localAcq !== "" && localAcq != null ? Number(localAcq) : (overrides.land_cost ?? null),
   });
 
   useEffect(() => {
-    setLocalAcq(acquisition?.purchase_price ?? "");
-  }, [acquisition?.purchase_price]);
-
-
+    if (acquisition?.purchase_price != null) {
+      setLocalAcq(acquisition.purchase_price);
+    } else if (overrides.land_cost != null) {
+      setLocalAcq(overrides.land_cost);
+    } else if (form.purchase_price != null && form.purchase_price !== "") {
+      setLocalAcq(Number(form.purchase_price));
+    }
+  }, [acquisition?.purchase_price, overrides.land_cost, form.purchase_price]);
 
   const saveAcq = async () => {
     const next = localAcq === "" || localAcq == null ? null : Number(localAcq);
+    if (next !== null) {
+      set("purchase_price", next);
+    }
     if (next === (acquisition?.purchase_price ?? null)) return;
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
@@ -2459,10 +2580,14 @@ function UnderwritingPanel({
         { deal_id: deal.id, owner_id: u.user.id, purchase_price: next } as never,
         { onConflict: "deal_id" },
       );
-    if (error) { toast.error(error.message); return; }
+    if (error) {
+      console.warn("Could not save to deal_acquisition:", error.message);
+      return;
+    }
     qc.invalidateQueries({ queryKey: ["deal_acquisition", deal.id] });
     toast.success("Land cost saved");
   };
+
 
   const hasOverrides = Object.values(overrides ?? {}).some((v) => v !== null && v !== undefined && v !== "");
   const propertyLine = [deal.address, [deal.city, deal.state].filter(Boolean).join(", ")]
@@ -2648,8 +2773,12 @@ function UnderwritingPanel({
             source={uw.sources.land}
           >
             <EditableInput
-              value={localAcq ?? ""}
-              onChange={(v) => setLocalAcq(v === "" ? "" : Number(v))}
+              value={localAcq !== "" && localAcq != null ? localAcq : (overrides.land_cost ?? "")}
+              onChange={(v) => {
+                const numVal = v === "" ? "" : Number(v);
+                setLocalAcq(numVal);
+                applyOverride("land_cost", v, true);
+              }}
               onBlur={saveAcq}
               type="number"
               suffix="$"
@@ -2834,7 +2963,26 @@ function UnderwritingPanel({
               />
             </UwLine>
 
-            <HoldingDocumentsPanel dealId={deal.id} record={holdingRecord} />
+            <HoldingDocumentsPanel
+              dealId={deal.id}
+              record={holdingRecord}
+              onUpdated={(nextActuals) => {
+                const fdObj = (feasibilityData ?? {}) as Record<string, unknown>;
+                const ovObj = { ...((fdObj.underwriting_overrides ?? {}) as Record<string, unknown>) };
+                delete ovObj.holding_cost;
+                if (nextActuals.builders_risk != null) delete ovObj.builders_risk;
+                if (nextActuals.taxes_annual != null) delete ovObj.property_tax_annual;
+                if (nextActuals.utilities_monthly != null) delete ovObj.utilities_monthly;
+                if (nextActuals.insurance_monthly != null) delete ovObj.insurance_monthly;
+
+                const nextFd = {
+                  ...fdObj,
+                  holding_actuals: nextActuals,
+                  underwriting_overrides: ovObj,
+                };
+                set("feasibility_data", nextFd);
+              }}
+            />
 
 
             <div className="py-2">
@@ -3360,62 +3508,71 @@ function RoadmapPhase({
 
       <Collapsible open={open} onOpenChange={setOpen}>
         <div className={`rounded-2xl border transition ${cardClass}`}>
-          <CollapsibleTrigger className="w-full flex items-center gap-3 p-3 text-left">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`font-display font-semibold text-[15px] ${isUpcoming ? "text-muted-foreground" : "text-foreground"}`}>{stage.title}</span>
-                {isActive && (
-                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">
-                    In Progress
-                  </span>
-                )}
-                {isComplete && (
-                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
-                    Complete
-                  </span>
-                )}
-                {isUpcoming && (
-                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
-                    Upcoming
-                  </span>
-                )}
-                <Popover>
-                  <PopoverTrigger
-                    onClick={(e) => e.stopPropagation()}
+          <div className="w-full flex items-center gap-3 p-3 text-left">
+            <CollapsibleTrigger asChild>
+              <button type="button" className="flex-1 min-w-0 text-left focus:outline-none">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`font-display font-semibold text-[15px] ${isUpcoming ? "text-muted-foreground" : "text-foreground"}`}>{stage.title}</span>
+                  {isActive && (
+                    <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/30">
+                      In Progress
+                    </span>
+                  )}
+                  {isComplete && (
+                    <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                      Complete
+                    </span>
+                  )}
+                  {isUpcoming && (
+                    <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                      Upcoming
+                    </span>
+                  )}
+                  {stage.skippable && (
+                    <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber-deep border border-accent-amber/30">
+                      Skippable
+                    </span>
+                  )}
+                </div>
+                <div className="text-[13px] text-muted-foreground mt-0.5 leading-snug">{stage.subtitle}</div>
+              </button>
+            </CollapsibleTrigger>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
                     className="size-5 inline-flex items-center justify-center rounded-full text-muted-foreground hover:text-primary hover:bg-primary/10 transition"
                     aria-label={`What is ${stage.title}?`}
                   >
                     <Info className="size-3.5" />
-                  </PopoverTrigger>
-                  <PopoverContent
-                    side="top"
-                    align="start"
-                    className="max-w-xs text-sm leading-relaxed bg-card border-border"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="font-display font-bold text-xs uppercase tracking-wider text-primary mb-1.5">
-                      {stage.title}
-                    </div>
-                    <p className="text-foreground/80">{stage.explainer}</p>
-                  </PopoverContent>
-                </Popover>
-                {stage.skippable && (
-                  <span className="text-[9px] font-display font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-accent-amber/15 text-accent-amber-deep border border-accent-amber/30">
-                    Skippable
-                  </span>
-                )}
-              </div>
-              <div className="text-[13px] text-muted-foreground mt-0.5 leading-snug">{stage.subtitle}</div>
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  side="top"
+                  align="start"
+                  className="max-w-xs text-sm leading-relaxed bg-card border-border"
+                >
+                  <div className="font-display font-bold text-xs uppercase tracking-wider text-primary mb-1.5">
+                    {stage.title}
+                  </div>
+                  <p className="text-foreground/80">{stage.explainer}</p>
+                </PopoverContent>
+              </Popover>
+
+              <CollapsibleTrigger asChild>
+                <button type="button" className="flex items-center gap-2 text-muted-foreground hover:text-foreground focus:outline-none">
+                  {tasks.length > 0 && (
+                    <span className="text-[11px] font-mono text-muted-foreground">
+                      {doneCount}/{tasks.length}
+                    </span>
+                  )}
+                  {open ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
+                </button>
+              </CollapsibleTrigger>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
-              {tasks.length > 0 && (
-                <span className="text-[11px] font-mono text-muted-foreground">
-                  {doneCount}/{tasks.length}
-                </span>
-              )}
-              {open ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
-            </div>
-          </CollapsibleTrigger>
+          </div>
 
           <CollapsibleContent>
             <div className="px-4 pb-5 pt-1 space-y-5">
@@ -4165,31 +4322,60 @@ function SubjectProgramPanel({
   dealId,
   forceOpen = false,
   onClose,
+  onOpenChat,
 }: {
   deal: Record<string, unknown>;
   dealId: string;
   forceOpen?: boolean;
   onClose?: () => void;
+  onOpenChat?: () => void;
 }) {
   const qc = useQueryClient();
   const arvStatus = (deal.arv_status as string | null | undefined) ?? null;
   const [dismissed, setDismissed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
-  const [productType, setProductType] = useState<ProductTypeOpt | "">("");
-  const [livingSf, setLivingSf] = useState<string>("");
-  const [bedrooms, setBedrooms] = useState<string>("");
-  const [bathrooms, setBathrooms] = useState<string>("");
-  const [stories, setStories] = useState<string>("");
-  const [hasPool, setHasPool] = useState(false);
-  const [finishLevel, setFinishLevel] = useState<FinishLevelOpt | "">("");
-  const [grossSf, setGrossSf] = useState<string>("");
+  const sp = (deal.subject_program as Record<string, { value?: unknown }> | null) ?? {};
 
-  // Visibility: by default hide once ARV is computed; forceOpen overrides for
-  // the "Enter build details" CTA in the preliminary-ARV disclosure.
-  const defaultVisible = arvStatus === null || arvStatus === "deferred";
-  if (!forceOpen && !defaultVisible) return null;
-  if (!forceOpen && dismissed) return null;
+  const [productType, setProductType] = useState<ProductTypeOpt | "">(
+    (sp.product_type?.value as ProductTypeOpt) || "single_family",
+  );
+  const [livingSf, setLivingSf] = useState<string>(
+    sp.finished_living_sf?.value != null ? String(sp.finished_living_sf.value) : "",
+  );
+  const [bedrooms, setBedrooms] = useState<string>(
+    sp.bedrooms?.value != null ? String(sp.bedrooms.value) : "3",
+  );
+  const [bathrooms, setBathrooms] = useState<string>(
+    sp.bathrooms?.value != null ? String(sp.bathrooms.value) : "2.5",
+  );
+  const [stories, setStories] = useState<string>(
+    sp.stories?.value != null ? String(sp.stories.value) : "1",
+  );
+  const [hasPool, setHasPool] = useState<boolean>(
+    Boolean(sp.has_pool?.value),
+  );
+  const [finishLevel, setFinishLevel] = useState<FinishLevelOpt | "">(
+    (sp.finish_level?.value as FinishLevelOpt) || "builder_standard",
+  );
+  const [grossSf, setGrossSf] = useState<string>(
+    sp.gross_construction_sf?.value != null ? String(sp.gross_construction_sf.value) : "",
+  );
+
+  useEffect(() => {
+    const p = (deal.subject_program as Record<string, { value?: unknown }> | null) ?? {};
+    if (p.product_type?.value) setProductType(p.product_type.value as ProductTypeOpt);
+    if (p.finished_living_sf?.value != null) setLivingSf(String(p.finished_living_sf.value));
+    if (p.bedrooms?.value != null) setBedrooms(String(p.bedrooms.value));
+    if (p.bathrooms?.value != null) setBathrooms(String(p.bathrooms.value));
+    if (p.stories?.value != null) setStories(String(p.stories.value));
+    if (p.has_pool?.value != null) setHasPool(Boolean(p.has_pool.value));
+    if (p.finish_level?.value) setFinishLevel(p.finish_level.value as FinishLevelOpt);
+    if (p.gross_construction_sf?.value != null) setGrossSf(String(p.gross_construction_sf.value));
+  }, [deal.subject_program]);
+
+  if (dismissed && !forceOpen && !isEditing) return null;
 
   const userField = <T,>(value: T | null) =>
     value === null || value === undefined || (typeof value === "string" && value === "")
@@ -4233,17 +4419,20 @@ function SubjectProgramPanel({
 
       qc.invalidateQueries({ queryKey: ["deal", dealId] });
 
-      // Platform ARV (tier "b"): web-grounded comps pass, then Foreman files
-      // the written report in the deal's Foreman Deliverables folder.
-      toast.info("Foreman is pulling comparable sales — this takes a minute.");
-      const { result, fileName } = await runArvAndDeliver(dealId);
+      toast.info("Foreman is analyzing comparable sales and generating report…");
+      const { result, fileName, deliveryError } = await runArvAndDeliver(dealId);
       qc.invalidateQueries({ queryKey: ["deal", dealId] });
       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
-      toast.success(
-        fileName
-          ? `ARV set at $${result.arv_estimate.toLocaleString()} — report filed in Documents under "${FOREMAN_FOLDER_NAME}".`
-          : `ARV set at $${result.arv_estimate.toLocaleString()}.`,
-      );
+      
+      if (fileName) {
+        toast.success(
+          `ARV updated to $${result.arv_estimate.toLocaleString()} — report delivered to "${FOREMAN_FOLDER_NAME}".`,
+        );
+      } else {
+        toast.success(`ARV updated to $${result.arv_estimate.toLocaleString()}.`);
+        if (deliveryError) console.warn("ARV report filing info:", deliveryError);
+      }
+      setIsEditing(false);
       onClose?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not run the ARV pass");
@@ -4252,15 +4441,96 @@ function SubjectProgramPanel({
     }
   };
 
+  const isVerified = arvStatus === "verified" || (deal.arv_estimate != null && Number(deal.arv_estimate) > 0);
+  const showSummaryCard = isVerified && !forceOpen && !isEditing;
+
+  if (showSummaryCard) {
+    const selectedProd = PRODUCT_TYPE_OPTIONS.find((o) => o.value === productType)?.label || "Single Family Home";
+    const selectedFinish = FINISH_LEVEL_OPTIONS.find((o) => o.value === finishLevel)?.label || "Standard";
+
+    return (
+      <section className="bg-card border border-border hover:border-primary/40 rounded-2xl shadow-sm overflow-hidden transition">
+        <header className="px-4 py-3 border-b border-border/60 bg-muted/20 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="size-2 rounded-full bg-emerald-500" />
+            <h3 className="font-display font-bold text-xs uppercase tracking-wider text-foreground truncate">
+              Build Program &amp; ARV
+            </h3>
+          </div>
+          <span className="text-[10px] font-display font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 shrink-0">
+            Verified
+          </span>
+        </header>
+
+        <div className="p-4 space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
+              <span className="text-muted-foreground block text-[10px] uppercase font-mono">Product</span>
+              <span className="font-semibold text-foreground truncate block">{selectedProd}</span>
+            </div>
+            <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
+              <span className="text-muted-foreground block text-[10px] uppercase font-mono">Living Area</span>
+              <span className="font-semibold text-foreground">{livingSf ? `${Number(livingSf).toLocaleString()} SF` : "—"}</span>
+            </div>
+            <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
+              <span className="text-muted-foreground block text-[10px] uppercase font-mono">Bed / Bath</span>
+              <span className="font-semibold text-foreground">{bedrooms} bd · {bathrooms} ba</span>
+            </div>
+            <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
+              <span className="text-muted-foreground block text-[10px] uppercase font-mono">Finish Spec</span>
+              <span className="font-semibold text-foreground truncate block">{selectedFinish}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs h-7.5 gap-1.5 flex-1"
+              onClick={() => setIsEditing(true)}
+            >
+              <Pencil className="size-3" /> Edit Parameters
+            </Button>
+            {onOpenChat ? (
+              <Button
+                size="sm"
+                className="text-xs h-7.5 gap-1.5 flex-1"
+                onClick={onOpenChat}
+              >
+                <Sparkles className="size-3" /> Re-run with Foreman
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                className="text-xs h-7.5 gap-1.5 flex-1"
+                onClick={handleSave}
+                disabled={submitting}
+              >
+                <Sparkles className="size-3" /> {submitting ? "Analyzing…" : "Re-run ARV"}
+              </Button>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="bg-card border border-primary/30 rounded-2xl shadow-sm overflow-hidden">
-      <header className="px-5 py-3 border-b border-border/60 bg-primary/5">
-        <h3 className="font-display font-bold text-sm text-foreground">
-          Enter build details for an accurate ARV
-        </h3>
-        <p className="text-xs text-muted-foreground mt-1">
-          Tell us what you plan to build. This ensures ARV reflects your actual project, not assumptions.
-        </p>
+      <header className="px-5 py-3 border-b border-border/60 bg-primary/5 flex items-center justify-between gap-2">
+        <div>
+          <h3 className="font-display font-bold text-sm text-foreground">
+            {isVerified ? "Edit Build Program & ARV Parameters" : "Enter build details for an accurate ARV"}
+          </h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {isVerified ? "Update your planned specs and recalculate ARV." : "Tell us what you plan to build to ground your ARV."}
+          </p>
+        </div>
+        {isVerified && (
+          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setIsEditing(false); onClose?.(); }}>
+            Cancel
+          </Button>
+        )}
       </header>
 
       <div className="p-5 space-y-4">
@@ -4281,7 +4551,7 @@ function SubjectProgramPanel({
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="sp-living-sf">Finished Living SF</Label>
-            <Input id="sp-living-sf" type="number" inputMode="numeric" value={livingSf} onChange={(e) => setLivingSf(e.target.value)} />
+            <Input id="sp-living-sf" type="number" inputMode="numeric" value={livingSf} onChange={(e) => setLivingSf(e.target.value)} placeholder="e.g. 2400" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="sp-gross-sf">Gross Construction SF</Label>
@@ -4289,11 +4559,11 @@ function SubjectProgramPanel({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="sp-beds">Bedrooms</Label>
-            <Input id="sp-beds" type="number" inputMode="numeric" value={bedrooms} onChange={(e) => setBedrooms(e.target.value)} />
+            <Input id="sp-beds" type="number" inputMode="numeric" value={bedrooms} onChange={(e) => setBedrooms(e.target.value)} placeholder="3" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="sp-baths">Bathrooms</Label>
-            <Input id="sp-baths" type="number" inputMode="decimal" step="0.5" value={bathrooms} onChange={(e) => setBathrooms(e.target.value)} />
+            <Input id="sp-baths" type="number" inputMode="decimal" step="0.5" value={bathrooms} onChange={(e) => setBathrooms(e.target.value)} placeholder="2.5" />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="sp-stories">Stories</Label>
@@ -4319,13 +4589,34 @@ function SubjectProgramPanel({
           <Label htmlFor="sp-pool" className="cursor-pointer">Has Pool</Label>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-          <Button variant="ghost" size="sm" onClick={() => { setDismissed(true); onClose?.(); }} disabled={submitting}>
-            Skip for now
-          </Button>
-          <Button size="sm" onClick={handleSave} disabled={!canSave || submitting}>
-            {submitting ? "Saving…" : "Save & Run ARV"}
-          </Button>
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+          {onOpenChat ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenChat}
+              className="text-xs h-8 gap-1.5"
+            >
+              <Sparkles className="size-3.5 text-primary" /> Value via Chat
+            </Button>
+          ) : <div />}
+
+          <div className="flex items-center gap-2">
+            {!isVerified && (
+              <Button variant="ghost" size="sm" onClick={() => { setDismissed(true); onClose?.(); }} disabled={submitting}>
+                Skip for now
+              </Button>
+            )}
+            {isVerified && (
+              <Button variant="outline" size="sm" onClick={() => { setIsEditing(false); onClose?.(); }} disabled={submitting}>
+                Cancel
+              </Button>
+            )}
+            <Button size="sm" onClick={handleSave} disabled={!canSave || submitting}>
+              {submitting ? "Analyzing & Filing Report…" : isVerified ? "Update & Re-run ARV" : "Save & Run ARV"}
+            </Button>
+          </div>
         </div>
       </div>
     </section>

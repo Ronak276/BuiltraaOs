@@ -35,9 +35,11 @@ const DOC_LABELS: Record<HoldingDocType, string> = {
 export function HoldingDocumentsPanel({
   dealId,
   record,
+  onUpdated,
 }: {
   dealId: string;
   record: HoldingActualsRecord | null;
+  onUpdated?: (record: HoldingActualsRecord) => void;
 }) {
   const qc = useQueryClient();
   const extractFn = useServerFn(extractHoldingDocument);
@@ -52,26 +54,62 @@ export function HoldingDocumentsPanel({
     qc.invalidateQueries({ queryKey: ["deals"] });
   };
 
-  const upload = async (file: File) => {
-    if (!file.type.includes("pdf") && !file.name.toLowerCase().endsWith(".pdf")) {
-      toast.error("Upload the invoice or policy as a PDF");
+  const uploadMultiple = async (files: FileList | File[]) => {
+    const fileArray = Array.from(files).filter(
+      (file) => file.type.includes("pdf") || file.name.toLowerCase().endsWith(".pdf"),
+    );
+
+    if (fileArray.length === 0) {
+      toast.error("Upload invoices or policies as PDF files");
       return;
     }
+
     setBusy(true);
+    let successCount = 0;
+    let latestActuals: HoldingActualsRecord | null = null;
+
     try {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) throw new Error("Not signed in");
-      const path = `${u.user.id}/${dealId}/holding/${Date.now()}-${file.name}`;
-      const { error: upErr } = await supabase.storage
-        .from("deal-files")
-        .upload(path, file, { contentType: "application/pdf" });
-      if (upErr) throw upErr;
-      toast.message("Uploaded — Foreman is reading it…");
-      const res = await extractFn({ data: { dealId, storagePath: path, fileName: file.name } });
-      toast.success(`${DOC_LABELS[res.extracted.document_type] ?? "Document"} read — holding costs updated`);
-      refresh();
+
+      for (let i = 0; i < fileArray.length; i++) {
+        const file = fileArray[i];
+        const progressPrefix = fileArray.length > 1 ? `[${i + 1}/${fileArray.length}] ` : "";
+        toast.message(`${progressPrefix}Reading ${file.name}…`);
+
+        const path = `${u.user.id}/${dealId}/holding/${Date.now()}-${file.name}`;
+        const { error: upErr } = await supabase.storage
+          .from("deal-files")
+          .upload(path, file, { contentType: "application/pdf" });
+        if (upErr) {
+          toast.error(`Could not upload ${file.name}: ${upErr.message}`);
+          continue;
+        }
+
+        try {
+          const res = await extractFn({ data: { dealId, storagePath: path, fileName: file.name } });
+          if (res.holdingActuals) {
+            latestActuals = res.holdingActuals;
+          }
+          successCount++;
+        } catch (err) {
+          toast.error(`Could not parse ${file.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(
+          successCount === 1
+            ? "1 document read — holding costs updated"
+            : `${successCount} documents read — holding costs updated`,
+        );
+        if (latestActuals) {
+          onUpdated?.(latestActuals);
+        }
+        refresh();
+      }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not read that document");
+      toast.error(e instanceof Error ? e.message : "Could not read documents");
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -81,8 +119,11 @@ export function HoldingDocumentsPanel({
   const remove = async (documentId: string) => {
     setBusy(true);
     try {
-      await removeFn({ data: { dealId, documentId } });
+      const res = await removeFn({ data: { dealId, documentId } });
       toast.success("Document removed — holding costs recalculated");
+      if (res.holdingActuals) {
+        onUpdated?.(res.holdingActuals);
+      }
       refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not remove that document");
@@ -107,10 +148,12 @@ export function HoldingDocumentsPanel({
           ref={fileRef}
           type="file"
           accept="application/pdf"
+          multiple
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void upload(f);
+            if (e.target.files && e.target.files.length > 0) {
+              void uploadMultiple(e.target.files);
+            }
           }}
         />
         <Button
@@ -124,6 +167,7 @@ export function HoldingDocumentsPanel({
           Upload
         </Button>
       </div>
+
 
       {docs.length > 0 && (
         <ul className="mt-3 space-y-1.5">

@@ -181,9 +181,28 @@ export const extractHoldingDocument = createServerFn({ method: "POST" })
 
     const next = rollupHoldingActuals(documents);
 
+    // Clear stale manual overrides for this document category so verified actuals take effect immediately
+    const existingOverrides = { ...((fd.underwriting_overrides ?? {}) as Record<string, unknown>) };
+    delete existingOverrides.holding_cost; // Clear fixed total holding override so it recalculates
+    if (extracted.document_type === "builders_risk") {
+      delete existingOverrides.builders_risk;
+    } else if (extracted.document_type === "property_tax_bill") {
+      delete existingOverrides.property_tax_annual;
+    } else if (extracted.document_type === "utility_invoice") {
+      delete existingOverrides.utilities_monthly;
+    } else if (extracted.document_type === "property_insurance") {
+      delete existingOverrides.insurance_monthly;
+    }
+
     const { error: upErr } = await context.supabase
       .from("deals")
-      .update({ feasibility_data: { ...fd, holding_actuals: next } as never })
+      .update({
+        feasibility_data: {
+          ...fd,
+          holding_actuals: next,
+          underwriting_overrides: existingOverrides,
+        } as never,
+      })
       .eq("id", data.dealId);
     if (upErr) throw new Error(upErr.message);
 
@@ -209,9 +228,18 @@ export const removeHoldingDocument = createServerFn({ method: "POST" })
     const documents = (prev?.documents ?? []).filter((d) => d.id !== data.documentId);
     const next = rollupHoldingActuals(documents);
 
+    const existingOverrides = { ...((fd.underwriting_overrides ?? {}) as Record<string, unknown>) };
+    delete existingOverrides.holding_cost;
+
     const { error: upErr } = await context.supabase
       .from("deals")
-      .update({ feasibility_data: { ...fd, holding_actuals: next } as never })
+      .update({
+        feasibility_data: {
+          ...fd,
+          holding_actuals: next,
+          underwriting_overrides: existingOverrides,
+        } as never,
+      })
       .eq("id", data.dealId);
     if (upErr) throw new Error(upErr.message);
     return { holdingActuals: next };
@@ -221,6 +249,7 @@ export const removeHoldingDocument = createServerFn({ method: "POST" })
  * Roll every uploaded document into the four drivers the calculator consumes.
  * Utilities average across all utility invoices (several meters, several months);
  * taxes and insurance take the most recent document of that kind.
+ * Builder's risk sums all active policies/receipts.
  */
 export function rollupHoldingActuals(
   documents: HoldingActualsRecord["documents"],
@@ -249,10 +278,13 @@ export function rollupHoldingActuals(
       ) || null
     : null;
 
-
   const brDocs = byType("builders_risk");
-  const lastBr = brDocs[brDocs.length - 1];
-  const builders_risk = lastBr ? Math.round(Number(lastBr.amount ?? lastBr.annual_amount ?? 0)) || null : null;
+  const brAmounts = brDocs
+    .map((d) => Number(d.amount ?? d.annual_amount ?? 0))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const builders_risk = brAmounts.length
+    ? Math.round(brAmounts.reduce((a, b) => a + b, 0))
+    : null;
 
   return { taxes_annual, utilities_monthly, insurance_monthly, builders_risk, documents };
 }

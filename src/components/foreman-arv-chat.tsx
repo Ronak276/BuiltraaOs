@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { HardHat, Loader2, CheckCircle2, FolderOpen } from "lucide-react";
+import { HardHat, Loader2, CheckCircle2, FolderOpen, Download, ChevronDown, ChevronUp, FileText, ExternalLink } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { runArvAndDeliver, FOREMAN_FOLDER_NAME } from "@/lib/arv-run";
+import { buildArvReportPdf, type ArvResult } from "@/lib/arv-report";
 
 /* ------------------------------------------------------------------ */
 /* Build-detail question script                                        */
@@ -95,8 +96,10 @@ const toNum = (s: string): number | null => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
-const money = (n: number) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+const money = (n: number | null | undefined) =>
+  n == null || !Number.isFinite(Number(n))
+    ? "—"
+    : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(Number(n));
 
 function programIsComplete(sp: unknown): boolean {
   const p = (sp ?? {}) as Record<string, { value?: unknown } | undefined>;
@@ -148,6 +151,9 @@ export function ForemanArvChat({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [freeText, setFreeText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<ArvResult | null>(null);
+  const [showCompsDetails, setShowCompsDetails] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const existing = deal.subject_program;
   const hasProgram = useMemo(() => programIsComplete(existing), [existing]);
@@ -165,6 +171,8 @@ export function ForemanArvChat({
     setQIndex(0);
     setFreeText("");
     setFileName(null);
+    setLastResult(null);
+    setShowCompsDetails(false);
     if (hasProgram) {
       setStep("confirm-existing");
       setBubbles([
@@ -189,7 +197,7 @@ export function ForemanArvChat({
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [bubbles, step]);
+  }, [bubbles, step, lastResult, showCompsDetails]);
 
   const currentQuestion = QUESTIONS[qIndex];
 
@@ -230,6 +238,7 @@ export function ForemanArvChat({
     try {
       const { result, fileName: fn, deliveryError } = await runArvAndDeliver(dealId);
       setFileName(fn);
+      setLastResult(result);
       setStep("done");
       say(
         `Here's where I landed: **${money(result.arv_estimate)}**${
@@ -238,13 +247,13 @@ export function ForemanArvChat({
       );
       if (fn) {
         say(
-          `I wrote it all up — the comps I used, how I adjusted them, and the sources — and filed it in your Documents under "${FOREMAN_FOLDER_NAME}" as "${fn}". The ARV on the deal card is updated, and it's still yours to edit if you know something I don't.`,
+          `I wrote it all up — the comps I used, how I adjusted them, and the sources — and filed it in your Documents under "${FOREMAN_FOLDER_NAME}" as "${fn}". The ARV on the deal card is updated, and you can download the report below anytime.`,
         );
       } else {
         say(
-          `The ARV on the deal card is updated. I couldn't file the written report this time${
+          `The ARV on the deal card is updated. I couldn't file the written report to cloud storage${
             deliveryError ? ` (${deliveryError})` : ""
-          } — the number and basis are saved either way.`,
+          } — but the valuation and comps are generated and you can still download the PDF report below.`,
         );
       }
       qc.invalidateQueries({ queryKey: ["deal", dealId] });
@@ -254,6 +263,32 @@ export function ForemanArvChat({
       setStep("error");
       say(`${msg}\n\nWant me to take another swing at it?`);
       toast.error(msg);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!lastResult) return;
+    setDownloading(true);
+    try {
+      const address = [deal?.address, deal?.city, deal?.state].filter(Boolean).join(", ");
+      const blob = await buildArvReportPdf({
+        address: address || "Subject Property",
+        program: (deal?.subject_program ?? {}) as Record<string, unknown>,
+        result: lastResult,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName || `ARV-Report-${String(deal?.address || "deal").replace(/[^a-zA-Z0-9]/g, "-")}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success("ARV report downloaded");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to download PDF report");
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -277,7 +312,7 @@ export function ForemanArvChat({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden">
+      <DialogContent className="sm:max-w-xl p-0 gap-0 overflow-hidden">
         <DialogHeader className="px-5 py-4 border-b border-border/60 bg-muted/30">
           <DialogTitle className="flex items-center gap-2 text-base">
             <span className="size-7 rounded-lg bg-primary/15 text-primary grid place-items-center">
@@ -287,11 +322,11 @@ export function ForemanArvChat({
           </DialogTitle>
         </DialogHeader>
 
-        <div ref={scrollRef} className="px-5 py-4 space-y-3 max-h-[46vh] overflow-y-auto">
+        <div ref={scrollRef} className="px-5 py-4 space-y-3.5 max-h-[52vh] overflow-y-auto">
           {bubbles.map((b) => (
             <div key={b.id} className={b.role === "user" ? "flex justify-end" : "flex"}>
               <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-line ${
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-line leading-relaxed ${
                   b.role === "user"
                     ? "bg-primary text-primary-foreground rounded-br-md"
                     : "bg-muted text-foreground rounded-bl-md"
@@ -301,9 +336,89 @@ export function ForemanArvChat({
               </div>
             </div>
           ))}
+
+          {/* Comps Transparency Card rendered when analysis is complete */}
+          {step === "done" && lastResult && (
+            <div className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-3">
+              <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <FileText className="size-4 text-primary" />
+                  <span className="text-xs font-display font-bold uppercase tracking-wider text-foreground">
+                    Valuation Transparency
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-primary/10 text-primary capitalize">
+                    {lastResult.confidence} confidence
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-muted/30 p-2.5 rounded-xl text-xs">
+                <div>
+                  <span className="text-muted-foreground block text-[10px] uppercase font-mono">ARV Estimate</span>
+                  <span className="font-bold text-sm text-foreground">{money(lastResult.arv_estimate)}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block text-[10px] uppercase font-mono">Price / SF</span>
+                  <span className="font-semibold text-foreground">{lastResult.price_per_sf ? `${money(lastResult.price_per_sf)} / SF` : "—"}</span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block text-[10px] uppercase font-mono">Range</span>
+                  <span className="font-semibold text-foreground">
+                    {lastResult.arv_low && lastResult.arv_high
+                      ? `${money(lastResult.arv_low)} - ${money(lastResult.arv_high)}`
+                      : "—"}
+                  </span>
+                </div>
+              </div>
+
+              {lastResult.comps && lastResult.comps.length > 0 && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCompsDetails((prev) => !prev)}
+                    className="w-full flex items-center justify-between text-xs font-semibold text-primary hover:underline pt-1"
+                  >
+                    <span>{lastResult.comps.length} Comparable Sales Analyzed</span>
+                    <span className="flex items-center gap-1 text-[11px] font-normal text-muted-foreground">
+                      {showCompsDetails ? "Hide Comps" : "View Comps"}
+                      {showCompsDetails ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                    </span>
+                  </button>
+
+                  {showCompsDetails && (
+                    <div className="space-y-2 pt-1">
+                      {lastResult.comps.map((c, idx) => (
+                        <div key={idx} className="p-2.5 rounded-xl border border-border/70 bg-background text-xs space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-semibold text-foreground">{c.address}</span>
+                            <span className="font-bold text-primary shrink-0">{money(c.sale_price)}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                            {c.living_sf && <span>{c.living_sf.toLocaleString()} SF</span>}
+                            {c.price_per_sf && <span>${Math.round(c.price_per_sf)}/SF</span>}
+                            {c.beds && c.baths && <span>{c.beds}bd / {c.baths}ba</span>}
+                            {c.distance_note && <span>{c.distance_note}</span>}
+                            {c.sale_date && <span>Sold: {c.sale_date}</span>}
+                          </div>
+                          {c.adjustment_note && (
+                            <p className="text-[11px] text-muted-foreground/90 italic pt-0.5 border-t border-border/40">
+                              {c.adjustment_note}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {step === "working" && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> Researching comparable sales…
+            <div className="flex items-center gap-2 text-xs text-muted-foreground p-2">
+              <Loader2 className="size-3.5 animate-spin text-primary" /> Researching comparable sales & generating report…
             </div>
           )}
         </div>
@@ -383,17 +498,27 @@ export function ForemanArvChat({
           )}
 
           {step === "done" && (
-            <div className="flex flex-wrap gap-2">
-              {fileName && onOpenDocuments && (
-                <PrimaryBtn
-                  onClick={() => {
-                    onOpenChange(false);
-                    onOpenDocuments();
-                  }}
-                >
-                  <FolderOpen className="size-3.5" /> Open Documents
-                </PrimaryBtn>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                {lastResult && (
+                  <PrimaryBtn onClick={handleDownloadPdf} disabled={downloading}>
+                    {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                    Download Report (PDF)
+                  </PrimaryBtn>
+                )}
+                {onOpenDocuments && (
+                  <Chip
+                    onClick={() => {
+                      onOpenChange(false);
+                      onOpenDocuments();
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
+                      <FolderOpen className="size-3.5" /> View in Documents
+                    </span>
+                  </Chip>
+                )}
+              </div>
               <Chip onClick={() => onOpenChange(false)}>
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="size-3.5" /> Done
@@ -412,7 +537,7 @@ function Chip({ children, onClick }: { children: React.ReactNode; onClick: () =>
     <button
       type="button"
       onClick={onClick}
-      className="rounded-full border border-border bg-background px-3.5 py-2 text-xs font-medium hover:border-primary hover:text-primary transition"
+      className="rounded-full border border-border bg-background px-3.5 py-2 text-xs font-medium hover:border-primary hover:text-primary transition shadow-sm"
     >
       {children}
     </button>
@@ -433,9 +558,10 @@ function PrimaryBtn({
       type={onClick ? "button" : "submit"}
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-40 transition"
+      className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 disabled:opacity-40 transition shadow-sm"
     >
       {children}
     </button>
   );
 }
+

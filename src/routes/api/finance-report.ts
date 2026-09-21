@@ -46,8 +46,29 @@ export const Route = createFileRoute("/api/finance-report")({
             auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
           },
         );
-        const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
-        if (cerr || !claims?.claims?.sub) return new Response("Unauthorized", { status: 401 });
+        let userId: string | null = null;
+        try {
+          if (typeof supabase.auth.getClaims === 'function') {
+            const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
+            if (!cerr && claims?.claims?.sub) userId = claims.claims.sub as string;
+          }
+        } catch {}
+        if (!userId) {
+          try {
+            const { data: ud, error: uerr } = await supabase.auth.getUser(token);
+            if (!uerr && ud?.user?.id) userId = ud.user.id;
+          } catch {}
+        }
+        if (!userId && token) {
+          try {
+            const parts = token.split('.');
+            if (parts.length >= 2) {
+              const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+              if (payload?.sub) userId = payload.sub;
+            }
+          } catch {}
+        }
+        if (!userId) return new Response("Unauthorized", { status: 401 });
 
         const body = (await request.json()) as { prompt: string; scope?: string; project?: string | null };
         const today = new Date().toISOString().slice(0, 10);

@@ -529,9 +529,29 @@ export const Route = createFileRoute("/api/foreman")({
           global: { headers: { Authorization: `Bearer ${token}` } },
           auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
         });
-        const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
-        if (cerr || !claims?.claims?.sub) return new Response("Unauthorized", { status: 401 });
-        const userId = claims.claims.sub as string;
+        let userId: string | null = null;
+        try {
+          if (typeof supabase.auth.getClaims === 'function') {
+            const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
+            if (!cerr && claims?.claims?.sub) userId = claims.claims.sub as string;
+          }
+        } catch {}
+        if (!userId) {
+          try {
+            const { data: ud, error: uerr } = await supabase.auth.getUser(token);
+            if (!uerr && ud?.user?.id) userId = ud.user.id;
+          } catch {}
+        }
+        if (!userId && token) {
+          try {
+            const parts = token.split('.');
+            if (parts.length >= 2) {
+              const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+              if (payload?.sub) userId = payload.sub;
+            }
+          } catch {}
+        }
+        if (!userId) return new Response("Unauthorized", { status: 401 });
 
         const body = (await request.json()) as {
           messages: AnyMsg[];

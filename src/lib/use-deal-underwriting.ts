@@ -175,6 +175,7 @@ export function useDealUnderwriting({
   const arv = Math.round((Number(arvEstimate) || 0) * preset.arvMult);
   const landFromDb = Number(
     (landOverride === "" || landOverride == null ? null : landOverride) ??
+      overrides.land_cost ??
       acquisition?.purchase_price ??
       0,
   );

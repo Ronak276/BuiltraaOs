@@ -980,5 +980,27 @@ ALTER TABLE public.vendors ADD CONSTRAINT vendors_category_check
 ALTER TABLE public.platform_defaults 
   ADD COLUMN IF NOT EXISTS material_lead_days integer NOT NULL DEFAULT 5;
 
+-- ==========================================
+-- MIGRATION: 20260921122000_fix_deal_checklist_items_rls.sql
+-- ==========================================
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.deal_checklist_items TO authenticated;
+GRANT ALL ON public.deal_checklist_items TO service_role;
+
+ALTER TABLE public.deal_checklist_items ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Owners manage their checklist items" ON public.deal_checklist_items;
+DROP POLICY IF EXISTS "Owner manages deal checklist" ON public.deal_checklist_items;
+DROP POLICY IF EXISTS "Owners manage deal checklist" ON public.deal_checklist_items;
+DROP POLICY IF EXISTS "Users manage deal checklist" ON public.deal_checklist_items;
+DROP POLICY IF EXISTS "Authenticated users manage deal checklist" ON public.deal_checklist_items;
+
+CREATE POLICY "Authenticated users manage deal checklist"
+  ON public.deal_checklist_items
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+
 
 
