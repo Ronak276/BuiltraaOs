@@ -81,20 +81,45 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
     return JSON.parse(repaired);
   } catch {
     const result: Record<string, unknown> = {};
-    const zoningMatch = s.match(/"zoning_code"\s*:\s*"([^"]+)"/);
-    if (zoningMatch) result.zoning_code = zoningMatch[1];
-    const addrMatch = s.match(/"normalized_address"\s*:\s*"([^"]+)"/);
+    // Strip out field_confidence object block so regex never matches keys/values inside field_confidence
+    const strippedS = s.replace(/"field_confidence"\s*:\s*\{[^}]*\}/g, "");
+    const CONFIDENCE_VALUES = new Set([
+      "assumption",
+      "estimate",
+      "verified",
+      "null",
+      "none",
+      "n/a",
+      "unknown",
+      "undefined",
+      "unverified",
+      "pending",
+    ]);
+
+    const zoningMatch = strippedS.match(/"zoning_code"\s*:\s*"([^"]+)"/);
+    if (zoningMatch) {
+      const candidate = zoningMatch[1].trim();
+      if (!CONFIDENCE_VALUES.has(candidate.toLowerCase()) && candidate.length <= 25) {
+        result.zoning_code = candidate;
+      }
+    }
+    const addrMatch = strippedS.match(/"normalized_address"\s*:\s*"([^"]+)"/);
     if (addrMatch) result.normalized_address = addrMatch[1];
-    const parcelMatch = s.match(/"parcel_id"\s*:\s*"([^"]+)"/);
+    const parcelMatch = strippedS.match(/"parcel_id"\s*:\s*"([^"]+)"/);
     if (parcelMatch) result.parcel_id = parcelMatch[1];
-    const descMatch = s.match(/"zoning_description"\s*:\s*"([^"]+)/);
-    if (descMatch) result.zoning_description = descMatch[1];
-    const urlMatch = s.match(/"zoning_source_url"\s*:\s*"([^"]+)"/);
+    const descMatch = strippedS.match(/"zoning_description"\s*:\s*"([^"]+)/);
+    if (descMatch) {
+      const candidateDesc = descMatch[1].trim();
+      if (!CONFIDENCE_VALUES.has(candidateDesc.toLowerCase())) {
+        result.zoning_description = candidateDesc;
+      }
+    }
+    const urlMatch = strippedS.match(/"zoning_source_url"\s*:\s*"([^"]+)"/);
     if (urlMatch) result.zoning_source_url = urlMatch[1];
 
-    const frontMatch = s.match(/"front"\s*:\s*([0-9.]+)/);
-    const sideMatch = s.match(/"side"\s*:\s*([0-9.]+)/);
-    const rearMatch = s.match(/"rear"\s*:\s*([0-9.]+)/);
+    const frontMatch = strippedS.match(/"front"\s*:\s*([0-9.]+)/);
+    const sideMatch = strippedS.match(/"side"\s*:\s*([0-9.]+)/);
+    const rearMatch = strippedS.match(/"rear"\s*:\s*([0-9.]+)/);
     if (frontMatch || sideMatch || rearMatch) {
       result.setbacks = {
         front: frontMatch ? parseFloat(frontMatch[1]) : null,
@@ -103,26 +128,41 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
       };
     }
 
-    const heightMatch = s.match(/"max_height_ft"\s*:\s*([0-9.]+)/);
+    const heightMatch = strippedS.match(/"max_height_ft"\s*:\s*([0-9.]+)/);
     if (heightMatch) result.max_height_ft = parseFloat(heightMatch[1]);
 
-    const covMatch = s.match(/"max_lot_coverage_pct"\s*:\s*([0-9.]+)/);
+    const covMatch = strippedS.match(/"max_lot_coverage_pct"\s*:\s*([0-9.]+)/);
     if (covMatch) result.max_lot_coverage_pct = parseFloat(covMatch[1]);
 
-    const bldMatch = s.match(/"max_buildable_sf"\s*:\s*([0-9.]+)/);
+    const bldMatch = strippedS.match(/"max_buildable_sf"\s*:\s*([0-9.]+)/);
     if (bldMatch) result.max_buildable_sf = parseFloat(bldMatch[1]);
 
-    const lotSizeMatch = s.match(/"lot_size_sf"\s*:\s*([0-9.]+)/);
+    const lotSizeMatch = strippedS.match(/"lot_size_sf"\s*:\s*([0-9.]+)/);
     if (lotSizeMatch) {
       result.county_property_data = {
         lot_size_sf: parseFloat(lotSizeMatch[1]),
       };
     }
 
-    const confMatch = s.match(/"zoning_confidence"\s*:\s*"([^"]+)"/);
+    const confMatch = strippedS.match(/"zoning_confidence"\s*:\s*"([^"]+)"/);
     if (confMatch) result.zoning_confidence = confMatch[1];
 
-    if (result.zoning_code || result.normalized_address) return result;
+    const outcomeMatch = strippedS.match(/"research_outcome"\s*:\s*"([^"]+)/);
+    if (outcomeMatch) result.research_outcome = outcomeMatch[1].trim();
+
+    const authorityMatch = strippedS.match(/"governing_authority"\s*:\s*"([^"]+)/);
+    if (authorityMatch) result.governing_authority = authorityMatch[1].trim();
+
+    const notesMatch = strippedS.match(/"planner_notes"\s*:\s*"([^"]+)/);
+    if (notesMatch) result.planner_notes = notesMatch[1].trim();
+
+    const unblockMatch = strippedS.match(/"unblocking_requirements"\s*:\s*"([^"]+)/);
+    if (unblockMatch) result.unblocking_requirements = unblockMatch[1].trim();
+
+    const statusMatch = strippedS.match(/"address_match_status"\s*:\s*"([^"]+)"/);
+    if (statusMatch) result.address_match_status = statusMatch[1].trim();
+
+    if (result.zoning_code || result.normalized_address || result.research_outcome) return result;
     return null;
   }
 }
@@ -130,7 +170,7 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
 async function executeFeasibilityFallback(apiKey: string, address: string, modelName: string): Promise<Record<string, unknown> | null> {
   try {
     const reqBody = buildFallbackResearchRequest(address);
-    reqBody.model = modelName || "claude-opus-5";
+    reqBody.model = modelName || "claude-sonnet-4-5";
 
     const res = await callAnthropicWithPauseTurns(apiKey, reqBody);
     if (res?.content && Array.isArray(res.content)) {
@@ -140,7 +180,7 @@ async function executeFeasibilityFallback(apiKey: string, address: string, model
       }
 
       const forcedReq = buildForcedEmitFromResponse(address, res.content);
-      forcedReq.model = modelName || "claude-opus-5";
+      forcedReq.model = modelName || "claude-sonnet-4-5";
       const forcedRes = await callAnthropicNonStreaming(apiKey, forcedReq);
 
       const forcedToolBlock = forcedRes?.content?.find((b: any) => b.type === "tool_use" && b.name === INITIAL_FEASIBILITY_TOOL.name);
@@ -306,14 +346,12 @@ export const Route = createFileRoute("/api/feasibility/stream")({
               close();
             };
 
-            let selectedModel = "claude-opus-5";
+            let selectedModel = "claude-sonnet-4-5";
 
             try {
-              emit({ type: "status", message: "Starting zoning research with Claude Opus 5…" });
+              emit({ type: "status", message: "Starting zoning research with Claude…" });
 
               const anthropicModels = [
-                "claude-opus-5",
-                "claude-sonnet-5",
                 "claude-sonnet-4-5",
               ];
 

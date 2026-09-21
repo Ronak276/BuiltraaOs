@@ -114,7 +114,10 @@ export async function getClaudeApiKeyWithMeta(options?: { userId?: string; bypas
   // 3. Fallback to environment variable if configured
   const envKey = process.env.ANTHROPIC_API_KEY || process.env.VITE_ANTHROPIC_API_KEY || "";
   if (envKey.trim()) {
-    const trimmed = envKey.trim();
+    let trimmed = envKey.trim();
+    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+      trimmed = trimmed.slice(1, -1).trim();
+    }
     cachedApiKey = { key: trimmed, source: "environment", timestamp: now };
     return {
       apiKey: trimmed,
@@ -230,7 +233,7 @@ export async function testAnthropicKey(apiKey: string): Promise<{
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-opus-5",
+        model: "claude-sonnet-4-5",
         max_tokens: 1,
         messages: [{ role: "user", content: "ping" }],
       }),
@@ -239,7 +242,7 @@ export async function testAnthropicKey(apiKey: string): Promise<{
     const latencyMs = Date.now() - start;
 
     if (res.ok) {
-      return { ok: true, model: "claude-opus-5", latencyMs };
+      return { ok: true, model: "claude-sonnet-4-5", latencyMs };
     }
 
     let errDetail = `Anthropic API returned status ${res.status}`;

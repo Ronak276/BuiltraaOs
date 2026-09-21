@@ -177,7 +177,27 @@ export function FloatingChat() {
         description: "Zoning and development standards have been analyzed.",
       });
       if (result.summary) {
-        setMessages((m) => [...m, { id: crypto.randomUUID(), role: "assistant", text: result.summary ?? "" }]);
+        const { data: dealRow } = await supabase
+          .from("deals")
+          .select("address, zoning_code")
+          .eq("id", dealId)
+          .maybeSingle();
+
+        setMessages((m) => [
+          ...m,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            text: result.summary ?? "",
+            dealCard: dealRow?.address
+              ? {
+                  id: dealId,
+                  address: dealRow.address,
+                  zoning_code: dealRow.zoning_code ?? null,
+                }
+              : undefined,
+          },
+        ]);
         if (threadId) void persistChatMessage(threadId, "assistant", result.summary);
       }
       return;
