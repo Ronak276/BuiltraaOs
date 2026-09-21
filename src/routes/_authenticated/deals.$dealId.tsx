@@ -4589,35 +4589,69 @@ function SubjectProgramPanel({
           <Label htmlFor="sp-pool" className="cursor-pointer">Has Pool</Label>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
-          {onOpenChat ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenChat}
-              className="text-xs h-8 gap-1.5"
-            >
-              <Sparkles className="size-3.5 text-primary" /> Value via Chat
-            </Button>
-          ) : <div />}
+        <div className="pt-3 border-t border-border/60 space-y-2">
+          <Button
+            type="button"
+            size="sm"
+            className="w-full text-xs h-8 gap-1.5 font-display font-semibold"
+            onClick={handleSave}
+            disabled={!canSave || submitting}
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" /> Analyzing & Filing Report…
+              </>
+            ) : isVerified ? (
+              <>
+                <Sparkles className="size-3.5" /> Update & Re-run ARV
+              </>
+            ) : (
+              <>
+                <Sparkles className="size-3.5" /> Save & Run ARV
+              </>
+            )}
+          </Button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2">
+            {onOpenChat ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenChat}
+                className="text-xs h-7.5 px-2.5 gap-1.5 text-muted-foreground hover:text-foreground"
+              >
+                <Sparkles className="size-3 text-primary" /> Value via Chat
+              </Button>
+            ) : <div />}
+
             {!isVerified && (
-              <Button variant="ghost" size="sm" onClick={() => { setDismissed(true); onClose?.(); }} disabled={submitting}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-xs h-7.5 px-2.5 text-muted-foreground hover:text-foreground"
+                onClick={() => { setDismissed(true); onClose?.(); }}
+                disabled={submitting}
+              >
                 Skip for now
               </Button>
             )}
             {isVerified && (
-              <Button variant="outline" size="sm" onClick={() => { setIsEditing(false); onClose?.(); }} disabled={submitting}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-xs h-7.5 px-2.5 text-muted-foreground hover:text-foreground"
+                onClick={() => { setIsEditing(false); onClose?.(); }}
+                disabled={submitting}
+              >
                 Cancel
               </Button>
             )}
-            <Button size="sm" onClick={handleSave} disabled={!canSave || submitting}>
-              {submitting ? "Analyzing & Filing Report…" : isVerified ? "Update & Re-run ARV" : "Save & Run ARV"}
-            </Button>
           </div>
         </div>
+
       </div>
     </section>
   );
