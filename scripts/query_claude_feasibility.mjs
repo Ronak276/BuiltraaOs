@@ -230,43 +230,81 @@ function formatReport(feas) {
   }
 
   if (plannerNotes) {
-    const rawLines = plannerNotes.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
-    const bullets = [];
-    for (const l of rawLines) {
-      if (/^[-•*]\s*/.test(l)) bullets.push(l.replace(/^[-•*]\s*/, ""));
+    const rawText = plannerNotes.replace(/\\n/g, "\n");
+    const rawLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    let bullets = [];
+
+    for (const line of rawLines) {
+      const cleanLine = line
+        .replace(/^(?:#{1,6}\s*|\*{1,2}|\d+[\.\)]\s*|[-•*]\s*)+/, "")
+        .replace(/\*{1,2}/g, "")
+        .replace(/^[A-Z0-9\s&/_—–-]{3,40}:/i, "")
+        .trim();
+      if (cleanLine.endsWith(":") || cleanLine.length < 20) continue;
+      if (/^(?:forensic|planner|feasibility|key\s+insights?|notes)/i.test(cleanLine)) continue;
+      bullets.push(cleanLine.length > 150 ? `${cleanLine.slice(0, 147)}...` : cleanLine);
     }
-    if (bullets.length === 0) {
-      const sections = plannerNotes.split(/(?=[A-Z\s/_-]{4,25}:)/g).map((s) => s.trim()).filter(Boolean);
-      for (const s of sections) {
-        const first = s.replace(/^([A-Z\s/_-]{4,25}:\s*)/, "").split(/[.?!]\s+/)[0];
-        if (first && first.length > 10) {
-          bullets.push(first.length > 140 ? `${first.slice(0, 137)}...` : `${first}.`);
-        }
+
+    if (bullets.length <= 1 && rawText.length > 80) {
+      const sentences = rawText
+        .replace(/^(?:#{1,6}\s*|\*{1,2}|[A-Z0-9\s&/_—–-]{3,40}:)+/gi, "")
+        .replace(/\*{1,2}/g, "")
+        .replace(/\s+/g, " ")
+        .split(/(?<=[.?!])\s+(?=[A-Z0-9])/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 20 && !s.endsWith(":") && !/^(?:forensic|planner|feasibility|key\s+insights?|notes)/i.test(s));
+      if (sentences.length > bullets.length) {
+        bullets = sentences.slice(0, 3).map((s) => (s.length > 150 ? `${s.slice(0, 147)}...` : s));
       }
     }
+
     const crispBullets = bullets.slice(0, 3);
     if (crispBullets.length > 0) {
       lines.push("");
       lines.push("**Key Planner Insights:**");
       for (const b of crispBullets) {
-        let prefix = "•";
+        let icon = "•";
         const bLower = b.toLowerCase();
-        if (bLower.includes("flood") || bLower.includes("bfe") || bLower.includes("zone ae")) prefix = "• 🌊";
-        else if (bLower.includes("corridor") || bLower.includes("specific plan") || bLower.includes("overlay")) prefix = "• 🧭";
-        else if (bLower.includes("hoa") || bLower.includes("restriction") || bLower.includes("deed")) prefix = "• 📋";
-        else if (bLower.includes("utility") || bLower.includes("water") || bLower.includes("sewer")) prefix = "• 💧";
-        else if (bLower.includes("seismic") || bLower.includes("soils")) prefix = "• 🌋";
-        else if (bLower.includes("parking") || bLower.includes("traffic")) prefix = "• 🚗";
-        lines.push(`${prefix} ${b}`);
+        if (bLower.includes("flood") || bLower.includes("bfe") || bLower.includes("zone ae")) icon = "🌊";
+        else if (bLower.includes("corridor") || bLower.includes("specific plan") || bLower.includes("overlay")) icon = "🧭";
+        else if (bLower.includes("hoa") || bLower.includes("restriction") || bLower.includes("deed") || bLower.includes("plat")) icon = "📋";
+        else if (bLower.includes("utility") || bLower.includes("water") || bLower.includes("sewer") || bLower.includes("uep")) icon = "💧";
+        else if (bLower.includes("municipality") || bLower.includes("authority") || bLower.includes("ldc") || bLower.includes("code")) icon = "🏛️";
+        else if (bLower.includes("seismic") || bLower.includes("soils")) icon = "🌋";
+        else if (bLower.includes("parking") || bLower.includes("traffic")) icon = "🚗";
+        lines.push(`- ${icon} ${b}`);
       }
     }
   }
 
   if (unblocking) {
-    const cleanUnblock = unblocking.replace(/^([A-Z\s/_-]{4,35}:\s*)+/g, "").split(/[.?!]\s+/)[0];
-    const shortUnblock = cleanUnblock.length > 160 ? `${cleanUnblock.slice(0, 157)}...` : `${cleanUnblock}.`;
+    const rawText = unblocking.replace(/\\n/g, "\n").trim();
+    const listMatches = rawText.match(/(?:^|\n)\s*(?:[-•*]|\d+[\.\)])\s+([^\n]+)/g);
+    let cleanNextStep = null;
+
+    if (listMatches && listMatches.length > 0) {
+      const items = listMatches
+        .slice(0, 2)
+        .map((m) => m.replace(/^[^\w]+|\d+[\.\)]\s*/g, "").trim())
+        .filter(Boolean);
+      if (items.length > 0) {
+        cleanNextStep = `Provide ${items.join(" or ")}.`;
+      }
+    }
+
+    if (!cleanNextStep) {
+      const clean = rawText
+        .replace(/^(?:#{1,6}\s*|\*{1,2}|[A-Z0-9\s&/_—–-]{3,40}:)+/gi, "")
+        .replace(/\*{1,2}/g, "")
+        .replace(/^(?:To proceed|To complete|In order to)[^:]*:\s*/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      const firstSentence = clean.split(/(?<=[.?!])\s+(?=[A-Z0-9])/)[0] || clean;
+      cleanNextStep = firstSentence.length > 160 ? `${firstSentence.slice(0, 157)}...` : `${firstSentence}.`;
+    }
+
     lines.push("");
-    lines.push(`**Next Step:** ${shortUnblock}`);
+    lines.push(`**Next Step:** ${cleanNextStep}`);
   } else if (!zoningCode) {
     lines.push("");
     lines.push("**Next Step:** Confirm county STRAP/APN number or subdivision Unit/Block/Lot to unlock setbacks.");
