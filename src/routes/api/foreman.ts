@@ -30,7 +30,7 @@ ORDER FLOW: When the user is ordering a service (an order context will be suppli
 7. Call create_order_draft with all inputs. Reply with a short confirmation line; the UI will render the Review & Pay card.
 8. When the user confirms (e.g. "yes", "confirm", "looks good"), call confirm_order with the draft_id. Reply with a short success line.
 
-CONSTRUCTION ESTIMATE: When the user asks to generate a construction estimate, build estimate, cost estimate, or budget for a single-family build, collect these parameters conversationally (one short message — list what you need, accept partial answers, fill reasonable defaults for anything missing): total/living SF, wall height (default 9ft), bedrooms, bathrooms, garage (none/1-car/2-car/3-car), roof type (Shingle/Metal/Tile, default Shingle), finish level (Standard/Premium, default Standard), region (city, state — default to the deal's city/state if a deal is in context). Then call generate_construction_estimate. Reply with one short line including the grand total and a link in markdown: [Open estimate](/estimates/<id>).
+CONSTRUCTION ESTIMATE: When the user asks to generate a construction estimate, build estimate, cost estimate, or budget for a single-family build, collect these parameters conversationally (one short message — list what you need, accept partial answers, fill reasonable defaults for anything missing): total/living SF, wall height (default 9ft), bedrooms, bathrooms, garage (none/1-car/2-car/3-car), roof type (Shingle/Metal/Tile/Flat, default Shingle), finish level (Standard/Premium, default Standard), region (city, state — default to the deal's city/state if a deal is in context). Then call generate_construction_estimate. Reply with one short line including the grand total and a link in markdown: [Open estimate](/estimates/<id>).
 
 VENDORS: The company keeps its own vendor directory (subs, suppliers, trade partners) — separate from marketplace vendors. When the user says something like "ABC Concrete is the vendor for footings on 123 Main St", call list_company_vendors to find the vendor (create_company_vendor if it isn't there yet), then call assign_vendor with the vendor_id, the work_match text ("footings"), and the scope (deal_id / estimate_id / schedule_id). Confirm in one short line how many line items and tasks were assigned.
 
@@ -240,7 +240,7 @@ const TOOLS = [
         bedrooms: { type: "number" },
         bathrooms: { type: "number" },
         garage: { type: "string", enum: ["none", "1-car", "2-car", "3-car"] },
-        roof_type: { type: "string", enum: ["Shingle", "Metal", "Tile"] },
+        roof_type: { type: "string", enum: ["Shingle", "Metal", "Tile", "Flat"] },
         finish_level: { type: "string", enum: ["Standard", "Premium"] },
         region: { type: "string", description: "City, State." },
         lanai_sf: { type: "number" },

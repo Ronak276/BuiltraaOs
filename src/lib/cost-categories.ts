@@ -172,7 +172,7 @@ export const SPINE_CATEGORIES: Record<SpineCategory, SpineCategoryDef> = {
     subcategories: [
       {
         id: "con_hard_costs_structure",
-        name: "16-category hard cost structure (existing estimate)",
+        name: "Standard Hard Costs & Finishes",
         category: "CON",
         defaultCostCode: "CON-300",
         typicalDocuments: ["Subcontracts", "POs", "Vendor invoices"],
@@ -544,13 +544,23 @@ export function deleteCustomCostCode(id: string): SubcategoryDef[] {
   return updated;
 }
 
+export function cleanSubcategoryLabel(name?: string | null): string {
+  if (!name) return "Standard Hard Costs & Finishes";
+  if (name.includes("16-category hard cost structure")) return "Standard Hard Costs & Finishes";
+  return name;
+}
+
 /**
  * Finds the default cost code mapped to a category and subcategory name.
  */
 export function findCostCodeForSubcategory(category: SpineCategory, subcategoryName: string): string {
+  const cleanName = cleanSubcategoryLabel(subcategoryName);
   const all = getAllSubcategories();
   const found = all.find(
-    (s) => s.category === category && s.name.trim().toLowerCase() === subcategoryName.trim().toLowerCase()
+    (s) => s.category === category && (
+      s.name.trim().toLowerCase() === cleanName.trim().toLowerCase() ||
+      s.name.trim().toLowerCase() === subcategoryName.trim().toLowerCase()
+    )
   );
   if (found) return found.defaultCostCode;
 

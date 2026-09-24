@@ -33,7 +33,7 @@ export type ConstructionPrefill = Partial<{
   front_porch_sf: string;
   bedrooms: string;
   bathrooms: string;
-  roof_type: "Shingle" | "Metal" | "Tile";
+  roof_type: "Shingle" | "Metal" | "Tile" | "Flat";
   finish_level: "Standard" | "Premium";
   region: string;
 }>;
@@ -62,7 +62,7 @@ const DEFAULTS = {
   front_porch_sf: "0",
   bedrooms: "3",
   bathrooms: "2",
-  roof_type: "Shingle" as "Shingle" | "Metal" | "Tile",
+  roof_type: "Shingle" as "Shingle" | "Metal" | "Tile" | "Flat",
   finish_level: "Standard" as "Standard" | "Premium",
   region: "Altadena, CA",
 };
@@ -200,7 +200,7 @@ export function ConstructionEstimateDialog({
       bedrooms: n(c.bedrooms) ?? f.bedrooms,
       bathrooms: typeof c.bathrooms === "number" ? String(c.bathrooms) : f.bathrooms,
       roof_type:
-        c.roof_type === "Shingle" || c.roof_type === "Tile" || c.roof_type === "Metal" ? c.roof_type : f.roof_type,
+        c.roof_type === "Shingle" || c.roof_type === "Tile" || c.roof_type === "Metal" || c.roof_type === "Flat" ? c.roof_type : f.roof_type,
       garage:
         c.garage === "none" || c.garage === "1-car" || c.garage === "2-car" || c.garage === "3-car"
           ? c.garage
@@ -381,6 +381,7 @@ export function ConstructionEstimateDialog({
                 <SelectItem value="Shingle">Shingle</SelectItem>
                 <SelectItem value="Metal">Metal</SelectItem>
                 <SelectItem value="Tile">Tile</SelectItem>
+                <SelectItem value="Flat">Flat Roof</SelectItem>
               </SelectContent>
             </Select>
           </Row>

@@ -21,6 +21,7 @@ import {
   Filter,
   ShieldCheck,
   AlertTriangle,
+  Receipt,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -50,6 +51,7 @@ import {
   saveStoredDocTag,
 } from "@/lib/document-rules-engine";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
+import { EstimateUploadBillDialog } from "@/components/estimate-upload-bill-dialog";
 import { logDealActivity } from "@/lib/activity-logger";
 import { autoPostInvoiceToEstimate } from "@/lib/documents.functions";
 import {
@@ -109,12 +111,13 @@ export function DealDocumentVault({
   const [moving, setMoving] = useState<DocRow | null>(null);
   const [deleting, setDeleting] = useState<DocRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [manualBillOpen, setManualBillOpen] = useState(false);
 
   const legacy: LegacyDoc[] = Array.isArray(legacyDocuments)
     ? (legacyDocuments as LegacyDoc[])
     : [];
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, refetch } = useQuery({
     queryKey: ["deal-documents", dealId],
     queryFn: async () => {
       let remoteRows: DocRow[] = [];
@@ -730,6 +733,15 @@ export function DealDocumentVault({
             <FolderPlus className="size-3.5" /> New folder
           </button>
           <button
+            type="button"
+            onClick={() => setManualBillOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary px-3 py-2 text-[11px] font-display font-bold uppercase tracking-wider transition shadow-sm"
+            title="Directly enter a manual bill or receipt and attach it to an estimate line"
+          >
+            <Receipt className="size-3.5" />
+            <span>+ Enter Bill Manually</span>
+          </button>
+          <button
             onClick={() => fileRef.current?.click()}
             disabled={uploading}
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[11px] font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 transition disabled:opacity-60"
@@ -1220,6 +1232,19 @@ export function DealDocumentVault({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Manual Bill Entry & Estimate Attachment Dialog (Issue #20) */}
+      <EstimateUploadBillDialog
+        dealId={dealId}
+        open={manualBillOpen}
+        onOpenChange={setManualBillOpen}
+        onUploaded={() => {
+          qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+          qc.invalidateQueries({ queryKey: ["deal", dealId] });
+          qc.invalidateQueries({ queryKey: ["estimate-bills"] });
+          void refetch();
+        }}
+      />
     </div>
   );
 }

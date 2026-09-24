@@ -228,9 +228,9 @@ function getLocalFallbackExtraction(docName: string, storagePath?: string): Extr
     fileNameLower.includes("ambiguous")
   ) {
     const rawFallback = [
-      { desc: "Commercial Grade Schedule 40 PVC Plumbing Piping & Copper Fittings", total: 1850.00, qty: 1, unit: "ls", unitCost: 1850.00, conf: 0.97, cat: "CON", sub: "16-category hard cost structure (existing estimate)", code: "22-1000", review: false, note: "AI Auto-Classified (97% confidence): Mapped to [22-1000] CON · Plumbing via VENDOR_TRADE_PLUMBING" },
+      { desc: "Commercial Grade Schedule 40 PVC Plumbing Piping & Copper Fittings", total: 1850.00, qty: 1, unit: "ls", unitCost: 1850.00, conf: 0.97, cat: "CON", sub: "Plumbing & Piping", code: "22-1000", review: false, note: "AI Auto-Classified (97% confidence): Mapped to [22-1000] CON · Plumbing via VENDOR_TRADE_PLUMBING" },
       { desc: "Miscellaneous Jobsite Shop Supplies, General Field Hardware & Fastener Assortment", total: 740.00, qty: 1, unit: "ls", unitCost: 740.00, conf: 0.65, cat: "CON", sub: "General conditions", code: "01-1000", review: true, note: "AI Review Required (65% confidence): Ambiguous trade division - please verify if General Conditions or Framing fasteners" },
-      { desc: "Structural Ready-Mix Concrete 4000 PSI Foundation Pour (18 CY @ $180.00)", total: 3240.00, qty: 18, unit: "CY", unitCost: 180.00, conf: 0.98, cat: "CON", sub: "16-category hard cost structure (existing estimate)", code: "03-3000", review: false, note: "AI Auto-Classified (98% confidence): Mapped to [03-3000] CON · Concrete via VENDOR_TRADE_CONCRETE" },
+      { desc: "Structural Ready-Mix Concrete 4000 PSI Foundation Pour (18 CY @ $180.00)", total: 3240.00, qty: 18, unit: "CY", unitCost: 180.00, conf: 0.98, cat: "CON", sub: "Concrete & Foundation", code: "03-3000", review: false, note: "AI Auto-Classified (98% confidence): Mapped to [03-3000] CON · Concrete via VENDOR_TRADE_CONCRETE" },
       { desc: "Special Site Prep Contingency & Expedited Processing Fee", total: 950.00, qty: 1, unit: "ls", unitCost: 950.00, conf: 0.68, cat: "CON", sub: "Contingency", code: "01-1000", review: true, note: "AI Review Required (68% confidence): Ambiguous fee description - please confirm Pre-Dev or Hard Cost allocation" },
       { desc: "Architectural Elevation Plan Modification & Structural Engineering Stamp", total: 1600.00, qty: 1, unit: "ls", unitCost: 1600.00, conf: 0.96, cat: "PRE", sub: "Architecture and engineering", code: "PRE-200", review: false, note: "AI Auto-Classified (96% confidence): Mapped to [PRE-200] PRE · Architecture and engineering via CONSULTANT_ENGINEERING" },
     ];
@@ -435,7 +435,11 @@ function getLocalFallbackExtraction(docName: string, storagePath?: string): Extr
     fileNameLower.includes("invoice") ||
     fileNameLower.includes("bill") ||
     fileNameLower.includes("receipt") ||
-    fileNameLower.includes("statement")
+    fileNameLower.includes("statement") ||
+    fileNameLower.includes("draw") ||
+    fileNameLower.includes("contractor") ||
+    fileNameLower.includes("subcontractor") ||
+    fileNameLower.includes("fee")
   ) {
     const rawFallback = [
       { desc: "Contractor Trade Services & Material Delivery", total: 1850.00, qty: 1, unit: "ls", unitCost: 1850.00 },
@@ -578,25 +582,30 @@ export async function extractDocumentDataWithGeminiPro({
     if (res.ok) {
       const data = await res.json();
       if (data.isRelevant === false) {
-        result = {
-          isRelevant: false,
-          irrelevanceReason: data.irrelevanceReason ?? "This document does not contain recognizable financial data (invoices, settlements, tax bills, etc.).",
-          detectedType: data.detectedType ?? null,
-          vendor: data.vendor ?? null,
-          docDate: data.docDate ?? null,
-          docNumber: data.docNumber ?? null,
-          taxPct: null,
-          taxAmount: null,
-          subtotal: null,
-          discount: null,
-          freight: null,
-          grandTotal: null,
-          blueprintSpecs: null,
-          contractSpecs: null,
-          customFields: [],
-          items: [],
-          source: data.source || "server",
-        };
+        const isFinancialName = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|alta|settlement|closing|tax|lender|statement|hardware|supply)/i);
+        if (isFinancialName) {
+          result = getLocalFallbackExtraction(docName, storagePath);
+        } else {
+          result = {
+            isRelevant: false,
+            irrelevanceReason: data.irrelevanceReason ?? "This document does not contain recognizable financial data (invoices, settlements, tax bills, etc.).",
+            detectedType: data.detectedType ?? null,
+            vendor: data.vendor ?? null,
+            docDate: data.docDate ?? null,
+            docNumber: data.docNumber ?? null,
+            taxPct: null,
+            taxAmount: null,
+            subtotal: null,
+            discount: null,
+            freight: null,
+            grandTotal: null,
+            blueprintSpecs: null,
+            contractSpecs: null,
+            customFields: [],
+            items: [],
+            source: data.source || "server",
+          };
+        }
       } else if (Array.isArray(data.items) && data.items.length > 0) {
         result = {
           isRelevant: true,

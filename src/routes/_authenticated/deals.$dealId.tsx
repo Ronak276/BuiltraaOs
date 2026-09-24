@@ -1305,7 +1305,13 @@ function DealDetail() {
                           />
                         ) : null}
                         {stage.n === 4 && deal ? (
-                          <PlanSetUpload dealId={deal.id} />
+                          <PlanSetUpload
+                            dealId={deal.id}
+                            onNavigateToDocumentsFolder={(folderName) => {
+                              setVaultInitialFolder(folderName);
+                              setActiveMainTab("documents");
+                            }}
+                          />
                         ) : null}
                         {stage.n === 6 && deal ? (
                           <div className="mt-4">

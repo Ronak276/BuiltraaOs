@@ -297,5 +297,111 @@ function generateContractorInvoice() {
   console.log("Generated Contractor Invoice at:", outPath, rootPath);
 }
 
+// 3. Generate Signature OCI Interior Painting Invoice PDF
+function generatePainterInvoice() {
+  const doc = new jsPDF({
+    orientation: "portrait",
+    unit: "pt",
+    format: "letter",
+  });
+
+  // Header Banner
+  doc.setFillColor(30, 41, 59);
+  doc.rect(0, 0, 612, 60, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(18);
+  doc.setFont("helvetica", "bold");
+  doc.text("SIGNATURE OCI PAINTING & FINISHES", 40, 28);
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "normal");
+  doc.setTextColor(148, 163, 184);
+  doc.text("Commercial & Residential Interior Finish Specialists | (206) 555-0182 | info@signatureoci.com", 40, 46);
+
+  // Invoice Details Box
+  const metaY = 75;
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(40, metaY, 532, 65, 4, 4, "FD");
+
+  doc.setTextColor(51, 65, 85);
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "bold");
+  doc.text("INVOICE #:", 50, metaY + 18);
+  doc.setFont("helvetica", "normal");
+  doc.text("INV-SIG-3312", 150, metaY + 18);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("INVOICE DATE:", 360, metaY + 18);
+  doc.setFont("helvetica", "normal");
+  doc.text("September 24, 2026", 450, metaY + 18);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("JOB LOCATION:", 50, metaY + 36);
+  doc.setFont("helvetica", "normal");
+  doc.text("3312 Lake Washington Blvd N, Renton, WA", 150, metaY + 36);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("TERMS:", 360, metaY + 36);
+  doc.setFont("helvetica", "normal");
+  doc.text("Due Upon Receipt", 450, metaY + 36);
+
+  doc.setFont("helvetica", "bold");
+  doc.text("BILLED TO:", 50, metaY + 54);
+  doc.setFont("helvetica", "normal");
+  doc.text("Voyager Development Group", 150, metaY + 54);
+
+  // Line items
+  const lines = [
+    ["[09-2000]", "Interior Low-VOC Satin Paint - Touchup & Trim Casing Application", "1", "ea", "$500.00", "$500.00"],
+  ];
+
+  autoTable(doc, {
+    startY: 155,
+    head: [["Cost Code", "Description of Painting Work / Materials", "Qty", "Unit", "Unit Price", "Total (USD)"]],
+    body: lines,
+    theme: "striped",
+    headStyles: {
+      fillColor: [30, 41, 59],
+      textColor: [255, 255, 255],
+      fontSize: 8.5,
+      fontStyle: "bold",
+    },
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 5,
+      textColor: [30, 41, 59],
+    },
+    columnStyles: {
+      0: { cellWidth: 70, fontStyle: "bold", halign: "center" },
+      1: { cellWidth: 260 },
+      2: { cellWidth: 35, halign: "center" },
+      3: { cellWidth: 35, halign: "center" },
+      4: { cellWidth: 65, halign: "right" },
+      5: { cellWidth: 67, halign: "right", fontStyle: "bold" },
+    },
+  });
+
+  const tableFinalY = doc.lastAutoTable.finalY + 15;
+  doc.setDrawColor(203, 213, 225);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(320, tableFinalY, 252, 45, 4, 4, "FD");
+
+  doc.setFontSize(10);
+  doc.setFont("helvetica", "bold");
+  doc.setTextColor(16, 185, 129);
+  doc.text("TOTAL AMOUNT DUE:", 335, tableFinalY + 26);
+  doc.text("$500.00", 555, tableFinalY + 26, { align: "right" });
+
+  const outPath = path.resolve(process.cwd(), "public", "INVOICE_SIGNATUREOCI_VOYAGER3312_INTERIORPAINT.pdf");
+  const buffer = Buffer.from(doc.output("arraybuffer"));
+  fs.writeFileSync(outPath, buffer);
+
+  const rootPath = path.resolve(process.cwd(), "INVOICE_SIGNATUREOCI_VOYAGER3312_INTERIORPAINT.pdf");
+  fs.writeFileSync(rootPath, buffer);
+
+  console.log("Generated Painter Invoice at:", outPath, rootPath);
+}
+
 generateAltaStatement();
 generateContractorInvoice();
+generatePainterInvoice();

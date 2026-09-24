@@ -50,7 +50,7 @@ const TAKEOFF_TOOL = {
       toilets_count: num,
       flooring_sf: { ...num, description: "Total finished floor area, assuming one flooring material throughout." },
       flooring_material: { ...str, description: "Single flooring material assumed throughout the home." },
-      roof_type: { ...str, description: "One of: Shingle, Tile, Metal." },
+      roof_type: { ...str, description: "One of: Shingle, Tile, Metal, Flat." },
       garage: { ...str, description: "One of: none, 1-car, 2-car, 3-car." },
       field_confidence: {
         type: "object",

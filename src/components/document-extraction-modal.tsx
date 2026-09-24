@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import {
   Dialog,
   DialogContent,
@@ -29,6 +29,9 @@ import {
   RefreshCw,
   Paperclip,
   Target,
+  Search,
+  Check,
+  ChevronDown,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -50,9 +53,177 @@ import {
   getSpineCategory,
   getAllSubcategories,
   findCostCodeForSubcategory,
+  cleanSubcategoryLabel,
 } from "@/lib/cost-categories";
 import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 import { useNavigate } from "@tanstack/react-router";
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+
+export type EstimateItemSummary = {
+  id: string;
+  description: string;
+  category_name?: string | null;
+  line_type?: string | null;
+  cost_code?: string | null;
+  quantity?: number | null;
+  unit_cost?: number | null;
+};
+
+export function SearchableEstimateSelector({
+  value,
+  onChange,
+  items,
+  className,
+}: {
+  value: string;
+  onChange: (id: string, matchedItem?: EstimateItemSummary) => void;
+  items: EstimateItemSummary[];
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const selectedItem = items.find((it) => it.id === value);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((it) => {
+      const desc = (it.description || "").toLowerCase();
+      const cat = (it.category_name || it.line_type || "").toLowerCase();
+      const code = (it.cost_code || "").toLowerCase();
+      return desc.includes(q) || cat.includes(q) || code.includes(q);
+    });
+  }, [items, search]);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            "w-full h-8 rounded-lg bg-card border border-border px-2 text-xs font-mono text-left flex items-center justify-between gap-1.5 focus:outline-none focus:ring-1 focus:ring-primary truncate transition hover:border-primary/50",
+            className
+          )}
+        >
+          <div className="flex items-center gap-1.5 truncate">
+            {value === "NEW" || !selectedItem ? (
+              <span className="text-primary font-semibold truncate flex items-center gap-1">
+                <Plus className="size-3 shrink-0" /> + Create New Estimate Cost Line Item
+              </span>
+            ) : (
+              <span className="text-foreground truncate flex items-center gap-1.5">
+                <span className="font-bold text-emerald-500 shrink-0">
+                  [{selectedItem.cost_code || "EST"}]
+                </span>
+                <span className="font-medium truncate">{selectedItem.description}</span>
+                <span className="text-muted-foreground text-[10px] shrink-0">
+                  ({cleanSubcategoryLabel(selectedItem.category_name || selectedItem.line_type || "Cost Line")})
+                </span>
+              </span>
+            )}
+          </div>
+          <ChevronDown className="size-3.5 text-muted-foreground shrink-0 opacity-60" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[320px] sm:w-[420px] p-2 bg-card border border-border rounded-xl shadow-xl z-50 text-xs space-y-2 max-h-[320px] flex flex-col"
+      >
+        <div className="relative">
+          <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Type 'paint', 'ex', code to filter..."
+            className="h-8 pl-8 text-xs font-mono bg-muted/40 border-border"
+            autoFocus
+          />
+        </div>
+
+        <div className="overflow-y-auto max-h-[220px] space-y-1 pr-1 scrollbar-thin">
+          <button
+            type="button"
+            onClick={() => {
+              onChange("NEW");
+              setOpen(false);
+            }}
+            className={cn(
+              "w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs transition",
+              value === "NEW" ? "bg-primary/15 text-primary font-bold" : "hover:bg-muted/50 text-foreground"
+            )}
+          >
+            <span className="flex items-center gap-1.5 font-semibold">
+              <Plus className="size-3.5 text-primary" /> + Create New Estimate Cost Line for this Bill
+            </span>
+            {value === "NEW" && <Check className="size-3.5 text-primary" />}
+          </button>
+
+          {filtered.length > 0 ? (
+            <div className="pt-1 border-t border-border/50 space-y-1">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground px-2 py-0.5">
+                Existing Estimate Lines ({filtered.length}):
+              </div>
+              {filtered.map((estItem) => {
+                const isSelected = value === estItem.id;
+                const budgetAmt =
+                  estItem.quantity && estItem.unit_cost
+                    ? estItem.quantity * estItem.unit_cost
+                    : null;
+
+                return (
+                  <button
+                    key={estItem.id}
+                    type="button"
+                    onClick={() => {
+                      onChange(estItem.id, estItem);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      "w-full text-left px-2.5 py-1.5 rounded-lg flex items-start justify-between gap-2 text-xs transition",
+                      isSelected
+                        ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-semibold"
+                        : "hover:bg-muted/50 text-foreground"
+                    )}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5 truncate">
+                        <span className="font-mono font-bold text-[10px] text-primary shrink-0">
+                          [{estItem.cost_code || "EST"}]
+                        </span>
+                        <span className="font-medium truncate text-foreground">
+                          {estItem.description}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-muted-foreground flex items-center gap-2">
+                        <span>{cleanSubcategoryLabel(estItem.category_name || estItem.line_type || "Cost Line")}</span>
+                        {budgetAmt !== null && (
+                          <span className="font-mono text-foreground/80">
+                            Budget: ${budgetAmt.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {isSelected && <Check className="size-3.5 text-emerald-400 shrink-0 mt-0.5" />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : items.length > 0 ? (
+            <div className="p-3 text-center text-muted-foreground text-xs font-mono">
+              No matching estimate line for "{search}"
+            </div>
+          ) : (
+            <div className="p-3 text-center text-muted-foreground text-xs">
+              No existing estimate lines found. Will create a new line upon posting.
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 type Props = {
   open: boolean;
@@ -131,17 +302,46 @@ export function DocumentExtractionModal({
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (!est) return null;
+
+      let estId = est?.id;
+      if (!estId) {
+        try {
+          estId = await getOrCreateEstimateForDeal(dealId);
+        } catch {}
+      }
+      if (!estId) return null;
+
       const { data: estItems } = await supabase
         .from("estimate_items")
         .select("id, description, category_name, line_type, quantity, unit_cost")
-        .eq("estimate_id", est.id)
+        .eq("estimate_id", estId)
         .order("created_at", { ascending: true });
-      return { estimateId: est.id, items: estItems || [] };
+
+      const parsedItems: EstimateItemSummary[] = ((estItems || []) as Array<{
+        id: string;
+        description: string;
+        category_name?: string | null;
+        line_type?: string | null;
+        quantity?: number | null;
+        unit_cost?: number | null;
+      }>).map((it) => {
+        const codeMatch = (it.description || "").match(/^\[([a-zA-Z0-9_-]+)\]/);
+        return {
+          id: it.id,
+          description: it.description,
+          category_name: it.category_name,
+          line_type: it.line_type,
+          cost_code: codeMatch ? codeMatch[1] : null,
+          quantity: it.quantity,
+          unit_cost: it.unit_cost,
+        };
+      });
+
+      return { estimateId: estId, items: parsedItems };
     },
     enabled: !!dealId && open,
   });
-  const existingEstimateItems = existingEstimate?.items || [];
+  const existingEstimateItems: EstimateItemSummary[] = existingEstimate?.items || [];
 
   // Direct Inline Bill Attachment States
   const [directTargetItemId, setDirectTargetItemId] = useState<string>("NEW");
@@ -544,7 +744,7 @@ export function DocumentExtractionModal({
           <div className="flex items-center justify-between flex-wrap gap-2">
             <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
               <Sparkles className="size-5 text-amber-500" />
-              {docMeta.isRelevant === false ? "Document Review & Status" : "Extracted Financial Lines & Spine Routing"}
+              {docMeta.isRelevant === false ? "Document Review & Status" : "Extracted Financial Lines & Estimate Routing"}
             </DialogTitle>
             <div className="flex items-center gap-2">
               {!isExtracting && docMeta.isRelevant === false && (
@@ -578,7 +778,7 @@ export function DocumentExtractionModal({
           <DialogDescription className="text-xs text-muted-foreground flex items-center gap-1.5 pt-1">
             <FileText className="size-3.5 text-primary shrink-0" />
             <span className="font-semibold text-foreground truncate">{docName}</span>
-            <span>· {docMeta.isRelevant === false ? "Document classification completed" : "Line-level 6-category spine routing & confidence review"}</span>
+            <span>· {docMeta.isRelevant === false ? "Document classification completed" : "Review lines, verify trades, and attach bill to estimate"}</span>
           </DialogDescription>
         </DialogHeader>
 
@@ -637,22 +837,17 @@ export function DocumentExtractionModal({
                   <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
                     <Target className="size-3 text-primary" /> Target Estimate Line / Category:
                   </label>
-                  <select
+                  <SearchableEstimateSelector
                     value={directTargetItemId}
-                    onChange={(e) => setDirectTargetItemId(e.target.value)}
-                    className="w-full h-8 rounded-lg bg-card border border-border px-2 text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary truncate"
-                  >
-                    <option value="NEW">+ Create New Estimate Cost Line for this Bill</option>
-                    {existingEstimateItems.length > 0 && (
-                      <optgroup label="Attach to Existing Estimate Line">
-                        {existingEstimateItems.map((estItem) => (
-                          <option key={estItem.id} value={estItem.id}>
-                            {estItem.description} ({estItem.category_name || estItem.line_type || "Cost Line"})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
+                    onChange={(id, matched) => {
+                      setDirectTargetItemId(id);
+                      setHasManuallyEditedDirect(true);
+                      if (matched && !directAmount && matched.unit_cost && matched.quantity) {
+                        setDirectAmount(String(matched.unit_cost * matched.quantity));
+                      }
+                    }}
+                    items={existingEstimateItems}
+                  />
                 </div>
 
                 {/* Amount Input */}
@@ -807,22 +1002,17 @@ export function DocumentExtractionModal({
                   <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
                     <Target className="size-3 text-primary" /> Target Estimate Line / Category:
                   </label>
-                  <select
+                  <SearchableEstimateSelector
                     value={directTargetItemId}
-                    onChange={(e) => setDirectTargetItemId(e.target.value)}
-                    className="w-full h-8 rounded-lg bg-card border border-border px-2 text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary truncate"
-                  >
-                    <option value="NEW">+ Create New Estimate Cost Line for this Bill</option>
-                    {existingEstimateItems.length > 0 && (
-                      <optgroup label="Attach to Existing Estimate Line">
-                        {existingEstimateItems.map((estItem) => (
-                          <option key={estItem.id} value={estItem.id}>
-                            {estItem.description} ({estItem.category_name || estItem.line_type || "Cost Line"})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
+                    onChange={(id, matched) => {
+                      setDirectTargetItemId(id);
+                      setHasManuallyEditedDirect(true);
+                      if (matched && !directAmount && matched.unit_cost && matched.quantity) {
+                        setDirectAmount(String(matched.unit_cost * matched.quantity));
+                      }
+                    }}
+                    items={existingEstimateItems}
+                  />
                 </div>
 
                 {/* Amount Input */}
@@ -1097,9 +1287,9 @@ export function DocumentExtractionModal({
                             </span>
                           )}
 
-                          {/* 2. 6-Category Spine Selector */}
+                          {/* 2. Category Selector */}
                           <div className="flex items-center gap-1 bg-muted/40 border border-border rounded-lg px-1.5 py-0.5">
-                            <span className="text-[9px] font-mono uppercase text-muted-foreground font-bold">Spine:</span>
+                            <span className="text-[9px] font-mono uppercase text-muted-foreground font-bold">Category:</span>
                             <select
                               value={it.spineCategory || "CON"}
                               onChange={(e) => {
@@ -1112,7 +1302,7 @@ export function DocumentExtractionModal({
                             >
                               {spineOrder.map((c) => (
                                 <option key={c} value={c} className="bg-card text-foreground">
-                                  {c} · {SPINE_CATEGORIES[c].shortName}
+                                  {SPINE_CATEGORIES[c].shortName}
                                 </option>
                               ))}
                             </select>
@@ -1124,7 +1314,7 @@ export function DocumentExtractionModal({
                               [{it.costCode || catDef.code}]
                             </span>
                             <select
-                              value={it.subcategory || it.categoryName}
+                              value={cleanSubcategoryLabel(it.subcategory || it.categoryName)}
                               onChange={(e) => {
                                 const newSub = e.target.value;
                                 updateItem(realIdx, "subcategory", newSub);
@@ -1136,7 +1326,7 @@ export function DocumentExtractionModal({
                             >
                               {SPINE_CATEGORIES[it.spineCategory || "CON"]?.subcategories.map((sub) => (
                                 <option key={sub.id} value={sub.name} className="bg-card text-foreground text-xs">
-                                  {sub.name}
+                                  {cleanSubcategoryLabel(sub.name)}
                                 </option>
                               ))}
                             </select>
@@ -1179,22 +1369,21 @@ export function DocumentExtractionModal({
                             Estimate Line Target:
                           </span>
                         </div>
-                        <select
-                          value={it.targetEstimateItemId || "NEW"}
-                          onChange={(e) => updateItem(realIdx, "targetEstimateItemId", e.target.value)}
-                          className="flex-1 h-7 rounded-lg bg-card border border-border px-2 text-xs font-mono text-foreground focus:outline-none truncate"
-                        >
-                          <option value="NEW">+ Create New Estimate Cost Line Item</option>
-                          {existingEstimateItems.length > 0 && (
-                            <optgroup label="Attach to Existing Estimate Cost Line">
-                              {existingEstimateItems.map((estItem) => (
-                                <option key={estItem.id} value={estItem.id}>
-                                  Existing: {estItem.description} ({estItem.category_name || estItem.line_type || "Cost Line"})
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </select>
+                        <div className="flex-1 min-w-0">
+                          <SearchableEstimateSelector
+                            value={it.targetEstimateItemId || "NEW"}
+                            onChange={(newId, estItem) => {
+                              updateItem(realIdx, "targetEstimateItemId", newId);
+                              if (estItem) {
+                                if (estItem.description) updateItem(realIdx, "description", estItem.description);
+                                if (estItem.cost_code) updateItem(realIdx, "costCode", estItem.cost_code);
+                                if (estItem.category_name) updateItem(realIdx, "categoryName", estItem.category_name);
+                                if (estItem.line_type) updateItem(realIdx, "subcategory", cleanSubcategoryLabel(estItem.line_type));
+                              }
+                            }}
+                            items={existingEstimateItems}
+                          />
+                        </div>
                       </div>
 
                       {/* Line Item Description Input */}
@@ -1316,7 +1505,7 @@ export function DocumentExtractionModal({
             {/* Total Summary Footer */}
             <div className="p-3.5 rounded-xl bg-muted/40 border border-border flex items-center justify-between text-xs">
               <span className="text-muted-foreground font-mono uppercase text-[10px]">
-                Net Qualified Amount (Excluding non-costs):
+                Total Bill / Cost Amount:
               </span>
               <span className="text-base font-bold font-mono text-foreground">
                 {formatMoney(totalSum)}

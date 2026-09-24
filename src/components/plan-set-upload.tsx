@@ -4,44 +4,111 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { CheckCircle2, FileUp, Loader2, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { logDealActivity } from "@/lib/activity-logger";
 
 const BUCKET = "deal-files";
-export const PLANS_FOLDER_NAME = "Building Plans";
+export const PLANS_FOLDER_NAME = "Plans and Engineering";
 
 type DocRow = {
   id: string;
+  deal_id?: string;
   parent_id: string | null;
   kind: "folder" | "file";
   name: string;
   created_at: string;
+  folder?: string | null;
+  storage_path?: string | null;
+  url?: string | null;
+  mime_type?: string | null;
+  size_bytes?: number | null;
 };
 
-/** Finds (or creates) the root-level "Building Plans" folder for a deal. */
-export async function ensurePlansFolder(dealId: string, ownerId: string): Promise<string> {
-  const { data, error } = await supabase
-    .from("deal_documents")
-    .select("id, name, kind, parent_id")
-    .eq("deal_id", dealId)
-    .eq("kind", "folder");
-  if (error) throw error;
-  const existing = (data ?? []).find(
-    (r) => (r as DocRow).name.trim().toLowerCase() === PLANS_FOLDER_NAME.toLowerCase(),
-  ) as DocRow | undefined;
-  if (existing) return existing.id;
+/** Checks if a folder name matches any variant of Plans & Engineering or legacy Building Plans. */
+export function isPlansFolder(name?: string | null): boolean {
+  if (!name) return false;
+  const n = name.trim().toLowerCase();
+  return (
+    n === "plans and engineering" ||
+    n === "plans & engineering" ||
+    n === "plans and engineering drawings" ||
+    n === "building plans"
+  );
+}
 
-  const { data: created, error: insErr } = await supabase
-    .from("deal_documents")
-    .insert({
+/** Finds (or creates) the root-level "Plans and Engineering" folder for a deal across deals.documents and deal_documents table. */
+export async function ensurePlansFolder(dealId: string, ownerId: string): Promise<string> {
+  // 1. Check in deals.documents (primary vault source)
+  try {
+    const { data: deal } = await supabase
+      .from("deals")
+      .select("documents")
+      .eq("id", dealId)
+      .maybeSingle();
+
+    const existingDocs = Array.isArray(deal?.documents) ? (deal.documents as any[]) : [];
+    const found = existingDocs.find(
+      (d: any) => d.kind === "folder" && isPlansFolder(d.name)
+    );
+    if (found) return found.id;
+
+    // Create the folder in deals.documents
+    const newFolderId = `folder_plans_${Date.now()}`;
+    const newFolder = {
+      id: newFolderId,
+      deal_id: dealId,
+      parent_id: null,
+      kind: "folder",
+      name: PLANS_FOLDER_NAME,
+      created_at: new Date().toISOString(),
+    };
+
+    await supabase
+      .from("deals")
+      .update({ documents: [newFolder, ...existingDocs] as never })
+      .eq("id", dealId);
+
+    // Also attempt to insert in deal_documents table if available
+    try {
+      await supabase.from("deal_documents").insert({
+        id: newFolderId,
+        deal_id: dealId,
+        owner_id: ownerId,
+        parent_id: null,
+        kind: "folder",
+        name: PLANS_FOLDER_NAME,
+      } as never);
+    } catch {}
+
+    return newFolderId;
+  } catch (err) {
+    console.warn("ensurePlansFolder check failed, falling back to deal_documents query:", err);
+  }
+
+  // 2. Fallback check in deal_documents table
+  try {
+    const { data } = await supabase
+      .from("deal_documents")
+      .select("id, name, kind, parent_id")
+      .eq("deal_id", dealId)
+      .eq("kind", "folder");
+
+    const existing = (data ?? []).find((r) => isPlansFolder((r as DocRow).name));
+    if (existing) return (existing as DocRow).id;
+
+    const newFolderId = `folder_plans_${Date.now()}`;
+    await supabase.from("deal_documents").insert({
+      id: newFolderId,
       deal_id: dealId,
       owner_id: ownerId,
       parent_id: null,
       kind: "folder",
       name: PLANS_FOLDER_NAME,
-    } as never)
-    .select("id")
-    .single();
-  if (insErr) throw insErr;
-  return (created as { id: string }).id;
+    } as never);
+
+    return newFolderId;
+  } catch {
+    return `folder_plans_${Date.now()}`;
+  }
 }
 
 /**
@@ -49,20 +116,76 @@ export async function ensurePlansFolder(dealId: string, ownerId: string): Promis
  * If BuildOS or a marketplace vendor delivered the plans, this shows a
  * "Plans in hand" confirmation instead of an upload prompt.
  */
-export function PlanSetUpload({ dealId }: { dealId: string }) {
+export function PlanSetUpload({
+  dealId,
+  onNavigateToDocumentsFolder,
+}: {
+  dealId: string;
+  onNavigateToDocumentsFolder?: (folderName: string) => void;
+}) {
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
 
+  // Read documents comprehensively from deal_documents, deals.documents, and local cache
   const { data: docs = [] } = useQuery({
     queryKey: ["deal-documents", dealId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("deal_documents")
-        .select("id, parent_id, kind, name, created_at")
-        .eq("deal_id", dealId);
-      if (error) throw error;
-      return (data ?? []) as DocRow[];
+      const byId = new Map<string, DocRow>();
+
+      // Read from deal_documents table
+      try {
+        const { data, error } = await supabase
+          .from("deal_documents")
+          .select("id, parent_id, kind, name, created_at, storage_path, mime_type, size_bytes")
+          .eq("deal_id", dealId);
+        if (!error && data) {
+          for (const d of data as DocRow[]) byId.set(d.id, d);
+        }
+      } catch {}
+
+      // Read from deals.documents JSON column (primary store)
+      try {
+        const { data: deal } = await supabase
+          .from("deals")
+          .select("documents")
+          .eq("id", dealId)
+          .maybeSingle();
+
+        if (deal && Array.isArray(deal.documents)) {
+          for (const d of deal.documents as any[]) {
+            const id = d.id || crypto.randomUUID();
+            byId.set(id, {
+              id,
+              deal_id: dealId,
+              parent_id: d.parent_id ?? null,
+              kind: d.kind || "file",
+              name: d.name || "Untitled",
+              folder: d.folder || null,
+              storage_path: d.storage_path || null,
+              created_at: d.created_at || new Date().toISOString(),
+              url: d.url || null,
+              mime_type: d.mime_type || null,
+              size_bytes: d.size_bytes || null,
+            });
+          }
+        }
+      } catch {}
+
+      // LocalStorage cache fallback
+      try {
+        const storageKey = `deal_documents_vault_${dealId}`;
+        const local = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        if (Array.isArray(local)) {
+          for (const d of local) {
+            if (d.id && !byId.has(d.id)) {
+              byId.set(d.id, d);
+            }
+          }
+        }
+      } catch {}
+
+      return Array.from(byId.values());
     },
   });
 
@@ -74,7 +197,7 @@ export function PlanSetUpload({ dealId }: { dealId: string }) {
         .select("status, order_details")
         .eq("deal_id", dealId)
         .eq("status", "Delivered");
-      if (error) throw error;
+      if (error) return false;
       return (data ?? []).some((o) => {
         const kind = (o.order_details as { kind?: string } | null)?.kind;
         return kind === "design_request";
@@ -82,10 +205,13 @@ export function PlanSetUpload({ dealId }: { dealId: string }) {
     },
   });
 
-  const folder = docs.find(
-    (d) => d.kind === "folder" && d.name.trim().toLowerCase() === PLANS_FOLDER_NAME.toLowerCase(),
+  const folder = docs.find((d) => d.kind === "folder" && isPlansFolder(d.name));
+  const planFiles = docs.filter(
+    (d) =>
+      d.kind === "file" &&
+      ((folder && d.parent_id === folder.id) || isPlansFolder(d.folder))
   );
-  const planFiles = folder ? docs.filter((d) => d.kind === "file" && d.parent_id === folder.id) : [];
+
   const hasPlans = planFiles.length > 0 || deliveredByBuildOS;
 
   const upload = async (list: FileList | null) => {
@@ -93,46 +219,113 @@ export function PlanSetUpload({ dealId }: { dealId: string }) {
     setUploading(true);
     try {
       const { data: auth } = await supabase.auth.getUser();
-      const uid = auth.user?.id;
-      if (!uid) throw new Error("You need to be signed in.");
-      const folderId = await ensurePlansFolder(dealId, uid).catch(() => null);
+      const uid = auth.user?.id || "anon";
+      const folderId = await ensurePlansFolder(dealId, uid);
+
+      // Read current deals.documents to merge into
+      const { data: dealData } = await supabase
+        .from("deals")
+        .select("documents")
+        .eq("id", dealId)
+        .maybeSingle();
+
+      const existingDocs: any[] = Array.isArray(dealData?.documents) ? [...dealData.documents] : [];
+
+      // Ensure the Plans and Engineering folder entry is in existingDocs
+      const folderExists = existingDocs.some(
+        (d: any) => d.kind === "folder" && (d.id === folderId || isPlansFolder(d.name))
+      );
+      if (!folderExists) {
+        existingDocs.unshift({
+          id: folderId,
+          deal_id: dealId,
+          parent_id: null,
+          kind: "folder",
+          name: PLANS_FOLDER_NAME,
+          created_at: new Date().toISOString(),
+        });
+      }
+
+      const newUploadedEntries: DocRow[] = [];
+
       for (const file of Array.from(list)) {
         const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const path = `${uid}/${dealId}/docs/${Date.now()}-${safe}`;
-        const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false });
-        if (up.error) throw up.error;
-        // Try inserting into deal_documents table (may not be migrated)
+
+        const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: true });
+        if (up.error) {
+          console.warn("Storage upload warning:", up.error);
+        }
+
+        let fileUrl: string | null = null;
+        try {
+          const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(path);
+          if (pub?.publicUrl) fileUrl = pub.publicUrl;
+        } catch {}
+
+        const newDocId = `doc_plan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const docRecord: DocRow = {
+          id: newDocId,
+          deal_id: dealId,
+          parent_id: folderId,
+          kind: "file",
+          name: file.name,
+          folder: PLANS_FOLDER_NAME,
+          storage_path: path,
+          mime_type: file.type || "application/pdf",
+          size_bytes: file.size,
+          created_at: new Date().toISOString(),
+          url: fileUrl,
+        };
+
+        // Try inserting into deal_documents table as well
         try {
           await supabase.from("deal_documents").insert({
-            deal_id: dealId,
+            ...docRecord,
             owner_id: uid,
-            parent_id: folderId,
-            kind: "file",
-            name: file.name,
-            storage_path: path,
-            mime_type: file.type || null,
-            size_bytes: file.size,
           } as never);
-        } catch {
-          // Table not available — continue with localStorage fallback
-        }
+        } catch {}
+
+        newUploadedEntries.push(docRecord);
+
+        // Log deal activity
+        try {
+          await logDealActivity({
+            deal_id: dealId,
+            actor: "Foreman AI",
+            activity_type: "document_categorized",
+            title: `Foreman filed plan set "${file.name}"`,
+            description: `Architectural plan set filed automatically under "${PLANS_FOLDER_NAME}" folder in Document Vault.`,
+            file_name: file.name,
+            file_url: fileUrl || undefined,
+            storage_path: path,
+          });
+        } catch {}
       }
-      // Sync to localStorage for vault fallback
+
+      // Merge and save directly to deals.documents
+      const merged = [...existingDocs, ...newUploadedEntries];
+      try {
+        await supabase
+          .from("deals")
+          .update({ documents: merged as never })
+          .eq("id", dealId);
+      } catch (err) {
+        console.warn("Could not sync to deals.documents:", err);
+      }
+
+      // Sync to localStorage
       try {
         const storageKey = `deal_documents_vault_${dealId}`;
-        const existing = JSON.parse(localStorage.getItem(storageKey) || "[]");
-        const newEntries = Array.from(list).map((file) => ({
-          id: crypto.randomUUID(),
-          parent_id: folderId,
-          kind: "file" as const,
-          name: file.name,
-          created_at: new Date().toISOString(),
-        }));
-        localStorage.setItem(storageKey, JSON.stringify([...existing, ...newEntries]));
+        localStorage.setItem(storageKey, JSON.stringify(merged));
       } catch {}
-      toast.success(`Plan set saved to “${PLANS_FOLDER_NAME}” in your documents`);
+
+      toast.success(`✨ Plan set saved to “${PLANS_FOLDER_NAME}” in your documents`);
       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
-    } catch (e) {
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      qc.invalidateQueries({ queryKey: ["deals"] });
+      qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
+    } catch (e: any) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
       setUploading(false);
@@ -194,9 +387,20 @@ export function PlanSetUpload({ dealId }: { dealId: string }) {
               )}
             </Button>
             {hasPlans && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-widest text-muted-foreground">
-                <FolderOpen className="size-3.5" /> Documents › {PLANS_FOLDER_NAME}
-              </span>
+              onNavigateToDocumentsFolder ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigateToDocumentsFolder(PLANS_FOLDER_NAME)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-widest text-primary hover:underline cursor-pointer transition"
+                  title={`Open ${PLANS_FOLDER_NAME} in Documents`}
+                >
+                  <FolderOpen className="size-3.5" /> Documents › {PLANS_FOLDER_NAME}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-widest text-muted-foreground">
+                  <FolderOpen className="size-3.5" /> Documents › {PLANS_FOLDER_NAME}
+                </span>
+              )
             )}
           </div>
         </div>

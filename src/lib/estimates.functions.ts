@@ -23,7 +23,7 @@ Use these REAL parametric unit costs as your baseline, scaling by the provided S
 - Cabinets (standard white shaker) ~$8,800; quartz counters ~$7,700.
 - Windows ~$9,240; interior doors ~$6,050; garage door+operator ~$2,310.
 - Paint interior ~$3,025; exterior ~$3,025.
-- Roofing: shingle dry-in ~$11,330 + stucco ~$5,830 + fascia/soffit/gutter ~$2,750. If roof type = Metal, price roofing at ~$14.00/SF in lieu of shingle. If Tile, increase shingle baseline ~40%.
+- Roofing: shingle dry-in ~$11,330 + stucco ~$5,830 + fascia/soffit/gutter ~$2,750. If roof type = Metal, price roofing at ~$14.00/SF in lieu of shingle. If Tile, increase shingle baseline ~40%. If Flat, price commercial TPO/single-ply membrane flat roofing at ~$11.50/SF (~20-25% over shingle baseline).
 - Appliances ~$3,400 standard package.
 - Landscaping (sod + basic) ~$5,500.
 - Preliminary soft costs (arch plans, permits/impact fees, builder's risk, dumpster, FPL hookup, cameras, etc.) ~$18,000-22,000.
@@ -116,7 +116,7 @@ export const ConstructionParamsSchema = z.object({
   front_porch_sf: z.number().min(0).optional().default(0),
   bedrooms: z.number().int().min(0),
   bathrooms: z.number().min(0),
-  roof_type: z.enum(["Shingle", "Metal", "Tile"]),
+  roof_type: z.enum(["Shingle", "Metal", "Tile", "Flat"]),
   finish_level: z.enum(["Standard", "Premium"]),
   region: z.string().min(1),
   deal_id: z.string().uuid().nullable().optional(),

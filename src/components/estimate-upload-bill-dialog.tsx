@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Dialog,
   DialogContent,
@@ -15,7 +15,7 @@ import { VendorPicker } from "@/components/vendor-picker";
 import { useBillActions } from "@/hooks/use-estimate-bills";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { supabase } from "@/integrations/supabase/client";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Upload,
@@ -28,12 +28,17 @@ import {
   Wand2,
   ChevronDown,
   ChevronUp,
+  Receipt,
   Calendar as CalendarIcon,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarPicker } from "@/components/ui/calendar";
 import { resolveItemSpineCategory } from "@/routes/_authenticated/estimates.$estimateId";
 import { SPINE_CATEGORIES } from "@/lib/cost-categories";
+import {
+  SearchableEstimateSelector,
+  type EstimateItemSummary,
+} from "@/components/document-extraction-modal";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -77,33 +82,100 @@ function formatDateToIso(date: Date): string {
 }
 
 export function EstimateUploadBillDialog({
-  estimateId,
+  estimateId: propEstimateId,
   dealId,
-  items = [],
+  items: propItems = [],
   trigger,
   preselectedItemId,
   onUploaded,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
 }: {
-  estimateId: string;
+  estimateId?: string | null;
   dealId?: string | null;
-  items: Array<{
+  items?: Array<{
     id: string;
     description: string;
     category_name?: string | null;
     line_type?: string | null;
+    cost_code?: string | null;
     quantity?: number;
     unit_cost?: number;
   }>;
   trigger?: React.ReactNode;
   preselectedItemId?: string | null;
   onUploaded?: (itemId: string) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const { create } = useBillActions(estimateId, dealId);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = (val: boolean) => {
+    if (isControlled) {
+      controlledOnOpenChange?.(val);
+    } else {
+      setInternalOpen(val);
+    }
+  };
+
+  // If estimateId is not passed but dealId is, automatically query the active estimate for this deal
+  const { data: activeEst } = useQuery({
+    queryKey: ["deal-active-estimate", dealId],
+    queryFn: async () => {
+      if (!dealId) return null;
+      const { data } = await supabase
+        .from("estimates")
+        .select("id, name")
+        .eq("deal_id", dealId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return data;
+    },
+    enabled: !!dealId && !propEstimateId,
+  });
+
+  const effectiveEstimateId = propEstimateId || activeEst?.id || "";
+
+  // If items are not passed, query estimate_items for effectiveEstimateId
+  const { data: fetchedItems = [] } = useQuery({
+    queryKey: ["estimate-items-for-bill-dialog", effectiveEstimateId],
+    queryFn: async () => {
+      if (!effectiveEstimateId) return [];
+      const { data } = await supabase
+        .from("estimate_items")
+        .select("id, description, category_name, line_type, quantity, unit_cost")
+        .eq("estimate_id", effectiveEstimateId)
+        .order("sort_order", { ascending: true });
+      return data || [];
+    },
+    enabled: !!effectiveEstimateId && (!propItems || propItems.length === 0),
+  });
+
+  const effectiveItems = propItems && propItems.length > 0 ? propItems : fetchedItems;
+
+  const normalizedItems = useMemo<EstimateItemSummary[]>(() => {
+    return effectiveItems.map((it) => {
+      const codeMatch = (it.description || "").match(/^\[([a-zA-Z0-9_-]+)\]/);
+      const code = (it as any).cost_code || (codeMatch ? codeMatch[1] : null);
+      return {
+        id: it.id,
+        description: it.description,
+        category_name: it.category_name,
+        line_type: it.line_type,
+        cost_code: code,
+        quantity: it.quantity,
+        unit_cost: it.unit_cost,
+      };
+    });
+  }, [effectiveItems]);
+
+  const { create } = useBillActions(effectiveEstimateId, dealId);
   const { data: companyVendors = [] } = useCompanyVendors();
   const qc = useQueryClient();
 
-  const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItemId || items[0]?.id || "");
+  const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItemId || normalizedItems[0]?.id || "");
   const [vendorId, setVendorId] = useState<string | null>(null);
   const [vendorName, setVendorName] = useState("");
   const [amount, setAmount] = useState("");
@@ -112,6 +184,13 @@ export function EstimateUploadBillDialog({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+
+  // Sync selected item when items load or preselectedItemId changes
+  useEffect(() => {
+    if (!selectedItemId && normalizedItems.length > 0) {
+      setSelectedItemId(preselectedItemId || normalizedItems[0].id);
+    }
+  }, [normalizedItems, preselectedItemId, selectedItemId]);
 
   // Foreman AI Extraction States
   const [isExtracting, setIsExtracting] = useState(false);
@@ -124,7 +203,7 @@ export function EstimateUploadBillDialog({
     setOpen(isOpen);
     if (isOpen) {
       if (preselectedItemId) setSelectedItemId(preselectedItemId);
-      else if (!selectedItemId && items.length > 0) setSelectedItemId(items[0].id);
+      else if (!selectedItemId && normalizedItems.length > 0) setSelectedItemId(normalizedItems[0].id);
     } else {
       setSelectedFile(null);
       setAmount("");
@@ -141,7 +220,7 @@ export function EstimateUploadBillDialog({
 
   // Helper to match cost line item based on extracted info
   const matchCostLine = (extracted: any, cleanName?: string) => {
-    if (!items || items.length === 0) return;
+    if (!normalizedItems || normalizedItems.length === 0) return;
     const searchTerms: string[] = [];
 
     if (extracted?.items?.[0]?.description) {
@@ -159,26 +238,26 @@ export function EstimateUploadBillDialog({
 
     const combinedSearch = searchTerms.join(" ");
 
-    let matched = items.find((it) => {
+    let matched = normalizedItems.find((it) => {
       const descWords = `${it.description} ${it.category_name || ""}`.toLowerCase().split(/[^a-z0-9]+/);
       return descWords.some((w) => w.length > 3 && combinedSearch.includes(w));
     });
 
     if (!matched) {
       if (/drywall|paint|interior|sheetrock|tape/i.test(combinedSearch)) {
-        matched = items.find((i) => /paint|drywall|finish|sheetrock/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /paint|drywall|finish|sheetrock/i.test(`${i.description} ${i.category_name}`));
       } else if (/fram|lumber|stud|sheathing/i.test(combinedSearch)) {
-        matched = items.find((i) => /fram|lumber|wood/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /fram|lumber|wood/i.test(`${i.description} ${i.category_name}`));
       } else if (/concrete|foundation|slab|pour/i.test(combinedSearch)) {
-        matched = items.find((i) => /concrete|foundation|slab/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /concrete|foundation|slab/i.test(`${i.description} ${i.category_name}`));
       } else if (/plumb|pipe|drain/i.test(combinedSearch)) {
-        matched = items.find((i) => /plumb/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /plumb/i.test(`${i.description} ${i.category_name}`));
       } else if (/roof|shingle/i.test(combinedSearch)) {
-        matched = items.find((i) => /roof/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /roof/i.test(`${i.description} ${i.category_name}`));
       } else if (/electr|panel|wire|lighting/i.test(combinedSearch)) {
-        matched = items.find((i) => /electr|light/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /electr|light/i.test(`${i.description} ${i.category_name}`));
       } else if (/hvac|mechanical|heat|cool/i.test(combinedSearch)) {
-        matched = items.find((i) => /hvac|mech/i.test(`${i.description} ${i.category_name}`));
+        matched = normalizedItems.find((i) => /hvac|mech/i.test(`${i.description} ${i.category_name}`));
       }
     }
 
@@ -425,8 +504,41 @@ export function EstimateUploadBillDialog({
       const parsedDate = parseDateFlexible(billDate);
       const normalizedDate = parsedDate ? formatDateToIso(parsedDate) : (billDate.trim() || today());
 
+      let finalItemId = selectedItemId;
+      if (finalItemId === "NEW" || !finalItemId) {
+        if (!effectiveEstimateId) {
+          throw new Error("No active estimate found for this deal. Please create or link an estimate first.");
+        }
+        const { data: auth } = await supabase.auth.getUser();
+        const userId = auth.user?.id;
+        if (!userId) {
+          throw new Error("You must be signed in to create an estimate item.");
+        }
+        const { data: newItem, error: newItemErr } = await supabase
+          .from("estimate_items")
+          .insert({
+            estimate_id: effectiveEstimateId,
+            owner_id: userId,
+            category: "materials",
+            description: vendorName ? `${vendorName.trim()} - Bill` : "Manual Bill Line Item",
+            category_name: "Standard Hard Costs & Finishes",
+            line_type: "material",
+            quantity: 1,
+            unit: "ea",
+            unit_cost: val,
+            sort_order: (effectiveItems.length || 0) + 1,
+          })
+          .select("id, description")
+          .single();
+
+        if (newItemErr || !newItem) {
+          throw new Error(newItemErr?.message || "Failed to create new estimate cost line.");
+        }
+        finalItemId = newItem.id;
+      }
+
       await create({
-        itemId: selectedItemId,
+        itemId: finalItemId,
         amount: val,
         billDate: normalizedDate,
         vendorId,
@@ -437,10 +549,19 @@ export function EstimateUploadBillDialog({
         storagePath: storagePath,
       });
 
-      const matchedDesc = items.find((i) => i.id === selectedItemId)?.description || "cost line";
-      toast.success(`Bill uploaded & attached to "${matchedDesc}"!`);
-      onUploaded?.(selectedItemId);
-      qc.invalidateQueries({ queryKey: ["estimate-bills", estimateId] });
+      const matchedDesc =
+        normalizedItems.find((i) => i.id === finalItemId)?.description ||
+        (vendorName ? `${vendorName.trim()} - Bill` : "cost line");
+      toast.success(`Bill saved & attached to "${matchedDesc}"!`);
+      onUploaded?.(finalItemId);
+      if (effectiveEstimateId) {
+        qc.invalidateQueries({ queryKey: ["estimate-bills", effectiveEstimateId] });
+        qc.invalidateQueries({ queryKey: ["estimate-items-for-bill-dialog", effectiveEstimateId] });
+      }
+      if (dealId) {
+        qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      }
       setOpen(false);
     } catch (err: any) {
       toast.error(err.message || "Failed to upload bill.");
@@ -451,24 +572,26 @@ export function EstimateUploadBillDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        {trigger ?? (
-          <Button size="sm" variant="outline" className="h-8 gap-1.5 font-mono text-xs font-semibold">
-            <Upload className="size-3.5 text-accent-yellow" />
-            <span>Upload Bill</span>
-          </Button>
-        )}
-      </DialogTrigger>
+      {!isControlled && (
+        <DialogTrigger asChild>
+          {trigger ?? (
+            <Button size="sm" variant="outline" className="h-8 gap-1.5 font-mono text-xs font-semibold">
+              <Upload className="size-3.5 text-accent-yellow" />
+              <span>Upload Bill</span>
+            </Button>
+          )}
+        </DialogTrigger>
+      )}
       <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-lg p-5 max-h-[90vh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
           <div className="flex items-center justify-between gap-2 pr-6">
             <DialogTitle className="text-base font-display flex items-center gap-2">
-              <Upload className="size-4 text-primary shrink-0" />
-              <span>Upload Bill to Estimate Line</span>
+              <Receipt className="size-4 text-primary shrink-0" />
+              <span>Manual Bill Entry & Attach</span>
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
-            Attach a vendor invoice, receipt, or subcontractor bill directly to an estimate cost line.
+            Enter a bill, invoice, or receipt and attach it directly to an estimate cost line without leaving the deal.
           </DialogDescription>
         </DialogHeader>
 
@@ -603,24 +726,19 @@ export function EstimateUploadBillDialog({
 
           {/* Line item target selection */}
           <div className="space-y-1.5 w-full min-w-0">
-            <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-              Assign to Estimate Cost Line
-            </Label>
-            <select
+            <div className="flex items-center justify-between">
+              <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                Assign to Estimate Cost Line
+              </Label>
+              <span className="text-[10px] text-muted-foreground font-mono">
+                {normalizedItems.length} lines available
+              </span>
+            </div>
+            <SearchableEstimateSelector
               value={selectedItemId}
-              onChange={(e) => setSelectedItemId(e.target.value)}
-              className="w-full max-w-full rounded-lg border border-border bg-card px-3 py-2 text-xs font-mono text-foreground focus:border-primary/50 focus:outline-none min-w-0 truncate"
-            >
-              {items.map((it) => {
-                const spine = resolveItemSpineCategory(it);
-                const spineDef = SPINE_CATEGORIES[spine] || SPINE_CATEGORIES.CON;
-                return (
-                  <option key={it.id} value={it.id}>
-                    [{spineDef.code}] {it.description}
-                  </option>
-                );
-              })}
-            </select>
+              onChange={(newId) => setSelectedItemId(newId)}
+              items={normalizedItems}
+            />
           </div>
 
           {/* Amount & Date (Requirement 17: Allow manual typing or calendar selection) */}
