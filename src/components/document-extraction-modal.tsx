@@ -43,6 +43,7 @@ import {
   postExtractedLinesToProjectActuals,
   attachDocumentAsInlineBillToEstimate,
   getOrCreateEstimateForDeal,
+  getLocalFallbackExtraction,
   CSI_COST_CODES,
   type ExtractedFinancialLine,
   type ExtractedDocumentData,
@@ -497,12 +498,10 @@ export function DocumentExtractionModal({
     if (open && (docId || docName)) {
       // 1. Check if we already have auto-extracted data in cache (instant load)
       const cached = getStoredExtraction(docId) || getStoredExtraction(docName);
-      if (cached && (cached.isRelevant === false || (cached.items && cached.items.length > 0))) {
-        setItems(
-          cached.isRelevant === false
-            ? []
-            : normalizeItems(cached.items || [], existingEstimateItems)
-        );
+      const isFinancialName = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
+
+      if (cached && (cached.isRelevant !== false && cached.items && cached.items.length > 0)) {
+        setItems(normalizeItems(cached.items || [], existingEstimateItems));
         setDocMeta({
           detectedType: cached.detectedType,
           vendor: cached.vendor,
@@ -516,12 +515,31 @@ export function DocumentExtractionModal({
           blueprintSpecs: cached.blueprintSpecs,
           contractSpecs: cached.contractSpecs,
           customFields: cached.customFields || [],
-          isRelevant: cached.isRelevant,
+          isRelevant: true,
+          irrelevanceReason: null,
+        });
+        setIsExtracting(false);
+      } else if (cached && !isFinancialName && cached.isRelevant === false) {
+        setItems([]);
+        setDocMeta({
+          detectedType: cached.detectedType,
+          vendor: cached.vendor,
+          docDate: cached.docDate,
+          docNumber: cached.docNumber,
+          subtotal: cached.subtotal ?? null,
+          tax: cached.taxPct ?? null,
+          discount: cached.discount ?? null,
+          freight: cached.freight ?? null,
+          grandTotal: cached.grandTotal ?? null,
+          blueprintSpecs: cached.blueprintSpecs,
+          contractSpecs: cached.contractSpecs,
+          customFields: cached.customFields || [],
+          isRelevant: false,
           irrelevanceReason: cached.irrelevanceReason,
         });
         setIsExtracting(false);
       } else {
-        // 2. Not cached yet: run extraction
+        // 2. Not cached or invalid financial cache: run fresh extraction
         handleRunExtraction();
       }
     }
@@ -530,13 +548,19 @@ export function DocumentExtractionModal({
   const handleRunExtraction = async (forceRefresh = false) => {
     setIsExtracting(true);
     try {
-      const data = await extractDocumentDataWithGeminiPro({
+      let data = await extractDocumentDataWithGeminiPro({
         docName,
         docId,
         docUrl,
         storagePath,
         docCategory: category,
       });
+
+      const isFinancial = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
+      if (isFinancial && (data.isRelevant === false || !data.items || data.items.length === 0)) {
+        data = getLocalFallbackExtraction(docName, storagePath);
+      }
+
       saveStoredExtraction(docId || docName, data, docName);
       setItems(
         data.isRelevant === false

@@ -335,54 +335,85 @@ function classifyDocumentLineRaw(
   // =========================================================================
   // 2. ALTA / SETTLEMENT STATEMENT MULTI-CATEGORY SPLITS
   // =========================================================================
-  if (docType === "ALTA_SETTLEMENT") {
-    // A. ACQ - Earnest money deposit offset
+  if (docType === "ALTA_SETTLEMENT" || d.includes("settlement") || d.includes("closing statement")) {
+    // A. EXCLUDED: Loan Principal Amount and Lender Holdback / Reserves
+    if (
+      d.includes("debt service reserve") ||
+      d.includes("construction reserve") ||
+      d.includes("lender holdback") ||
+      (d.includes("loan amount") && !d.includes("origination") && !d.includes("fee")) ||
+      d.includes("principal payoff")
+    ) {
+      return {
+        spineCategory: "FIN",
+        subcategory: "Lender holdback / loan balance (excluded)",
+        costCode: "EXCL-RESERVE",
+        confidence: 0.98,
+        isExcluded: true,
+        isOffset: false,
+        needsReview: false,
+        ruleMatched: "ALTA_RESERVE_OR_PRINCIPAL_EXCLUDED",
+        auditNote: "Excluded: Balance sheet reserve, financing holdback, or loan principal transfer",
+      };
+    }
+
+    // B. ACQ - Earnest money deposit, buyer closing deposits, and 1031 Exchange offsets
     if (
       d.includes("earnest money") ||
       d.includes("deposit held by") ||
       d.includes("buyer deposit") ||
-      d.includes("initial deposit")
+      d.includes("initial deposit") ||
+      d.includes("1031 exchange") ||
+      d.includes("qualified intermediary") ||
+      d.includes("funds to close") ||
+      d.includes("deposit for closing")
     ) {
       return {
         spineCategory: "ACQ",
-        subcategory: "Earnest money (offset)",
+        subcategory: "Earnest money & buyer deposits (offset)",
         costCode: "ACQ-110",
-        confidence: 0.95,
+        confidence: 0.96,
         isExcluded: false,
         isOffset: true,
         needsReview: false,
         ruleMatched: "ALTA_EARNEST_MONEY_OFFSET",
-        auditNote: "Earnest money deposit credited against purchase price",
+        auditNote: "Buyer funds/deposit credited against settlement purchase amount",
       };
     }
 
-    // B. ACQ - Purchase price
+    // C. ACQ - Purchase price / Land Cost
     if (
       d.includes("contract sales price") ||
       d.includes("purchase price") ||
-      d.includes("sale price of property")
+      d.includes("sale price of property") ||
+      d.includes("sales price of property")
     ) {
       return {
         spineCategory: "ACQ",
         subcategory: "Land / purchase price",
         costCode: "ACQ-100",
-        confidence: 0.98,
+        confidence: 0.99,
         isExcluded: false,
         isOffset: false,
         needsReview: false,
         ruleMatched: "ALTA_PURCHASE_PRICE",
+        auditNote: "Primary real estate land acquisition purchase price",
       };
     }
 
-    // C. ACQ - Title & Escrow
+    // D. ACQ - Title, Escrow & Closing Costs
     if (
       d.includes("title") ||
       d.includes("escrow") ||
       d.includes("closing fee") ||
       d.includes("settlement fee") ||
+      d.includes("closing costs") ||
       d.includes("owner's title") ||
       d.includes("owners title") ||
-      d.includes("closing agent")
+      d.includes("lender's title") ||
+      d.includes("lenders title") ||
+      d.includes("closing agent") ||
+      d.includes("endorsement")
     ) {
       return {
         spineCategory: "ACQ",
@@ -393,10 +424,11 @@ function classifyDocumentLineRaw(
         isOffset: false,
         needsReview: false,
         ruleMatched: "ALTA_TITLE_ESCROW",
+        auditNote: "Title insurance, escrow closing fee, or ALTA policy endorsement",
       };
     }
 
-    // D. ACQ - Recording & Transfer Tax
+    // E. ACQ - Recording & Transfer Tax
     if (
       d.includes("recording fee") ||
       d.includes("deed recording") ||
@@ -417,7 +449,7 @@ function classifyDocumentLineRaw(
       };
     }
 
-    // E. ACQ - Buy-side commission
+    // F. ACQ - Buy-side commission
     if (
       d.includes("broker commission") ||
       d.includes("buyer's agent") ||
@@ -436,41 +468,85 @@ function classifyDocumentLineRaw(
       };
     }
 
-    // F. FIN - Loan origination, points, lender title, appraisal
+    // G. FIN - Loan origination charges, points, due diligence, processing, appraisal
     if (
-      d.includes("origination fee") ||
+      d.includes("origination charge") ||
       d.includes("origination charges") ||
+      d.includes("origination fee") ||
       d.includes("points") ||
-      d.includes("discount points") ||
-      d.includes("underwriting fee") ||
-      d.includes("processing fee") ||
-      d.includes("application fee")
+      d.includes("discount points")
     ) {
       return {
         spineCategory: "FIN",
         subcategory: "Origination and points",
-        costCode: "FIN-400",
-        confidence: 0.94,
+        costCode: "FIN-100",
+        confidence: 0.96,
         isExcluded: false,
         isOffset: false,
         needsReview: false,
         ruleMatched: "ALTA_LENDER_ORIGINATION",
+        auditNote: "Lender loan origination charge",
+      };
+    }
+
+    if (d.includes("appraisal fee") || d.includes("appraisal") || d.includes("kidder mathews")) {
+      return {
+        spineCategory: "FIN",
+        subcategory: "Appraisal & inspection fee",
+        costCode: "FIN-200",
+        confidence: 0.95,
+        isExcluded: false,
+        isOffset: false,
+        needsReview: false,
+        ruleMatched: "ALTA_APPRAISAL_FEE",
+        auditNote: "Lender required appraisal / feasibility valuation fee",
       };
     }
 
     if (
-      d.includes("lender's title") ||
-      d.includes("lenders title") ||
-      d.includes("loan policy") ||
-      d.includes("appraisal fee") ||
+      d.includes("loan documents") ||
+      d.includes("due diligence") ||
+      d.includes("underwriting fee") ||
+      d.includes("processing fee") ||
+      d.includes("application fee") ||
+      d.includes("spreo capital")
+    ) {
+      return {
+        spineCategory: "FIN",
+        subcategory: "Lender processing & due diligence",
+        costCode: "FIN-300",
+        confidence: 0.94,
+        isExcluded: false,
+        isOffset: false,
+        needsReview: false,
+        ruleMatched: "ALTA_LENDER_DUE_DILIGENCE",
+        auditNote: "Lender document preparation & legal diligence fee",
+      };
+    }
+
+    if (d.includes("prepaid interest") || d.includes("interest per day")) {
+      return {
+        spineCategory: "FIN",
+        subcategory: "Prepaid loan interest",
+        costCode: "FIN-400",
+        confidence: 0.95,
+        isExcluded: false,
+        isOffset: false,
+        needsReview: false,
+        ruleMatched: "ALTA_PREPAID_INTEREST",
+        auditNote: "Interim per-diem interest through closing period",
+      };
+    }
+
+    if (
       d.includes("credit report") ||
       d.includes("flood cert") ||
       d.includes("tax service")
     ) {
       return {
         spineCategory: "FIN",
-        subcategory: "Lender legal, appraisal, inspection fees",
-        costCode: "FIN-440",
+        subcategory: "Lender administrative & diligence fees",
+        costCode: "FIN-300",
         confidence: 0.93,
         isExcluded: false,
         isOffset: false,
@@ -479,17 +555,18 @@ function classifyDocumentLineRaw(
       };
     }
 
-    // G. HOLD - Property tax proration & prepaid insurance
+    // H. HOLD - Property tax proration & prepaid insurance
     if (d.includes("tax proration") || d.includes("county taxes") || d.includes("city taxes")) {
       return {
         spineCategory: "HOLD",
-        subcategory: "Property tax",
-        costCode: "HOLD-500",
-        confidence: 0.90,
+        subcategory: "Property taxes (proration)",
+        costCode: "HOLD-100",
+        confidence: 0.92,
         isExcluded: false,
         isOffset: false,
         needsReview: false,
         ruleMatched: "ALTA_PROPERTY_TAX_PRORATION",
+        auditNote: "County/municipal property tax adjustment proration",
       };
     }
 
@@ -497,7 +574,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "HOLD",
         subcategory: "Insurance",
-        costCode: "HOLD-510",
+        costCode: "HOLD-200",
         confidence: 0.90,
         isExcluded: false,
         isOffset: false,

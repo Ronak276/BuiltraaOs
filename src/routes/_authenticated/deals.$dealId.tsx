@@ -2566,14 +2566,18 @@ function UnderwritingPanel({
   });
 
   useEffect(() => {
-    if (acquisition?.purchase_price != null) {
-      setLocalAcq(acquisition.purchase_price);
-    } else if (overrides.land_cost != null) {
-      setLocalAcq(overrides.land_cost);
+    if (acquisition?.purchase_price != null && Number(acquisition.purchase_price) > 0) {
+      setLocalAcq(Number(acquisition.purchase_price));
+    } else if (actuals?.land != null && Number(actuals.land) > 0) {
+      setLocalAcq(Number(actuals.land));
+    } else if (uw?.land != null && Number(uw.land) > 0) {
+      setLocalAcq(Number(uw.land));
+    } else if (overrides.land_cost != null && Number(overrides.land_cost) > 0) {
+      setLocalAcq(Number(overrides.land_cost));
     } else if (form.purchase_price != null && form.purchase_price !== "") {
       setLocalAcq(Number(form.purchase_price));
     }
-  }, [acquisition?.purchase_price, overrides.land_cost, form.purchase_price]);
+  }, [acquisition?.purchase_price, actuals?.land, uw?.land, overrides.land_cost, form.purchase_price]);
 
   const saveAcq = async () => {
     const next = localAcq === "" || localAcq == null ? null : Number(localAcq);

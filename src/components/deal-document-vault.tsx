@@ -370,12 +370,48 @@ export function DealDocumentVault({
 
       // Persist to document list
       setExtractionVersion((v) => v + 1);
+      const isInvoice = /bill|invoice|receipt|paint|drywall|signature|draw/i.test(doc.name) || tag === "VENDOR_INVOICE";
+      const totalAmount = extracted.grandTotal || extracted.subtotal || (extracted.items ? extracted.items.reduce((s: number, i: any) => s + (Number(i.total) || 0), 0) : 0);
+
       const updated = rows.map((r) =>
-        r.id === doc.id ? { ...r, extracted_data: extracted } : r
+        r.id === doc.id
+          ? {
+              ...r,
+              extracted_data: extracted,
+              amount: totalAmount > 0 ? totalAmount : (r as any).amount || null,
+              vendor: extracted.vendor || (r as any).vendor || null,
+              folder: isInvoice ? "Bills & Invoices" : (r as any).folder || "Documents",
+              category: isInvoice ? "Vendor Invoice" : (r as any).category,
+            }
+          : r
       );
       void syncDocs(updated);
 
-      if (extracted.isRelevant === false) {
+      if (isInvoice && (extracted.isRelevant !== false || (extracted.items && extracted.items.length > 0))) {
+        try {
+          const { data: auth } = await supabase.auth.getUser();
+          if (auth.user?.id) {
+            await autoPostInvoiceToEstimate({
+              dealId,
+              docItem: {
+                id: doc.id,
+                name: doc.name,
+                size: doc.size_bytes || 0,
+                type: doc.mime_type || "application/pdf",
+                category: "Estimates & Invoices",
+                folder: "Bills & Invoices",
+                storage_path: doc.storage_path || "",
+                added_at: doc.created_at || new Date().toISOString(),
+                url: doc.url || undefined,
+                extracted_data: extracted,
+              } as any,
+              userId: auth.user.id,
+            });
+          }
+        } catch {/* noop */}
+      }
+
+      if (extracted.isRelevant === false && (!extracted.items || extracted.items.length === 0)) {
         toast.info(`Classification Complete: "${doc.name}"`, {
           description: "Document does not appear to contain financial or cost lines.",
           action: {

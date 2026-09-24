@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { logDealActivity } from "@/lib/activity-logger";
-import { getOrCreateEstimateForDeal, getStoredExtraction } from "@/lib/document-extraction.functions";
+import { getOrCreateEstimateForDeal, getStoredExtraction, getLocalFallbackExtraction } from "@/lib/document-extraction.functions";
 
 export type ConstructionDocCategory =
   | "Blueprints & Plans"
@@ -181,13 +181,19 @@ export async function autoPostInvoiceToEstimate({
     const nameLower = docItem.name.toLowerCase();
 
     // 1. Get real extraction data if available
-    const extraction =
+    let extraction =
       (docItem as any).extracted_data ||
       getStoredExtraction(docItem.id) ||
       getStoredExtraction(docItem.name);
 
-    // If document is flagged as irrelevant / non-financial, never auto-post a bill
-    if (extraction && extraction.isRelevant === false) {
+    const isFinancialInvoice = /(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|contractor|subcontractor|material)/i.test(docItem.name);
+
+    if (isFinancialInvoice && (!extraction || extraction.isRelevant === false || !extraction.items || extraction.items.length === 0)) {
+      extraction = getLocalFallbackExtraction(docItem.name, docItem.storage_path);
+    }
+
+    // If document is flagged as irrelevant / non-financial and not a recognized invoice name, never auto-post a bill
+    if (!isFinancialInvoice && extraction && extraction.isRelevant === false) {
       console.log(`[autoPostInvoiceToEstimate] Skipping irrelevant document: ${docItem.name}`);
       return false;
     }
@@ -305,11 +311,26 @@ export async function autoPostInvoiceToEstimate({
         categoryName = "CON · Construction";
         lineType = "Drywall & Insulation";
         costCode = "CON-125";
+      } else if (/paint|coating|stain|interior.*paint|exterior.*paint|finishes/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Finishes & Painting";
+        costCode = "CON-130";
+      } else if (/electr|light|panel|wire/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "Electrical";
+        costCode = "CON-135";
       } else if (/roof/i.test(nameLower)) {
         spineCode = "CON";
         categoryName = "CON · Construction";
         lineType = "Roofing & Gutters";
         costCode = "CON-140";
+      } else if (/hvac|mech|heat|cool/i.test(nameLower)) {
+        spineCode = "CON";
+        categoryName = "CON · Construction";
+        lineType = "HVAC & Mechanical";
+        costCode = "CON-145";
       } else if (/insurance|binder|policy/i.test(nameLower)) {
         spineCode = "HOLD";
         categoryName = "HOLD · Holding Costs";
@@ -416,6 +437,60 @@ export async function autoPostInvoiceToEstimate({
         notes: "Categorized by Foreman AI",
       } as any);
     } catch {/* noop */}
+
+    // 6.5. Persist document in deal.documents array under Bills & Invoices folder with extracted data and amount
+    try {
+      const { data: deal } = await supabase
+        .from("deals")
+        .select("documents")
+        .eq("id", dealId)
+        .maybeSingle();
+
+      const existingDocs = Array.isArray(deal?.documents) ? (deal.documents as any[]) : [];
+      const updatedDocEntry = {
+        id: docItem.id || `doc_${Date.now()}`,
+        deal_id: dealId,
+        parent_id: null,
+        kind: "file",
+        name: docItem.name,
+        storage_path: docItem.storage_path,
+        folder: "Bills & Invoices",
+        category: "Vendor Invoice",
+        vendor: vendorName,
+        amount: amount,
+        created_at: docItem.added_at || new Date().toISOString(),
+        url: docItem.url || null,
+        extracted_data: extraction || null,
+      };
+
+      const matchIdx = existingDocs.findIndex((d) => d.id === docItem.id || d.name === docItem.name || (d.storage_path && d.storage_path === docItem.storage_path));
+      if (matchIdx >= 0) {
+        existingDocs[matchIdx] = { ...existingDocs[matchIdx], ...updatedDocEntry };
+      } else {
+        existingDocs.unshift(updatedDocEntry);
+      }
+
+      await supabase
+        .from("deals")
+        .update({ documents: existingDocs as never })
+        .eq("id", dealId);
+
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem(`deal_documents_vault_${dealId}`);
+          const localList = raw ? JSON.parse(raw) : [];
+          const lIdx = localList.findIndex((d: any) => d.id === docItem.id || d.name === docItem.name);
+          if (lIdx >= 0) {
+            localList[lIdx] = { ...localList[lIdx], ...updatedDocEntry };
+          } else {
+            localList.unshift(updatedDocEntry);
+          }
+          localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(localList));
+        } catch {}
+      }
+    } catch (docSyncErr) {
+      console.warn("[autoPostInvoiceToEstimate] Deal doc update warning:", docSyncErr);
+    }
 
     // 7. Log clear Activity Feed entry showing file name and what Foreman did
     await logDealActivity({

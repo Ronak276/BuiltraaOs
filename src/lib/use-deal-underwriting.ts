@@ -75,7 +75,13 @@ export function useDealUnderwriting({
         )
         .eq("deal_id", dealId)
         .maybeSingle();
-      if (error) throw error;
+      if (data?.purchase_price) return data as DealAcquisitionRow;
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem(`deal_acquisition_${dealId}`);
+          if (raw) return { ...(data || {}), ...JSON.parse(raw) } as DealAcquisitionRow;
+        } catch {}
+      }
       return data as DealAcquisitionRow;
     },
   });
@@ -173,20 +179,33 @@ export function useDealUnderwriting({
   const envelope = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
   const envelopeSf = Number(maxBuildableSf) || Number(envelope.max_buildable_sf) || 0;
   const arv = Math.round((Number(arvEstimate) || 0) * preset.arvMult);
-  const landFromDb = Number(
+  const alloc = (acquisition?.settlement_allocations ?? null) as Record<string, number> | null;
+  let resolvedLand = Number(
     (landOverride === "" || landOverride == null ? null : landOverride) ??
       overrides.land_cost ??
       acquisition?.purchase_price ??
+      alloc?.land_purchase ??
       0,
   );
 
-  const alloc = (acquisition?.settlement_allocations ?? null) as Record<string, number> | null;
-  const settlementVerified = !!acquisition?.settlement_extracted_at && !!alloc;
+  if (resolvedLand <= 0 && typeof window !== "undefined") {
+    try {
+      const rawOv = localStorage.getItem(`deal_uw_overrides_${dealId}`);
+      if (rawOv) {
+        const p = JSON.parse(rawOv);
+        if (Number(p.land_cost) > 0) resolvedLand = Number(p.land_cost);
+      }
+    } catch {}
+  }
+
+  const landFromDb = resolvedLand;
+
+  const settlementVerified = (!!acquisition?.settlement_extracted_at && !!alloc) || (alloc && Number(alloc.land_purchase) > 0);
   const actuals = useMemo(
     () =>
-      settlementVerified
+      settlementVerified || resolvedLand > 0
         ? {
-            land: Number(alloc?.land_purchase) || null,
+            land: Number(alloc?.land_purchase) || (resolvedLand > 0 ? resolvedLand : null),
             acqFee:
               (Number(alloc?.acquisition_fee) || 0) +
                 (Number(alloc?.commissions) || 0) +
@@ -197,7 +216,7 @@ export function useDealUnderwriting({
             closingDate: acquisition?.actual_close_date ?? null,
           }
         : null,
-    [settlementVerified, alloc, acquisition?.settlement_doc_type, acquisition?.actual_close_date],
+    [settlementVerified, alloc, acquisition?.settlement_doc_type, acquisition?.actual_close_date, resolvedLand],
   );
 
   const settlementRequired =
