@@ -313,11 +313,11 @@ export const createSignatureRequest = createServerFn({ method: "POST" })
     try {
       const { data: estimate } = await supabase
         .from("estimates")
-        .select("name, project_name")
+        .select("name")
         .eq("id", data.estimateId)
         .maybeSingle();
 
-      const estTitle = estimate?.project_name || estimate?.name || "Construction Estimate";
+      const estTitle = (estimate as any)?.project_name || estimate?.name || "Construction Estimate";
       const isInternal = data.recipientKind === "internal";
       const subject = isInternal
         ? `[Action Required] Internal Approval Requested: ${estTitle}`

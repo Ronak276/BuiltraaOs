@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { VendorPicker } from "@/components/vendor-picker";
 import { useBillActions } from "@/hooks/use-estimate-bills";
+import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -23,11 +24,57 @@ import {
   Loader2,
   X,
   CheckCircle2,
+  Sparkles,
+  Wand2,
+  ChevronDown,
+  ChevronUp,
+  Calendar as CalendarIcon,
 } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar as CalendarPicker } from "@/components/ui/calendar";
 import { resolveItemSpineCategory } from "@/routes/_authenticated/estimates.$estimateId";
 import { SPINE_CATEGORIES } from "@/lib/cost-categories";
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+function parseDateFlexible(val: string): Date | null {
+  if (!val || typeof val !== "string" || !val.trim()) return null;
+  const s = val.trim();
+
+  // 1. ISO format YYYY-MM-DD or YYYY/MM/DD
+  const isoMatch = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10) - 1;
+    const d = parseInt(isoMatch[3], 10);
+    const dt = new Date(y, m, d);
+    if (!isNaN(dt.getTime())) return dt;
+  }
+
+  // 2. US format MM/DD/YYYY or MM-DD-YYYY or M/D/YY
+  const usMatch = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (usMatch) {
+    const m = parseInt(usMatch[1], 10) - 1;
+    const d = parseInt(usMatch[2], 10);
+    let y = parseInt(usMatch[3], 10);
+    if (y < 100) y += 2000;
+    const dt = new Date(y, m, d);
+    if (!isNaN(dt.getTime())) return dt;
+  }
+
+  // 3. Fallback standard Date parse
+  const dt = new Date(s);
+  if (!isNaN(dt.getTime())) return dt;
+
+  return null;
+}
+
+function formatDateToIso(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 export function EstimateUploadBillDialog({
   estimateId,
@@ -53,6 +100,7 @@ export function EstimateUploadBillDialog({
 }) {
   const [open, setOpen] = useState(false);
   const { create } = useBillActions(estimateId, dealId);
+  const { data: companyVendors = [] } = useCompanyVendors();
   const qc = useQueryClient();
 
   const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItemId || items[0]?.id || "");
@@ -63,6 +111,13 @@ export function EstimateUploadBillDialog({
   const [reference, setReference] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  // Foreman AI Extraction States
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [extractedSummary, setExtractedSummary] = useState<string | null>(null);
+  const [manualExtractText, setManualExtractText] = useState("");
+  const [showManualAiBox, setShowManualAiBox] = useState(false);
 
   // When dialog opens, reset or initialize
   const handleOpenChange = (isOpen: boolean) => {
@@ -74,49 +129,216 @@ export function EstimateUploadBillDialog({
       setSelectedFile(null);
       setAmount("");
       setReference("");
+      setBillDate(today());
       setVendorName("");
       setVendorId(null);
+      setExtractedSummary(null);
+      setManualExtractText("");
+      setShowManualAiBox(false);
+      setCalendarOpen(false);
     }
   };
 
-  // Auto-detect matching line item and vendor name from uploaded file
-  const handleFileChosen = (file: File) => {
+  // Helper to match cost line item based on extracted info
+  const matchCostLine = (extracted: any, cleanName?: string) => {
+    if (!items || items.length === 0) return;
+    const searchTerms: string[] = [];
+
+    if (extracted?.items?.[0]?.description) {
+      searchTerms.push(extracted.items[0].description.toLowerCase());
+    }
+    if (extracted?.items?.[0]?.subcategory) {
+      searchTerms.push(extracted.items[0].subcategory.toLowerCase());
+    }
+    if (extracted?.vendor) {
+      searchTerms.push(extracted.vendor.toLowerCase());
+    }
+    if (cleanName) {
+      searchTerms.push(cleanName.toLowerCase());
+    }
+
+    const combinedSearch = searchTerms.join(" ");
+
+    let matched = items.find((it) => {
+      const descWords = `${it.description} ${it.category_name || ""}`.toLowerCase().split(/[^a-z0-9]+/);
+      return descWords.some((w) => w.length > 3 && combinedSearch.includes(w));
+    });
+
+    if (!matched) {
+      if (/drywall|paint|interior|sheetrock|tape/i.test(combinedSearch)) {
+        matched = items.find((i) => /paint|drywall|finish|sheetrock/i.test(`${i.description} ${i.category_name}`));
+      } else if (/fram|lumber|stud|sheathing/i.test(combinedSearch)) {
+        matched = items.find((i) => /fram|lumber|wood/i.test(`${i.description} ${i.category_name}`));
+      } else if (/concrete|foundation|slab|pour/i.test(combinedSearch)) {
+        matched = items.find((i) => /concrete|foundation|slab/i.test(`${i.description} ${i.category_name}`));
+      } else if (/plumb|pipe|drain/i.test(combinedSearch)) {
+        matched = items.find((i) => /plumb/i.test(`${i.description} ${i.category_name}`));
+      } else if (/roof|shingle/i.test(combinedSearch)) {
+        matched = items.find((i) => /roof/i.test(`${i.description} ${i.category_name}`));
+      } else if (/electr|panel|wire|lighting/i.test(combinedSearch)) {
+        matched = items.find((i) => /electr|light/i.test(`${i.description} ${i.category_name}`));
+      } else if (/hvac|mechanical|heat|cool/i.test(combinedSearch)) {
+        matched = items.find((i) => /hvac|mech/i.test(`${i.description} ${i.category_name}`));
+      }
+    }
+
+    if (matched && !preselectedItemId) {
+      setSelectedItemId(matched.id);
+    }
+  };
+
+  // Run Foreman extraction on an uploaded File
+  const handleFileChosen = async (file: File) => {
     setSelectedFile(file);
     const cleanName = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
 
-    // Pre-populate reference with filename
+    // Pre-populate reference with filename initially
     if (!reference) setReference(cleanName);
 
-    // Auto-detect vendor
+    setIsExtracting(true);
+    setExtractedSummary(null);
+
+    try {
+      // Read file to base64
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = reader.result as string;
+          const base64 = res.split(",")[1] || "";
+          resolve(base64);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch("/api/extract-document", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          doc_name: file.name,
+          base64_data: base64Data,
+          mime_type: file.type || "application/pdf",
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.isRelevant !== false) {
+          // Amount
+          const extractedAmount = data.grandTotal ?? data.subtotal;
+          if (typeof extractedAmount === "number" && extractedAmount > 0) {
+            setAmount(extractedAmount.toFixed(2));
+          }
+
+          // Reference #
+          if (data.docNumber) {
+            setReference(String(data.docNumber));
+          }
+
+          // Date
+          if (data.docDate) {
+            setBillDate(data.docDate);
+          }
+
+          // Vendor
+          if (data.vendor) {
+            setVendorName(data.vendor);
+            const foundV = companyVendors.find(
+              (v) => v.name.toLowerCase() === data.vendor.toLowerCase()
+            );
+            if (foundV) setVendorId(foundV.id);
+          }
+
+          // Cost Line Item Match
+          matchCostLine(data, cleanName);
+
+          const summaryParts = [];
+          if (data.vendor) summaryParts.push(data.vendor);
+          if (extractedAmount) summaryParts.push(`$${extractedAmount.toLocaleString()}`);
+          if (data.docNumber) summaryParts.push(`#${data.docNumber}`);
+
+          setExtractedSummary(summaryParts.join(" · ") || "Invoice data extracted");
+          toast.success("✨ Foreman extracted invoice details!");
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("[Foreman Extract] File extraction error:", err);
+    } finally {
+      setIsExtracting(false);
+    }
+
+    // Fallback regex detection
     const vendorMatch = cleanName.match(/^([A-Za-z0-9\s&]+?)(?:\s+(?:invoice|bill|receipt|statement|sample))/i);
     if (vendorMatch && vendorMatch[1] && !vendorName) {
       setVendorName(vendorMatch[1].trim());
     }
+    matchCostLine(null, cleanName);
+  };
 
-    // Auto-match best estimate line item if not preselected
-    if (!preselectedItemId && items.length > 0) {
-      const lower = cleanName.toLowerCase();
-      let matched = items.find((it) => {
-        const descWords = `${it.description} ${it.category_name || ""}`.toLowerCase().split(/[^a-z0-9]+/);
-        return descWords.some((w) => w.length > 3 && lower.includes(w));
+  // Run Foreman extraction on manual text entry (Requirement 16)
+  const handleManualForemanExtract = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const text = manualExtractText.trim();
+    if (!text) {
+      toast.error("Please enter invoice text, receipt notes, or paste details to extract.");
+      return;
+    }
+
+    setIsExtracting(true);
+    setExtractedSummary(null);
+
+    try {
+      const res = await fetch("/api/extract-document", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          raw_text: text,
+          doc_name: "Manual Bill Entry",
+        }),
       });
 
-      if (!matched) {
-        if (/lumber|framing|stud|sheathing/i.test(lower)) {
-          matched = items.find((i) => /fram|lumber/i.test(`${i.description} ${i.category_name}`));
-        } else if (/concrete|slab|foundation|pour/i.test(lower)) {
-          matched = items.find((i) => /concrete|foundation|slab/i.test(`${i.description} ${i.category_name}`));
-        } else if (/plumb/i.test(lower)) {
-          matched = items.find((i) => /plumb/i.test(`${i.description} ${i.category_name}`));
-        } else if (/roof/i.test(lower)) {
-          matched = items.find((i) => /roof/i.test(`${i.description} ${i.category_name}`));
-        }
-      }
+      if (res.ok) {
+        const data = await res.json();
+        const extractedAmount = data.grandTotal ?? data.subtotal;
 
-      if (matched) {
-        setSelectedItemId(matched.id);
-        toast.info(`Auto-matched line item: "${matched.description}"`);
+        if (typeof extractedAmount === "number" && extractedAmount > 0) {
+          setAmount(extractedAmount.toFixed(2));
+        }
+
+        if (data.docNumber) {
+          setReference(String(data.docNumber));
+        }
+
+        if (data.docDate) {
+          setBillDate(data.docDate);
+        }
+
+        if (data.vendor) {
+          setVendorName(data.vendor);
+          const foundV = companyVendors.find(
+            (v) => v.name.toLowerCase() === data.vendor.toLowerCase()
+          );
+          if (foundV) setVendorId(foundV.id);
+        }
+
+        matchCostLine(data, text);
+
+        const summaryParts = [];
+        if (data.vendor) summaryParts.push(data.vendor);
+        if (extractedAmount) summaryParts.push(`$${extractedAmount.toLocaleString()}`);
+        if (data.docNumber) summaryParts.push(`#${data.docNumber}`);
+
+        setExtractedSummary(summaryParts.join(" · ") || "Extracted bill details");
+        toast.success("✨ Foreman extracted bill from manual entry!");
+        setShowManualAiBox(false);
+      } else {
+        toast.error("Foreman could not extract bill data from this text.");
       }
+    } catch (err) {
+      toast.error("Failed to run Foreman extraction.");
+    } finally {
+      setIsExtracting(false);
     }
   };
 
@@ -135,7 +357,7 @@ export function EstimateUploadBillDialog({
     try {
       let storagePath: string | null = null;
       let docUrl: string | null = null;
-      let docName = selectedFile?.name || (reference ? `${reference}.pdf` : "Bill-Attachment.pdf");
+      let docName = selectedFile?.name || (reference ? `${reference}.pdf` : "Manual-Bill-Entry.pdf");
 
       if (selectedFile) {
         const safe = selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -184,10 +406,13 @@ export function EstimateUploadBillDialog({
         }
       }
 
+      const parsedDate = parseDateFlexible(billDate);
+      const normalizedDate = parsedDate ? formatDateToIso(parsedDate) : (billDate.trim() || today());
+
       await create({
         itemId: selectedItemId,
         amount: val,
-        billDate,
+        billDate: normalizedDate,
         vendorId,
         vendorName: vendorName.trim() || null,
         reference: reference.trim() || null,
@@ -220,10 +445,12 @@ export function EstimateUploadBillDialog({
       </DialogTrigger>
       <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-lg p-5 max-h-[90vh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
-          <DialogTitle className="text-base font-display flex items-center gap-2">
-            <Upload className="size-4 text-primary shrink-0" />
-            <span>Upload Bill to Estimate Line</span>
-          </DialogTitle>
+          <div className="flex items-center justify-between gap-2 pr-6">
+            <DialogTitle className="text-base font-display flex items-center gap-2">
+              <Upload className="size-4 text-primary shrink-0" />
+              <span>Upload Bill to Estimate Line</span>
+            </DialogTitle>
+          </div>
           <DialogDescription className="text-xs text-muted-foreground">
             Attach a vendor invoice, receipt, or subcontractor bill directly to an estimate cost line.
           </DialogDescription>
@@ -232,9 +459,17 @@ export function EstimateUploadBillDialog({
         <div className="space-y-4 py-2 w-full min-w-0">
           {/* File Picker */}
           <div className="space-y-1.5 w-full min-w-0">
-            <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-              Select or Drop Bill / Invoice Document
-            </Label>
+            <div className="flex items-center justify-between">
+              <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                Select or Drop Bill / Invoice Document
+              </Label>
+              {isExtracting && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary animate-pulse">
+                  <Loader2 className="size-3 animate-spin" />
+                  Foreman Extracting…
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-2 w-full min-w-0">
               <label className="flex h-12 flex-1 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border-2 border-dashed border-border/80 bg-card px-3 text-xs font-mono text-muted-foreground hover:bg-muted/30 hover:border-primary/50 transition overflow-hidden">
                 <Paperclip className="size-4 text-primary shrink-0" />
@@ -243,7 +478,9 @@ export function EstimateUploadBillDialog({
                     <span className="text-foreground font-semibold flex items-center gap-1.5 min-w-0 truncate">
                       <FileText className="size-3.5 text-emerald-500 shrink-0" />
                       <span className="truncate">{selectedFile.name}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">({(selectedFile.size / 1024).toFixed(0)} KB)</span>
+                      <span className="shrink-0 text-[10px] text-muted-foreground">
+                        ({(selectedFile.size / 1024).toFixed(0)} KB)
+                      </span>
                     </span>
                   ) : (
                     <span className="truncate">Click to select bill or drop file here</span>
@@ -255,7 +492,7 @@ export function EstimateUploadBillDialog({
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleFileChosen(f);
+                    if (f) void handleFileChosen(f);
                   }}
                 />
               </label>
@@ -265,12 +502,87 @@ export function EstimateUploadBillDialog({
                   size="sm"
                   variant="ghost"
                   className="h-12 px-2 text-muted-foreground hover:text-destructive shrink-0"
-                  onClick={() => setSelectedFile(null)}
+                  onClick={() => {
+                    setSelectedFile(null);
+                    setExtractedSummary(null);
+                  }}
                 >
                   <X className="size-4" />
                 </Button>
               )}
             </div>
+          </div>
+
+          {/* Foreman Extraction Status Banner */}
+          {extractedSummary && (
+            <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-900 dark:text-emerald-200">
+              <div className="flex items-center gap-2 truncate">
+                <Sparkles className="size-3.5 text-emerald-600 shrink-0" />
+                <span className="font-medium truncate">Foreman Extracted: {extractedSummary}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExtractedSummary(null)}
+                className="text-muted-foreground hover:text-foreground shrink-0"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
+
+          {/* Foreman Extract for Manual Entry (Requirement 16) */}
+          <div className="rounded-xl border border-primary/20 bg-primary/[0.03] p-2.5 space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowManualAiBox((prev) => !prev)}
+              className="w-full flex items-center justify-between text-xs font-semibold text-primary hover:text-primary/80 transition"
+            >
+              <span className="flex items-center gap-1.5">
+                <Wand2 className="size-3.5" />
+                <span>Foreman Extract for Manual Entry</span>
+              </span>
+              {showManualAiBox ? (
+                <ChevronUp className="size-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="size-3.5 text-muted-foreground" />
+              )}
+            </button>
+
+            {showManualAiBox && (
+              <div className="space-y-2 pt-1">
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  Paste invoice text, email snippet, or receipt description. Foreman will automatically fill the line item, amount, date, vendor, and reference.
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    value={manualExtractText}
+                    onChange={(e) => setManualExtractText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleManualForemanExtract();
+                      }
+                    }}
+                    placeholder='e.g. "Signature Drywall Inv #1143 on 06/26/2026 for $17,332.85 for interior paint"'
+                    className="text-xs bg-background h-8 font-mono"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleManualForemanExtract()}
+                    disabled={isExtracting || !manualExtractText.trim()}
+                    className="h-8 px-3 text-xs gap-1 font-semibold shrink-0"
+                  >
+                    {isExtracting ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="size-3" />
+                    )}
+                    <span>Extract</span>
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Line item target selection */}
@@ -295,7 +607,7 @@ export function EstimateUploadBillDialog({
             </select>
           </div>
 
-          {/* Amount & Date */}
+          {/* Amount & Date (Requirement 17: Allow manual typing or calendar selection) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full min-w-0">
             <div className="space-y-1.5 min-w-0">
               <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
@@ -312,12 +624,41 @@ export function EstimateUploadBillDialog({
               <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
                 Bill Date
               </Label>
-              <Input
-                type="date"
-                value={billDate}
-                onChange={(e) => setBillDate(e.target.value)}
-                className="font-mono text-xs w-full min-w-0 bg-card"
-              />
+              <div className="relative flex items-center w-full min-w-0">
+                <Input
+                  type="text"
+                  value={billDate}
+                  onChange={(e) => setBillDate(e.target.value)}
+                  placeholder="MM/DD/YYYY or YYYY-MM-DD"
+                  className="font-mono text-xs w-full min-w-0 bg-card pr-10"
+                />
+                <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                      title="Open calendar picker"
+                    >
+                      <CalendarIcon className="size-3.5" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0 z-[100]" align="end">
+                    <CalendarPicker
+                      mode="single"
+                      selected={parseDateFlexible(billDate) || undefined}
+                      onSelect={(d) => {
+                        if (d) {
+                          setBillDate(formatDateToIso(d));
+                          setCalendarOpen(false);
+                        }
+                      }}
+                      className="p-3 pointer-events-auto"
+                    />
+                  </PopoverContent>
+                </Popover>
+              </div>
             </div>
           </div>
 
@@ -330,6 +671,7 @@ export function EstimateUploadBillDialog({
               <div className="rounded-md border border-input bg-card min-w-0 overflow-hidden">
                 <VendorPicker
                   value={vendorId}
+                  fallbackName={vendorName}
                   onChange={(id) => setVendorId(id)}
                   className="w-full min-w-0"
                 />

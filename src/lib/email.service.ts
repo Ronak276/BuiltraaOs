@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import type { Transporter } from "nodemailer";
 
 export interface EmailAttachment {
   filename: string;
@@ -25,9 +26,9 @@ export interface SendEmailResult {
   error?: string;
 }
 
-let etherealTransporterPromise: Promise<nodemailer.Transporter> | null = null;
+let etherealTransporterPromise: Promise<Transporter> | null = null;
 
-async function getEtherealTransporter(): Promise<nodemailer.Transporter> {
+async function getEtherealTransporter(): Promise<Transporter> {
   if (!etherealTransporterPromise) {
     etherealTransporterPromise = (async () => {
       const testAccount = await nodemailer.createTestAccount();
@@ -120,7 +121,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
   // -------------------------------------------------------------
   const smtpHost = process.env.SMTP_HOST || process.env.MAIL_HOST;
   try {
-    let transporter: nodemailer.Transporter;
+    let transporter: Transporter;
 
     if (smtpHost) {
       const port = Number(process.env.SMTP_PORT || process.env.MAIL_PORT || 587);
