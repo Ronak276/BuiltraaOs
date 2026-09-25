@@ -264,10 +264,26 @@ function AcceptInvitePage() {
               <div className="text-xs text-foreground space-y-1">
                 <p className="font-semibold">Signed in as {currentUser.email}</p>
                 <p className="text-muted-foreground">
-                  This invitation was sent specifically to <strong>{invite.email}</strong>. Please switch accounts to accept.
+                  This invitation was sent to <strong>{invite.email}</strong>. You can accept and join with your current account ({currentUser.email}) or sign out to switch accounts.
                 </p>
               </div>
             </div>
+
+            <Button
+              onClick={handleAcceptLoggedIn}
+              disabled={submitting}
+              className="w-full h-11 text-sm font-display font-bold uppercase tracking-wider gap-2 shadow-sm"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" /> Activating access…
+                </>
+              ) : (
+                <>
+                  Join Team as {currentUser.email} <ArrowRight className="size-4" />
+                </>
+              )}
+            </Button>
 
             <Button variant="outline" onClick={handleSignOut} className="w-full text-xs">
               Sign out and continue as {invite.email}

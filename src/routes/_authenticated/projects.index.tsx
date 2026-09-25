@@ -1,8 +1,9 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar, PrimaryButton } from "@/components/app-shell";
-import { toast } from "sonner";
+import { useState } from "react";
+import { CreateProjectDialog } from "@/components/create-project-dialog";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   head: () => ({ meta: [{ title: "BuildOS — Projects" }] }),
@@ -11,8 +12,7 @@ export const Route = createFileRoute("/_authenticated/projects/")({
 
 
 function ProjectsIndex() {
-  const navigate = useNavigate();
-  const qc = useQueryClient();
+  const [createOpen, setCreateOpen] = useState(false);
   const { data: projects = [] } = useQuery({
     queryKey: ["projects"],
     queryFn: async () => {
@@ -22,20 +22,10 @@ function ProjectsIndex() {
     },
   });
 
-  const create = async () => {
-    const name = window.prompt("Project name?");
-    if (!name) return;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data, error } = await supabase.from("projects").insert({ name, owner_id: user.id }).select().single();
-    if (error) return toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["projects"] });
-    if (data) navigate({ to: "/projects/$projectId", params: { projectId: data.id } });
-  };
-
   return (
     <>
-      <TopBar title="Projects" action={<PrimaryButton onClick={create}>NEW PROJECT</PrimaryButton>} />
+      <TopBar title="Projects" action={<PrimaryButton onClick={() => setCreateOpen(true)}>NEW PROJECT</PrimaryButton>} />
+      <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />
       <div className="p-8 max-w-7xl">
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {projects.map((p) => (

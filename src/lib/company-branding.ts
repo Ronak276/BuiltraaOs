@@ -37,19 +37,45 @@ async function toDataUrl(path: string): Promise<string | null> {
 
 export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
   try {
-    // 1. Try selecting existing company record
+    const { data: { user } } = await supabase.auth.getUser();
     let data: any = null;
-    const { data: direct, error } = await supabase
-      .from("companies")
-      .select("*")
-      .limit(1)
-      .maybeSingle();
 
-    if (!error && direct) {
-      data = direct;
+    if (user) {
+      // 1. Try finding company where current user is owner
+      const { data: owned, error: ownedErr } = await supabase
+        .from("companies")
+        .select("*")
+        .eq("owner_id", user.id)
+        .maybeSingle();
+
+      if (!ownedErr && owned) {
+        data = owned;
+      } else {
+        // 2. Try company membership
+        const { data: member } = await (supabase as any)
+          .from("company_members")
+          .select("company_id")
+          .eq("user_id", user.id)
+          .eq("status", "active")
+          .maybeSingle();
+
+        if (member?.company_id) {
+          const { data: memberComp } = await supabase
+            .from("companies")
+            .select("*")
+            .eq("id", member.company_id)
+            .maybeSingle();
+          if (memberComp) data = memberComp;
+        }
+      }
     }
 
-    // If direct failed or returned null, try getting profile fallback from app_settings
+    // If no company exists, return null safely
+    if (!data) {
+      return null;
+    }
+
+    // If direct succeeded, try getting profile extended fields from app_settings
     let extended: Record<string, any> = {};
     if (data?.id) {
       try {
@@ -66,13 +92,29 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       }
     }
 
-    if (!data && !extended.name) {
+    let profileCompany: string | null = null;
+    if (user && (!data || !data.name)) {
+      try {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("company")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (profile?.company?.trim()) {
+          profileCompany = profile.company.trim();
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!data && !extended.name && !profileCompany) {
       return null;
     }
 
-    const name = extended.name || data?.name || "";
-    const legalName = extended.legal_name || data?.legal_name || null;
-    const dbaName = extended.dba_name || data?.dba_name || null;
+    const name = data?.name || extended.name || profileCompany || "";
+    const legalName = data?.legal_name || extended.legal_name || null;
+    const dbaName = data?.dba_name || extended.dba_name || null;
     const address = extended.address || data?.address || null;
     const address2 = extended.address_line2 || data?.address_line2 || null;
     const city = extended.city || data?.city || null;
@@ -100,7 +142,7 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       : null;
 
     return {
-      name: dbaName || name || "Company",
+      name: name || dbaName || "Company Name",
       legalName: legalName && legalName !== name ? legalName : null,
       contactLines,
       license,

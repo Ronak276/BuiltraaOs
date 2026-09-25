@@ -32,6 +32,8 @@ import {
 import { usePipelineStages } from "@/hooks/use-pipeline-stages";
 import { useLiveData } from "@/hooks/use-live-data";
 import { ForemanBriefingSection } from "@/components/foreman-briefing";
+import { CreateTaskDialog } from "@/components/create-task-dialog";
+import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -129,6 +131,8 @@ function Dashboard() {
   const navigate = useNavigate();
   const { names: PIPELINE_STAGES } = usePipelineStages();
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
+  const [createTaskOpen, setCreateTaskOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   // Everything on the dashboard stays live as data changes elsewhere in the
   // platform. The Foreman daily briefing is excluded — it is generated once a
@@ -475,14 +479,7 @@ function Dashboard() {
     return [...b, ...a];
   }, [checklist, tasks, dealById, projectById]);
 
-  const newProject = async () => {
-    const name = window.prompt("Project name?");
-    if (!name) return;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const { data } = await supabase.from("projects").insert({ name, owner_id: user.id }).select().single();
-    if (data) navigate({ to: "/projects/$projectId", params: { projectId: data.id } });
-  };
+  const newProject = () => setNewProjectOpen(true);
 
   const newDeal = () => openForeman({ prefill: "Start a new deal — I have a property to feasibility-check." });
   const newEstimate = () => navigate({ to: "/estimates", search: { new: "construction" } });
@@ -490,7 +487,7 @@ function Dashboard() {
   const generateFeasibility = () => openForeman({ prefill: "Generate a feasibility report for one of my deals." });
 
   const uploadDoc = () => navigate({ to: "/deals" });
-  const createTask = () => newProject();
+  const createTask = () => setCreateTaskOpen(true);
 
   // ============ Setup progress ============
   const setupSteps = useMemo(() => {
@@ -848,6 +845,9 @@ function Dashboard() {
           orderedSections
         )}
       </div>
+
+      <CreateTaskDialog open={createTaskOpen} onOpenChange={setCreateTaskOpen} />
+      <CreateProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />
     </>
   );
 }
@@ -1187,16 +1187,16 @@ function TodayTasks({
           </div>
         </div>
       ) : (
-        <div className="flex-1 overflow-auto max-h-[520px]">
-          <table className="w-full text-left text-sm min-w-[820px]">
+        <div className="flex-1 overflow-y-auto overflow-x-auto max-h-[520px]">
+          <table className="w-full text-left text-sm">
             <thead className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground bg-muted/30 sticky top-0 z-10">
               <tr>
-                <th className="px-5 py-2.5 font-medium">Task</th>
-                <th className="px-3 py-2.5 font-medium">Project / Deal</th>
-                <th className="px-3 py-2.5 font-medium">Owner</th>
-                <th className="px-3 py-2.5 font-medium whitespace-nowrap">Created</th>
-                <th className="px-3 py-2.5 font-medium whitespace-nowrap">Due</th>
-                <th className="px-5 py-2.5 font-medium text-right">Status</th>
+                <th className="px-4 sm:px-5 py-2.5 font-medium">Task</th>
+                <th className="px-2 sm:px-3 py-2.5 font-medium">Project / Deal</th>
+                <th className="px-2 sm:px-3 py-2.5 font-medium">Owner</th>
+                <th className="px-2 sm:px-3 py-2.5 font-medium whitespace-nowrap">Created</th>
+                <th className="px-2 sm:px-3 py-2.5 font-medium whitespace-nowrap">Due</th>
+                <th className="px-4 sm:px-5 py-2.5 font-medium text-right whitespace-nowrap">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -1216,34 +1216,34 @@ function TodayTasks({
                   : `Due in ${daysOut}d`;
                 return (
                   <tr key={t.id} className="hover:bg-muted/30 transition align-middle">
-                    <td className="px-5 py-3 max-w-[280px]">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                    <td className="px-4 sm:px-5 py-2.5 max-w-[200px]">
+                      <div className="flex items-center gap-2 min-w-0">
                         <div className="size-3.5 rounded-full border-2 border-muted-foreground/30 shrink-0" />
                         <span className="font-medium text-foreground truncate">{t.title}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-3 max-w-[200px]">
+                    <td className="px-2 sm:px-3 py-2.5 max-w-[140px]">
                       {t.contextHref ? (
                         <Link
                           to={t.contextHref.to}
                           params={t.contextHref.params}
-                          className="block truncate text-primary hover:underline"
+                          className="block truncate text-primary hover:underline text-xs font-medium"
                         >
                           {t.contextLabel}
                         </Link>
                       ) : (
-                        <span className="block truncate text-muted-foreground">{t.contextLabel}</span>
+                        <span className="block truncate text-muted-foreground text-xs">{t.contextLabel}</span>
                       )}
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                      <span className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground">
                         {t.contextKind}
                       </span>
                     </td>
-                    <td className="px-3 py-3">
+                    <td className="px-2 sm:px-3 py-2.5">
                       <Select
                         value={t.assignee ?? "__unassigned"}
                         onValueChange={(v) => assign(t, v)}
                       >
-                        <SelectTrigger className="h-8 w-[170px] text-xs">
+                        <SelectTrigger className="h-7 w-[110px] sm:w-[125px] text-xs px-2 truncate bg-background">
                           <SelectValue placeholder="Unassigned" />
                         </SelectTrigger>
                         <SelectContent>
@@ -1259,15 +1259,15 @@ function TodayTasks({
                         </SelectContent>
                       </Select>
                     </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                    <td className="px-2 sm:px-3 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
                       {fmtDate(t.created)}
                     </td>
-                    <td className="px-3 py-3 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                    <td className="px-2 sm:px-3 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
                       {t.due ? fmtDate(t.due) : "—"}
                     </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="px-4 sm:px-5 py-2.5 text-right whitespace-nowrap">
                       <span
-                        className={`inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded ${tone}`}
+                        className={`inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded ${tone}`}
                       >
                         {statusLabel}
                       </span>

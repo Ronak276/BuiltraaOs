@@ -86,8 +86,10 @@ export function CompliancePane() {
         return await fetchProfileFn();
       } catch {
         // Fallback to client query
-        const { data } = await supabase.from("companies").select("*").limit(1).maybeSingle();
-        return { company: data ?? null, userId: "" };
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user?.id) return { company: null, userId: "" };
+        const { data } = await supabase.from("companies").select("*").eq("owner_id", user.id).limit(1).maybeSingle();
+        return { company: data ?? null, userId: user.id };
       }
     },
   });

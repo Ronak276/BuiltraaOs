@@ -24,8 +24,16 @@ export function useSessionTracker() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user || cancelled) return;
 
-      const { data: company } = await supabase
-        .from("companies").select("id").limit(1).maybeSingle();
+      let companyId: string | null = null;
+      const { data: owned } = await supabase
+        .from("companies").select("id").eq("owner_id", user.id).limit(1).maybeSingle();
+      if (owned?.id) {
+        companyId = owned.id;
+      } else {
+        const { data: member } = await supabase
+          .from("company_members").select("company_id").eq("user_id", user.id).eq("status", "active").limit(1).maybeSingle();
+        companyId = member?.company_id ?? null;
+      }
 
       const displayName =
         (user.user_metadata?.["display_name"] as string | undefined) ||
@@ -36,7 +44,7 @@ export function useSessionTracker() {
         .from("user_sessions")
         .insert({
           user_id: user.id,
-          company_id: company?.id ?? null,
+          company_id: companyId,
           display_name: displayName,
           last_path: path.current,
           user_agent: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 300) : null,

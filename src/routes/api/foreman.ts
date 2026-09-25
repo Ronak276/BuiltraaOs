@@ -1056,12 +1056,13 @@ export const Route = createFileRoute("/api/foreman")({
                 out = { vendors: data };
               } else if (block.name === "create_company_vendor") {
                 const input = block.input as Record<string, string>;
-                const { data: owned } = await supabase.from("companies").select("id").limit(1);
+                const { data: owned } = await supabase.from("companies").select("id").eq("owner_id", userId).limit(1);
                 let companyId: string | null = owned?.[0]?.id ?? null;
                 if (!companyId) {
                   const { data: member } = await supabase
                     .from("company_members")
                     .select("company_id")
+                    .eq("user_id", userId)
                     .eq("status", "active")
                     .limit(1);
                   companyId = member?.[0]?.company_id ?? null;

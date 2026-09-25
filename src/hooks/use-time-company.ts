@@ -72,18 +72,6 @@ export function useTimeCompany() {
         }
       }
 
-      // General fallback if only 1 company exists
-      if (!company) {
-        const { data: fallbackList } = await supabase
-          .from("companies")
-          .select("id, name, owner_id")
-          .order("created_at", { ascending: false })
-          .limit(1);
-        if (fallbackList?.[0]?.id) {
-          company = fallbackList[0];
-        }
-      }
-
       const people: TimePerson[] = [];
       if (company?.id) {
         const { data: members } = await supabase

@@ -1,10 +1,10 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { usePermissions } from "@/hooks/use-permissions";
 import type { PermissionKey } from "@/lib/permissions";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   User,
@@ -12,13 +12,7 @@ import {
   Bell,
   Building2,
   Users,
-  Wrench,
-  Truck,
   Calculator,
-  Plug,
-  Bot,
-  CheckCircle2,
-  Sparkles,
   Lock,
   ShieldCheck,
   CalendarDays,
@@ -30,10 +24,7 @@ import { WorkdaysPane } from "@/components/settings/workdays";
 import { TimeManagementPane } from "@/components/settings/time-management";
 import { Subscriptions } from "@/components/settings/subscriptions";
 import { TeamMembersPane } from "@/components/settings/team-members";
-import { ServicesCatalogPane } from "@/components/settings/services-catalog";
-import { VendorsDirectoryPane } from "@/components/settings/vendors-directory";
 import { EstimateDefaultsPane } from "@/components/settings/estimate-defaults";
-import { PipedrivePane, StripePane, AIPane } from "@/components/settings/integrations";
 import { NotificationsPane } from "@/components/settings/notifications-pane";
 import { ROLE_LABEL, isUserRole } from "@/lib/user-role";
 
@@ -46,8 +37,7 @@ export const Route = createFileRoute("/_authenticated/settings")({
 type TabId =
   | "profile" | "billing" | "notifications"
   | "company" | "compliance" | "workdays" | "time" | "team"
-  | "services" | "vendors" | "estimate-defaults"
-  | "pipedrive" | "stripe" | "ai";
+  | "estimate-defaults";
 
 type TabDef = {
   id: TabId;
@@ -80,17 +70,7 @@ const GROUPS: Group[] = [
   {
     label: "Platform",
     items: [
-      { id: "services", label: "Services & Pricing", icon: Wrench },
-      { id: "vendors", label: "Vendors", icon: Truck, needs: "vendors_manage" },
       { id: "estimate-defaults", label: "Estimate & Cash-Flow Defaults", icon: Calculator },
-    ],
-  },
-  {
-    label: "Integrations",
-    items: [
-      { id: "pipedrive", label: "Pipedrive", icon: Plug },
-      { id: "stripe", label: "Stripe", icon: CreditCard },
-      { id: "ai", label: "AI", icon: Bot },
     ],
   },
 ];
@@ -154,12 +134,7 @@ function SettingsPage() {
             {visibleTab === "workdays" && <WorkdaysPane />}
             {visibleTab === "time" && <TimeManagementPane />}
             {visibleTab === "team" && <TeamMembersPane />}
-            {visibleTab === "services" && <ServicesCatalogPane />}
-            {visibleTab === "vendors" && <VendorsDirectoryPane />}
             {visibleTab === "estimate-defaults" && <EstimateDefaultsPane />}
-            {visibleTab === "pipedrive" && <PipedrivePane />}
-            {visibleTab === "stripe" && <StripePane />}
-            {visibleTab === "ai" && <AIPane />}
           </main>
         </div>
       </div>
@@ -339,9 +314,6 @@ function MyProfile() {
 }
 
 /* ============================================================
-   MEMBERSHIP & BILLING
-   ============================================================ */
-/* ============================================================
    SHARED PIECES
    ============================================================ */
 function PaneHeader({ title, subtitle }: { title: string; subtitle?: string }) {
@@ -380,90 +352,5 @@ function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
       {...props}
       className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/10 disabled:opacity-60 disabled:cursor-not-allowed"
     />
-  );
-}
-
-function ComingSoon({
-  title, body, icon: Icon,
-}: { title: string; body: string; icon: React.ComponentType<{ className?: string }> }) {
-  return (
-    <div className="space-y-6">
-      <PaneHeader title={title} />
-      <Card>
-        <div className="flex items-start gap-4">
-          <div className="size-10 grid place-items-center rounded-xl bg-primary/10 text-primary">
-            <Icon className="size-5" />
-          </div>
-          <div className="flex-1">
-            <h3 className="font-display font-bold text-sm">{title}</h3>
-            <p className="text-sm text-muted-foreground mt-1">{body}</p>
-            <span className="mt-3 inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-accent-amber bg-accent-amber/10 px-2 py-1 rounded-full">
-              <Sparkles className="size-3" /> Coming soon
-            </span>
-          </div>
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-function LinkOut({
-  title, body, to, cta, icon: Icon,
-}: { title: string; body: string; to: string; cta: string; icon: React.ComponentType<{ className?: string }> }) {
-  return (
-    <div className="space-y-6">
-      <PaneHeader title={title} />
-      <Card>
-        <div className="flex items-start gap-4">
-          <div className="size-10 grid place-items-center rounded-xl bg-primary/10 text-primary">
-            <Icon className="size-5" />
-          </div>
-          <div className="flex-1">
-            <p className="text-sm text-muted-foreground">{body}</p>
-            <Link
-              to={to}
-              className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-display font-bold uppercase tracking-wider"
-            >
-              {cta} →
-            </Link>
-          </div>
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-function IntegrationCard({
-  title, body, status, icon: Icon,
-}: {
-  title: string; body: string;
-  status: "connected" | "active" | "disconnected";
-  icon: React.ComponentType<{ className?: string }>;
-}) {
-  const tone =
-    status === "disconnected"
-      ? "bg-muted text-muted-foreground"
-      : "bg-emerald-500/10 text-emerald-700 border-emerald-500/20";
-  const label = status === "connected" ? "Connected" : status === "active" ? "Active" : "Not connected";
-  return (
-    <div className="space-y-6">
-      <PaneHeader title={title} />
-      <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="flex items-start gap-4">
-            <div className="size-10 grid place-items-center rounded-xl bg-primary/10 text-primary">
-              <Icon className="size-5" />
-            </div>
-            <div>
-              <h3 className="font-display font-bold text-sm">{title}</h3>
-              <p className="text-sm text-muted-foreground mt-1 max-w-md">{body}</p>
-            </div>
-          </div>
-          <span className={`inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest px-2.5 py-1 rounded-full border ${tone}`}>
-            <CheckCircle2 className="size-3" /> {label}
-          </span>
-        </div>
-      </Card>
-    </div>
   );
 }

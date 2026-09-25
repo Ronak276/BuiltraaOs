@@ -11,17 +11,35 @@ import {
 } from "@/lib/permissions";
 import { sendEmail } from "@/lib/email.service";
 
-// Helper to resolve company for user
+// Helper to resolve company for user securely
 async function resolveCompanyForUser(userId: string, requestedCompanyId?: string) {
   if (requestedCompanyId) {
     const { data: owned } = await (supabaseAdmin as any)
       .from("companies")
       .select("id, name, owner_id")
       .eq("id", requestedCompanyId)
+      .eq("owner_id", userId)
       .maybeSingle();
     if (owned?.id) return owned;
+
+    const { data: member } = await (supabaseAdmin as any)
+      .from("company_members")
+      .select("company_id")
+      .eq("company_id", requestedCompanyId)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .maybeSingle();
+    if (member?.company_id) {
+      const { data: memberComp } = await (supabaseAdmin as any)
+        .from("companies")
+        .select("id, name, owner_id")
+        .eq("id", requestedCompanyId)
+        .maybeSingle();
+      if (memberComp?.id) return memberComp;
+    }
   }
 
+  // 1. Check companies owned by current user
   const { data: ownedList } = await (supabaseAdmin as any)
     .from("companies")
     .select("id, name, owner_id")
@@ -31,6 +49,7 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
 
   if (ownedList?.[0]?.id) return ownedList[0];
 
+  // 2. Check active company memberships for current user
   const { data: memberRows } = await (supabaseAdmin as any)
     .from("company_members")
     .select("company_id")
@@ -47,12 +66,29 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
     if (memberComp?.id) return memberComp;
   }
 
-  const { data: fallbackList } = await (supabaseAdmin as any)
-    .from("companies")
-    .select("id, name, owner_id")
-    .limit(1);
+  // 3. Auto-initialize user's own company so they NEVER see or leak another company's data
+  const { data: userProfile } = await (supabaseAdmin as any)
+    .from("profiles")
+    .select("company, full_name, display_name")
+    .eq("id", userId)
+    .maybeSingle();
 
-  return fallbackList?.[0] || null;
+  const defaultName =
+    userProfile?.company?.trim() ||
+    (userProfile?.full_name ? `${userProfile.full_name}'s Company` : "My Company");
+
+  const { data: created, error: createErr } = await (supabaseAdmin as any)
+    .from("companies")
+    .insert({ owner_id: userId, name: defaultName, work_days: [1, 2, 3, 4, 5] })
+    .select("id, name, owner_id")
+    .single();
+
+  if (createErr || !created?.id) {
+    console.error("[resolveCompanyForUser] Error creating company for user:", createErr);
+    return null;
+  }
+
+  return created;
 }
 
 // 1. Get Team Context
@@ -124,6 +160,7 @@ const InviteMemberInput = z.object({
   role: z.enum(["admin", "member", "limited"] as const),
   displayName: z.string().optional(),
   message: z.string().optional(),
+  origin: z.string().optional(),
 });
 
 export const inviteTeamMember = createServerFn({ method: "POST" })
@@ -235,8 +272,9 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
       console.warn("[inviteTeamMember] Could not write invite token to app_settings:", saveErr);
     }
 
-    // Determine host origin for invite link
-    const host = process.env.VITE_SITE_URL || process.env.SITE_URL || "http://localhost:8080";
+    // Determine host origin for invite link dynamically
+    const rawHost = data.origin || process.env.VITE_SITE_URL || process.env.SITE_URL || "http://localhost:5173";
+    const host = rawHost.replace(/\/+$/, "");
     const inviteUrl = `${host}/accept-invite?token=${token}`;
 
     let emailSent = false;
@@ -363,6 +401,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
 // 3. Resend Team Invite
 const ResendInviteInput = z.object({
   memberId: z.string().uuid(),
+  origin: z.string().optional(),
 });
 
 export const resendTeamInvite = createServerFn({ method: "POST" })
@@ -389,6 +428,7 @@ export const resendTeamInvite = createServerFn({ method: "POST" })
         email: member.email,
         role: member.role,
         displayName: member.permissions?.display_name || undefined,
+        origin: data.origin,
       },
     });
 
@@ -649,6 +689,7 @@ export const getInviteDetails = createServerFn({ method: "POST" })
     return {
       valid: true,
       token,
+      memberId: inviteData.memberId,
       companyId: inviteData.companyId,
       companyName: inviteData.companyName,
       email: inviteData.email,
@@ -691,12 +732,25 @@ export const acceptTeamInvite = createServerFn({ method: "POST" })
     }
 
     // Get current member to preserve existing permissions
-    const { data: curMember } = await (supabaseAdmin as any)
-      .from("company_members")
-      .select("permissions")
-      .eq("company_id", details.companyId)
-      .eq("email", email)
-      .maybeSingle();
+    let curMember: any = null;
+    if (details.memberId) {
+      const { data: m } = await (supabaseAdmin as any)
+        .from("company_members")
+        .select("id, permissions")
+        .eq("id", details.memberId)
+        .maybeSingle();
+      curMember = m;
+    }
+
+    if (!curMember) {
+      const { data: m } = await (supabaseAdmin as any)
+        .from("company_members")
+        .select("id, permissions")
+        .eq("company_id", details.companyId)
+        .eq("email", email)
+        .maybeSingle();
+      curMember = m;
+    }
 
     const updatedPermissions = {
       ...(curMember?.permissions || {}),
@@ -704,19 +758,20 @@ export const acceptTeamInvite = createServerFn({ method: "POST" })
     };
 
     // Update company_members to active
-    const { data: updatedMember, error: uErr } = await (supabaseAdmin as any)
-      .from("company_members")
-      .update({
-        user_id: targetUserId,
-        status: "active",
-        joined_at: new Date().toISOString(),
-        permissions: updatedPermissions,
-      })
-      .eq("company_id", details.companyId)
-      .eq("email", email)
-      .select()
-      .single();
+    let uQuery = (supabaseAdmin as any).from("company_members").update({
+      user_id: targetUserId,
+      status: "active",
+      joined_at: new Date().toISOString(),
+      permissions: updatedPermissions,
+    });
 
+    if (curMember?.id) {
+      uQuery = uQuery.eq("id", curMember.id);
+    } else {
+      uQuery = uQuery.eq("company_id", details.companyId).eq("email", email);
+    }
+
+    const { error: uErr } = await uQuery;
     if (uErr) throw new Error(uErr.message);
 
     // Update profile onboarding status

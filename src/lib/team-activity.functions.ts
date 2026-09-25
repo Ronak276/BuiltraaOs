@@ -72,12 +72,28 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
     if (memberComp?.id) return memberComp;
   }
 
-  const { data: fallbackList } = await (supabaseAdmin as any)
-    .from("companies")
-    .select("id, name, owner_id")
-    .limit(1);
+  // 3. Auto-initialize user's own company so they never see or leak another company's data
+  const { data: userProfile } = await (supabaseAdmin as any)
+    .from("profiles")
+    .select("company, full_name, display_name")
+    .eq("id", userId)
+    .maybeSingle();
 
-  return fallbackList?.[0] || null;
+  const defaultName =
+    userProfile?.company?.trim() ||
+    (userProfile?.full_name ? `${userProfile.full_name}'s Company` : "My Company");
+
+  const { data: created, error: createErr } = await (supabaseAdmin as any)
+    .from("companies")
+    .insert({ owner_id: userId, name: defaultName, work_days: [1, 2, 3, 4, 5] })
+    .select("id, name, owner_id")
+    .single();
+
+  if (createErr || !created?.id) {
+    return null;
+  }
+
+  return created;
 }
 
 // 1. Get latest team activity report

@@ -28,13 +28,25 @@ export const VENDORS_QUERY_KEY = ["company-vendors"] as const;
 
 /** The company the current user belongs to (first membership / owned company). */
 export async function resolveCompanyId(): Promise<string | null> {
-  const { data: owned } = await supabase.from("companies").select("id").limit(1);
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user?.id) return null;
+
+  const { data: owned } = await supabase
+    .from("companies")
+    .select("id")
+    .eq("owner_id", user.id)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
   if (owned?.length) return owned[0].id;
+
   const { data: member } = await supabase
     .from("company_members")
     .select("company_id")
+    .eq("user_id", user.id)
     .eq("status", "active")
     .limit(1);
+
   return member?.[0]?.company_id ?? null;
 }
 

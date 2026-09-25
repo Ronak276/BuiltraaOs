@@ -1,9 +1,143 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import zlib from "zlib";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { MODEL } from "@/lib/ai-model";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+
+function parseWordXmlToText(xml: string): string {
+  return xml
+    .replace(/<w:p[\s\S]*?>/gi, "\n")
+    .replace(/<w:tab\/>/gi, "\t")
+    .replace(/<w:br[^>]*\/>/gi, "\n")
+    .replace(/<w:cr\/>/gi, "\n")
+    .replace(/<w:t[\s\S]*?>([\s\S]*?)<\/w:t>/gi, (_match, text) => text)
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .trim();
+}
+
+function extractReadableStrings(buf: Buffer): string {
+  const chunks: string[] = [];
+  const latinStr = buf.toString("latin1");
+  const words = latinStr.match(/[\x20-\x7E\t\n\r]{4,}/g);
+  if (words) {
+    for (const w of words) {
+      const trimmed = w.trim();
+      if (trimmed.length > 3) chunks.push(trimmed);
+    }
+  }
+  return chunks.join("\n");
+}
+
+function extractTextFromDocxOrDoc(buffer: Buffer): string {
+  try {
+    const uint8 = new Uint8Array(buffer);
+    const buf = Buffer.from(uint8.buffer, uint8.byteOffset, uint8.byteLength);
+
+    // Look for EOCD signature PK\x05\x06 (0x06054b50)
+    let eocdOffset = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) {
+        eocdOffset = i;
+        break;
+      }
+    }
+
+    const xmlContents: string[] = [];
+
+    if (eocdOffset !== -1) {
+      const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+      const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+      let currOffset = cdOffset;
+
+      for (let i = 0; i < totalEntries && currOffset < eocdOffset; i++) {
+        if (buf.readUInt32LE(currOffset) !== 0x02014b50) break;
+        const compressionMethod = buf.readUInt16LE(currOffset + 10);
+        const compressedSize = buf.readUInt32LE(currOffset + 20);
+        const nameLen = buf.readUInt16LE(currOffset + 28);
+        const extraLen = buf.readUInt16LE(currOffset + 30);
+        const commentLen = buf.readUInt16LE(currOffset + 32);
+        const localHeaderOffset = buf.readUInt32LE(currOffset + 42);
+        const fileName = buf.toString("utf8", currOffset + 46, currOffset + 46 + nameLen);
+
+        if (
+          fileName === "word/document.xml" ||
+          fileName.startsWith("word/header") ||
+          fileName.startsWith("word/footer")
+        ) {
+          const locNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+          const locExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+          const dataStart = localHeaderOffset + 30 + locNameLen + locExtraLen;
+          const compressedData = buf.subarray(dataStart, dataStart + compressedSize);
+
+          let decompressedXml: string = "";
+          if (compressionMethod === 8) {
+            decompressedXml = zlib.inflateRawSync(compressedData).toString("utf8");
+          } else if (compressionMethod === 0) {
+            decompressedXml = compressedData.toString("utf8");
+          }
+
+          if (decompressedXml) {
+            xmlContents.push(decompressedXml);
+          }
+        }
+
+        currOffset += 46 + nameLen + extraLen + commentLen;
+      }
+    }
+
+    // Fallback: scan local headers
+    if (xmlContents.length === 0) {
+      let offset = 0;
+      while (offset + 30 < buf.length) {
+        if (buf.readUInt32LE(offset) !== 0x04034b50) break;
+        const method = buf.readUInt16LE(offset + 8);
+        const compSize = buf.readUInt32LE(offset + 18);
+        const nLen = buf.readUInt16LE(offset + 26);
+        const eLen = buf.readUInt16LE(offset + 28);
+        const name = buf.toString("utf8", offset + 30, offset + 30 + nLen);
+        const dataStart = offset + 30 + nLen + eLen;
+
+        if (compSize > 0 && (name === "word/document.xml" || name.startsWith("word/header") || name.startsWith("word/footer"))) {
+          const compData = buf.subarray(dataStart, dataStart + compSize);
+          try {
+            const xml = method === 8 ? zlib.inflateRawSync(compData).toString("utf8") : compData.toString("utf8");
+            if (xml) xmlContents.push(xml);
+          } catch {
+            // ignore
+          }
+        }
+
+        if (compSize > 0) {
+          offset = dataStart + compSize;
+        } else {
+          const next = buf.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]), offset + 4);
+          if (next === -1) break;
+          offset = next;
+        }
+      }
+    }
+
+    if (xmlContents.length > 0) {
+      return xmlContents
+        .map((xml) => parseWordXmlToText(xml))
+        .filter(Boolean)
+        .join("\n\n");
+    }
+
+    return extractReadableStrings(buf);
+  } catch (err) {
+    console.warn("[extractTextFromDocxOrDoc] parsing error:", err);
+    return extractReadableStrings(buffer);
+  }
+}
 
 const ExtractInput = z.object({
   dealId: z.string().uuid(),
@@ -14,7 +148,7 @@ const ExtractInput = z.object({
 const EXTRACT_TOOL = {
   name: "emit_contract_data",
   description:
-    "Emit the key business terms extracted from a real-estate purchase contract PDF. Use null for any field that is not clearly stated in the document — do not guess.",
+    "Emit the key business terms extracted from a real-estate purchase contract PDF or Word document. Use null for any field that is not clearly stated in the document — do not guess.",
   input_schema: {
     type: "object",
     additionalProperties: false,
@@ -73,13 +207,42 @@ export const extractPurchaseContract = createServerFn({ method: "POST" })
     if (dlErr || !file) throw new Error(dlErr?.message || "Could not download contract");
 
     const buf = new Uint8Array(await file.arrayBuffer());
-    // base64 encode
-    let binary = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < buf.length; i += chunk) {
-      binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+
+    const isWord =
+      data.fileName.toLowerCase().endsWith(".docx") ||
+      data.fileName.toLowerCase().endsWith(".doc") ||
+      data.storagePath.toLowerCase().endsWith(".docx") ||
+      data.storagePath.toLowerCase().endsWith(".doc");
+
+    let userContent: Array<{ type: "document" | "text"; source?: any; text?: string }> = [];
+
+    if (isWord) {
+      const extractedText = extractTextFromDocxOrDoc(Buffer.from(buf));
+      userContent = [
+        {
+          type: "text",
+          text: `Extract the contract terms from this purchase agreement document (${data.fileName}):\n\n--- CONTRACT TEXT ---\n${extractedText || "No readable text extracted."}\n--- END CONTRACT TEXT ---`,
+        },
+      ];
+    } else {
+      // base64 encode for PDF
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < buf.length; i += chunk) {
+        binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+      }
+      const b64 = btoa(binary);
+      userContent = [
+        {
+          type: "document",
+          source: { type: "base64", media_type: "application/pdf", data: b64 },
+        },
+        {
+          type: "text",
+          text: "Extract the contract terms from this purchase agreement.",
+        },
+      ];
     }
-    const b64 = btoa(binary);
 
     const res = await fetch(ANTHROPIC_URL, {
       method: "POST",
@@ -92,22 +255,13 @@ export const extractPurchaseContract = createServerFn({ method: "POST" })
         model: MODEL,
         max_tokens: 4096,
         system:
-          "You extract business terms from US residential real-estate purchase contracts. Read only the supplied PDF. Do NOT browse the web. Return null for any field that is not explicitly present. Always submit your output via the provided tool.",
+          "You extract business terms from US residential real-estate purchase contracts. Read only the supplied contract document. Do NOT browse the web. Return null for any field that is not explicitly present. Always submit your output via the provided tool.",
         tools: [EXTRACT_TOOL],
         tool_choice: { type: "tool", name: EXTRACT_TOOL.name },
         messages: [
           {
             role: "user",
-            content: [
-              {
-                type: "document",
-                source: { type: "base64", media_type: "application/pdf", data: b64 },
-              },
-              {
-                type: "text",
-                text: "Extract the contract terms from this purchase agreement.",
-              },
-            ],
+            content: userContent,
           },
         ],
       }),

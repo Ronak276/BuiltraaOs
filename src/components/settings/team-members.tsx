@@ -85,7 +85,12 @@ export function TeamMembersPane() {
   const handleResend = async (m: Member) => {
     setResendingId(m.id);
     try {
-      const res = await resendInviteFn({ data: { memberId: m.id } });
+      const res = await resendInviteFn({
+        data: {
+          memberId: m.id,
+          origin: window.location.origin,
+        },
+      });
       toast.success(`Invitation email resent to ${m.email}`);
       if (res?.inviteLink) {
         navigator.clipboard.writeText(res.inviteLink);
@@ -628,7 +633,7 @@ function InviteModal({
   const [role, setRole] = useState<CompanyRole>("member");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sentResult, setSentResult] = useState<{ inviteLink: string; email: string } | null>(null);
+  const [sentResult, setSentResult] = useState<{ inviteLink: string; email: string; emailSent?: boolean } | null>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -646,11 +651,16 @@ function InviteModal({
           role: role as "admin" | "member" | "limited",
           displayName: name.trim() || undefined,
           message: message.trim() || undefined,
+          origin: window.location.origin,
         },
       });
 
       toast.success(`Invitation created for ${trimmed}!`);
-      setSentResult({ inviteLink: res.inviteLink, email: trimmed });
+      setSentResult({
+        inviteLink: res.inviteLink,
+        email: trimmed,
+        emailSent: res.emailSent,
+      });
       onCreated();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not send the invitation");
@@ -679,9 +689,9 @@ function InviteModal({
             </div>
 
             <div className="space-y-1">
-              <h3 className="font-display font-bold text-xl">Invitation Dispatched!</h3>
+              <h3 className="font-display font-bold text-xl">Invitation Ready!</h3>
               <p className="text-sm text-muted-foreground">
-                We've prepared access for <strong>{sentResult.email}</strong> to join <strong>{companyName}</strong>.
+                We've generated an invitation for <strong>{sentResult.email}</strong> to join <strong>{companyName}</strong>.
               </p>
             </div>
 
@@ -700,11 +710,11 @@ function InviteModal({
                   onClick={copyLink}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold shrink-0"
                 >
-                  <Copy className="size-3.5" /> Copy
+                  <Copy className="size-3.5" /> Copy Link
                 </button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                You can copy this link and share it directly via Slack, WhatsApp, or iMessage.
+                Copy this link and share it directly with your team member via Slack, WhatsApp, SMS, or email.
               </p>
             </div>
 

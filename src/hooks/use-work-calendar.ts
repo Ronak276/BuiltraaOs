@@ -48,15 +48,6 @@ async function loadWorkCalendar(): Promise<WorkCalendarData> {
     }
   }
 
-  if (!company) {
-    const { data: fallbackComp } = await supabase
-      .from("companies")
-      .select("id, work_days")
-      .limit(1)
-      .maybeSingle();
-    company = fallbackComp;
-  }
-
   const workDays = normalizeWorkDays(company?.work_days);
 
   let exceptions: WorkdayException[] = [];

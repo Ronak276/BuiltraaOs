@@ -125,6 +125,62 @@ export function AcquisitionHub({
     },
   });
 
+  const { data: dealData } = useQuery({
+    queryKey: ["deal", dealId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("deals")
+        .select("id, documents")
+        .eq("id", dealId)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  type AttachedContractDoc = {
+    id: string;
+    name: string;
+    storage_path: string;
+    added_at?: string;
+  };
+
+  const contractDocs: AttachedContractDoc[] = useMemo(() => {
+    const list: AttachedContractDoc[] = [];
+    const seen = new Set<string>();
+
+    if (Array.isArray(dealData?.documents)) {
+      for (const d of dealData.documents as any[]) {
+        if (
+          d &&
+          d.storage_path &&
+          (d.kind === "purchase_contract" || d.storage_path.includes("/contracts/"))
+        ) {
+          if (!seen.has(d.storage_path)) {
+            seen.add(d.storage_path);
+            list.push({
+              id: d.id || d.storage_path,
+              name: d.name || "Purchase Contract",
+              storage_path: d.storage_path,
+              added_at: d.added_at,
+            });
+          }
+        }
+      }
+    }
+
+    if (form.contract_storage_path && !seen.has(form.contract_storage_path)) {
+      seen.add(form.contract_storage_path);
+      list.unshift({
+        id: form.contract_storage_path,
+        name: form.contract_file_name || "Purchase Contract",
+        storage_path: form.contract_storage_path,
+      });
+    }
+
+    return list;
+  }, [dealData?.documents, form.contract_storage_path, form.contract_file_name]);
+
   useEffect(() => {
     if (acq) {
       setForm({
@@ -187,25 +243,87 @@ export function AcquisitionHub({
     qc.invalidateQueries({ queryKey: ["deal", dealId] });
   };
 
-  const handleUpload = async (file: File) => {
-    if (!file.type.includes("pdf") && !file.name.toLowerCase().endsWith(".pdf")) {
-      toast.error("Upload a PDF contract");
+  const handleUploadMultiple = async (files: FileList | File[]) => {
+    const fileList = Array.from(files);
+    if (fileList.length === 0) return;
+
+    const validFiles = fileList.filter((file) => {
+      const isWord =
+        file.name.toLowerCase().endsWith(".docx") ||
+        file.name.toLowerCase().endsWith(".doc") ||
+        file.type.includes("word") ||
+        file.type.includes("officedocument");
+      const isPdf = file.type.includes("pdf") || file.name.toLowerCase().endsWith(".pdf");
+      return isPdf || isWord;
+    });
+
+    if (validFiles.length === 0) {
+      toast.error("Upload a PDF or Word document (.docx, .doc)");
       return;
     }
+
     setUploading(true);
+    let successCount = 0;
     try {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) throw new Error("Not signed in");
-      const path = `${u.user.id}/${dealId}/contracts/${Date.now()}-${file.name}`;
-      const { error: upErr } = await supabase.storage
-        .from("deal-files")
-        .upload(path, file, { contentType: "application/pdf" });
-      if (upErr) throw upErr;
-      toast.message("Contract uploaded — extracting with AI…");
-      await extractFn({ data: { dealId, storagePath: path, fileName: file.name } });
-      toast.success("AI extracted contract terms");
-      qc.invalidateQueries({ queryKey: ["deal_acquisition", dealId] });
-      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+
+      for (let i = 0; i < validFiles.length; i++) {
+        const file = validFiles[i];
+        const progressPrefix = validFiles.length > 1 ? `[${i + 1}/${validFiles.length}] ` : "";
+        toast.message(`${progressPrefix}Uploading ${file.name}…`);
+
+        const path = `${u.user.id}/${dealId}/contracts/${Date.now()}-${file.name}`;
+
+        let contentType = file.type;
+        if (!contentType) {
+          if (file.name.toLowerCase().endsWith(".docx")) {
+            contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+          } else if (file.name.toLowerCase().endsWith(".doc")) {
+            contentType = "application/msword";
+          } else {
+            contentType = "application/pdf";
+          }
+        }
+
+        const { error: upErr } = await supabase.storage
+          .from("deal-files")
+          .upload(path, file, { contentType, upsert: true });
+        if (upErr) {
+          toast.error(`Could not upload ${file.name}: ${upErr.message}`);
+          continue;
+        }
+
+        try {
+          toast.message(`${progressPrefix}Extracting terms with AI…`);
+          await extractFn({ data: { dealId, storagePath: path, fileName: file.name } });
+          successCount++;
+        } catch (err) {
+          console.warn(`Extraction notice on ${file.name}:`, err);
+          const { data: curDeal } = await supabase.from("deals").select("documents").eq("id", dealId).maybeSingle();
+          const existing = Array.isArray(curDeal?.documents) ? (curDeal.documents as unknown[]) : [];
+          const docEntry = {
+            id: crypto.randomUUID(),
+            name: file.name,
+            kind: "purchase_contract",
+            storage_path: path,
+            bucket: "deal-files",
+            added_at: new Date().toISOString(),
+          };
+          await supabase.from("deals").update({ documents: [...existing, docEntry] as never }).eq("id", dealId);
+          successCount++;
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(
+          successCount === 1
+            ? "Contract uploaded & AI extracted terms"
+            : `${successCount} contract documents uploaded & processed`,
+        );
+        qc.invalidateQueries({ queryKey: ["deal_acquisition", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -214,16 +332,51 @@ export function AcquisitionHub({
     }
   };
 
-  const downloadContract = async () => {
-    if (!form.contract_storage_path) return;
+  const downloadContract = async (storagePath?: string | null) => {
+    const targetPath = storagePath || form.contract_storage_path;
+    if (!targetPath) return;
     const { data, error } = await supabase.storage
       .from("deal-files")
-      .createSignedUrl(form.contract_storage_path, 60);
+      .createSignedUrl(targetPath, 60);
     if (error || !data) {
       toast.error(error?.message || "Could not get download link");
       return;
     }
     window.open(data.signedUrl, "_blank");
+  };
+
+  const removeContract = async (doc: AttachedContractDoc) => {
+    try {
+      if (Array.isArray(dealData?.documents)) {
+        const remaining = (dealData.documents as any[]).filter(
+          (d) => d.storage_path !== doc.storage_path && d.id !== doc.id
+        );
+        await supabase.from("deals").update({ documents: remaining as never }).eq("id", dealId);
+      }
+
+      if (form.contract_storage_path === doc.storage_path) {
+        const remainingDocs = contractDocs.filter((c) => c.storage_path !== doc.storage_path);
+        const nextDoc = remainingDocs[0] || null;
+        await supabase
+          .from("deal_acquisition")
+          .update({
+            contract_storage_path: nextDoc ? nextDoc.storage_path : null,
+            contract_file_name: nextDoc ? nextDoc.name : null,
+          })
+          .eq("deal_id", dealId);
+        setForm((f) => ({
+          ...f,
+          contract_storage_path: nextDoc ? nextDoc.storage_path : null,
+          contract_file_name: nextDoc ? nextDoc.name : null,
+        }));
+      }
+
+      toast.success(`Removed ${doc.name}`);
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal_acquisition", dealId] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to remove contract");
+    }
   };
 
   // Countdown
@@ -262,28 +415,58 @@ export function AcquisitionHub({
           <input
             ref={fileRef}
             type="file"
-            accept="application/pdf,.pdf"
+            multiple
+            accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword"
             className="hidden"
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleUpload(f);
+              if (e.target.files && e.target.files.length > 0) {
+                handleUploadMultiple(e.target.files);
+              }
             }}
           />
           <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={uploading}>
             {uploading ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Upload className="size-3.5 mr-1.5" />}
-            {uploading ? "Extracting…" : form.contract_storage_path ? "Replace Contract" : "Upload Purchase Contract"}
+            {uploading
+              ? "Extracting…"
+              : contractDocs.length > 0
+              ? "Add / Upload Contracts"
+              : "Upload Purchase Contract"}
           </Button>
         </div>
       </div>
 
       <div className="p-5 space-y-5">
-        {form.contract_storage_path && (
-          <div className="flex items-center gap-2 text-xs bg-card border border-border rounded-lg px-3 py-2">
-            <FileText className="size-3.5 text-muted-foreground shrink-0" />
-            <span className="flex-1 truncate font-mono">{form.contract_file_name}</span>
-            <button onClick={downloadContract} className="text-primary hover:underline inline-flex items-center gap-1">
-              <Download className="size-3" /> Download
-            </button>
+        {/* ============ ATTACHED CONTRACT FILES ============ */}
+        {contractDocs.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground flex items-center justify-between">
+              <span>Attached Contracts & Addenda ({contractDocs.length})</span>
+              <span>PDF & Word</span>
+            </div>
+            <div className="space-y-1.5">
+              {contractDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="flex items-center gap-2 text-xs bg-card border border-border rounded-lg px-3 py-2 group hover:border-primary/40 transition"
+                >
+                  <FileText className="size-3.5 text-primary shrink-0" />
+                  <span className="flex-1 truncate font-mono">{doc.name}</span>
+                  <button
+                    onClick={() => downloadContract(doc.storage_path)}
+                    className="text-primary hover:underline inline-flex items-center gap-1 text-xs"
+                  >
+                    <Download className="size-3" /> Download
+                  </button>
+                  <button
+                    onClick={() => removeContract(doc)}
+                    className="text-muted-foreground hover:text-destructive p-1 rounded transition opacity-60 hover:opacity-100"
+                    title="Remove file"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

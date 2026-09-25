@@ -175,7 +175,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* Company Profile Integration Badge */}
             <Link
               to="/settings"
-              title="Company Profile Settings"
+              title="Company Settings"
               className="mt-3 flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-card border border-border/80 hover:border-primary/50 transition-all shadow-xs group"
             >
               <div className="size-8 rounded-lg bg-primary/10 border border-primary/20 grid place-items-center overflow-hidden shrink-0">
@@ -187,7 +187,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
-                  {branding?.name || "Company Profile"}
+                  {branding?.name || "Company Name"}
                 </p>
                 <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider truncate">
                   Workspace Settings →
@@ -234,7 +234,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold font-display truncate text-foreground">
-                      {branding?.name || "Company Profile"}
+                      {branding?.name || "Company Name"}
                     </p>
                     <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Settings
