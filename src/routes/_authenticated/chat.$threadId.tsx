@@ -16,9 +16,22 @@ import type { DocumentUploadPrompt } from "@/lib/documents.functions";
 
 function isReportableAnswer(text: string) {
   const t = text.trim();
-  if (t.length < 140) return false;
-  if (t.endsWith("?") && t.length < 300) return false;
-  return true;
+  // Must be at least 200 chars to be considered a report
+  if (t.length < 200) return false;
+  // Questions and short confirmations aren't reports
+  if (t.endsWith("?") && t.length < 400) return false;
+  // Only show PDF download for data-rich, report-like responses.
+  // Must contain at least 2 of these indicators:
+  const indicators = [
+    /\$[\d,]+/.test(t),                     // dollar amounts
+    /\d+(\.\d+)?%/.test(t),                 // percentages
+    /^\s*[-•*]\s/m.test(t),                 // bullet points
+    /^\s*\d+[.)]\s/m.test(t),              // numbered lists
+    (t.match(/\n/g)?.length ?? 0) >= 4,     // multiple lines (5+)
+    /\b(total|budget|cost|variance|revenue|estimate|schedule|overdue|sq\s?ft|sf\b)/i.test(t), // report keywords
+  ];
+  const score = indicators.filter(Boolean).length;
+  return score >= 2;
 }
 
 async function downloadAnswerPdf(text: string) {

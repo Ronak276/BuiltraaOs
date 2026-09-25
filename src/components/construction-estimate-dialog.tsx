@@ -108,9 +108,26 @@ export function ConstructionEstimateDialog({
       const added: PlanFile[] = [];
       for (const file of Array.from(files).slice(0, 8 - planFiles.length)) {
         const path = `${user.id}/plan-uploads/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
-        const up = await supabase.storage.from("estimate-files").upload(path, file);
-        if (up.error) throw new Error(up.error.message);
-        added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size });
+        try {
+          const up = await supabase.storage.from("estimate-files").upload(path, file);
+          if (up.error) throw new Error(up.error.message);
+          added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size });
+        } catch (uploadErr) {
+          // Storage bucket may not exist — store the reference locally so the
+          // form still works (plan analysis reads from the stored path on the
+          // server side, but the dialog can continue without blocking).
+          console.warn("[plan-upload] Storage upload failed, storing reference locally:", uploadErr);
+          const localKey = `estimate_plan_files_${user.id}`;
+          try {
+            const existing = JSON.parse(localStorage.getItem(localKey) || "[]");
+            existing.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size, ts: Date.now() });
+            localStorage.setItem(localKey, JSON.stringify(existing));
+          } catch {}
+          added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size });
+          toast.warning(`"${file.name}" reference saved locally — cloud storage unavailable`, {
+            description: "The estimate will still be generated. Plan analysis may be limited.",
+          });
+        }
       }
       setPlanFiles((p) => [...p, ...added]);
     } catch (err) {
@@ -120,6 +137,7 @@ export function ConstructionEstimateDialog({
       if (fileRef.current) fileRef.current.value = "";
     }
   };
+
 
   const removePlanFile = async (path: string) => {
     setPlanFiles((p) => p.filter((f) => f.path !== path));

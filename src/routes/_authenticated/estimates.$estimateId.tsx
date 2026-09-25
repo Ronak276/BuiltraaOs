@@ -8,7 +8,7 @@ import { EstimateAttach } from "@/components/estimate-attach";
 import { ScheduleTrigger } from "@/components/schedule-trigger";
 import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
 import * as React from "react";
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 
 import { toast } from "sonner";
 import {
@@ -34,6 +34,8 @@ import {
   Percent,
   Search,
   X,
+  Upload,
+  Pencil,
 } from "lucide-react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import {
@@ -622,6 +624,112 @@ function EstimateDetail() {
     }
   };
 
+  // ---------- Requirement 34: Editable estimate name ----------
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const startEditingName = () => {
+    setNameDraft(estimate?.name ?? "");
+    setEditingName(true);
+    setTimeout(() => nameInputRef.current?.focus(), 50);
+  };
+
+  const commitName = async () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed && trimmed !== estimate?.name) {
+      await updateEstimate({ name: trimmed });
+      toast.success("Estimate renamed");
+    }
+    setEditingName(false);
+  };
+
+  // ---------- Requirement 31: Excel / CSV import ----------
+  const importRef = useRef<HTMLInputElement>(null);
+
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const XLSX = await import("xlsx");
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: "array" });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      if (!ws) throw new Error("No sheet found in file");
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: "" });
+      if (!rows.length) throw new Error("No data rows found");
+
+      // Auto-detect column headers (case-insensitive, flexible)
+      const keys = Object.keys(rows[0]);
+      const find = (patterns: RegExp[]) =>
+        keys.find((k) => patterns.some((p) => p.test(k.toLowerCase())));
+
+      const descCol = find([/desc/, /item/, /name/, /line/]);
+      const qtyCol = find([/qty/, /quantity/, /count/]);
+      const unitCol = find([/unit(?!.*cost)/, /uom/, /measure/]);
+      const unitCostCol = find([/unit.?cost/, /unit.?price/, /rate/, /price/]);
+      const markupCol = find([/markup/, /margin/]);
+      const categoryCol = find([/category/, /cat/, /division/, /type/]);
+
+      if (!descCol) throw new Error("Could not find a Description/Item/Name column");
+
+      let imported = 0;
+      for (const row of rows) {
+        const description = String(row[descCol] ?? "").trim();
+        if (!description) continue;
+
+        const qty = Number(qtyCol ? row[qtyCol] : 1) || 1;
+        const unit = String(unitCol ? row[unitCol] : "ea").trim() || "ea";
+        const unitCost = Number(unitCostCol ? row[unitCostCol] : 0) || 0;
+        const markup = Number(markupCol ? row[markupCol] : (estimate?.margin_pct ?? 0)) || 0;
+        const catRaw = String(categoryCol ? row[categoryCol] : "").trim();
+
+        // Resolve category to a spine category name
+        let categoryName = "CON · Construction";
+        const catUp = catRaw.toUpperCase();
+        for (const code of ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"] as const) {
+          const def = SPINE_CATEGORIES[code];
+          if (
+            catUp === code ||
+            catUp.startsWith(`${code} `) ||
+            catUp.startsWith(`${code}·`) ||
+            catRaw.toLowerCase().startsWith(def.name.toLowerCase())
+          ) {
+            categoryName = `${def.code} · ${def.name}`;
+            break;
+          }
+        }
+
+        try {
+          await addEstimateItem({
+            data: {
+              estimateId,
+              category: "materials",
+              category_name: categoryName,
+              line_type: catRaw || "General",
+              description,
+              quantity: qty,
+              unit,
+              unit_cost: unitCost,
+              markup_pct: markup,
+            },
+          });
+          imported++;
+        } catch (err) {
+          console.warn(`[import] Failed to import row "${description}":`, err);
+        }
+      }
+
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      await stampEdit();
+      toast.success(`Imported ${imported} line item${imported === 1 ? "" : "s"} from ${file.name}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Import failed");
+    } finally {
+      if (importRef.current) importRef.current.value = "";
+    }
+  };
+
   const updateEstimate = async (patch: Partial<{ name: string; status: string; tax_pct: number; margin_pct: number }>) => {
     const { data: { user } } = await supabase.auth.getUser();
     await supabase.from("estimates").update({ ...patch, ...(user ? { updated_by: user.id } : {}) }).eq("id", estimateId);
@@ -714,7 +822,27 @@ function EstimateDetail() {
   return (
     <>
       <TopBar
-        title={estimate.name}
+        title={
+          editingName ? (
+            <input
+              ref={nameInputRef}
+              type="text"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={() => void commitName()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void commitName();
+                if (e.key === "Escape") setEditingName(false);
+              }}
+              className="bg-transparent border-b border-primary text-foreground font-display font-bold text-base focus:outline-none w-full max-w-md"
+            />
+          ) : (
+            <span className="inline-flex items-center gap-2 group cursor-pointer" onClick={startEditingName}>
+              {estimate.name}
+              <Pencil className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+            </span>
+          )
+        }
         action={
           existingSchedule ? (
             <Link
@@ -1053,6 +1181,16 @@ function EstimateDetail() {
             </Button>
             <Button size="sm" variant="outline" onClick={() => exportEstimateToExcel(estimate as never, items as never)}>
               <FileSpreadsheet className="size-3.5 mr-1.5" /> Excel
+            </Button>
+            <input
+              ref={importRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={handleImportExcel}
+            />
+            <Button size="sm" variant="outline" onClick={() => importRef.current?.click()}>
+              <Upload className="size-3.5 mr-1.5" /> Import Excel
             </Button>
             <EstimateUploadBillDialog
               estimateId={estimateId}
