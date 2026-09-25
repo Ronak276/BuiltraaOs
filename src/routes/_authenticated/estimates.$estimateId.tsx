@@ -697,13 +697,19 @@ function EstimateDetail() {
           dealId={resolvedDealId}
         />
 
-        <EstimateCostSummary
-          rollup={rollup}
-          revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
-          livingSf={(attachedDeal as any)?.max_buildable_sf || (estimate as any)?.living_area_sf}
-          marginPct={Number(estimate?.margin_pct || 0)}
-          projectId={(estimate as any)?.project_id}
-        />
+        {trackingOn && (
+          <EstimateCostSummary
+            rollup={rollup}
+            revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
+            livingSf={(attachedDeal as any)?.max_buildable_sf || (estimate as any)?.living_area_sf}
+            marginPct={Number(estimate?.margin_pct || 0)}
+            projectId={(estimate as any)?.project_id}
+            onCollapse={() => {
+              setTrackingTouched(true);
+              setTrackingOn(false);
+            }}
+          />
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <Field label="Tax %" value={String(estimate.tax_pct)} onChange={(v) => updateEstimate({ tax_pct: Number(v) })} />
@@ -771,7 +777,7 @@ function EstimateDetail() {
               }}
               className={trackingOn ? "bg-primary text-primary-foreground font-semibold" : "font-semibold"}
             >
-              <Layers className="size-3.5 mr-1.5" /> Cost Tracking (R6)
+              <Layers className="size-3.5 mr-1.5" /> Cost Tracking
             </Button>
             <Popover>
               <PopoverTrigger asChild>

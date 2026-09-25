@@ -8,12 +8,13 @@ import {
   ExternalLink,
   DollarSign,
   Scale,
+  ChevronUp,
 } from "lucide-react";
 import { money, type CostingRollup } from "@/lib/estimate-costing";
 import { Link } from "@tanstack/react-router";
 
 /**
- * The Build Sheet v1 (R6) reporting strip for an estimate:
+ * The Build Sheet v1 reporting strip for an estimate:
  * Revenue, cost by category, budget vs actual, variance, margin, and cost per SF.
  */
 export function EstimateCostSummary({
@@ -22,12 +23,14 @@ export function EstimateCostSummary({
   livingSf,
   marginPct,
   projectId,
+  onCollapse,
 }: {
   rollup: CostingRollup;
   revenue?: number | null;
   livingSf?: number | null;
   marginPct?: number | null;
   projectId?: string | null;
+  onCollapse?: () => void;
 }) {
   const overBudget = rollup.variance < 0;
   const projectedOver = rollup.projectedRemaining < 0;
@@ -36,7 +39,7 @@ export function EstimateCostSummary({
   const projectedPct =
     rollup.estimated > 0 ? Math.min((rollup.projectedCost / rollup.estimated) * 100, 100) : 0;
 
-  // Additional R6 Metrics
+  // Additional Build Sheet Metrics
   const grossMargin = (revenue && revenue > 0) ? revenue - rollup.actual : null;
   const grossMarginPct =
     (revenue && revenue > 0 && grossMargin !== null) ? (grossMargin / revenue) * 100 : marginPct ?? null;
@@ -45,12 +48,12 @@ export function EstimateCostSummary({
 
   return (
     <div className="print-card rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
-      {/* Header with R6 Branding */}
+      {/* Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
         <div className="flex items-center gap-2.5">
           <span className="inline-flex items-center gap-1 rounded bg-primary/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-primary border border-primary/30">
             <Layers className="size-3" />
-            R6 · THE BUILD SHEET V1
+            THE BUILD SHEET
           </span>
           <h3 className="font-display text-sm font-bold uppercase tracking-wider text-foreground">
             Cost Tracking & Variance Statement
@@ -74,6 +77,17 @@ export function EstimateCostSummary({
               <span>Full Project Build Sheet</span>
               <ExternalLink className="size-3" />
             </Link>
+          )}
+          {onCollapse && (
+            <button
+              type="button"
+              onClick={onCollapse}
+              className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground text-[11px] font-mono px-2 py-1 rounded hover:bg-muted/50 transition-colors"
+              title="Collapse Cost Tracking & Variance Statement"
+            >
+              <ChevronUp className="size-3.5" />
+              <span>Collapse</span>
+            </button>
           )}
         </div>
       </div>
