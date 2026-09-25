@@ -1052,34 +1052,34 @@ function EstimateDetail() {
               </div>
               {(isOpen || true) && (
                 <div className={`overflow-x-auto custom-scrollbar ${isOpen ? "" : "hidden print-open"}`}>
-                  <table className={`w-full text-left text-xs table-fixed ${trackingOn ? "min-w-[1450px]" : "min-w-[1050px]"}`}>
+                  <table className={`w-full text-left text-xs table-fixed ${trackingOn ? "min-w-[1550px]" : "min-w-[1150px]"}`}>
                     <colgroup>
-                      <col className="w-6 no-print" />
-                      <col className="w-7 no-print" />
-                      {isVisible("description") && <col className="w-auto min-w-[160px]" />}
-                      {isVisible("category") && <col className="w-24 sm:w-28" />}
-                      {isVisible("subcategory") && <col className="w-28 sm:w-32" />}
-                      {isVisible("vendor") && <col className="w-24 sm:w-28" />}
-                      {isVisible("qty") && <col className="w-14" />}
-                      {isVisible("unit") && <col className="w-14" />}
-                      {isVisible("unit_cost") && <col className="w-20" />}
-                      {isVisible("cost_total") && <col className="w-22" />}
-                      {isVisible("markup") && <col className="w-16" />}
-                      {isVisible("total") && <col className="w-24" />}
-                      {isVisible("bills") && <col className="w-48 sm:w-56" />}
-                      {isVisible("actual_cost") && <col className="w-22" />}
-                      {isVisible("variance") && <col className="w-24" />}
-                      {isVisible("actual_remaining") && <col className="w-24" />}
-                      {isVisible("cost_to_complete") && <col className="w-22" />}
-                      {isVisible("complete") && <col className="w-12" />}
-                      {isVisible("projected_cost") && <col className="w-22" />}
-                      {isVisible("projected_remaining") && <col className="w-24" />}
-                      <col className="w-7 no-print" />
+                      <col className="w-8 no-print" style={{ width: "32px" }} />
+                      <col className="w-8 no-print" style={{ width: "32px" }} />
+                      {isVisible("description") && <col className="w-72 sm:w-80 md:w-96" style={{ width: "320px", minWidth: "220px" }} />}
+                      {isVisible("category") && <col className="w-28 sm:w-32" style={{ width: "120px" }} />}
+                      {isVisible("subcategory") && <col className="w-32 sm:w-36" style={{ width: "135px" }} />}
+                      {isVisible("vendor") && <col className="w-28 sm:w-32" style={{ width: "120px" }} />}
+                      {isVisible("qty") && <col className="w-16" style={{ width: "68px" }} />}
+                      {isVisible("unit") && <col className="w-16" style={{ width: "68px" }} />}
+                      {isVisible("unit_cost") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("cost_total") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("markup") && <col className="w-20" style={{ width: "80px" }} />}
+                      {isVisible("total") && <col className="w-24" style={{ width: "100px" }} />}
+                      {isVisible("bills") && <col className="w-48 sm:w-56" style={{ width: "200px" }} />}
+                      {isVisible("actual_cost") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("variance") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("actual_remaining") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("cost_to_complete") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("complete") && <col className="w-14" style={{ width: "55px" }} />}
+                      {isVisible("projected_cost") && <col className="w-24" style={{ width: "95px" }} />}
+                      {isVisible("projected_remaining") && <col className="w-24" style={{ width: "95px" }} />}
+                      <col className="w-8 no-print" style={{ width: "32px" }} />
                     </colgroup>
 
                     <thead className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider bg-muted/20 border-b border-border/60">
                       <tr>
-                        <th className="px-1 py-1.5 no-print text-center">
+                        <th className="px-1 py-1.5 no-print text-center w-8">
                           <Checkbox
                             checked={
                               grp.items.length > 0 &&
@@ -1099,19 +1099,19 @@ function EstimateDetail() {
                             aria-label={`Select all in ${grp.def.name}`}
                           />
                         </th>
-                        <th className="px-1 py-1.5 no-print"></th>
-                        {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left">Description</th>}
-                        {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left">Category</th>}
-                        {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left">Subcategory</th>}
-                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left">Vendor</th>}
-                        {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right">Qty</th>}
-                        {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left">Unit</th>}
-                        {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right">Unit Cost</th>}
+                        <th className="px-1 py-1.5 no-print w-8"></th>
+                        {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap min-w-[200px]">Description</th>}
+                        {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap">Category</th>}
+                        {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap">Subcategory</th>}
+                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap">Vendor</th>}
+                        {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Qty</th>}
+                        {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap">Unit</th>}
+                        {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Unit Cost</th>}
                         {isVisible("cost_total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Cost Total</th>}
-                        {isVisible("markup") && <th className="px-2 py-1.5 font-medium text-right">Markup %</th>}
+                        {isVisible("markup") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Markup %</th>}
                         {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Total</th>}
                         {isVisible("bills") && (
-                          <th className="px-2 py-1.5 font-medium text-center">
+                          <th className="px-2 py-1.5 font-medium text-center whitespace-nowrap">
                             <span className="inline-flex items-center justify-center gap-1 font-mono text-[10px] uppercase tracking-wider whitespace-nowrap">
                               <Receipt className="size-3 text-primary shrink-0" /> Bills & Invoices
                             </span>
@@ -1121,10 +1121,10 @@ function EstimateDetail() {
                         {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground whitespace-nowrap">Variance</th>}
                         {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Actual Rem.</th>}
                         {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">To Complete</th>}
-                        {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center">Done</th>}
+                        {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center whitespace-nowrap">Done</th>}
                         {isVisible("projected_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Proj. Cost</th>}
                         {isVisible("projected_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Proj. Rem.</th>}
-                        <th className="px-1 py-1.5 no-print"></th>
+                        <th className="px-1 py-1.5 no-print w-8"></th>
                       </tr>
                     </thead>
                     <SortableContext items={itemIds} strategy={verticalListSortingStrategy}>
