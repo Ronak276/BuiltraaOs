@@ -25,7 +25,7 @@ import { parseFreeFormAddress } from "@/lib/address-validation";
 
 const BUCKET = "daily-log-files";
 const MAX_FILES = 4;
-const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 export type DailyLogJob = { kind: "project" | "deal"; id: string; label: string };
 

@@ -506,7 +506,7 @@ async function persistSchedule(
 const planFileSchema = z.object({
   name: z.string().min(1).max(300),
   mediaType: z.string().min(3).max(100),
-  dataBase64: z.string().min(10).max(28_000_000),
+  dataBase64: z.string().min(10).max(150_000_000),
 });
 
 export const generateScheduleFromBrief = createServerFn({ method: "POST" })
@@ -555,7 +555,7 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
               const mimeType =
                 doc.mime_type ||
                 (doc.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png");
-              if (base64.length <= 28_000_000) {
+              if (base64.length <= 150_000_000) {
                 data.planFiles.push({
                   name: doc.name,
                   mediaType: mimeType,
@@ -700,16 +700,19 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
 
     const userBlocks: Array<Record<string, unknown>> = [];
     for (const f of data.planFiles) {
-      if (f.mediaType === "application/pdf") {
-        userBlocks.push({
-          type: "document",
-          source: { type: "base64", media_type: "application/pdf", data: f.dataBase64 },
-        });
-      } else if (f.mediaType.startsWith("image/")) {
-        userBlocks.push({
-          type: "image",
-          source: { type: "base64", media_type: f.mediaType, data: f.dataBase64 },
-        });
+      // Anthropic Claude accepts PDF documents up to 32 MB (~42M base64 chars)
+      if (f.dataBase64.length <= 42_000_000) {
+        if (f.mediaType === "application/pdf") {
+          userBlocks.push({
+            type: "document",
+            source: { type: "base64", media_type: "application/pdf", data: f.dataBase64 },
+          });
+        } else if (f.mediaType.startsWith("image/")) {
+          userBlocks.push({
+            type: "image",
+            source: { type: "base64", media_type: f.mediaType, data: f.dataBase64 },
+          });
+        }
       }
     }
 

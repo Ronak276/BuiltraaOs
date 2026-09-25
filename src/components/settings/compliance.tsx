@@ -334,7 +334,7 @@ function PolicyCard({
 
   const upload = async (file: File) => {
     if (!companyId) return;
-    if (file.size > 15 * 1024 * 1024) return toast.error("File must be under 15MB");
+    if (file.size > 50 * 1024 * 1024) return toast.error("File must be under 50MB");
     setBusy(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();

@@ -393,8 +393,8 @@ export function RequestDesignDialog({
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
-                    if (f.size > 10 * 1024 * 1024) {
-                      toast.error("Photo must be 10 MB or smaller");
+                    if (f.size > 50 * 1024 * 1024) {
+                      toast.error("Photo must be 50 MB or smaller");
                       return;
                     }
                     setPhotoFile(f);

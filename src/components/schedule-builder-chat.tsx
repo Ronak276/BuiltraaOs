@@ -351,8 +351,8 @@ export function ScheduleBuilderChat({
     if (!files?.length) return;
     const accepted: PlanFile[] = [];
     for (const f of Array.from(files).slice(0, 3)) {
-      if (f.size > 8 * 1024 * 1024) {
-        toast.error(`${f.name} is too large — keep each plan file under 8 MB.`);
+      if (f.size > 100 * 1024 * 1024) {
+        toast.error(`${f.name} is too large — keep each plan file under 100 MB.`);
         continue;
       }
       const isPdf = f.type === "application/pdf";
@@ -636,7 +636,7 @@ export function ScheduleBuilderChat({
                 className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-border py-6 text-sm text-muted-foreground hover:border-primary/50 hover:text-foreground transition"
               >
                 <Paperclip className="size-4" />
-                Choose plan files (PDF or images, up to 3)
+                Choose plan files (PDF or images, up to 100 MB each)
               </button>
               {planFiles.map((f) => (
                 <div
