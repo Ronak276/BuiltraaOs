@@ -317,7 +317,16 @@ function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
         toast.success(
           kind === "internal"
             ? `Sent! Approval request emailed to ${email.trim()}.`
-            : `Sent! Signing link emailed to ${email.trim()}.`
+            : `Sent! Signing link emailed to ${email.trim()}.`,
+          res.previewUrl
+            ? {
+                description: `Test inbox preview link generated.`,
+                action: {
+                  label: "View Email",
+                  onClick: () => window.open(res.previewUrl, "_blank"),
+                },
+              }
+            : undefined
         );
       } else if (res.emailError) {
         toast.warning(`Saved request. Email notice: ${res.emailError}. You can copy the link below to share.`);

@@ -9,6 +9,7 @@ import {
   ROLE_DESC,
   ROLE_PRESET,
 } from "@/lib/permissions";
+import { sendEmail } from "@/lib/email.service";
 
 // Helper to resolve company for user
 async function resolveCompanyForUser(userId: string, requestedCompanyId?: string) {
@@ -241,10 +242,9 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
     let emailSent = false;
     let emailError: string | null = null;
 
-    // 1. Send branded email via Resend if configured
-    if (process.env.RESEND_API_KEY) {
-      try {
-        const emailHtml = `
+    // 1. Send branded email via Resend or Nodemailer fallback
+    try {
+      const emailHtml = `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 32px 24px; color: #181a22; background-color: #ffffff; border: 1px solid #e1e3eb; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.04);">
             <!-- Brand Header -->
             <div style="border-bottom: 2px solid #28306e; padding-bottom: 20px; margin-bottom: 24px;">
@@ -321,30 +321,20 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
           </div>
         `;
 
-        const resendRes = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            from: "BuildOS Team <onboarding@resend.dev>",
-            to: [email],
-            subject: `${inviterName} invited you to join ${company.name} on BuildOS`,
-            html: emailHtml,
-          }),
-        });
+      const mailRes = await sendEmail({
+        to: email,
+        subject: `${inviterName} invited you to join ${company.name} on BuildOS`,
+        html: emailHtml,
+      });
 
-        if (resendRes.ok) {
-          emailSent = true;
-        } else {
-          emailError = await resendRes.text();
-          console.warn("[inviteTeamMember] Resend email delivery:", emailError);
-        }
-      } catch (err: any) {
-        emailError = err?.message || String(err);
-        console.warn("[inviteTeamMember] Resend error:", emailError);
+      if (mailRes.success) {
+        emailSent = true;
+      } else {
+        emailError = mailRes.error || "Email delivery failed";
       }
+    } catch (err: any) {
+      emailError = err?.message || String(err);
+      console.warn("[inviteTeamMember] Email error:", emailError);
     }
 
     // 2. Also call Supabase Auth admin invite if user does not exist yet

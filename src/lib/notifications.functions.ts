@@ -1,6 +1,7 @@
 // Server functions for sending notification emails via Resend API.
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
+import { sendEmail } from "@/lib/email.service";
 
 export type NotificationCategory = "billing_invoices" | "project_updates" | "test";
 
@@ -18,6 +19,7 @@ export interface SendNotificationInput {
 export interface SendNotificationResult {
   success: boolean;
   id?: string;
+  previewUrl?: string;
   error?: string;
   skipped?: boolean;
 }
@@ -189,11 +191,6 @@ export const sendNotificationEmail = createServerFn({ method: "POST" })
     return data;
   })
   .handler(async ({ data }): Promise<SendNotificationResult> => {
-    const resendKey = process.env.RESEND_API_KEY;
-    if (!resendKey) {
-      return { success: false, error: "RESEND_API_KEY is not configured in server environment." };
-    }
-
     // 1. Check user preferences if userId is provided (unless it's a direct test)
     if (data.userId && data.category !== "test") {
       try {
@@ -222,7 +219,7 @@ export const sendNotificationEmail = createServerFn({ method: "POST" })
       }
     }
 
-    // 2. Build HTML and dispatch via Resend
+    // 2. Build HTML and dispatch via sendEmail
     const html = buildEmailHtml({
       category: data.category,
       title: data.title,
@@ -233,36 +230,19 @@ export const sendNotificationEmail = createServerFn({ method: "POST" })
     });
 
     try {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: "BuildOS <onboarding@resend.dev>",
-          to: [data.recipientEmail.trim()],
-          subject: data.title,
-          html,
-        }),
+      const mailRes = await sendEmail({
+        to: data.recipientEmail.trim(),
+        subject: data.title,
+        html,
       });
 
-      if (!res.ok) {
-        const errText = await res.text();
-        console.error("[resend] send error:", res.status, errText);
-        let errorMsg = `Resend delivery failed (${res.status})`;
-        try {
-          const json = JSON.parse(errText);
-          if (json.message) errorMsg = json.message;
-        } catch {}
-        return { success: false, error: errorMsg };
+      if (mailRes.success) {
+        return { success: true, id: mailRes.messageId, previewUrl: mailRes.previewUrl };
+      } else {
+        return { success: false, error: mailRes.error || "Failed to deliver email" };
       }
-
-      const resData = (await res.json()) as { id: string };
-      console.log(`[notification] Sent successfully to ${data.recipientEmail}: ${resData.id}`);
-      return { success: true, id: resData.id };
     } catch (err: any) {
-      console.error("[resend] exception:", err);
+      console.error("[notification] exception:", err);
       return { success: false, error: err?.message || "Failed to reach email service" };
     }
   });

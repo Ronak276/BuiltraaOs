@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import fs from "fs";
 import path from "path";
+import { sendEmail } from "@/lib/email.service";
 
 export interface SendEmailPayload {
   to: string[];
@@ -39,16 +40,6 @@ export const Route = createFileRoute("/api/send-report-email")({
     handlers: {
       POST: async ({ request }) => {
         try {
-          const resendKey = process.env.RESEND_API_KEY;
-          if (!resendKey) {
-            return new Response(
-              JSON.stringify({
-                error: "RESEND_API_KEY is not configured in server environment.",
-              }),
-              { status: 500, headers: { "Content-Type": "application/json" } }
-            );
-          }
-
           const body = (await request.json()) as SendEmailPayload;
           if (!body.to || !Array.isArray(body.to) || body.to.length === 0) {
             return new Response(
@@ -139,65 +130,52 @@ export const Route = createFileRoute("/api/send-report-email")({
             </div>
           `;
 
-          // Format attachments for Resend API
-          const resendAttachments: {
-            filename: string;
-            content: string;
-            content_id?: string;
-            disposition?: string;
-          }[] = body.attachments.map((att) => ({
-            filename: att.filename,
-            content: att.content,
-          }));
+          const emailAttachments = [
+            ...(logoData
+              ? [
+                  {
+                    filename: "buildos-logo.png",
+                    content: logoData.base64,
+                    cid: "buildos-logo",
+                    disposition: "inline" as const,
+                  },
+                ]
+              : []),
+            ...body.attachments.map((att) => ({
+              filename: att.filename,
+              content: att.content,
+              contentType: att.contentType,
+            })),
+          ];
 
-          // Add inline logo attachment if found
-          if (logoData) {
-            resendAttachments.push({
-              filename: "buildos-logo.png",
-              content: logoData.base64,
-              content_id: "buildos-logo",
-              disposition: "inline",
-            });
-          }
-
-          const resendResponse = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${resendKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              from: "BuildOS Reports <onboarding@resend.dev>",
-              to: body.to,
-              subject,
-              html,
-              attachments: resendAttachments,
-            }),
+          const emailResult = await sendEmail({
+            to: body.to,
+            subject,
+            html,
+            attachments: emailAttachments,
           });
 
-          if (!resendResponse.ok) {
-            const errText = await resendResponse.text();
-            let cleanMsg = `Resend error (${resendResponse.status}): ${errText}`;
-            try {
-              const errJson = JSON.parse(errText);
-              if (errJson.message) {
-                cleanMsg = errJson.message;
-              }
-            } catch {
-              // fallback to raw text
-            }
-            console.error("Resend API error:", resendResponse.status, errText);
+          if (!emailResult.success) {
             return new Response(
-              JSON.stringify({ error: cleanMsg }),
-              { status: resendResponse.status, headers: { "Content-Type": "application/json" } }
+              JSON.stringify({ error: emailResult.error || "Email delivery failed" }),
+              { status: 500, headers: { "Content-Type": "application/json" } }
             );
           }
 
-          const resData = await resendResponse.json();
-          return new Response(JSON.stringify({ success: true, data: resData }), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                provider: emailResult.provider,
+                messageId: emailResult.messageId,
+                previewUrl: emailResult.previewUrl,
+              },
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }
+          );
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           console.error("Email handler error:", msg);

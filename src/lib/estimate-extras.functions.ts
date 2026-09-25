@@ -10,6 +10,7 @@ import {
   type VendorTerms,
   type PlannerDefaults,
 } from "@/lib/draw-planner";
+import { sendEmail } from "@/lib/email.service";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -272,108 +273,74 @@ export const createSignatureRequest = createServerFn({ method: "POST" })
     origin = origin.replace(/\/+$/, "");
     const signUrl = `${origin}/sign/${token}`;
 
-    const resendKey = process.env.RESEND_API_KEY;
-    const lovableKey = process.env.LOVABLE_API_KEY;
     let emailed = false;
     let emailError: string | null = null;
+    let previewUrl: string | undefined = undefined;
 
-    if (resendKey || lovableKey) {
-      try {
-        const { data: estimate } = await supabase
-          .from("estimates")
-          .select("name, project_name")
-          .eq("id", data.estimateId)
-          .maybeSingle();
+    try {
+      const { data: estimate } = await supabase
+        .from("estimates")
+        .select("name, project_name")
+        .eq("id", data.estimateId)
+        .maybeSingle();
 
-        const estTitle = estimate?.project_name || estimate?.name || "Construction Estimate";
-        const isInternal = data.recipientKind === "internal";
-        const subject = isInternal
-          ? `[Action Required] Internal Approval Requested: ${estTitle}`
-          : `Estimate Ready for Signature — ${estTitle}`;
-        const intro = isInternal
-          ? `You have been requested as an internal decision maker to review and approve this construction estimate.`
-          : `You've been sent an estimate to review and electronically sign.`;
-        const actionLabel = isInternal ? "Review & Approve Estimate" : "Review & Sign Estimate";
+      const estTitle = estimate?.project_name || estimate?.name || "Construction Estimate";
+      const isInternal = data.recipientKind === "internal";
+      const subject = isInternal
+        ? `[Action Required] Internal Approval Requested: ${estTitle}`
+        : `Estimate Ready for Signature — ${estTitle}`;
+      const intro = isInternal
+        ? `You have been requested as an internal decision maker to review and approve this construction estimate.`
+        : `You've been sent an estimate to review and electronically sign.`;
+      const actionLabel = isInternal ? "Review & Approve Estimate" : "Review & Sign Estimate";
 
-        const html = `
-          <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:580px;margin:auto;padding:28px;color:#18181b;background:#ffffff;border:1px solid #e4e4e7;border-radius:10px">
-            <div style="margin-bottom:18px">
-              <span style="display:inline-block;padding:3px 8px;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;border-radius:4px;background:#f4f4f5;color:#52525b">
-                ${isInternal ? "Internal Approver Request" : "Client Signature Request"}
-              </span>
-            </div>
-            <h2 style="margin:0 0 12px;font-size:20px;font-weight:700;color:#09090b">${escapeHtml(subject)}</h2>
-            <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">${intro}</p>
-            ${
-              data.message
-                ? `<div style="margin:16px 0;padding:12px 16px;background:#f8fafc;border-left:4px solid #f59e0b;border-radius:4px;font-size:13px;line-height:1.5;color:#334155;white-space:pre-wrap">${escapeHtml(data.message)}</div>`
-                : ""
-            }
-            <div style="margin:24px 0">
-              <a href="${signUrl}" style="background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:6px;display:inline-block">
-                ${actionLabel} →
-              </a>
-            </div>
-            <p style="margin:0;font-size:12px;color:#71717a">
-              Or copy this direct link into your browser:<br/>
-              <a href="${signUrl}" style="color:#2563eb;word-break:break-all">${signUrl}</a>
-            </p>
-          </div>`;
+      const html = `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:580px;margin:auto;padding:28px;color:#18181b;background:#ffffff;border:1px solid #e4e4e7;border-radius:10px">
+          <div style="margin-bottom:18px">
+            <span style="display:inline-block;padding:3px 8px;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;border-radius:4px;background:#f4f4f5;color:#52525b">
+              ${isInternal ? "Internal Approver Request" : "Client Signature Request"}
+            </span>
+          </div>
+          <h2 style="margin:0 0 12px;font-size:20px;font-weight:700;color:#09090b">${escapeHtml(subject)}</h2>
+          <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">${intro}</p>
+          ${
+            data.message
+              ? `<div style="margin:16px 0;padding:12px 16px;background:#f8fafc;border-left:4px solid #f59e0b;border-radius:4px;font-size:13px;line-height:1.5;color:#334155;white-space:pre-wrap">${escapeHtml(data.message)}</div>`
+              : ""
+          }
+          <div style="margin:24px 0">
+            <a href="${signUrl}" style="background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:6px;display:inline-block">
+              ${actionLabel} →
+            </a>
+          </div>
+          <p style="margin:0;font-size:12px;color:#71717a">
+            Or copy this direct link into your browser:<br/>
+            <a href="${signUrl}" style="color:#2563eb;word-break:break-all">${signUrl}</a>
+          </p>
+        </div>`;
 
-        let r: Response;
-        if (resendKey) {
-          // Direct Resend API
-          r = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${resendKey}`,
-            },
-            body: JSON.stringify({
-              from: "BuildOS Estimates <onboarding@resend.dev>",
-              to: [data.recipientEmail],
-              subject,
-              html,
-            }),
-          });
-        } else {
-          // Lovable Connector Gateway fallback
-          r = await fetch("https://connector-gateway.lovable.dev/resend/emails", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${lovableKey}`,
-              "X-Connection-Api-Key": lovableKey,
-            },
-            body: JSON.stringify({
-              from: "BuildOS Estimates <onboarding@resend.dev>",
-              to: [data.recipientEmail],
-              subject,
-              html,
-            }),
-          });
-        }
+      const mailRes = await sendEmail({
+        to: data.recipientEmail,
+        subject,
+        html,
+      });
 
-        if (!r.ok) {
-          const errText = await r.text();
-          emailError = `Resend delivery failed (${r.status}): ${errText.slice(0, 160)}`;
-          console.warn("[createSignatureRequest] Email dispatch error:", emailError);
-        } else {
-          emailed = true;
-          await supabase
-            .from("estimate_signatures")
-            .update({ status: "sent", email_sent_at: new Date().toISOString() } as never)
-            .eq("id", (row as { id: string }).id);
-        }
-      } catch (e: any) {
-        emailError = e instanceof Error ? e.message : String(e);
-        console.warn("[createSignatureRequest] Exception during email:", emailError);
+      if (mailRes.success) {
+        emailed = true;
+        previewUrl = mailRes.previewUrl;
+        await supabase
+          .from("estimate_signatures")
+          .update({ status: "sent", email_sent_at: new Date().toISOString() } as never)
+          .eq("id", (row as { id: string }).id);
+      } else {
+        emailError = mailRes.error || "Email delivery failed";
       }
-    } else {
-      emailError = "RESEND_API_KEY is not configured in server environment";
+    } catch (e: any) {
+      emailError = e instanceof Error ? e.message : String(e);
+      console.warn("[createSignatureRequest] Exception during email dispatch:", emailError);
     }
 
-    return { id: (row as { id: string }).id, token, signUrl, emailed, emailError };
+    return { id: (row as { id: string }).id, token, signUrl, emailed, emailError, previewUrl };
   });
 
 export const revokeSignatureRequest = createServerFn({ method: "POST" })
