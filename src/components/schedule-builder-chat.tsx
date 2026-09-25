@@ -419,7 +419,7 @@ export function ScheduleBuilderChat({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden">
+      <DialogContent className="sm:max-w-xl md:max-w-2xl w-full p-0 gap-0 overflow-hidden">
         <DialogHeader className="px-5 py-4 border-b border-border/60 bg-muted/30">
           <DialogTitle className="flex items-center gap-2 text-base">
             <span className="size-7 rounded-lg bg-primary/15 text-primary grid place-items-center">
@@ -429,11 +429,11 @@ export function ScheduleBuilderChat({
           </DialogTitle>
         </DialogHeader>
 
-        <div ref={scrollRef} className="px-5 py-4 space-y-3 max-h-[46vh] overflow-y-auto">
+        <div ref={scrollRef} className="px-5 py-4 space-y-3 max-h-[46vh] overflow-y-auto overflow-x-hidden min-w-0">
           {bubbles.map((b) => (
-            <div key={b.id} className={b.role === "user" ? "flex justify-end" : "flex"}>
+            <div key={b.id} className={b.role === "user" ? "flex justify-end min-w-0" : "flex min-w-0"}>
               <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-line ${
+                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-line break-words ${
                   b.role === "user"
                     ? "bg-primary text-primary-foreground rounded-br-md"
                     : "bg-muted text-foreground rounded-bl-md"
@@ -451,7 +451,7 @@ export function ScheduleBuilderChat({
         </div>
 
         {/* -------- answer rail -------- */}
-        <div className="border-t border-border/60 bg-muted/20 px-5 py-4 space-y-3">
+        <div className="border-t border-border/60 bg-muted/20 px-5 py-4 space-y-3 min-w-0 overflow-hidden">
           {step === "link" && (
             <div className="flex flex-wrap gap-2">
               <Chip
@@ -632,26 +632,31 @@ export function ScheduleBuilderChat({
                 onChange={(e) => void handleFiles(e.target.files)}
               />
               <button
+                type="button"
                 onClick={() => fileRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-border py-6 text-sm text-muted-foreground hover:border-primary/50 hover:text-foreground transition"
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-border py-5 px-3 text-xs sm:text-sm text-muted-foreground hover:border-primary/50 hover:text-foreground hover:bg-muted/30 transition cursor-pointer min-w-0 text-center"
               >
-                <Paperclip className="size-4" />
-                Choose plan files (PDF or images, up to 100 MB each)
+                <Paperclip className="size-4 shrink-0" />
+                <span className="truncate">Choose plan files (PDF or images, up to 100 MB each)</span>
               </button>
               {planFiles.map((f) => (
                 <div
                   key={f.name}
-                  className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs"
+                  className="flex items-center gap-2.5 rounded-lg border border-border bg-background px-3 py-2 text-xs min-w-0 shadow-2xs"
                 >
-                  <FileText className="size-3.5 text-primary shrink-0" />
-                  <span className="truncate flex-1">{f.name}</span>
-                  <span className="tabular-nums text-muted-foreground">
+                  <FileText className="size-4 text-primary shrink-0" />
+                  <span className="truncate flex-1 min-w-0 font-medium text-foreground" title={f.name}>
+                    {f.name}
+                  </span>
+                  <span className="tabular-nums text-muted-foreground shrink-0 text-[11px] font-mono">
                     {(f.size / 1024 / 1024).toFixed(1)} MB
                   </span>
                   <button
+                    type="button"
                     onClick={() => setPlanFiles((p) => p.filter((x) => x.name !== f.name))}
-                    className="text-muted-foreground hover:text-red-500"
+                    className="text-muted-foreground hover:text-destructive shrink-0 p-1 rounded hover:bg-muted transition cursor-pointer"
                     aria-label="Remove file"
+                    title="Remove file"
                   >
                     <X className="size-3.5" />
                   </button>
