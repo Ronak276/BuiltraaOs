@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { MODEL } from "@/lib/ai-model";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -800,4 +801,84 @@ Requirements:
       taskCount: scheduled.length,
       propertySummary,
     };
+  });
+
+export const getScheduleTaskComments = createServerFn({ method: "GET" })
+  .validator((d: { taskId: string }) => d)
+  .handler(async ({ data }) => {
+    const { data: comments, error } = await (supabaseAdmin as any)
+      .from("schedule_task_comments")
+      .select("*")
+      .eq("task_id", data.taskId)
+      .order("created_at", { ascending: true });
+    if (error) {
+      console.error("[getScheduleTaskComments] Error fetching comments:", error);
+      throw new Error(error.message);
+    }
+    return (comments ?? []) as Array<{
+      id: string;
+      owner_id: string;
+      task_id: string;
+      author_id: string;
+      author_name: string | null;
+      body: string;
+      mentioned_email: string | null;
+      created_at: string;
+    }>;
+  });
+
+export const postScheduleTaskComment = createServerFn({ method: "POST" })
+  .validator(
+    (d: {
+      taskId: string;
+      body: string;
+      mentionedEmail?: string | null;
+      authorId?: string | null;
+      authorName?: string | null;
+      ownerId?: string | null;
+    }) => d,
+  )
+  .handler(async ({ data }) => {
+    let ownerId = data.ownerId;
+    if (!ownerId) {
+      const { data: task } = await (supabaseAdmin as any)
+        .from("schedule_tasks")
+        .select("owner_id, schedule_id")
+        .eq("id", data.taskId)
+        .maybeSingle();
+      ownerId = task?.owner_id;
+      if (!ownerId && task?.schedule_id) {
+        const { data: sched } = await (supabaseAdmin as any)
+          .from("schedules")
+          .select("owner_id")
+          .eq("id", task.schedule_id)
+          .maybeSingle();
+        ownerId = sched?.owner_id;
+      }
+    }
+
+    const authorId = data.authorId || ownerId;
+    if (!authorId || !ownerId) {
+      throw new Error("Unable to resolve author or owner for task comment.");
+    }
+
+    const { data: inserted, error } = await (supabaseAdmin as any)
+      .from("schedule_task_comments")
+      .insert({
+        task_id: data.taskId,
+        owner_id: ownerId,
+        author_id: authorId,
+        author_name: data.authorName || "Team Member",
+        body: data.body.trim(),
+        mentioned_email: data.mentionedEmail || null,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("[postScheduleTaskComment] Error posting comment:", error);
+      throw new Error(error.message);
+    }
+
+    return inserted;
   });

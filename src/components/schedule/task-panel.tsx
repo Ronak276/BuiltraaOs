@@ -22,6 +22,7 @@ import {
   Plus, Trash2, Paperclip, MessageSquare, Flag, ArrowRight, ArrowLeft,
   Loader2, Send, Download, CheckCircle2, AlertTriangle, ShieldAlert, Undo2,
 } from "lucide-react";
+import { getScheduleTaskComments, postScheduleTaskComment } from "@/lib/schedules.functions";
 import type { ScheduleTask, TaskLink, ScheduleCategory } from "@/lib/schedule-types";
 import { TASK_TYPE_META, TASK_TYPES } from "@/lib/schedule-types";
 import {
@@ -853,69 +854,151 @@ function TaskComments({ taskId, ownerId }: { taskId: string; ownerId: string }) 
   const team = useAssignableTeam();
   const [body, setBody] = useState("");
   const [mention, setMention] = useState<string>("");
-  const [me, setMe] = useState<{ id: string; email: string | null } | null>(null);
+  const [sending, setSending] = useState(false);
+  const [me, setMe] = useState<{ id: string; email: string | null; name?: string | null } | null>(null);
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) =>
-      setMe(data.user ? { id: data.user.id, email: data.user.email ?? null } : null),
+      setMe(
+        data.user
+          ? {
+              id: data.user.id,
+              email: data.user.email ?? null,
+              name: data.user.user_metadata?.full_name || data.user.email?.split("@")[0] || null,
+            }
+          : null,
+      ),
     );
   }, []);
 
   const { data: comments = [] } = useQuery({
     queryKey: ["schedule_task_comments", taskId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("schedule_task_comments").select("*").eq("task_id", taskId).order("created_at");
-      if (error) throw error;
-      return data ?? [];
+      try {
+        const res = await getScheduleTaskComments({ data: { taskId } });
+        return res ?? [];
+      } catch (err) {
+        console.warn("[TaskComments] Server fn failed, trying client query:", err);
+        const { data, error } = await supabase
+          .from("schedule_task_comments")
+          .select("*")
+          .eq("task_id", taskId)
+          .order("created_at");
+        if (error) throw error;
+        return data ?? [];
+      }
     },
   });
 
   const send = async () => {
-    if (!body.trim() || !me) return;
-    const { error } = await supabase.from("schedule_task_comments").insert({
-      owner_id: ownerId,
-      task_id: taskId,
-      author_id: me.id,
-      author_name: me.email,
-      body: body.trim(),
-      mentioned_email: mention || null,
-    } as never);
-    if (error) return toast.error(error.message);
-    setBody("");
-    qc.invalidateQueries({ queryKey: ["schedule_task_comments", taskId] });
+    if (!body.trim() || sending) return;
+    setSending(true);
+    try {
+      let currentUser = me;
+      if (!currentUser) {
+        const { data: authData } = await supabase.auth.getUser();
+        if (authData?.user) {
+          currentUser = {
+            id: authData.user.id,
+            email: authData.user.email ?? null,
+            name: authData.user.user_metadata?.full_name || authData.user.email?.split("@")[0] || null,
+          };
+          setMe(currentUser);
+        }
+      }
+
+      const authorName = currentUser?.name || currentUser?.email || "Team Member";
+      const authorId = currentUser?.id || ownerId;
+      const mentionVal = mention === "all" ? "All Teams" : (mention || null);
+
+      try {
+        await postScheduleTaskComment({
+          data: {
+            taskId,
+            ownerId: ownerId || null,
+            authorId,
+            authorName,
+            body: body.trim(),
+            mentionedEmail: mentionVal,
+          },
+        });
+      } catch (err: any) {
+        console.warn("[TaskComments] Server fn failed, trying client insert:", err);
+        const { error: clientErr } = await supabase.from("schedule_task_comments").insert({
+          owner_id: ownerId || authorId,
+          task_id: taskId,
+          author_id: authorId,
+          author_name: authorName,
+          body: body.trim(),
+          mentioned_email: mentionVal,
+        } as never);
+        if (clientErr) throw new Error(clientErr.message || err?.message || "Failed to post message");
+      }
+
+      setBody("");
+      setMention("");
+      toast.success("Message posted");
+      qc.invalidateQueries({ queryKey: ["schedule_task_comments", taskId] });
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to post message");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
     <Group title="Messages">
       <div className="space-y-2">
-        {comments.map((c) => (
-          <div key={c.id} className="rounded border border-border p-3">
-            <div className="flex items-center gap-2 text-[10px] font-mono uppercase text-muted-foreground mb-1">
-              <MessageSquare className="size-3" />
-              {c.author_name ?? "Someone"}
-              <span>· {new Date(c.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+        {comments.map((c: any) => (
+          <div key={c.id} className="rounded border border-border bg-muted/10 p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase text-muted-foreground">
+              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                <MessageSquare className="size-3 text-primary" />
+                <span>{c.author_name ?? "Team Member"}</span>
+              </div>
+              <span>
+                {c.created_at
+                  ? new Date(c.created_at).toLocaleString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })
+                  : "Just now"}
+              </span>
             </div>
             {c.mentioned_email && (
-              <div className="text-[11px] text-accent-yellow mb-1">@{c.mentioned_email}</div>
+              <div className="flex items-center gap-1 text-[11px] font-semibold text-accent-yellow">
+                <span>@{c.mentioned_email}</span>
+                {c.mentioned_email === "All Teams" && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-accent-yellow/20 uppercase font-mono font-bold tracking-wider">
+                    Broadcast
+                  </span>
+                )}
+              </div>
             )}
-            <div className="text-xs whitespace-pre-wrap">{c.body}</div>
+            <div className="text-xs whitespace-pre-wrap text-foreground/90">{c.body}</div>
           </div>
         ))}
         {comments.length === 0 && (
-          <div className="text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground py-1">
             No messages yet. Ask a teammate about this task — for example, when materials are getting ordered.
           </div>
         )}
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-2 pt-2 border-t border-border/40">
         <Select value={mention} onValueChange={setMention}>
-          <SelectTrigger className="h-8 text-xs w-[240px]">
+          <SelectTrigger className="h-8 text-xs w-[260px]">
             <SelectValue placeholder="Message someone (optional)" />
           </SelectTrigger>
           <SelectContent>
-            {team.map((m) => <SelectItem key={m} value={m}>@{m}</SelectItem>)}
+            <SelectItem value="all">📢 @All Teams (Broadcast)</SelectItem>
+            {team.map((m) => (
+              <SelectItem key={m} value={m}>
+                @{m}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
         <Textarea
@@ -925,8 +1008,13 @@ function TaskComments({ taskId, ownerId }: { taskId: string; ownerId: string }) 
           placeholder="Write a message about this task…"
           className="text-xs"
         />
-        <Button size="sm" onClick={send} disabled={!body.trim()}>
-          <Send className="size-3.5 mr-1.5" /> Post message
+        <Button size="sm" onClick={send} disabled={!body.trim() || sending}>
+          {sending ? (
+            <Loader2 className="size-3.5 mr-1.5 animate-spin" />
+          ) : (
+            <Send className="size-3.5 mr-1.5" />
+          )}
+          {sending ? "Posting..." : "Post message"}
         </Button>
       </div>
     </Group>
