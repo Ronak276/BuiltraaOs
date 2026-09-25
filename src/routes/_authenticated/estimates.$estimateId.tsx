@@ -1079,7 +1079,7 @@ function EstimateDetail() {
 
                     <thead className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider bg-muted/20 border-b border-border/60">
                       <tr>
-                        <th className="px-1 py-1.5 no-print text-center w-8">
+                        <th className="px-1 py-1.5 no-print text-center w-8" style={{ width: "32px", minWidth: "32px" }}>
                           <Checkbox
                             checked={
                               grp.items.length > 0 &&
@@ -1099,32 +1099,32 @@ function EstimateDetail() {
                             aria-label={`Select all in ${grp.def.name}`}
                           />
                         </th>
-                        <th className="px-1 py-1.5 no-print w-8"></th>
-                        {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap min-w-[200px]">Description</th>}
-                        {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap">Category</th>}
-                        {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap">Subcategory</th>}
-                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap">Vendor</th>}
-                        {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Qty</th>}
-                        {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap">Unit</th>}
-                        {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Unit Cost</th>}
-                        {isVisible("cost_total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Cost Total</th>}
-                        {isVisible("markup") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Markup %</th>}
-                        {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Total</th>}
+                        <th className="px-1 py-1.5 no-print w-8" style={{ width: "32px", minWidth: "32px" }}></th>
+                        {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "320px", minWidth: "220px" }}>Description</th>}
+                        {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "120px", minWidth: "120px" }}>Category</th>}
+                        {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "135px", minWidth: "135px" }}>Subcategory</th>}
+                        {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "120px", minWidth: "120px" }}>Vendor</th>}
+                        {isVisible("qty") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "68px", minWidth: "68px" }}>Qty</th>}
+                        {isVisible("unit") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "68px", minWidth: "68px" }}>Unit</th>}
+                        {isVisible("unit_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Unit Cost</th>}
+                        {isVisible("cost_total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Cost Total</th>}
+                        {isVisible("markup") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "80px", minWidth: "80px" }}>Markup %</th>}
+                        {isVisible("total") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "100px", minWidth: "100px" }}>Total</th>}
                         {isVisible("bills") && (
-                          <th className="px-2 py-1.5 font-medium text-center whitespace-nowrap">
+                          <th className="px-2 py-1.5 font-medium text-center whitespace-nowrap" style={{ width: "200px", minWidth: "200px" }}>
                             <span className="inline-flex items-center justify-center gap-1 font-mono text-[10px] uppercase tracking-wider whitespace-nowrap">
                               <Receipt className="size-3 text-primary shrink-0" /> Bills & Invoices
                             </span>
                           </th>
                         )}
-                        {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Actual Cost</th>}
-                        {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground whitespace-nowrap">Variance</th>}
-                        {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Actual Rem.</th>}
-                        {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">To Complete</th>}
-                        {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center whitespace-nowrap">Done</th>}
-                        {isVisible("projected_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Proj. Cost</th>}
-                        {isVisible("projected_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap">Proj. Rem.</th>}
-                        <th className="px-1 py-1.5 no-print w-8"></th>
+                        {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Actual Cost</th>}
+                        {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Variance</th>}
+                        {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Actual Rem.</th>}
+                        {isVisible("cost_to_complete") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>To Complete</th>}
+                        {isVisible("complete") && <th className="px-1.5 py-1.5 font-medium text-center whitespace-nowrap" style={{ width: "55px", minWidth: "55px" }}>Done</th>}
+                        {isVisible("projected_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Proj. Cost</th>}
+                        {isVisible("projected_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Proj. Rem.</th>}
+                        <th className="px-1 py-1.5 no-print w-8" style={{ width: "32px", minWidth: "32px" }}></th>
                       </tr>
                     </thead>
                     <SortableContext items={itemIds} strategy={verticalListSortingStrategy}>
