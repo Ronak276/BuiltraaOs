@@ -337,8 +337,13 @@ function SchedulePage() {
 
   const filtered = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
+    const searchWords = q ? q.split(/\s+/).filter(Boolean) : [];
     return tasks.filter((t) => {
-      if (q && !(`${t.name} ${t.cost_code ?? ""} ${t.assignee ?? ""}`.toLowerCase().includes(q))) return false;
+      if (searchWords.length > 0) {
+        const catName = categories.find((c) => c.id === t.category_id)?.name ?? "";
+        const fullTaskText = `${t.name} ${t.cost_code ?? ""} ${t.assignee ?? ""} ${t.phase ?? ""} ${t.task_type ?? ""} ${t.description ?? ""} ${catName}`.toLowerCase();
+        if (!searchWords.every((w) => fullTaskText.includes(w))) return false;
+      }
       if (filters.status === "incomplete" && t.status === "Completed") return false;
       if (filters.status === "complete" && t.status !== "Completed") return false;
       if (filters.assignment === "unassigned" && (t.assignee || t.vendor_id || t.assignee_member_id)) return false;
@@ -350,7 +355,7 @@ function SchedulePage() {
       }
       return true;
     });
-  }, [tasks, filters]);
+  }, [tasks, filters, categories]);
 
   const groups: Grouped[] = useMemo(() => {
     const map = new Map<string, ScheduleTask[]>();
@@ -495,14 +500,30 @@ function SchedulePage() {
         {/* filter bar */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
             <Input
               value={filters.search}
               onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))}
-              placeholder="Search tasks, cost codes, assignees"
-              className="h-9 pl-8 text-sm"
+              placeholder="Search tasks, cost codes, assignees..."
+              className="h-9 pl-8 pr-7 text-sm"
             />
+            {filters.search && (
+              <button
+                type="button"
+                onClick={() => setFilters((f) => ({ ...f, search: "" }))}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                title="Clear search"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
           </div>
+
+          {filters.search && (
+            <span className="text-xs font-mono text-muted-foreground bg-muted/60 px-2.5 py-1.5 rounded border border-border/60 shrink-0">
+              {filtered.length} of {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
+            </span>
+          )}
 
           <button
             onClick={() => setShowFilters((s) => !s)}
@@ -626,10 +647,34 @@ function SchedulePage() {
 
           <div className="flex-1 min-w-0 w-full space-y-5">
             {filtered.length === 0 ? (
-              <div className="border border-border rounded-lg p-12 text-center text-sm text-muted-foreground">
-                {tasks.length === 0
-                  ? "No tasks yet — add one from the category rail, or import a template."
-                  : "No tasks match these filters."}
+              <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center text-sm space-y-2.5">
+                <Search className="size-6 text-muted-foreground mx-auto opacity-40" />
+                <p className="font-display font-medium text-foreground">
+                  {tasks.length === 0
+                    ? "No tasks yet — add one from the category rail, or import a template."
+                    : filters.search
+                    ? `No tasks found matching "${filters.search}"`
+                    : "No tasks match these filters."}
+                </p>
+                {filters.search ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilters((f) => ({ ...f, search: "" }))}
+                    className="text-xs text-primary hover:underline font-semibold font-mono"
+                  >
+                    Clear search filter
+                  </button>
+                ) : (
+                  activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilters((f) => ({ ...DEFAULT_FILTERS, search: f.search }))}
+                      className="text-xs text-primary hover:underline font-semibold font-mono"
+                    >
+                      Reset all filters
+                    </button>
+                  )
+                )}
               </div>
             ) : view === "list" ? (
               <ListView

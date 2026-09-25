@@ -8,7 +8,7 @@ import { EstimateAttach } from "@/components/estimate-attach";
 import { ScheduleTrigger } from "@/components/schedule-trigger";
 import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
 import * as React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 
 import { toast } from "sonner";
 import {
@@ -32,7 +32,10 @@ import {
   Paperclip,
   CalendarDays,
   Percent,
+  Search,
+  X,
 } from "lucide-react";
+import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import {
   updateEstimateItem,
   batchUpdateEstimateItems,
@@ -336,6 +339,48 @@ function EstimateDetail() {
 
   const [builderOpen, setBuilderOpen] = useState(false);
   const [activeSpineFilter, setActiveSpineFilter] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const { data: companyVendors = [] } = useCompanyVendors();
+  const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
+
+  const vendorNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const v of companyVendors) {
+      map[v.id] = v.name;
+    }
+    return map;
+  }, [companyVendors]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const isItemMatchingSearch = useCallback(
+    (it: any) => {
+      if (!normalizedQuery) return true;
+      const vendorId = (it as any).vendor_id;
+      const vendorName = (vendorId && vendorNameMap[vendorId]) || (it as any).vendor_name || "";
+      const description = it.description || "";
+      const categoryName = it.category_name || "";
+      const lineType = it.line_type || "";
+      const details = it.details || "";
+      const spine = resolveItemSpineCategory(it);
+      const spineDef = SPINE_CATEGORIES[spine] || SPINE_CATEGORIES.CON;
+      const subcatDef = spineDef.subcategories?.find((s) => s.name === lineType || s.name === categoryName);
+      const costCode = subcatDef?.defaultCostCode || "";
+
+      // Also search bills associated with item
+      const itemBills = billsByItem?.[it.id] || [];
+      const billsText = itemBills
+        .map((b) => `${b.document_name || ""} ${b.reference || ""} ${b.vendor_name || ""}`)
+        .join(" ");
+
+      const fullSearchText = `${description} ${categoryName} ${lineType} ${details} ${vendorName} ${costCode} ${spineDef.code} ${spineDef.name} ${billsText}`.toLowerCase();
+
+      const words = normalizedQuery.split(/\s+/).filter(Boolean);
+      return words.every((w) => fullSearchText.includes(w));
+    },
+    [normalizedQuery, vendorNameMap, billsByItem]
+  );
 
   const groupKeyOf = (it: any) => resolveItemSpineCategory(it);
 
@@ -357,30 +402,39 @@ function EstimateDetail() {
 
     return SPINE_ORDER.map((code) => {
       const def = SPINE_CATEGORIES[code];
+      const allCategoryItems = map[code];
+      const matchingItems = normalizedQuery ? allCategoryItems.filter(isItemMatchingSearch) : allCategoryItems;
       return {
         code,
         name: `${def.code} · ${def.name.toUpperCase()}`,
         title: def.name,
         shortName: def.shortName,
         def,
-        items: map[code],
+        allItems: allCategoryItems,
+        items: matchingItems,
       };
     });
-  }, [localItems]);
+  }, [localItems, normalizedQuery, isItemMatchingSearch]);
+
+  const totalMatchingItems = useMemo(() => {
+    if (!normalizedQuery) return localItems.length;
+    return spineGroups.reduce((acc, g) => acc + g.items.length, 0);
+  }, [normalizedQuery, spineGroups, localItems.length]);
 
   const groups = useMemo(() => {
     if (activeSpineFilter === "ALL") {
-      // Always show all core 6 spine categories (ACQ, PRE, CON, FIN, HOLD, DIS)
-      // even if they have no items yet, plus any additional categories with items
+      if (normalizedQuery) {
+        // When searching, show categories with matches
+        return spineGroups.filter((g) => g.items.length > 0);
+      }
       return spineGroups.filter(
         (g) => ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"].includes(g.code) || g.items.length > 0
       );
     }
     return spineGroups.filter((g) => g.code === activeSpineFilter);
-  }, [spineGroups, activeSpineFilter]);
+  }, [spineGroups, activeSpineFilter, normalizedQuery]);
 
   // ---------- Cost tracking (bills, actuals, projections) ----------
-  const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
   const costing = (i: any) => deriveLineCosting(i, billsIndex);
   const rollup = useMemo(() => rollupCosting(localItems as never, billsIndex), [localItems, billsIndex]);
   const rollupFor = (list: typeof items) => rollupCosting(list as never, billsIndex);
@@ -860,8 +914,36 @@ function EstimateDetail() {
         </div>
 
         {/* Toolbar */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Search filter input (Requirement 18) */}
+            <div className="relative flex items-center min-w-[200px] sm:min-w-[260px]">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
+              <Input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search line items, cost codes, trades..."
+                className="h-8 pl-8 pr-7 text-xs font-mono w-full bg-card border-border/80 focus-visible:ring-1 focus-visible:ring-primary placeholder:text-muted-foreground/70"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                  title="Clear search"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
+
+            {searchQuery && (
+              <span className="text-xs font-mono text-muted-foreground bg-muted/60 px-2.5 py-1 rounded-md border border-border/60">
+                {totalMatchingItems} {totalMatchingItems === 1 ? "match" : "matches"}
+              </span>
+            )}
+
             <Button size="sm" variant="outline" onClick={toggleAll}>
               {allCollapsed ? "Expand all" : "Collapse all"}
             </Button>
@@ -999,26 +1081,47 @@ function EstimateDetail() {
         })()}
 
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
-        {groups.map((grp) => {
-          const isOpen = !collapsed[grp.code];
-          const itemIds = grp.items.map((i) => i.id);
-          return (
-            <div key={grp.code} className="print-card bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-              <div className="relative pl-4 sm:pl-5 pr-4 sm:pr-6 py-3.5 border-b border-border flex flex-wrap gap-3 justify-between items-center bg-muted/20">
-                <span aria-hidden className={`absolute inset-y-0 left-0 w-1.5 ${grp.def.colorClass.replace("text-", "bg-")}`} />
-                <button
-                  onClick={() => setCollapsed((s) => ({ ...s, [grp.code]: !s[grp.code] }))}
-                  className="flex items-center gap-2.5 text-left hover:opacity-80 min-w-0"
-                >
-                  <span className="no-print">
-                    {isOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                  </span>
-                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${grp.def.badgeClass}`}>
-                    {grp.code}
-                  </span>
-                  <h3 className="font-display font-bold text-sm uppercase tracking-wider text-foreground truncate">{grp.def.name}</h3>
-                  <span className="text-[10px] font-mono text-muted-foreground shrink-0">({grp.items.length})</span>
-                </button>
+        {normalizedQuery && groups.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-border bg-card/60 p-8 text-center space-y-2.5">
+            <Search className="size-6 text-muted-foreground mx-auto opacity-40" />
+            <p className="text-sm font-display font-medium text-foreground">
+              No line items found matching "{searchQuery}"
+            </p>
+            <p className="text-xs font-mono text-muted-foreground">
+              Try searching for a different trade keyword, CSI masterformat code, or vendor.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setSearchQuery("")}
+              className="mt-2 text-xs font-mono"
+            >
+              Clear Search Filter
+            </Button>
+          </div>
+        ) : (
+          groups.map((grp) => {
+            const isOpen = normalizedQuery ? true : !collapsed[grp.code];
+            const itemIds = grp.items.map((i) => i.id);
+            return (
+              <div key={grp.code} className="print-card bg-card border border-border rounded-xl overflow-hidden shadow-sm">
+                <div className="relative pl-4 sm:pl-5 pr-4 sm:pr-6 py-3.5 border-b border-border flex flex-wrap gap-3 justify-between items-center bg-muted/20">
+                  <span aria-hidden className={`absolute inset-y-0 left-0 w-1.5 ${grp.def.colorClass.replace("text-", "bg-")}`} />
+                  <button
+                    onClick={() => setCollapsed((s) => ({ ...s, [grp.code]: !s[grp.code] }))}
+                    className="flex items-center gap-2.5 text-left hover:opacity-80 min-w-0"
+                  >
+                    <span className="no-print">
+                      {isOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${grp.def.badgeClass}`}>
+                      {grp.code}
+                    </span>
+                    <h3 className="font-display font-bold text-sm uppercase tracking-wider text-foreground truncate">{grp.def.name}</h3>
+                    <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                      ({grp.items.length}{normalizedQuery && grp.allItems && grp.items.length !== grp.allItems.length ? ` of ${grp.allItems.length}` : ""})
+                    </span>
+                  </button>
                 <div className="flex items-center gap-4">
                   {trackingOn && (() => {
                     const g = rollupFor(grp.items);
@@ -1487,7 +1590,7 @@ function EstimateDetail() {
               )}
             </div>
           );
-        })}
+        }))}
         </DndContext>
 
 

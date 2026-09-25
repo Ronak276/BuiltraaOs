@@ -1,9 +1,10 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
-import { CalendarDays, ArrowRight, Hammer, ClipboardList, Plus, Trash2, Building2, Link2, FileText } from "lucide-react";
+import { CalendarDays, ArrowRight, Hammer, ClipboardList, Plus, Trash2, Building2, Link2, FileText, Search, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { confirm } from "@/components/confirm-dialog";
 import { deleteScheduleCascade } from "@/lib/delete-records";
@@ -62,6 +63,7 @@ function SchedulesIndex() {
   const [pickerOpen, setPickerOpen] = useState(newParam === "1");
   const [attachTarget, setAttachTarget] = useState<ScheduleRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const { data: schedules, isLoading } = useQuery({
     queryKey: ["schedules-index"],
@@ -76,6 +78,15 @@ function SchedulesIndex() {
       return (data ?? []) as unknown as ScheduleRow[];
     },
   });
+
+  const filteredSchedules = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return schedules ?? [];
+    return (schedules ?? []).filter((s) => {
+      const fullText = `${s.title} ${s.schedule_type} ${s.project?.name ?? ""}`.toLowerCase();
+      return fullText.includes(q);
+    });
+  }, [schedules, searchQuery]);
 
   const removeSchedule = async (s: ScheduleRow) => {
     const ok = await confirm({
@@ -123,10 +134,29 @@ function SchedulesIndex() {
     <>
       <TopBar title="Build Schedule" />
       <div className="p-4 md:p-8 w-full max-w-7xl">
-        <div className="flex justify-end mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search schedules by title, project..."
+              className="h-9 pl-8 pr-7 text-xs font-mono bg-card"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                title="Clear search"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
           <button
             onClick={() => setPickerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 transition"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 transition ml-auto"
           >
             <Plus className="size-3.5" /> New Schedule
           </button>
@@ -152,9 +182,20 @@ function SchedulesIndex() {
               Build one with Foreman <ArrowRight className="size-3" />
             </button>
           </div>
+        ) : searchQuery && filteredSchedules.length === 0 ? (
+          <div className="bg-card border border-dashed border-border rounded-2xl px-6 py-12 text-center space-y-2">
+            <Search className="size-6 mx-auto text-muted-foreground opacity-40" />
+            <p className="font-display font-medium text-foreground">No schedules match "{searchQuery}"</p>
+            <button
+              onClick={() => setSearchQuery("")}
+              className="text-xs text-primary hover:underline font-semibold font-mono"
+            >
+              Clear search filter
+            </button>
+          </div>
         ) : (
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {(schedules ?? []).map((s) => {
+            {filteredSchedules.map((s) => {
               const c = counts[s.id] ?? { total: 0, done: 0 };
               const pct = c.total ? Math.round((c.done / c.total) * 100) : 0;
               const isConstruction = s.schedule_type === "construction";
