@@ -1301,7 +1301,7 @@ function DealDetail() {
                             }}
                           />
                         ) : null}
-                        {stage.n === 4 && deal && stageState(idx) === "complete" ? (
+                        {stage.n === 4 && deal ? (
                           <PlanSetUpload dealId={deal.id} />
                         ) : null}
                         {stage.n === 6 && deal ? (

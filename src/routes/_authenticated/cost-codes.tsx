@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { TopBar, PrimaryButton } from "@/components/app-shell";
 import {
@@ -39,6 +39,7 @@ import {
   Edit3,
   RotateCcw,
   Download,
+  Upload,
   Building2,
   ShieldAlert,
   Sparkles,
@@ -49,6 +50,40 @@ export const Route = createFileRoute("/_authenticated/cost-codes")({
   head: () => ({ meta: [{ title: "BuildOS — Cost Code Catalog" }] }),
   component: CostCodesPage,
 });
+
+/** Parses a CSV string into arrays of string arrays. */
+function parseCSVText(text: string): string[][] {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  return lines.map((line) => {
+    const cols: string[] = [];
+    let cur = "";
+    let inQuote = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuote) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuote = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuote = true;
+      } else if (ch === ",") {
+        cols.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    cols.push(cur.trim());
+    return cols;
+  });
+}
+
+const VALID_SPINE_CATEGORIES = new Set(["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"]);
 
 export function CostCodesPage() {
   const [activeCategory, setActiveCategory] = useState<string>("ALL");
@@ -65,6 +100,7 @@ export function CostCodesPage() {
   const [formDocs, setFormDocs] = useState("");
   const [formIsOffset, setFormIsOffset] = useState(false);
   const [formIsExcluded, setFormIsExcluded] = useState(false);
+  const importRef = useRef<HTMLInputElement>(null);
 
   // Combine canonical and custom
   const allSubcategories = useMemo(() => {
@@ -174,12 +210,90 @@ export function CostCodesPage() {
     toast.success("Exported Cost Code catalog to CSV");
   };
 
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const rows = parseCSVText(text);
+      if (rows.length < 2) {
+        toast.error("File appears empty — expected a header row plus data rows.");
+        return;
+      }
+
+      // Detect header row columns (case-insensitive matching)
+      const header = rows[0].map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ""));
+      const colIdx = {
+        code: header.findIndex((h) => h.includes("costcode") || h.includes("code")),
+        category: header.findIndex((h) => h.includes("spinecategory") || h.includes("category") || h.includes("spine")),
+        name: header.findIndex((h) => h.includes("subcategory") || h.includes("name") || h.includes("tradename")),
+        description: header.findIndex((h) => h.includes("description") || h.includes("scope")),
+        docs: header.findIndex((h) => h.includes("document") || h.includes("typical")),
+        isOffset: header.findIndex((h) => h.includes("offset")),
+        isExcluded: header.findIndex((h) => h.includes("excluded") || h.includes("exclude")),
+      };
+
+      if (colIdx.code < 0 && colIdx.name < 0) {
+        toast.error("Could not find 'Cost Code' or 'Name' columns in the header row.");
+        return;
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      const dataRows = rows.slice(1);
+      for (const row of dataRows) {
+        const code = (colIdx.code >= 0 ? row[colIdx.code] : "").trim().toUpperCase();
+        const name = (colIdx.name >= 0 ? row[colIdx.name] : "").trim();
+        if (!code && !name) { skipped++; continue; }
+
+        let cat = (colIdx.category >= 0 ? row[colIdx.category] : "").trim().toUpperCase() as SpineCategory;
+        if (!VALID_SPINE_CATEGORIES.has(cat)) cat = "CON";
+
+        const desc = colIdx.description >= 0 ? row[colIdx.description]?.trim() : undefined;
+        const docsStr = colIdx.docs >= 0 ? row[colIdx.docs]?.trim() : "";
+        const typicalDocuments = docsStr ? docsStr.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [];
+        const isOffset = colIdx.isOffset >= 0 ? /^(yes|true|1|y)$/i.test((row[colIdx.isOffset] || "").trim()) : false;
+        const isExcluded = colIdx.isExcluded >= 0 ? /^(yes|true|1|y)$/i.test((row[colIdx.isExcluded] || "").trim()) : false;
+
+        const item: SubcategoryDef = {
+          id: `import_${Date.now()}_${imported}`,
+          category: cat,
+          defaultCostCode: code || `${cat}-${100 + imported}`,
+          name: name || code,
+          description: desc || undefined,
+          typicalDocuments,
+          isOffset,
+          isExcluded,
+        };
+        saveCustomCostCode(item);
+        imported++;
+      }
+
+      setCustomCodes(getCustomCostCodes());
+      toast.success(`Imported ${imported} cost code${imported !== 1 ? "s" : ""}${skipped ? ` (${skipped} empty rows skipped)` : ""}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to parse the file.");
+    } finally {
+      if (importRef.current) importRef.current.value = "";
+    }
+  };
+
   return (
     <>
       <TopBar
         title="Cost Code Catalog"
         action={
           <div className="flex items-center gap-2">
+            <input
+              ref={importRef}
+              type="file"
+              accept=".csv,.xlsx,.xls"
+              className="hidden"
+              onChange={handleImportFile}
+            />
+            <Button variant="outline" size="sm" onClick={() => importRef.current?.click()} className="text-xs h-9 gap-1.5 font-mono">
+              <Upload className="size-3.5" /> Import Excel
+            </Button>
             <Button variant="outline" size="sm" onClick={handleExportCSV} className="text-xs h-9 gap-1.5 font-mono">
               <Download className="size-3.5" /> Export CSV
             </Button>

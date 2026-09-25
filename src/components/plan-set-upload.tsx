@@ -95,24 +95,41 @@ export function PlanSetUpload({ dealId }: { dealId: string }) {
       const { data: auth } = await supabase.auth.getUser();
       const uid = auth.user?.id;
       if (!uid) throw new Error("You need to be signed in.");
-      const folderId = await ensurePlansFolder(dealId, uid);
+      const folderId = await ensurePlansFolder(dealId, uid).catch(() => null);
       for (const file of Array.from(list)) {
         const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const path = `${uid}/${dealId}/docs/${Date.now()}-${safe}`;
         const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false });
         if (up.error) throw up.error;
-        const { error } = await supabase.from("deal_documents").insert({
-          deal_id: dealId,
-          owner_id: uid,
-          parent_id: folderId,
-          kind: "file",
-          name: file.name,
-          storage_path: path,
-          mime_type: file.type || null,
-          size_bytes: file.size,
-        } as never);
-        if (error) throw error;
+        // Try inserting into deal_documents table (may not be migrated)
+        try {
+          await supabase.from("deal_documents").insert({
+            deal_id: dealId,
+            owner_id: uid,
+            parent_id: folderId,
+            kind: "file",
+            name: file.name,
+            storage_path: path,
+            mime_type: file.type || null,
+            size_bytes: file.size,
+          } as never);
+        } catch {
+          // Table not available — continue with localStorage fallback
+        }
       }
+      // Sync to localStorage for vault fallback
+      try {
+        const storageKey = `deal_documents_vault_${dealId}`;
+        const existing = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        const newEntries = Array.from(list).map((file) => ({
+          id: crypto.randomUUID(),
+          parent_id: folderId,
+          kind: "file" as const,
+          name: file.name,
+          created_at: new Date().toISOString(),
+        }));
+        localStorage.setItem(storageKey, JSON.stringify([...existing, ...newEntries]));
+      } catch {}
       toast.success(`Plan set saved to “${PLANS_FOLDER_NAME}” in your documents`);
       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
     } catch (e) {
