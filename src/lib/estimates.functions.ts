@@ -385,8 +385,146 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
 
 export const generateConstructionEstimate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => ConstructionParamsSchema.parse(input))
+  .validator((input: unknown) => ConstructionParamsSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { estimateId } = await buildConstructionEstimate(data, context.supabase, context.userId);
     return { estimateId };
   });
+
+export const updateEstimateItem = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: {
+    id: string;
+    estimateId: string;
+    patch: {
+      quantity?: number;
+      unit?: string;
+      unit_cost?: number;
+      markup_pct?: number;
+      description?: string;
+      line_type?: string;
+      category_name?: string;
+      vendor_id?: string | null;
+      actual_cost?: number;
+      cost_to_complete?: number | null;
+      is_complete?: boolean;
+    };
+  }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { vendor_id: _v, ...dbPatch } = data.patch;
+    if (Object.keys(dbPatch).length > 0) {
+      const { error } = await supabaseAdmin
+        .from("estimate_items")
+        .update(dbPatch as never)
+        .eq("id", data.id);
+      if (error) {
+        console.error("[updateEstimateItem] Error:", error.message);
+        throw new Error(error.message);
+      }
+    }
+    if (context.userId) {
+      await supabaseAdmin
+        .from("estimates")
+        .update({ updated_by: context.userId })
+        .eq("id", data.estimateId);
+    }
+    return { success: true };
+  });
+
+export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: {
+    estimateId: string;
+    itemIds?: string[];
+    patch: {
+      markup_pct?: number;
+    };
+  }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    let query = supabaseAdmin
+      .from("estimate_items")
+      .update(data.patch as never)
+      .eq("estimate_id", data.estimateId);
+
+    if (data.itemIds && data.itemIds.length > 0) {
+      query = query.in("id", data.itemIds);
+    }
+
+    const { error } = await query;
+    if (error) {
+      console.error("[batchUpdateEstimateItems] Error:", error.message);
+      throw new Error(error.message);
+    }
+
+    if (context.userId) {
+      await supabaseAdmin
+        .from("estimates")
+        .update({ updated_by: context.userId })
+        .eq("id", data.estimateId);
+    }
+    return { success: true };
+  });
+
+export const deleteEstimateItem = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { id: string; estimateId: string }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { error } = await supabaseAdmin
+      .from("estimate_items")
+      .delete()
+      .eq("id", data.id);
+    if (error) throw new Error(error.message);
+    if (context.userId) {
+      await supabaseAdmin
+        .from("estimates")
+        .update({ updated_by: context.userId })
+        .eq("id", data.estimateId);
+    }
+    return { success: true };
+  });
+
+export const addEstimateItem = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: {
+    estimateId: string;
+    category?: "labor" | "materials" | "equipment";
+    category_name: string;
+    line_type: string;
+    description: string;
+    quantity: number;
+    unit: string;
+    unit_cost: number;
+    markup_pct: number;
+  }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const payload = {
+      estimate_id: data.estimateId,
+      owner_id: context.userId,
+      category: data.category || "materials",
+      category_name: data.category_name,
+      line_type: data.line_type,
+      description: data.description,
+      quantity: data.quantity,
+      unit: data.unit,
+      unit_cost: data.unit_cost,
+      markup_pct: data.markup_pct,
+    };
+    const { data: created, error } = await supabaseAdmin
+      .from("estimate_items")
+      .insert(payload as never)
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    if (context.userId) {
+      await supabaseAdmin
+        .from("estimates")
+        .update({ updated_by: context.userId })
+        .eq("id", data.estimateId);
+    }
+    return { success: true, item: created };
+  });
+

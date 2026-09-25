@@ -58,6 +58,12 @@ export function NumericInput({ value, onCommit, className, ...rest }: Props) {
         if (plain !== initial) onCommit(plain);
         rest.onBlur?.(e);
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        }
+        rest.onKeyDown?.(e);
+      }}
       className={className}
     />
   );

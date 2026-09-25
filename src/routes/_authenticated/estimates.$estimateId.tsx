@@ -31,7 +31,14 @@ import {
   ChevronsUpDown,
   Paperclip,
   CalendarDays,
+  Percent,
 } from "lucide-react";
+import {
+  updateEstimateItem,
+  batchUpdateEstimateItems,
+  addEstimateItem,
+  deleteEstimateItem,
+} from "@/lib/estimates.functions";
 import { exportEstimateToPdf, exportEstimateToExcel } from "@/lib/estimate-export";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -438,32 +445,73 @@ function EstimateDetail() {
     qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
   };
 
+  // Item selection & batch margin state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchMarginInput, setBatchMarginInput] = useState<string>("15");
+  const [batchMarginPending, setBatchMarginPending] = useState(false);
+
+  const applyBatchMargin = async (targetItemIds?: string[], targetMargin?: number) => {
+    const marginToApply = targetMargin !== undefined ? targetMargin : (Number(batchMarginInput) || 0);
+    setBatchMarginPending(true);
+    try {
+      setLocalItems((prev) =>
+        prev.map((it) => {
+          if (!targetItemIds || targetItemIds.includes(it.id)) {
+            return { ...it, markup_pct: marginToApply };
+          }
+          return it;
+        })
+      );
+
+      await batchUpdateEstimateItems({
+        data: {
+          estimateId,
+          itemIds: targetItemIds && targetItemIds.length > 0 ? targetItemIds : undefined,
+          patch: {
+            markup_pct: marginToApply,
+          },
+        },
+      });
+
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      await stampEdit();
+      toast.success(
+        targetItemIds && targetItemIds.length > 0
+          ? `Updated margin to ${marginToApply}% on ${targetItemIds.length} selected lines`
+          : `Updated margin to ${marginToApply}% across all lines`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to apply margin");
+    } finally {
+      setBatchMarginPending(false);
+    }
+  };
+
   const addItem = async (spineCode: SpineCategory, subcategoryName?: string, customDesc?: string) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
     const catDef = SPINE_CATEGORIES[spineCode] || SPINE_CATEGORIES.CON;
     const subcat = subcategoryName || catDef.subcategories[0]?.name || "General";
     const defaultCostCode = catDef.subcategories.find((s) => s.name === subcat)?.defaultCostCode || `${spineCode}-100`;
 
-    const payload: Record<string, unknown> = {
-      estimate_id: estimateId,
-      owner_id: user.id,
-      category: "materials",
-      category_name: `${catDef.code} · ${catDef.name}`,
-      line_type: subcat,
-      description: customDesc || `[${defaultCostCode}] New ${subcat} item`,
-      quantity: 1,
-      unit: "ea",
-      unit_cost: 0,
-      markup_pct: 0,
-    };
-    const { error } = await supabase.from("estimate_items").insert(payload as never);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await addEstimateItem({
+        data: {
+          estimateId,
+          category: "materials",
+          category_name: `${catDef.code} · ${catDef.name}`,
+          line_type: subcat,
+          description: customDesc || `[${defaultCostCode}] New ${subcat} item`,
+          quantity: 1,
+          unit: "ea",
+          unit_cost: 0,
+          markup_pct: Number(estimate?.margin_pct || 0),
+        },
+      });
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      await stampEdit();
+      toast.success("Added new line item");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to add line item");
     }
-    qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
-    await stampEdit();
   };
 
   const updateItem = async (
@@ -494,9 +542,15 @@ function EstimateDetail() {
     const { vendor_id: _v, ...dbPatch } = patch;
     if (Object.keys(dbPatch).length > 0) {
       try {
-        await supabase.from("estimate_items").update(dbPatch as never).eq("id", id);
-      } catch {
-        // Safe fallback
+        await updateEstimateItem({
+          data: {
+            id,
+            estimateId,
+            patch: dbPatch,
+          },
+        });
+      } catch (err: any) {
+        console.error("updateEstimateItem error:", err);
       }
     }
     qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
@@ -504,9 +558,14 @@ function EstimateDetail() {
   };
 
   const deleteItem = async (id: string) => {
-    await supabase.from("estimate_items").delete().eq("id", id);
-    qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
-    await stampEdit();
+    try {
+      await deleteEstimateItem({ data: { id, estimateId } });
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      await stampEdit();
+      toast.success("Line item removed");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete line item");
+    }
   };
 
   const updateEstimate = async (patch: Partial<{ name: string; status: string; tax_pct: number; margin_pct: number }>) => {
@@ -713,7 +772,45 @@ function EstimateDetail() {
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <Field label="Tax %" value={String(estimate.tax_pct)} onChange={(v) => updateEstimate({ tax_pct: Number(v) })} />
-          <Field label="Margin %" value={String(estimate.margin_pct)} onChange={(v) => updateEstimate({ margin_pct: Number(v) })} />
+          <div className="print-card bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+            <div className="flex items-center justify-between">
+              <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Margin %</p>
+              {batchMarginPending && <Loader2 className="size-3 animate-spin text-primary" />}
+            </div>
+            <div className="flex items-baseline gap-1.5 my-1">
+              <NumericInput
+                value={String(estimate.margin_pct ?? 0)}
+                onCommit={(plain) => {
+                  updateEstimate({ margin_pct: Number(plain) });
+                  setBatchMarginInput(plain);
+                }}
+                className="print-input w-28 bg-transparent text-2xl font-display font-bold tabular-nums focus:outline-none"
+              />
+              <span className="text-sm font-mono text-muted-foreground">%</span>
+            </div>
+            <div className="no-print pt-2 border-t border-border/50 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono">
+              <button
+                type="button"
+                disabled={batchMarginPending}
+                onClick={() => applyBatchMargin(undefined, Number(estimate.margin_pct || 0))}
+                className="inline-flex items-center gap-1 text-primary hover:underline hover:text-primary/90 font-semibold cursor-pointer disabled:opacity-50"
+                title="Apply this margin % to all line items"
+              >
+                <Percent className="size-3" /> Apply to All Lines
+              </button>
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  disabled={batchMarginPending}
+                  onClick={() => applyBatchMargin(Array.from(selectedIds), Number(estimate.margin_pct || 0))}
+                  className="inline-flex items-center gap-1 text-accent-yellow hover:underline font-semibold cursor-pointer disabled:opacity-50"
+                  title={`Apply this margin % to ${selectedIds.size} selected line items`}
+                >
+                  Apply to Selected ({selectedIds.size})
+                </button>
+              )}
+            </div>
+          </div>
           <div className="print-card bg-gradient-to-br from-accent-yellow/10 to-transparent border border-accent-yellow/40 rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Grand Total</p>
             <p className="text-2xl sm:text-3xl font-display font-extrabold text-accent-yellow tabular-nums leading-none">
@@ -801,6 +898,71 @@ function EstimateDetail() {
             </Popover>
           </div>
           <div className="flex items-center gap-2">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button size="sm" variant="outline" className="font-semibold gap-1.5 cursor-pointer">
+                  <Percent className="size-3.5 text-accent-yellow" /> Margin
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 p-4 space-y-3 bg-popover border border-border shadow-xl">
+                <div className="space-y-1">
+                  <h4 className="font-display font-bold text-xs uppercase tracking-wider text-foreground">Update Line Margins</h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Apply a markup % across lines to recalculate totals.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <NumericInput
+                      value={batchMarginInput}
+                      onCommit={(v) => setBatchMarginInput(v)}
+                      className="w-full text-xs font-mono px-2.5 py-1.5 rounded-md bg-muted/50 border border-border focus:outline-none focus:border-primary pr-6 tabular-nums"
+                      placeholder="15"
+                    />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-mono text-muted-foreground">%</span>
+                  </div>
+                  <div className="flex gap-1">
+                    {["10", "15", "20", "25"].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setBatchMarginInput(pct)}
+                        className={`px-1.5 py-1 text-[11px] font-mono rounded border transition cursor-pointer ${
+                          batchMarginInput === pct
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-muted/40 hover:bg-muted border-border/70 text-foreground"
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  {selectedIds.size > 0 && (
+                    <Button
+                      size="sm"
+                      className="w-full text-xs font-semibold justify-center cursor-pointer"
+                      disabled={batchMarginPending}
+                      onClick={() => applyBatchMargin(Array.from(selectedIds))}
+                    >
+                      {batchMarginPending ? <Loader2 className="size-3.5 animate-spin mr-1.5" /> : <Percent className="size-3.5 mr-1.5" />}
+                      Apply to Selected ({selectedIds.size} lines)
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant={selectedIds.size > 0 ? "outline" : "default"}
+                    className="w-full text-xs font-semibold justify-center cursor-pointer"
+                    disabled={batchMarginPending}
+                    onClick={() => applyBatchMargin()}
+                  >
+                    {batchMarginPending ? <Loader2 className="size-3.5 animate-spin mr-1.5" /> : <Percent className="size-3.5 mr-1.5" />}
+                    Apply to All Lines ({localItems.length})
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
             <Button size="sm" variant="outline" onClick={() => window.print()}>
               <FileDown className="size-3.5 mr-1.5" /> Print
             </Button>
@@ -892,13 +1054,14 @@ function EstimateDetail() {
                 <div className={`overflow-x-auto custom-scrollbar ${isOpen ? "" : "hidden print-open"}`}>
                   <table className={`w-full text-left text-xs table-fixed ${trackingOn ? "min-w-[1450px]" : "min-w-[1050px]"}`}>
                     <colgroup>
-                      <col className="w-7" />
+                      <col className="w-6 no-print" />
+                      <col className="w-7 no-print" />
                       {isVisible("description") && <col className="w-auto min-w-[160px]" />}
                       {isVisible("category") && <col className="w-24 sm:w-28" />}
                       {isVisible("subcategory") && <col className="w-28 sm:w-32" />}
                       {isVisible("vendor") && <col className="w-24 sm:w-28" />}
                       {isVisible("qty") && <col className="w-14" />}
-                      {isVisible("unit") && <col className="w-12" />}
+                      {isVisible("unit") && <col className="w-14" />}
                       {isVisible("unit_cost") && <col className="w-20" />}
                       {isVisible("cost_total") && <col className="w-22" />}
                       {isVisible("markup") && <col className="w-16" />}
@@ -911,11 +1074,31 @@ function EstimateDetail() {
                       {isVisible("complete") && <col className="w-12" />}
                       {isVisible("projected_cost") && <col className="w-22" />}
                       {isVisible("projected_remaining") && <col className="w-24" />}
-                      <col className="w-7" />
+                      <col className="w-7 no-print" />
                     </colgroup>
 
                     <thead className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider bg-muted/20 border-b border-border/60">
                       <tr>
+                        <th className="px-1 py-1.5 no-print text-center">
+                          <Checkbox
+                            checked={
+                              grp.items.length > 0 &&
+                              grp.items.every((i) => selectedIds.has(i.id))
+                            }
+                            onCheckedChange={(checked) => {
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (checked) {
+                                  grp.items.forEach((i) => next.add(i.id));
+                                } else {
+                                  grp.items.forEach((i) => next.delete(i.id));
+                                }
+                                return next;
+                              });
+                            }}
+                            aria-label={`Select all in ${grp.def.name}`}
+                          />
+                        </th>
                         <th className="px-1 py-1.5 no-print"></th>
                         {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left">Description</th>}
                         {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left">Category</th>}
@@ -952,6 +1135,20 @@ function EstimateDetail() {
                           <SortableRow key={it.id} id={it.id}>
                             {(handle) => (
                               <>
+                                <td className="px-1 py-1.5 align-middle no-print text-center">
+                                  <Checkbox
+                                    checked={selectedIds.has(it.id)}
+                                    onCheckedChange={(checked) => {
+                                      setSelectedIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (checked) next.add(it.id);
+                                        else next.delete(it.id);
+                                        return next;
+                                      });
+                                    }}
+                                    aria-label={`Select ${it.description}`}
+                                  />
+                                </td>
                                 <td className="px-1 py-1.5 align-middle no-print">
                                   <button
                                     {...handle.attributes}
@@ -1054,7 +1251,12 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.quantity)} type="number" onBlur={(v) => updateItem(it.id, { quantity: Number(v) })} /></td>
                                 )}
                                 {isVisible("unit") && (
-                                  <td className="px-1.5 py-1.5 align-middle"><Cell value={it.unit ?? ""} onBlur={(v) => updateItem(it.id, { unit: v })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle">
+                                    <UnitPicker
+                                      value={it.unit ?? ""}
+                                      onChange={(v) => updateItem(it.id, { unit: v })}
+                                    />
+                                  </td>
                                 )}
                                 {isVisible("unit_cost") && (
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
@@ -1310,6 +1512,63 @@ function EstimateDetail() {
         onOpenChange={setBuilderOpen}
         preselectedEstimateId={estimateId}
       />
+
+      {selectedIds.size > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 no-print animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <div className="bg-card/95 backdrop-blur-md border border-primary/40 shadow-2xl rounded-2xl px-4 py-2.5 flex items-center gap-3 text-xs">
+            <div className="flex items-center gap-2 pr-2 border-r border-border">
+              <span className="size-2 rounded-full bg-accent-yellow animate-pulse" />
+              <span className="font-mono font-semibold text-foreground">
+                {selectedIds.size} {selectedIds.size === 1 ? "line" : "lines"} selected
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-muted-foreground text-[11px]">Margin:</span>
+              <div className="relative w-16">
+                <NumericInput
+                  value={batchMarginInput}
+                  onCommit={(v) => setBatchMarginInput(v)}
+                  className="w-full text-xs font-mono px-2 py-1 rounded bg-muted/60 border border-border focus:outline-none focus:border-primary pr-5 tabular-nums text-foreground"
+                />
+                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground">%</span>
+              </div>
+              <Button
+                size="sm"
+                disabled={batchMarginPending}
+                onClick={() => applyBatchMargin(Array.from(selectedIds))}
+                className="h-7 px-3 text-xs font-semibold gap-1 cursor-pointer"
+              >
+                {batchMarginPending ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+                Apply to Selected
+              </Button>
+            </div>
+            <div className="flex items-center gap-1.5 pl-2 border-l border-border">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  if (selectedIds.size === localItems.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(localItems.map((i) => i.id)));
+                  }
+                }}
+                className="h-7 px-2 text-[11px] font-mono text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                {selectedIds.size === localItems.length ? "Deselect All" : "Select All"}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedIds(new Set())}
+                className="h-7 px-2 text-[11px] font-mono text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1525,8 +1784,113 @@ function Cell({ value, type = "text", onBlur, multiline, placeholder }: { value:
       defaultValue={value}
       placeholder={placeholder}
       onBlur={(e) => { if (e.currentTarget.value !== value) onBlur(e.currentTarget.value); }}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
       className={baseCls + numericCls}
     />
+  );
+}
+
+const COMMON_UNITS = [
+  { value: "sf", label: "SF", name: "Square Feet" },
+  { value: "ea", label: "EA", name: "Each" },
+  { value: "lf", label: "LF", name: "Linear Feet" },
+  { value: "ln", label: "LN", name: "Linear" },
+  { value: "ls", label: "LS", name: "Lump Sum" },
+  { value: "cy", label: "CY", name: "Cubic Yards" },
+  { value: "sy", label: "SY", name: "Square Yards" },
+  { value: "sq", label: "SQ", name: "Squares (100 sf)" },
+  { value: "hr", label: "HR", name: "Hours" },
+  { value: "tn", label: "TN", name: "Tons" },
+  { value: "lbs", label: "LBS", name: "Pounds" },
+  { value: "day", label: "DAY", name: "Days" },
+  { value: "wk", label: "WK", name: "Weeks" },
+  { value: "mo", label: "MO", name: "Months" },
+];
+
+function UnitPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState(value || "");
+
+  useEffect(() => {
+    setCustom(value || "");
+  }, [value]);
+
+  const handleSelect = (unitVal: string) => {
+    onChange(unitVal);
+    setOpen(false);
+  };
+
+  const displayVal = value ? value.toUpperCase() : "—";
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="w-full text-left font-mono font-semibold text-xs px-1.5 py-0.5 rounded hover:bg-white/5 focus:bg-white/5 transition flex items-center justify-between group cursor-pointer text-foreground/80 hover:text-foreground truncate"
+          title="Click to change unit (SF, EA, LF, LN, LS, etc.)"
+        >
+          <span className="truncate">{displayVal}</span>
+          <ChevronsUpDown className="size-2.5 opacity-40 group-hover:opacity-100 shrink-0 ml-0.5 no-print" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-56 p-2 space-y-2 bg-popover border border-border shadow-xl z-50">
+        <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground px-1">
+          Select Unit
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {COMMON_UNITS.map((u) => {
+            const isSelected = value?.toLowerCase() === u.value.toLowerCase();
+            return (
+              <button
+                key={u.value}
+                type="button"
+                onClick={() => handleSelect(u.value)}
+                className={`px-1.5 py-1 rounded text-xs font-mono font-bold transition flex flex-col items-center justify-center cursor-pointer ${
+                  isSelected
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "bg-muted/40 hover:bg-muted text-foreground border border-border/60"
+                }`}
+                title={u.name}
+              >
+                <span>{u.label}</span>
+                <span className="text-[8px] font-normal opacity-75 truncate max-w-full">{u.name}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="pt-1.5 border-t border-border/60 flex items-center gap-1.5">
+          <input
+            type="text"
+            placeholder="Custom..."
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && custom.trim()) {
+                handleSelect(custom.trim().toLowerCase());
+              }
+            }}
+            className="w-full text-xs font-mono px-2 py-1 rounded bg-muted/50 border border-border/80 focus:outline-none focus:border-primary text-foreground"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2 text-[10px] font-mono shrink-0 cursor-pointer"
+            onClick={() => {
+              if (custom.trim()) handleSelect(custom.trim().toLowerCase());
+            }}
+          >
+            Set
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
