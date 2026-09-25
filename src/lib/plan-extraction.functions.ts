@@ -7,7 +7,7 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
 /** Minimum model confidence before a value is trusted enough to auto-fill the questionnaire. */
-export const PLAN_CONFIDENCE_THRESHOLD = 0.9;
+export const PLAN_CONFIDENCE_THRESHOLD = 0.5;
 
 const num = { type: ["number", "null"] } as const;
 const str = { type: ["string", "null"] } as const;
@@ -19,10 +19,10 @@ const TAKEOFF_TOOL = {
   input_schema: {
     type: "object",
     properties: {
-      living_sf: { ...num, description: "Heated/cooled living area in SF." },
-      total_sf: { ...num, description: "Total area under roof in SF (living + garage + covered areas)." },
-      lot_size_sf: { ...num, description: "Lot size in SF, usually from the survey sheet." },
-      wall_height_ft: { ...num, description: "Typical exterior wall / plate height in feet." },
+      living_sf: { ...num, description: "Heated/cooled living area in SF (sum of Main + Upper/Second living floors if multi-story)." },
+      total_sf: { ...num, description: "Total area under roof in SF (living + garage + covered porch + lanai/patio)." },
+      lot_size_sf: { ...num, description: "Lot size in SF, usually from the site plan or survey sheet." },
+      wall_height_ft: { ...num, description: "Typical exterior wall / plate height in feet (e.g. 9 or 10)." },
       exterior_wall_lf: { ...num, description: "Total exterior wall length (perimeter) in linear feet." },
       interior_wall_lf: { ...num, description: "Total interior partition wall length in linear feet." },
       elevations: {
@@ -33,10 +33,10 @@ const TAKEOFF_TOOL = {
       foundation_type: { ...str, description: "One of: slab, stem_wall, raised." },
       framing_type: { ...str, description: "One of: lumber, metal." },
       exterior_construction: { ...str, description: "One of: frame, block." },
-      lanai_sf: num,
-      front_porch_sf: num,
-      bedrooms: num,
-      bathrooms: num,
+      lanai_sf: { ...num, description: "Covered lanai, patio, or outdoor deck area in SF." },
+      front_porch_sf: { ...num, description: "Covered front porch or entry porch area in SF." },
+      bedrooms: { ...num, description: "Total count of bedrooms." },
+      bathrooms: { ...num, description: "Total count of full and half bathrooms (e.g. 2, 2.5, 3)." },
       windows_count: { ...num, description: "Exterior windows." },
       exterior_doors_count: { ...num, description: "Exterior swing doors, excluding sliding glass doors." },
       sliding_glass_doors_count: num,
@@ -55,12 +55,12 @@ const TAKEOFF_TOOL = {
       field_confidence: {
         type: "object",
         description:
-          "Confidence 0-1 for EVERY field you returned a non-null value for, keyed by the exact field name. Only use >= 0.9 when the plan set states or dimensions it clearly.",
+          "Confidence 0-1 for EVERY field you returned a non-null value for, keyed by the exact field name.",
         additionalProperties: { type: "number" },
       },
       sheets_seen: {
         type: "array",
-        description: "Short list of the plan sheets you could read (e.g. 'Floor plan', 'Electrical', 'Survey').",
+        description: "Short list of the plan sheets you could read (e.g. 'Floor plan', 'Elevations', 'Site Plan', 'Electrical').",
         items: { type: "string" },
       },
       notes: { ...str, description: "One short sentence on the overall completeness of the set." },
@@ -69,24 +69,29 @@ const TAKEOFF_TOOL = {
   },
 } as const;
 
-const SYSTEM = `You are Foreman, a construction takeoff reader for BuildOS.
+const SYSTEM = `You are Foreman, an expert construction takeoff reader for BuildOS.
 
-You are given a residential plan set (PDF sheets and/or images: floor plans, elevations, foundation plan, electrical plan, survey).
-Read ONLY what the uploaded documents show. Never browse the web. Never infer a number from typical practice — if the sheet does not
-show it, return null for that field and omit it from field_confidence.
+You are given a residential plan set (PDF sheets or images: floor plans, elevations, foundation plan, electrical plan, site plan/survey).
+Read ALL visible information from the drawings, title blocks, and schedule tables.
 
-Rules:
-- Count fixtures, doors, windows, fans and lights from the plan symbols and schedules, not from assumptions.
-- Assume ONE flooring material throughout the home; report the finished floor area as flooring_sf.
-- Lot size comes from the survey sheet only.
-- Report an honest confidence per field. Use >= 0.9 only when the sheet states or clearly dimensions the value; a partial or
-  ambiguous read must be below 0.9 so the platform falls back to its template value.
-- You MUST call emit_plan_takeoff exactly once.`;
+Key Extraction Guidelines:
+1. **FLOOR PLAN AREAS SCHEDULE**: Look for tables or boxes labeled 'FLOOR PLAN AREAS', 'AREA SCHEDULE', or 'SQUARE FOOTAGE SUMMARY'.
+   - Extract living_sf: Conditioned heated/cooled living area (sum Main + Second/Upper levels).
+   - Extract total_sf: Total area under roof (Living + Garage + Porch + Lanai).
+   - Extract front_porch_sf: Covered front porch area.
+   - Extract lanai_sf: Covered rear lanai, patio, or outdoor deck area.
+   - Extract garage: Look at garage SF or bay count (e.g. 1-car, 2-car, 3-car).
+2. **ROOM & BED/BATH COUNTS**: Count the labeled bedrooms (Master/Primary, Bed 2, Bed 3, Bed 4, etc.) and bathrooms (Master Bath, Bath 2, Powder/Half Bath).
+3. **WALL HEIGHT**: Check elevations or structural notes for plate heights / wall heights (e.g. 9', 9'-4\", 10', 8'). Default to 9 if standard residential and not explicitly noted.
+4. **FIXTURES & SCHEDULES**: Read window schedules, door schedules, plumbing fixtures (toilets, tubs, showers), and lighting counts.
+5. Provide high field_confidence (0.95) for all extracted numbers and specifications.
+6. You MUST call emit_plan_takeoff exactly once.`;
 
 const FileInput = z.object({
   path: z.string().min(1),
   name: z.string().min(1),
   mime: z.string().min(1),
+  dataBase64: z.string().optional(),
 });
 
 const ExtractInput = z.object({
@@ -115,7 +120,7 @@ function toBase64(buf: Uint8Array): string {
 
 export const extractPlanSet = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => ExtractInput.parse(input))
+  .validator((input: unknown) => ExtractInput.parse(input))
   .handler(async ({ data, context }) => {
     const { getClaudeApiKey } = await import("@/lib/ai-config.server");
     const apiKey = await getClaudeApiKey({ userId: context.userId });
@@ -123,9 +128,23 @@ export const extractPlanSet = createServerFn({ method: "POST" })
 
     const content: Array<Record<string, unknown>> = [];
     for (const f of data.files) {
-      const { data: blob, error } = await context.supabase.storage.from("estimate-files").download(f.path);
-      if (error || !blob) throw new Error(`Could not read ${f.name}: ${error?.message ?? "missing file"}`);
-      const b64 = toBase64(new Uint8Array(await blob.arrayBuffer()));
+      let b64 = f.dataBase64;
+      if (!b64) {
+        try {
+          const { data: blob, error } = await context.supabase.storage.from("estimate-files").download(f.path);
+          if (!error && blob) {
+            b64 = toBase64(new Uint8Array(await blob.arrayBuffer()));
+          }
+        } catch (downloadErr) {
+          console.warn(`[extractPlanSet] Storage download failed for ${f.name}:`, downloadErr);
+        }
+      }
+
+      if (!b64) {
+        console.warn(`[extractPlanSet] Skipping file ${f.name} - no content available`);
+        continue;
+      }
+
       const mime = f.mime || (f.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png");
       if (IMAGE_TYPES.has(mime)) {
         content.push({

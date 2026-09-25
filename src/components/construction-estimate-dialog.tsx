@@ -38,7 +38,20 @@ export type ConstructionPrefill = Partial<{
   region: string;
 }>;
 
-type PlanFile = { path: string; name: string; mime: string; size: number };
+type PlanFile = { path: string; name: string; mime: string; size: number; dataBase64?: string };
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = reader.result as string;
+      const b64 = res.split(",")[1] || "";
+      resolve(b64);
+    };
+    reader.onerror = () => resolve("");
+    reader.readAsDataURL(file);
+  });
+}
 
 const DEFAULTS = {
   name: "New Construction Estimate",
@@ -108,10 +121,11 @@ export function ConstructionEstimateDialog({
       const added: PlanFile[] = [];
       for (const file of Array.from(files).slice(0, 8 - planFiles.length)) {
         const path = `${user.id}/plan-uploads/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
+        const b64 = await fileToBase64(file);
         try {
           const up = await supabase.storage.from("estimate-files").upload(path, file);
           if (up.error) throw new Error(up.error.message);
-          added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size });
+          added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size, dataBase64: b64 });
         } catch (uploadErr) {
           // Storage bucket may not exist — store the reference locally so the
           // form still works (plan analysis reads from the stored path on the
@@ -123,7 +137,7 @@ export function ConstructionEstimateDialog({
             existing.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size, ts: Date.now() });
             localStorage.setItem(localKey, JSON.stringify(existing));
           } catch {}
-          added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size });
+          added.push({ path, name: file.name, mime: file.type || "application/pdf", size: file.size, dataBase64: b64 });
           toast.warning(`"${file.name}" reference saved locally — cloud storage unavailable`, {
             description: "The estimate will still be generated. Plan analysis may be limited.",
           });
@@ -149,7 +163,14 @@ export function ConstructionEstimateDialog({
     setAnalyzing(true);
     try {
       const { takeoff: result } = await analyzePlans({
-        data: { files: planFiles.map((f) => ({ path: f.path, name: f.name, mime: f.mime })) },
+        data: {
+          files: planFiles.map((f) => ({
+            path: f.path,
+            name: f.name,
+            mime: f.mime,
+            dataBase64: f.dataBase64,
+          })),
+        },
       });
       const { confident, missing } = splitTakeoff(result);
       setTakeoff(result);
