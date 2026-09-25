@@ -186,6 +186,12 @@ export async function autoPostInvoiceToEstimate({
       getStoredExtraction(docItem.id) ||
       getStoredExtraction(docItem.name);
 
+    // If document is flagged as irrelevant / non-financial, never auto-post a bill
+    if (extraction && extraction.isRelevant === false) {
+      console.log(`[autoPostInvoiceToEstimate] Skipping irrelevant document: ${docItem.name}`);
+      return false;
+    }
+
     // 2. Extract Real Vendor Name (no fake hardcoded fallbacks)
     let vendorName: string | null = null;
     if (extraction?.vendor && typeof extraction.vendor === "string" && extraction.vendor.trim()) {
@@ -225,11 +231,17 @@ export async function autoPostInvoiceToEstimate({
       );
     } else if (Number((docItem as any).amount) > 0) {
       amount = Number((docItem as any).amount);
-    } else {
-      const numMatch = nameLower.match(/(\$|usd)?\s*(\d{2,6}(?:\.\d{2})?)/);
+    } else if (!extraction || extraction.isRelevant !== false) {
+      // Only check filename for explicit dollar amounts if not marked irrelevant
+      const numMatch = nameLower.match(/(\$|usd)\s*(\d{2,6}(?:\.\d{2})?)/);
       if (numMatch && numMatch[2]) {
         amount = Number(numMatch[2]);
       }
+    }
+
+    if (amount <= 0 && (!extraction || !extraction.items || extraction.items.length === 0)) {
+      console.log(`[autoPostInvoiceToEstimate] No valid financial amount found for ${docItem.name}, skipping bill auto-post.`);
+      return false;
     }
 
     // 4. Link or register vendor in company directory ONLY IF valid vendorName exists
@@ -326,11 +338,7 @@ export async function autoPostInvoiceToEstimate({
           quantity: 1,
           unit: "inv",
           unit_cost: amount,
-          actual_cost: amount,
           markup_pct: 0,
-          cost_to_complete: 0,
-          is_complete: true,
-          details: `Source: ${docItem.name}`,
         } as any)
         .select("id, description, category_name, details, vendor_id")
         .single();
@@ -341,14 +349,12 @@ export async function autoPostInvoiceToEstimate({
         targetItem = items[0];
       }
     } else {
-      // Update existing item with vendor and actual cost
+      // Update existing item with vendor and unit cost
       await supabase
         .from("estimate_items")
         .update({
           vendor_id: vendorId || targetItem.vendor_id,
-          actual_cost: amount,
           unit_cost: amount,
-          details: `Source: ${docItem.name}`,
         } as any)
         .eq("id", targetItem.id);
     }

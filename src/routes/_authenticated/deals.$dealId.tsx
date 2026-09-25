@@ -744,7 +744,10 @@ function DealDetail() {
     const merged = { ...formRef.current, ...(overrides ?? {}) };
     formRef.current = merged;
     setForm(merged);
-    const { id: _id, created_at: _c, updated_at: _u, owner_id: _o, ...patch } = merged as Record<string, unknown>;
+    const { id: _id, created_at: _c, updated_at: _u, owner_id: _o, documents: _d, ...patch } = merged as Record<string, unknown>;
+    if (overrides && "documents" in overrides) {
+      (patch as any).documents = overrides.documents;
+    }
     const { error } = await supabase.from("deals").update(patch as never).eq("id", dealId);
     if (error) {
       toast.error(error.message);

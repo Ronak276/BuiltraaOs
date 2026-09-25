@@ -223,6 +223,15 @@ export function EstimateUploadBillDialog({
 
       if (res.ok) {
         const data = await res.json();
+        if (data.isRelevant === false) {
+          toast.error("Document Irrelevant / Missing Financial Data", {
+            description: data.irrelevanceReason || "This document does not appear to contain recognizable financial or bill data.",
+          });
+          setExtractedSummary("Document irrelevant — no financial data found");
+          setSelectedFile(null);
+          return;
+        }
+
         if (data.isRelevant !== false) {
           // Amount
           const extractedAmount = data.grandTotal ?? data.subtotal;
@@ -300,6 +309,13 @@ export function EstimateUploadBillDialog({
 
       if (res.ok) {
         const data = await res.json();
+        if (data.isRelevant === false) {
+          toast.error("Foreman could not extract bill data", {
+            description: data.irrelevanceReason || "The provided text does not contain recognizable invoice amounts or financial items.",
+          });
+          return;
+        }
+
         const extractedAmount = data.grandTotal ?? data.subtotal;
 
         if (typeof extractedAmount === "number" && extractedAmount > 0) {

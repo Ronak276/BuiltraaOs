@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   Filter,
   ShieldCheck,
+  AlertTriangle,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -187,6 +188,43 @@ export function DealDocumentVault({
       for (const d of localDocs) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
       for (const d of remoteRows) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
 
+      // Storage recovery: if files exist in storage for this deal that are not yet in byId, recover them!
+      try {
+        const { data: auth } = await supabase.auth.getUser();
+        const uid = auth.user?.id;
+        if (uid && dealId) {
+          const { data: storageFiles } = await supabase.storage
+            .from(BUCKET)
+            .list(`${uid}/${dealId}/docs`);
+          if (storageFiles && storageFiles.length > 0) {
+            for (const sf of storageFiles) {
+              if (!sf.name || sf.name.startsWith(".")) continue;
+              const fullPath = `${uid}/${dealId}/docs/${sf.name}`;
+              const cleanTitle = sf.name.replace(/^\d+-/, "");
+              const alreadyFound = Array.from(byId.values()).some(
+                (r) => r.storage_path === fullPath || r.name === sf.name || r.name === cleanTitle
+              );
+              if (!alreadyFound) {
+                const recovered: DocRow = {
+                  id: `storage_${sf.name}`,
+                  deal_id: dealId,
+                  parent_id: null,
+                  kind: "file",
+                  name: cleanTitle,
+                  storage_path: fullPath,
+                  mime_type: (sf.metadata as any)?.mimetype || "application/pdf",
+                  size_bytes: (sf.metadata as any)?.size || null,
+                  created_at: sf.created_at || new Date().toISOString(),
+                };
+                byId.set(recovered.id, recovered);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[deal-document-vault] storage recovery error:", err);
+      }
+
       const combined = Array.from(byId.values());
       for (const d of combined) {
         if (d.extracted_data) {
@@ -230,6 +268,8 @@ export function DealDocumentVault({
         .from("deals")
         .update({ documents: nextDocs as never })
         .eq("id", dealId);
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      qc.invalidateQueries({ queryKey: ["deals"] });
     } catch (e) {
       console.warn("Could not sync to deals.documents:", e);
     }
@@ -304,7 +344,7 @@ export function DealDocumentVault({
   };
 
   const getDocExtraction = (row: DocRow): ExtractedDocumentData | null => {
-    if (row.extracted_data && row.extracted_data.items && row.extracted_data.items.length > 0) {
+    if (row.extracted_data && (row.extracted_data.isRelevant === false || (row.extracted_data.items && row.extracted_data.items.length > 0))) {
       return row.extracted_data;
     }
     const stored = getStoredExtraction(row.id) || getStoredExtraction(row.name);
@@ -332,19 +372,34 @@ export function DealDocumentVault({
       );
       void syncDocs(updated);
 
-      const count = extracted.items?.length || 0;
-      toast.success(`✨ Auto-Extracted "${doc.name}"`, {
-        description: `${count} line item${count === 1 ? "" : "s"} extracted in background. Ready to review.`,
-        action: {
-          label: "View Extracted",
-          onClick: () => {
-            setExtractingDoc({
-              ...doc,
-              extracted_data: extracted,
-            });
+      if (extracted.isRelevant === false) {
+        toast.info(`Classification Complete: "${doc.name}"`, {
+          description: "Document does not appear to contain financial or cost lines.",
+          action: {
+            label: "View Status",
+            onClick: () => {
+              setExtractingDoc({
+                ...doc,
+                extracted_data: extracted,
+              });
+            },
           },
-        },
-      });
+        });
+      } else {
+        const count = extracted.items?.length || 0;
+        toast.success(`✨ Auto-Extracted "${doc.name}"`, {
+          description: `${count} line item${count === 1 ? "" : "s"} extracted in background. Ready to review.`,
+          action: {
+            label: "View Extracted",
+            onClick: () => {
+              setExtractingDoc({
+                ...doc,
+                extracted_data: extracted,
+              });
+            },
+          },
+        });
+      }
     } catch (err) {
       console.error("Auto-extraction failed for", doc.name, err);
     } finally {
@@ -484,6 +539,11 @@ export function DealDocumentVault({
       // Automatically trigger background extraction for each newly uploaded document
       for (const item of newItems) {
         void triggerBackgroundExtraction(item);
+      }
+
+      // If a single document was uploaded, open extraction modal immediately so it auto-extracts live on screen
+      if (newItems.length === 1) {
+        setExtractingDoc(newItems[0]);
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Upload failed");
@@ -908,6 +968,21 @@ export function DealDocumentVault({
                         >
                           <Loader2 className="size-3 animate-spin text-primary" />
                           <span>Extracting…</span>
+                        </Button>
+                      );
+                    }
+
+                    if (extraction && extraction.isRelevant === false) {
+                      return (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setExtractingDoc(row)}
+                          className="h-7 px-2.5 text-xs gap-1.5 border-destructive/30 text-destructive bg-destructive/10 hover:bg-destructive/15 shrink-0 font-medium transition"
+                          title="Document does not contain financial data"
+                        >
+                          <AlertTriangle className="size-3 text-destructive" />
+                          <span>Irrelevant Doc</span>
                         </Button>
                       );
                     }

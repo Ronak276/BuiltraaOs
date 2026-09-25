@@ -27,13 +27,18 @@ import {
   Hash,
   ShieldAlert,
   RefreshCw,
+  Paperclip,
+  Target,
 } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
 import {
   extractDocumentDataWithGeminiPro,
   getStoredExtraction,
   saveStoredExtraction,
   postExtractedLinesToEstimate,
   postExtractedLinesToProjectActuals,
+  attachDocumentAsInlineBillToEstimate,
   getOrCreateEstimateForDeal,
   CSI_COST_CODES,
   type ExtractedFinancialLine,
@@ -112,6 +117,178 @@ export function DocumentExtractionModal({
   });
   const [isExtracting, setIsExtracting] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
+  const qc = useQueryClient();
+
+  // Query existing estimate items for this deal so users can select and attach bills inline
+  const { data: existingEstimate } = useQuery({
+    queryKey: ["deal-estimate-items", dealId],
+    queryFn: async () => {
+      if (!dealId) return null;
+      const { data: est } = await supabase
+        .from("estimates")
+        .select("id, name")
+        .eq("deal_id", dealId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!est) return null;
+      const { data: estItems } = await supabase
+        .from("estimate_items")
+        .select("id, description, category_name, line_type, quantity, unit_cost")
+        .eq("estimate_id", est.id)
+        .order("created_at", { ascending: true });
+      return { estimateId: est.id, items: estItems || [] };
+    },
+    enabled: !!dealId && open,
+  });
+  const existingEstimateItems = existingEstimate?.items || [];
+
+  // Direct Inline Bill Attachment States
+  const [directTargetItemId, setDirectTargetItemId] = useState<string>("NEW");
+  const [directAmount, setDirectAmount] = useState<string>("");
+  const [directVendor, setDirectVendor] = useState<string>("");
+  const [directDocNumber, setDirectDocNumber] = useState<string>("");
+  const [directDocDate, setDirectDocDate] = useState<string>("");
+  const [isAttachingDirect, setIsAttachingDirect] = useState(false);
+  const [hasManuallyEditedDirect, setHasManuallyEditedDirect] = useState(false);
+  const [overrideIrrelevantMode, setOverrideIrrelevantMode] = useState(false);
+
+  useEffect(() => {
+    if (!hasManuallyEditedDirect) {
+      if (docMeta.vendor && !directVendor) {
+        setDirectVendor(docMeta.vendor);
+      }
+      if (docMeta.docNumber && !directDocNumber) {
+        setDirectDocNumber(docMeta.docNumber);
+      }
+      if (docMeta.docDate && !directDocDate) {
+        setDirectDocDate(docMeta.docDate);
+      }
+      const initialAmt =
+        docMeta.grandTotal ??
+        docMeta.subtotal ??
+        (items.length > 0 ? items.reduce((s, it) => s + (it.total || 0), 0) : null);
+      if (initialAmt && (!directAmount || directAmount === "0")) {
+        setDirectAmount(initialAmt.toFixed(2));
+      }
+    }
+  }, [docMeta, items, hasManuallyEditedDirect]);
+
+  // Auto-match target estimate item when existing items load
+  useEffect(() => {
+    if (existingEstimateItems.length > 0 && directTargetItemId === "NEW") {
+      const docStr = `${docName} ${docMeta.vendor || ""} ${items[0]?.description || ""}`.toLowerCase();
+      const matched = existingEstimateItems.find((e) => {
+        const eDesc = (e.description || "").toLowerCase();
+        const eCat = (e.category_name || e.line_type || "").toLowerCase();
+        if (/paint/i.test(docStr) && (/paint/i.test(eDesc) || /paint/i.test(eCat))) return true;
+        if (/drywall/i.test(docStr) && (/drywall/i.test(eDesc) || /drywall/i.test(eCat))) return true;
+        if (/fram|lumber/i.test(docStr) && (/fram|lumber/i.test(eDesc) || /fram|lumber/i.test(eCat))) return true;
+        if (/electric/i.test(docStr) && (/electric/i.test(eDesc) || /electric/i.test(eCat))) return true;
+        if (/plumb/i.test(docStr) && (/plumb/i.test(eDesc) || /plumb/i.test(eCat))) return true;
+        if (/alta|title|closing|escrow/i.test(docStr) && (/acq|purchase|title|escrow/i.test(eDesc) || /acq/i.test(eCat))) return true;
+        return false;
+      });
+      if (matched) {
+        setDirectTargetItemId(matched.id);
+      }
+    }
+  }, [existingEstimateItems, docName, docMeta, items]);
+
+  const handleDirectAttachBill = async (
+    customItemId?: string,
+    customAmount?: number | null,
+    customDesc?: string,
+    customSpineCat?: SpineCategory,
+    customSubcat?: string,
+    customCostCode?: string
+  ) => {
+    const targetId = customItemId || directTargetItemId;
+    const rawAmt = customAmount != null ? customAmount : parseFloat(directAmount.replace(/[^0-9.-]/g, ""));
+    const finalAmt = isNaN(rawAmt) ? 0 : rawAmt;
+
+    if (finalAmt <= 0) {
+      toast.error("Please enter a valid bill amount greater than $0");
+      return;
+    }
+
+    setIsAttachingDirect(true);
+    try {
+      const res = await attachDocumentAsInlineBillToEstimate({
+        dealId,
+        targetEstimateItemId: targetId,
+        docName,
+        docUrl,
+        storagePath,
+        vendor: directVendor || docMeta.vendor,
+        docNumber: directDocNumber || docMeta.docNumber,
+        docDate: directDocDate || docMeta.docDate,
+        amount: finalAmt,
+        notes: `Foreman attached inline from ${docName}`,
+        newItemDescription: customDesc || docName.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " "),
+        spineCategory: customSpineCat,
+        subcategory: customSubcat,
+        costCode: customCostCode,
+      });
+
+      qc.invalidateQueries({ queryKey: ["estimate-bills"] });
+      qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal-estimate-items", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+
+      toast.success(
+        `✨ Attached "${docName}" ($${finalAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })}) inline to ${res.targetDescription}!`,
+        {
+          action: {
+            label: "View Estimate →",
+            onClick: () =>
+              navigate({
+                to: "/estimates/$estimateId",
+                params: { estimateId: res.estimateId },
+              }),
+          },
+        }
+      );
+
+      onOpenChange(false);
+      if (onSuccess) onSuccess();
+    } catch (err: any) {
+      toast.error(err instanceof Error ? err.message : "Failed to attach bill");
+    } finally {
+      setIsAttachingDirect(false);
+    }
+  };
+
+  const normalizeItems = (
+    raw: ExtractedFinancialLine[],
+    estItems: Array<{ id: string; description: string; category_name?: string | null; line_type?: string | null }>
+  ): ExtractedFinancialLine[] => {
+    return raw.map((item) => {
+      let targetId = item.targetEstimateItemId;
+      if (!targetId && estItems.length > 0) {
+        const itemDesc = (item.description || "").toLowerCase();
+        const matched = estItems.find((e) => {
+          const eDesc = (e.description || "").toLowerCase();
+          const eCat = (e.category_name || e.line_type || "").toLowerCase();
+          if (/paint/i.test(itemDesc) && (/paint/i.test(eDesc) || /paint/i.test(eCat))) return true;
+          if (/drywall/i.test(itemDesc) && (/drywall/i.test(eDesc) || /drywall/i.test(eCat))) return true;
+          if (/fram|lumber/i.test(itemDesc) && (/fram|lumber/i.test(eDesc) || /fram|lumber/i.test(eCat))) return true;
+          if (/electric/i.test(itemDesc) && (/electric/i.test(eDesc) || /electric/i.test(eCat))) return true;
+          if (/plumb/i.test(itemDesc) && (/plumb/i.test(eDesc) || /plumb/i.test(eCat))) return true;
+          return itemDesc.length > 3 && (eDesc.includes(itemDesc) || itemDesc.includes(eDesc));
+        });
+        if (matched) {
+          targetId = matched.id;
+        }
+      }
+
+      return {
+        ...item,
+        targetEstimateItemId: targetId || "NEW",
+        attachAsBill: item.attachAsBill !== false,
+      };
+    });
+  };
 
   useEffect(() => {
     if (projectId) setTargetDestination("project");
@@ -120,8 +297,12 @@ export function DocumentExtractionModal({
     if (open && (docId || docName)) {
       // 1. Check if we already have auto-extracted data in cache (instant load)
       const cached = getStoredExtraction(docId) || getStoredExtraction(docName);
-      if (cached && cached.items && cached.items.length > 0) {
-        setItems(cached.items);
+      if (cached && (cached.isRelevant === false || (cached.items && cached.items.length > 0))) {
+        setItems(
+          cached.isRelevant === false
+            ? []
+            : normalizeItems(cached.items || [], existingEstimateItems)
+        );
         setDocMeta({
           detectedType: cached.detectedType,
           vendor: cached.vendor,
@@ -156,8 +337,12 @@ export function DocumentExtractionModal({
         storagePath,
         docCategory: category,
       });
-      saveStoredExtraction(docId, data, docName);
-      setItems(data.items);
+      saveStoredExtraction(docId || docName, data, docName);
+      setItems(
+        data.isRelevant === false
+          ? []
+          : normalizeItems(data.items || [], existingEstimateItems)
+      );
       setDocMeta({
         detectedType: data.detectedType,
         vendor: data.vendor,
@@ -211,11 +396,11 @@ export function DocumentExtractionModal({
       ...prev,
       {
         id: `ext_custom_${Date.now()}`,
-        description: "New Cost Line Item",
+        description: "Interior Painting & Wall Finish",
         spineCategory: "CON",
-        subcategory: "16-category hard cost structure (existing estimate)",
-        costCode: "06-1000",
-        categoryName: "Wood, Plastics & Framing",
+        subcategory: "Finishes",
+        costCode: "09-9000",
+        categoryName: "Finishes",
         quantity: 1,
         unit: "ea",
         unitCost: 500,
@@ -223,13 +408,15 @@ export function DocumentExtractionModal({
         confidence: 1.0,
         needsReview: false,
         pageNum: 1,
+        targetEstimateItemId: "NEW",
+        attachAsBill: true,
       },
     ]);
   };
 
   const handleConfirmPost = async () => {
-    if (items.length === 0) {
-      toast.error("No line items to post.");
+    if (docMeta.isRelevant === false || items.length === 0) {
+      toast.error("No line items can be posted from an irrelevant document.");
       return;
     }
     setIsPosting(true);
@@ -254,12 +441,20 @@ export function DocumentExtractionModal({
           docId,
           docName,
           docUrl,
+          storagePath,
+          vendor: docMeta.vendor,
+          docNumber: docMeta.docNumber,
+          docDate: docMeta.docDate,
           lines: items,
           taxPct: docMeta.tax,
         });
 
+        qc.invalidateQueries({ queryKey: ["estimate-bills"] });
+        qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal-estimate-items", dealId] });
+
         toast.success(
-          `Posted ${result.postedCount} items to Estimate!`,
+          `Posted ${result.postedCount} line(s) with ${result.attachedBillsCount} inline bill(s) attached to Estimate!`,
           {
             action: {
               label: "View Estimate →",
@@ -344,14 +539,20 @@ export function DocumentExtractionModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] sm:max-w-5xl lg:max-w-6xl rounded-2xl p-6 bg-card border border-border shadow-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className={`w-[95vw] ${docMeta.isRelevant === false ? "sm:max-w-xl" : "sm:max-w-5xl lg:max-w-6xl"} rounded-2xl p-6 bg-card border border-border shadow-2xl max-h-[90vh] overflow-y-auto`}>
         <DialogHeader>
           <div className="flex items-center justify-between flex-wrap gap-2">
             <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
-              <Sparkles className="size-5 text-amber-500" /> Extracted Financial Lines & Spine Routing
+              <Sparkles className="size-5 text-amber-500" />
+              {docMeta.isRelevant === false ? "Document Review & Status" : "Extracted Financial Lines & Spine Routing"}
             </DialogTitle>
             <div className="flex items-center gap-2">
-              {!isExtracting && items.length > 0 && (
+              {!isExtracting && docMeta.isRelevant === false && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-destructive/15 text-destructive border border-destructive/25 flex items-center gap-1">
+                  <AlertTriangle className="size-3" /> Irrelevant Document
+                </span>
+              )}
+              {!isExtracting && docMeta.isRelevant !== false && items.length > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center gap-1">
                   <CheckCircle2 className="size-3" /> Auto-Extracted
                 </span>
@@ -377,7 +578,7 @@ export function DocumentExtractionModal({
           <DialogDescription className="text-xs text-muted-foreground flex items-center gap-1.5 pt-1">
             <FileText className="size-3.5 text-primary shrink-0" />
             <span className="font-semibold text-foreground truncate">{docName}</span>
-            <span>· Line-level 6-category spine routing & confidence review</span>
+            <span>· {docMeta.isRelevant === false ? "Document classification completed" : "Line-level 6-category spine routing & confidence review"}</span>
           </DialogDescription>
         </DialogHeader>
 
@@ -391,20 +592,311 @@ export function DocumentExtractionModal({
               Running line-level classification across ACQ, PRE, CON, FIN, HOLD, and DIS spine
             </div>
           </div>
-        ) : (
-          <div className="space-y-4 py-2">
+        ) : (docMeta.isRelevant === false && !overrideIrrelevantMode) ? (
+          <div className="space-y-4 py-3">
             {/* Irrelevant Document Alert */}
-            {docMeta.isRelevant === false && (
-              <div className="p-4 rounded-xl border border-destructive/20 text-xs space-y-1.5 bg-red-500/10 dark:bg-red-500/5">
-                <div className="flex items-center gap-2 text-destructive dark:text-red-400 font-semibold text-sm">
-                  <AlertTriangle className="size-4 shrink-0" />
-                  <span>Document Irrelevant / Missing Financial Data</span>
+            <div className="p-5 rounded-2xl border border-destructive/30 bg-destructive/10 dark:bg-destructive/5 space-y-2.5">
+              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5">
+                <div className="p-2.5 rounded-xl bg-destructive/15 text-destructive shrink-0">
+                  <AlertTriangle className="size-5 text-destructive" />
                 </div>
-                <p className="text-muted-foreground leading-relaxed">
-                  {docMeta.irrelevanceReason || "This document does not contain any recognizable financial, permit, or construction lines."}
-                </p>
+                <div className="space-y-1 flex-1 text-center sm:text-left">
+                  <h3 className="text-sm font-bold text-destructive dark:text-red-400">
+                    Document Irrelevant / Missing Financial Data
+                  </h3>
+                  <p className="text-xs text-foreground/85 leading-relaxed">
+                    {docMeta.irrelevanceReason ||
+                      "This document does not appear to contain recognizable financial data (invoices, settlements, tax bills, lien waivers, or construction receipts)."}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Foreman Manual Bill Entry & Inline Attachment Override */}
+            <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-emerald-500/10 to-primary/10 border border-amber-500/30 space-y-3">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-amber-500/20 text-amber-500">
+                  <Paperclip className="size-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <span>Foreman Override: Manually Enter Bill &amp; Attach Inline</span>
+                    <Badge variant="outline" className="text-[9px] font-mono border-amber-500/40 text-amber-500 bg-amber-500/10">
+                      Foreman Tool
+                    </Badge>
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Manually specify the cost line item, vendor, and amount to attach <span className="font-mono text-foreground font-semibold">{docName}</span> inline on the estimate.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2.5 pt-1 text-xs">
+                {/* Target Estimate Item Dropdown */}
+                <div className="md:col-span-5 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Target className="size-3 text-primary" /> Target Estimate Line / Category:
+                  </label>
+                  <select
+                    value={directTargetItemId}
+                    onChange={(e) => setDirectTargetItemId(e.target.value)}
+                    className="w-full h-8 rounded-lg bg-card border border-border px-2 text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary truncate"
+                  >
+                    <option value="NEW">+ Create New Estimate Cost Line for this Bill</option>
+                    {existingEstimateItems.length > 0 && (
+                      <optgroup label="Attach to Existing Estimate Line">
+                        {existingEstimateItems.map((estItem) => (
+                          <option key={estItem.id} value={estItem.id}>
+                            {estItem.description} ({estItem.category_name || estItem.line_type || "Cost Line"})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+
+                {/* Amount Input */}
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <DollarSign className="size-3 text-emerald-500" /> Bill Amount ($):
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-2 top-2 text-xs text-muted-foreground font-mono">$</span>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={directAmount}
+                      onChange={(e) => {
+                        setDirectAmount(e.target.value);
+                        setHasManuallyEditedDirect(true);
+                      }}
+                      placeholder="0.00"
+                      className="h-8 pl-5 text-xs font-mono font-bold bg-card border-border"
+                    />
+                  </div>
+                </div>
+
+                {/* Vendor Input */}
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Building2 className="size-3 text-primary" /> Vendor:
+                  </label>
+                  <Input
+                    value={directVendor}
+                    onChange={(e) => {
+                      setDirectVendor(e.target.value);
+                      setHasManuallyEditedDirect(true);
+                    }}
+                    placeholder="Vendor Name"
+                    className="h-8 text-xs bg-card border-border truncate"
+                  />
+                </div>
+
+                {/* Invoice # Input */}
+                <div className="md:col-span-1 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Hash className="size-3 text-primary" /> Inv #:
+                  </label>
+                  <Input
+                    value={directDocNumber}
+                    onChange={(e) => {
+                      setDirectDocNumber(e.target.value);
+                      setHasManuallyEditedDirect(true);
+                    }}
+                    placeholder="INV#"
+                    className="h-8 text-xs font-mono bg-card border-border"
+                  />
+                </div>
+
+                {/* Attach Button */}
+                <div className="md:col-span-2 flex items-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => handleDirectAttachBill()}
+                    disabled={isAttachingDirect || !directAmount || parseFloat(directAmount) <= 0}
+                    className="w-full h-8 text-xs font-bold brand-gradient text-white shadow-sm gap-1 hover:brightness-110"
+                  >
+                    {isAttachingDirect ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Paperclip className="size-3.5" />
+                    )}
+                    <span>Attach Bill Inline</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1 border-t border-border/50 text-[11px] text-muted-foreground">
+                <span>Want to build multiple custom line items instead?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverrideIrrelevantMode(true);
+                    addItem();
+                  }}
+                  className="text-primary hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="size-3" /> Add Lines in Queue Editor
+                </button>
+              </div>
+            </div>
+
+            {/* Metadata Bar if available */}
+            {(docMeta.vendor || docMeta.docDate || docMeta.docNumber) && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-xl bg-muted/40 border border-border text-xs">
+                {docMeta.vendor && (
+                  <div>
+                    <span className="text-[10px] text-muted-foreground font-mono flex items-center gap-1">
+                      <Building2 className="size-3 text-primary" /> VENDOR / ISSUER
+                    </span>
+                    <span className="font-semibold text-foreground truncate block mt-0.5">
+                      {docMeta.vendor}
+                    </span>
+                  </div>
+                )}
+                {docMeta.docDate && (
+                  <div>
+                    <span className="text-[10px] text-muted-foreground font-mono flex items-center gap-1">
+                      <Calendar className="size-3 text-primary" /> DATE
+                    </span>
+                    <span className="font-semibold text-foreground truncate block mt-0.5">
+                      {docMeta.docDate}
+                    </span>
+                  </div>
+                )}
+                {docMeta.docNumber && (
+                  <div>
+                    <span className="text-[10px] text-muted-foreground font-mono flex items-center gap-1">
+                      <Hash className="size-3 text-primary" /> DOC / INVOICE #
+                    </span>
+                    <span className="font-semibold text-foreground truncate block mt-0.5 font-mono">
+                      {docMeta.docNumber}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
+          </div>
+        ) : (
+          <div className="space-y-4 py-2">
+            {/* Quick Inline Bill Attachment Panel — Instant 1-Click Inline Bill Linking */}
+            <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-primary/10 border border-emerald-500/30 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="p-1 rounded-lg bg-emerald-500/20 text-emerald-500">
+                    <Paperclip className="size-3.5" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                      <span>Quick Inline Bill Attachment</span>
+                      <Badge variant="outline" className="text-[9px] font-mono border-emerald-500/40 text-emerald-500 bg-emerald-500/10">
+                        Instant
+                      </Badge>
+                    </h4>
+                    <p className="text-[11px] text-muted-foreground">
+                      Attach <span className="font-mono text-foreground font-semibold">{docName}</span> directly into the estimate's Bills column right now.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-2 text-xs">
+                {/* Target Estimate Item Dropdown */}
+                <div className="md:col-span-5 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Target className="size-3 text-primary" /> Target Estimate Line / Category:
+                  </label>
+                  <select
+                    value={directTargetItemId}
+                    onChange={(e) => setDirectTargetItemId(e.target.value)}
+                    className="w-full h-8 rounded-lg bg-card border border-border px-2 text-xs font-mono text-foreground focus:outline-none focus:ring-1 focus:ring-primary truncate"
+                  >
+                    <option value="NEW">+ Create New Estimate Cost Line for this Bill</option>
+                    {existingEstimateItems.length > 0 && (
+                      <optgroup label="Attach to Existing Estimate Line">
+                        {existingEstimateItems.map((estItem) => (
+                          <option key={estItem.id} value={estItem.id}>
+                            {estItem.description} ({estItem.category_name || estItem.line_type || "Cost Line"})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+
+                {/* Amount Input */}
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <DollarSign className="size-3 text-emerald-500" /> Bill Amount ($):
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-2 top-2 text-xs text-muted-foreground font-mono">$</span>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={directAmount}
+                      onChange={(e) => {
+                        setDirectAmount(e.target.value);
+                        setHasManuallyEditedDirect(true);
+                      }}
+                      placeholder="0.00"
+                      className="h-8 pl-5 text-xs font-mono font-bold bg-card border-border"
+                    />
+                  </div>
+                </div>
+
+                {/* Vendor Input */}
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Building2 className="size-3 text-primary" /> Vendor:
+                  </label>
+                  <Input
+                    value={directVendor}
+                    onChange={(e) => {
+                      setDirectVendor(e.target.value);
+                      setHasManuallyEditedDirect(true);
+                    }}
+                    placeholder="Vendor Name"
+                    className="h-8 text-xs bg-card border-border truncate"
+                  />
+                </div>
+
+                {/* Invoice # Input */}
+                <div className="md:col-span-1 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Hash className="size-3 text-primary" /> Inv #:
+                  </label>
+                  <Input
+                    value={directDocNumber}
+                    onChange={(e) => {
+                      setDirectDocNumber(e.target.value);
+                      setHasManuallyEditedDirect(true);
+                    }}
+                    placeholder="INV#"
+                    className="h-8 text-xs font-mono bg-card border-border"
+                  />
+                </div>
+
+                {/* Attach Button */}
+                <div className="md:col-span-2 flex items-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => handleDirectAttachBill()}
+                    disabled={isAttachingDirect || !directAmount || parseFloat(directAmount) <= 0}
+                    className="w-full h-8 text-xs font-bold brand-gradient text-white shadow-sm gap-1 hover:brightness-110"
+                  >
+                    {isAttachingDirect ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Paperclip className="size-3.5" />
+                    )}
+                    <span>Attach Bill Inline</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
 
             {/* Metadata Bar */}
             {(docMeta.vendor || docMeta.docDate || docMeta.docNumber) && (
@@ -679,6 +1171,32 @@ export function DocumentExtractionModal({
                         </div>
                       </div>
 
+                      {/* Target Estimate Line Selection */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-xl bg-muted/40 border border-border/80 text-xs">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Target className="size-3.5 text-primary" />
+                          <span className="text-[10px] font-mono uppercase font-bold text-muted-foreground">
+                            Estimate Line Target:
+                          </span>
+                        </div>
+                        <select
+                          value={it.targetEstimateItemId || "NEW"}
+                          onChange={(e) => updateItem(realIdx, "targetEstimateItemId", e.target.value)}
+                          className="flex-1 h-7 rounded-lg bg-card border border-border px-2 text-xs font-mono text-foreground focus:outline-none truncate"
+                        >
+                          <option value="NEW">+ Create New Estimate Cost Line Item</option>
+                          {existingEstimateItems.length > 0 && (
+                            <optgroup label="Attach to Existing Estimate Cost Line">
+                              {existingEstimateItems.map((estItem) => (
+                                <option key={estItem.id} value={estItem.id}>
+                                  Existing: {estItem.description} ({estItem.category_name || estItem.line_type || "Cost Line"})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+
                       {/* Line Item Description Input */}
                       <div>
                         <Input
@@ -724,6 +1242,57 @@ export function DocumentExtractionModal({
                         </div>
                       </div>
 
+                      {/* Inline Bill Attachment Box */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-950 dark:text-emerald-200">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Paperclip className="size-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <div className="min-w-0 truncate">
+                            <span className="font-semibold text-[11px] block truncate">
+                              Inline Bill Attachment: <span className="font-mono text-foreground">{docName}</span>
+                            </span>
+                            <span className="text-[10px] text-muted-foreground block truncate">
+                              {docMeta.vendor ? `Vendor: ${docMeta.vendor}` : "Auto-extracted invoice"}
+                              {docMeta.docNumber ? ` · Ref: #${docMeta.docNumber}` : ""}
+                              {docMeta.docDate ? ` · ${docMeta.docDate}` : ""}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto flex-wrap">
+                          <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                            {formatMoney(it.total)}
+                          </span>
+                          <label className="flex items-center gap-1.5 cursor-pointer text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 py-0.5 rounded-md border border-emerald-500/30 transition">
+                            <input
+                              type="checkbox"
+                              checked={it.attachAsBill !== false}
+                              onChange={(e) => updateItem(realIdx, "attachAsBill", e.target.checked)}
+                              className="size-3 rounded border-border accent-emerald-500"
+                            />
+                            <span>Attach Inline</span>
+                          </label>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isAttachingDirect}
+                            onClick={() =>
+                              handleDirectAttachBill(
+                                it.targetEstimateItemId !== "NEW" ? (it.targetEstimateItemId as string) : undefined,
+                                it.total,
+                                it.description,
+                                it.spineCategory,
+                                it.subcategory,
+                                it.costCode
+                              )
+                            }
+                            className="h-6 text-[10px] font-mono px-2 bg-emerald-500/20 border-emerald-500/40 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/30 font-bold"
+                            title="Attach this line item directly as an inline bill to estimate"
+                          >
+                            <Paperclip className="size-3 mr-1" /> Attach Now
+                          </Button>
+                        </div>
+                      </div>
+
                       {/* 4. Dedicated AI Audit Note Callout */}
                       {it.auditNote && (
                         <div className="flex items-start gap-2 p-2.5 rounded-xl bg-muted/40 border border-border/80 text-[11px] text-foreground">
@@ -758,33 +1327,47 @@ export function DocumentExtractionModal({
 
         {/* Actions */}
         <div className="flex items-center justify-end gap-3 pt-3 border-t border-border">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={isPosting}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleConfirmPost}
-            disabled={isExtracting || isPosting || items.length === 0}
-            className="brand-gradient text-white font-semibold shadow-md shadow-primary/20"
-          >
-            {isPosting ? (
-              <>
-                <Loader2 className="size-3.5 animate-spin mr-1.5" /> Posting…
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="size-3.5 mr-1.5" />
-                {targetDestination === "project" ? "Confirm & Post to Build Sheet" : "Confirm & Post to Estimate"}
-              </>
-            )}
-          </Button>
+          {docMeta.isRelevant === false && !isExtracting ? (
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+              className="px-6 font-semibold brand-gradient text-white shadow-md shadow-primary/20"
+            >
+              Close
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenChange(false)}
+                disabled={isPosting}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleConfirmPost}
+                disabled={isExtracting || isPosting || items.length === 0}
+                className="brand-gradient text-white font-semibold shadow-md shadow-primary/20"
+              >
+                {isPosting ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin mr-1.5" /> Posting…
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="size-3.5 mr-1.5" />
+                    {targetDestination === "project" ? "Confirm & Post to Build Sheet" : "Confirm & Post to Estimate"}
+                  </>
+                )}
+              </Button>
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>

@@ -16,6 +16,8 @@ import {
   RefreshCw,
   X,
   FileUp,
+  Sparkles,
+  Paperclip,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +38,12 @@ import {
   type UploadProjectOption,
   type DocumentUploadPrompt,
 } from "@/lib/documents.functions";
+import {
+  extractDocumentDataWithGeminiPro,
+  saveStoredExtraction,
+  type ExtractedDocumentData,
+} from "@/lib/document-extraction.functions";
+import { DocumentExtractionModal } from "@/components/document-extraction-modal";
 
 const CATEGORIES: ConstructionDocCategory[] = [
   "Blueprints & Plans",
@@ -93,6 +101,9 @@ export function DocumentUploadCard({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadedDoc, setUploadedDoc] = useState<DealDocumentItem | null>(null);
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [extractedData, setExtractedData] = useState<ExtractedDocumentData | null>(null);
+  const [showExtractionModal, setShowExtractionModal] = useState(false);
 
   // Sync when prompt changes (e.g. when agent selects a project via tool call)
   useEffect(() => {
@@ -188,6 +199,37 @@ export function DocumentUploadCard({
       });
 
       onUploaded?.(res.docItem, selectedProject);
+
+      // Immediately trigger Foreman AI auto-extraction
+      setIsExtracting(true);
+      try {
+        const ext = await extractDocumentDataWithGeminiPro({
+          docName: selectedFile.name,
+          docId: res.docItem.id,
+          docUrl: res.docItem.url,
+          storagePath: res.docItem.storage_path,
+          docCategory: category,
+        });
+        saveStoredExtraction(res.docItem.id, ext, selectedFile.name);
+        setExtractedData(ext);
+
+        if (ext.isRelevant !== false && (ext.items?.length || 0) > 0) {
+          toast.success(
+            `✨ Foreman auto-extracted ${ext.items.length} line items from "${selectedFile.name}"!`,
+            {
+              description: `Total Amount: $${(ext.grandTotal || ext.subtotal || 0).toLocaleString()}`,
+              action: {
+                label: "View Extracted",
+                onClick: () => setShowExtractionModal(true),
+              },
+            }
+          );
+        }
+      } catch (extractErr) {
+        console.warn("[DocumentUploadCard] Auto-extraction error:", extractErr);
+      } finally {
+        setIsExtracting(false);
+      }
     } catch (err: any) {
       toast.error(err instanceof Error ? err.message : "Document upload failed");
     } finally {
@@ -198,6 +240,9 @@ export function DocumentUploadCard({
   const resetUpload = () => {
     setSelectedFile(null);
     setUploadedDoc(null);
+    setExtractedData(null);
+    setIsExtracting(false);
+    setShowExtractionModal(false);
     setUploadProgress(0);
   };
 
@@ -269,6 +314,52 @@ export function DocumentUploadCard({
                 </div>
               </div>
             </div>
+
+            {/* Live Auto-Extraction Status from Foreman AI */}
+            {isExtracting ? (
+              <div className="rounded-xl border border-primary/30 bg-primary/10 p-3.5 flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5 text-primary font-medium min-w-0">
+                  <Loader2 className="size-4 animate-spin text-primary shrink-0" />
+                  <span className="truncate">Foreman AI is auto-extracting financial lines &amp; CSI divisions…</span>
+                </div>
+                <Badge variant="outline" className="text-[10px] font-mono border-primary/40 bg-primary/20 text-primary animate-pulse shrink-0">
+                  Auto-Extracting…
+                </Badge>
+              </div>
+            ) : extractedData ? (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between flex-wrap gap-1.5">
+                  <div className="flex items-center gap-1.5 font-bold text-emerald-600 dark:text-emerald-400">
+                    <Sparkles className="size-4 text-amber-500 shrink-0" />
+                    <span>Foreman AI Auto-Extraction Ready</span>
+                  </div>
+                  <Badge variant="outline" className="text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border-emerald-500/30">
+                    {extractedData.items?.length || 0} Line Items
+                  </Badge>
+                </div>
+                {(extractedData.vendor || extractedData.grandTotal) && (
+                  <div className="text-[11px] text-muted-foreground flex items-center justify-between flex-wrap gap-2 pt-0.5">
+                    {extractedData.vendor && (
+                      <span>Vendor: <strong className="text-foreground">{extractedData.vendor}</strong></span>
+                    )}
+                    {(extractedData.grandTotal || extractedData.subtotal) && (
+                      <span className="font-mono font-bold text-emerald-400 text-xs">
+                        ${(extractedData.grandTotal || extractedData.subtotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setShowExtractionModal(true)}
+                  className="w-full h-8 text-xs font-bold brand-gradient text-white shadow-sm gap-1.5 hover:brightness-110"
+                >
+                  <Sparkles className="size-3.5" />
+                  <span>Review Extracted Lines &amp; Attach to Estimate</span>
+                </Button>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap gap-2 pt-1">
               {uploadedDoc.url && (
@@ -525,6 +616,21 @@ export function DocumentUploadCard({
           </div>
         )}
       </div>
+
+      {/* Document Extraction Modal */}
+      {uploadedDoc && showExtractionModal && (
+        <DocumentExtractionModal
+          open={showExtractionModal}
+          onOpenChange={setShowExtractionModal}
+          docName={uploadedDoc.name}
+          docId={uploadedDoc.id}
+          docUrl={uploadedDoc.url || undefined}
+          storagePath={uploadedDoc.storage_path || undefined}
+          dealId={selectedProject?.deal_id || undefined}
+          projectId={selectedProject?.project_id || undefined}
+          category={category}
+        />
+      )}
     </div>
   );
 }
