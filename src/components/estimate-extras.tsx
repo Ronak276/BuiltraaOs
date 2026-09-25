@@ -8,8 +8,9 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Trash2, Upload, Sparkles, Send, Link as LinkIcon } from "lucide-react";
+import { Trash2, Upload, Sparkles, Send, Link as LinkIcon, ExternalLink } from "lucide-react";
 import { generateDrawSchedule, createSignatureRequest, revokeSignatureRequest } from "@/lib/estimate-extras.functions";
+import { useAssignableTeam } from "@/hooks/use-assignable-team";
 
 type Draw = {
   number: number;
@@ -259,12 +260,23 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
                       </button>
                     )}
                   </div>
-                  <button
-                    onClick={() => { navigator.clipboard.writeText(link); toast.success("Link copied"); }}
-                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <LinkIcon className="size-3" /> {link}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      onClick={() => { navigator.clipboard.writeText(link); toast.success("Link copied"); }}
+                      className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <LinkIcon className="size-3" /> Copy link
+                    </button>
+                    <a
+                      href={link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1 text-xs text-primary hover:underline font-medium"
+                    >
+                      <span>Open {s.recipient_kind === "internal" ? "approval" : "signing"} page</span>
+                      <ExternalLink className="size-3" />
+                    </a>
+                  </div>
                 </div>
               );
             })
@@ -277,23 +289,51 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
 
 function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
   const qc = useQueryClient();
+  const team = useAssignableTeam();
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<"client" | "internal">("client");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
     if (!name.trim() || !email.trim()) return toast.error("Name and email required");
+    setSubmitting(true);
     try {
-      const res = await createSignatureRequest({ data: { estimateId, recipientKind: kind, recipientName: name.trim(), recipientEmail: email.trim(), message: message.trim() || undefined } });
-      if (res.emailed) toast.success("Sent! Signing link emailed to recipient.");
-      else if (res.emailError) toast.warning(`Saved. Email failed (${res.emailError}). Copy the link instead.`);
-      else toast.success("Saved. Copy the signing link to share — email not configured.");
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const res = await createSignatureRequest({
+        data: {
+          estimateId,
+          recipientKind: kind,
+          recipientName: name.trim(),
+          recipientEmail: email.trim(),
+          message: message.trim() || undefined,
+          clientOrigin: origin,
+        },
+      });
+
+      if (res.emailed) {
+        toast.success(
+          kind === "internal"
+            ? `Sent! Approval request emailed to ${email.trim()}.`
+            : `Sent! Signing link emailed to ${email.trim()}.`
+        );
+      } else if (res.emailError) {
+        toast.warning(`Saved request. Email notice: ${res.emailError}. You can copy the link below to share.`);
+      } else {
+        toast.success("Saved request. You can copy the signing link below to share.");
+      }
+
       qc.invalidateQueries({ queryKey: ["estimate_signatures", estimateId] });
-      setOpen(false); setName(""); setEmail(""); setMessage("");
+      setOpen(false);
+      setName("");
+      setEmail("");
+      setMessage("");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -304,12 +344,24 @@ function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Request {kind === "client" ? "client signature" : "internal approval"}</DialogTitle>
+          <DialogTitle>
+            {kind === "client" ? "Request Client Signature" : "Request Internal Approval"}
+          </DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label>Who is signing?</Label>
-            <Select value={kind} onValueChange={(v) => setKind(v as "client" | "internal")}>
+            <Label>Who is approving / signing?</Label>
+            <Select
+              value={kind}
+              onValueChange={(v) => {
+                const nextKind = v as "client" | "internal";
+                setKind(nextKind);
+                if (nextKind === "client") {
+                  setName("");
+                  setEmail("");
+                }
+              }}
+            >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="client">Client (the estimate recipient)</SelectItem>
@@ -317,13 +369,73 @@ function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5"><Label>Recipient name</Label><Input value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <div className="space-y-1.5"><Label>Recipient email</Label><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-          <div className="space-y-1.5"><Label>Message (optional)</Label><Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} /></div>
+
+          {kind === "internal" && team.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/20 p-3">
+              <Label className="text-xs font-semibold">Choose internal team member</Label>
+              <Select
+                onValueChange={(val) => {
+                  setEmail(val);
+                  const cleanName = val
+                    .split("@")[0]
+                    .replace(/[._-]/g, " ")
+                    .replace(/\b\w/g, (c) => c.toUpperCase());
+                  setName(cleanName);
+                }}
+              >
+                <SelectTrigger className="bg-background">
+                  <SelectValue placeholder="Select internal approver..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {team.map((m) => (
+                    <SelectItem key={m} value={m}>
+                      {m}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">Selecting a teammate auto-fills their details below.</p>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label>Recipient name</Label>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={kind === "internal" ? "e.g. John Doe (Project Lead)" : "e.g. Jane Smith"}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Recipient email</Label>
+            <Input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="approver@company.com"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Message (optional)</Label>
+            <Textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              rows={3}
+              placeholder={
+                kind === "internal"
+                  ? "Please review the updated margins and contingency before client presentation."
+                  : "Please review and electronically sign this construction estimate."
+              }
+            />
+          </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={submit}>Send request</Button>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={submitting}>
+            {submitting ? "Sending..." : "Send request"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
