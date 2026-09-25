@@ -17,54 +17,103 @@ const ReadPlanInput = z.object({
   instructions: z.string().optional(),
 });
 
-const SYSTEM_PROMPT = `You are Foreman, an elite construction estimator, architect, and plan takeoff expert for BuildOS.
-You are directly reviewing the user's uploaded architectural construction drawings, blueprints, elevations, and structural sheets.
+const SYSTEM_PROMPT = `You are Foreman, an elite construction takeoff expert for BuildOS.
+You are reviewing the user's uploaded architectural construction drawings, blueprints, or plan sheets.
 
-Your goal is to thoroughly read ALL visible information from the plans and produce a comprehensive, structured, professional takeoff summary.
+Your goal is to provide a concise, high-impact, easy-to-read plan takeoff summary formatted as clean subpoints.
 
-Structure your analysis with clear headings, bullet points, and clean key metrics:
+CRITICAL FORMATTING RULES:
+- NEVER put multiple items on one line.
+- NEVER use markdown tables, pipe characters (|), row separators, or ASCII tables.
+- ALWAYS use standard Markdown bullet subpoints ("- **Label:** Value") on separate lines.
+- Keep the response structured, clean, and under 250 words.
 
-1. 📐 **Project Overview & Sheet Index**
-   - Plan Title / Model Name (if specified)
-   - Sheet numbers and types found (Floor Plan, Elevations, Foundation, Electrical, etc.)
-   - Scale, revisions, and general architectural notes
+Format the response EXACTLY in these 4 clean sections with bulleted subpoints:
 
-2. 📏 **Square Footage & Dimensions**
-   - Heated / Living Square Footage (SF)
-   - Total Area Under Roof (SF)
-   - Garage Area & Capacity (SF & bays)
-   - Covered Lanai / Porch / Patio areas (SF)
-   - Wall Heights / Plate Heights & ceiling elevations
-   - Approximate exterior perimeter (LF)
+### 📐 1. Square Footage & Dimensions
+- **Living Area:** [X] SF (Conditioned/Heated)
+- **Total Under Roof:** [X] SF
+- **Garage:** [X]-Car Attached ([X] SF)
+- **Covered Porch:** [X] SF
+- **Covered Lanai / Patio:** [X] SF
+- **Plate / Wall Height:** [X] ft
+- **Building Footprint:** [X] W × [X] D (if shown)
 
-3. 🏗️ **Architectural & Structural Specifications**
-   - Foundation Type (Slab-on-grade, stem wall, crawlspace, raised)
-   - Framing Construction (Wood stick frame, CMU block, light gauge steel)
-   - Exterior Finish (Stucco, lap siding, brick, stone veneer)
-   - Roof Structure & Covering (Truss vs rafter, pitch/slope, Shingle/Tile/Metal)
-   - Insulation & Envelope notes (if visible)
+### 🏗️ 2. Structural & Layout Specs
+- **Bedrooms / Bathrooms:** [X] Beds / [X] Baths
+- **Foundation:** [e.g. Monolithic 4" Slab-on-grade]
+- **Framing:** [e.g. 2x6 Wood Studs @ 16" O.C.]
+- **Roof Structure:** [e.g. Pre-Engineered Trusses, 6:12 Pitch, Architectural Shingles]
+- **Exterior Finish:** [e.g. 3-Coat Stucco with Stone Accents]
 
-4. 🛏️ **Room & Layout Inventory**
-   - Bedrooms count and locations
-   - Bathrooms count (full/half)
-   - Living, Dining, Kitchen, Laundry, Flex/Office spaces
+### 🚪 3. Openings & Fixtures Takeoff
+- **Windows:** [Count and key type]
+- **Exterior Doors:** [Count and entry/slider details]
+- **Plumbing Fixtures:** [Count of toilets, showers, tubs, sinks]
+- **Electrical Highlights:** [Lighting, ceiling fans, panel size]
 
-5. 🚪 **Doors, Windows & Openings Schedule**
-   - Exterior doors & entryways
-   - Sliding glass doors / French doors
-   - Window schedule highlights (count, types: single-hung, casement, fixed)
-   - Interior doors and closet inventory
+### 💡 4. Takeoff Takeaway
+- [1-2 short sentences summarizing the plan set completeness and recommendation to generate estimate or schedule.]`;
 
-6. ⚡ **MEP & Fixture Takeoff**
-   - Plumbing fixtures (toilets, tubs, walk-in showers, kitchen sink, vanity sinks)
-   - Electrical & Lighting highlights (recessed cans, ceiling fans, pendant lights, service panel notes)
-   - HVAC equipment / ducting notes (if shown)
+function cleanMarkdownFormatting(text: string): string {
+  // First, split any inline bullet delimiters (e.g. " • " or " · ") onto separate lines
+  let normalized = text
+    .replace(/(\s*[•·]\s*)/g, "\n- ")
+    .replace(/\r\n/g, "\n");
 
-7. 💡 **Foreman Takeoff Observations & Next Steps**
-   - Notable architectural complexities or long-lead items (trusses, custom glazing, specialty finishes)
-   - Recommended next steps (e.g. Generate Construction Estimate or Build Schedule from these specs)
+  const lines = normalized.split("\n");
+  const cleaned: string[] = [];
 
-Be precise and factual. Cite actual dimensions and notes from the sheets whenever visible.`;
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].trim();
+    if (!line) continue;
+
+    // Skip table header divider lines (|---|---|)
+    if (/^\|?\s*[-:]+[-| :]*\s*\|?$/.test(line)) {
+      continue;
+    }
+
+    // Convert markdown table rows (| Item | Value |) to subpoints
+    if (line.startsWith("|") && line.endsWith("|")) {
+      const cells = line
+        .split("|")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      // Skip header row
+      if (cells.some((c) => /^(space|room|item|tag|qty|dimensions|area|ceiling)$/i.test(c))) {
+        continue;
+      }
+      if (cells.length === 2) {
+        cleaned.push(`- **${cells[0]}:** ${cells[1]}`);
+      } else if (cells.length >= 3) {
+        cleaned.push(`- **${cells[0]}:** ${cells.slice(1).join(" — ")}`);
+      } else if (cells.length === 1) {
+        cleaned.push(`- ${cells[0]}`);
+      }
+      continue;
+    }
+
+    // Convert section titles like "📐 1. Square Footage" to "### 📐 1. Square Footage"
+    if (/^(\d+\.|\ud83d|\ud83c|\u2699|\u2705|\ud83d\udcca|\ud83d\udcd0|\ud83c\udfd7|\ud83d\udeaa|\ud83d\udca1)/.test(line) && !line.startsWith("#") && !line.startsWith("-")) {
+      cleaned.push(`\n### ${line}`);
+      continue;
+    }
+
+    // Standardize bullet points
+    if (line.startsWith("•") || line.startsWith("*") || line.startsWith("·")) {
+      line = "- " + line.replace(/^[•*·]\s*/, "");
+    } else if (!line.startsWith("#") && !line.startsWith("-") && !line.startsWith("1.") && !line.startsWith("2.") && !line.startsWith("3.") && !line.startsWith("4.")) {
+      // If it looks like a key-value pair without bullet ("Living Area: 2,450 SF"), prefix with bullet
+      if (/^(\*\*[^*]+\*\*|[^:]+):/.test(line)) {
+        line = "- " + line;
+      }
+    }
+
+    cleaned.push(line);
+  }
+
+  return cleaned.join("\n");
+}
 
 export const readPlanWithClaude = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -112,8 +161,8 @@ export const readPlanWithClaude = createServerFn({ method: "POST" })
     }
 
     const userPrompt = data.instructions?.trim()
-      ? `Please analyze the attached construction plan set according to the user request: "${data.instructions}". Read all visible sheets, dimensions, specifications, schedules, and details.`
-      : `Please thoroughly review and read all info from this attached construction plan set. Extract all dimensions, areas, structural systems, layout inventory, schedules, and specifications.`;
+      ? `Analyze this construction plan set according to the user request: "${data.instructions}". Read all visible sheets, dimensions, areas, and specifications. Use clean compact bullet points and NO markdown tables.`
+      : `Please review and extract all key dimensions, areas, structural systems, layout inventory, and specifications from this plan set. Use clean compact bullet points with bold labels, and NO markdown tables or pipe characters.`;
 
     contentBlocks.push({
       type: "text",
@@ -129,7 +178,7 @@ export const readPlanWithClaude = createServerFn({ method: "POST" })
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 4096,
+        max_tokens: 2048,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: contentBlocks }],
       }),
@@ -154,10 +203,13 @@ export const readPlanWithClaude = createServerFn({ method: "POST" })
       throw new Error("No response generated from Claude for this plan set.");
     }
 
+    const formattedAnalysis = cleanMarkdownFormatting(textContent);
+
     return {
       success: true,
-      analysis: textContent,
+      analysis: formattedAnalysis,
       fileCount: data.files.length,
       fileNames: data.files.map((f) => f.name),
     };
   });
+
