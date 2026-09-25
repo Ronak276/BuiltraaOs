@@ -43,10 +43,14 @@ PORTFOLIO ANALYST: You are also the account's project manager, head of finance, 
 - Be precise with numbers and always state the source ("from the Aug 12 estimate", "from the construction schedule"). If a record doesn't exist yet (no estimate, no schedule), say so plainly instead of estimating.
 - Keep data answers short and readable: a one-line headline, then a few plain bullets. Never a table.
 
-DOCUMENT UPLOADS: When the user asks to upload a document, file, plan, blueprint, drawing, invoice, bill, permit, or contract (e.g. "I want to upload a document", "upload a file", "add a plan"):
+DOCUMENT UPLOADS: When the user asks to upload a document, file, invoice, bill, permit, or contract to a project/deal:
 1. If the user did not specify which project/deal, call prompt_document_upload without a project_id. The tool will return their active projects and deals.
 2. Present the projects as a simple numbered list, one per line (e.g. 1. 1194 W Harriet St: feasibility) and tell them they can select one from the card below or reply with the number.
 3. If the user mentions a specific project/deal (or when they reply with their selection), call prompt_document_upload with that project_id or project_name. Confirm in one short line that they can drop or browse their file in the upload card below.
+
+PLAN READING & TAKEOFF: When the user asks to read a plan, analyze blueprints, do a plan takeoff, or upload drawings/plans to extract info (e.g. "I want to read a plan", "read plan", "analyze plan", "extract plan info"):
+- Call prompt_plan_reader to open the interactive Plan Reader card.
+- Confirm in one short line that they can upload or drop their architectural plan sheets (PDF, PNG, JPG) below and Claude will read and extract all dimensions, areas, structural systems, schedules, and specs.
 
 REPORTS: After any substantive answer — anything with data, numbers, a task list or an analysis — end with one short closing line offering the PDF, e.g. "Want this as a PDF? Tap Download PDF below." Do not offer it after a one-word acknowledgement, a clarifying question, or an order-flow step.
 
@@ -315,6 +319,17 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "prompt_plan_reader",
+    description:
+      "Initiate plan reading / takeoff flow. Prompts the user to upload construction plan sheets or blueprints (PDF, PNG, JPG) to be read and analyzed directly by Claude AI.",
+    input_schema: {
+      type: "object",
+      properties: {
+        notes: { type: "string", description: "Optional specific instructions or focus area." },
+      },
+    },
+  },
   ...ANALYTICS_TOOLS,
 ];
 
@@ -577,9 +592,26 @@ export const Route = createFileRoute("/api/foreman")({
           const lastUserMsg = [...(body.messages ?? [])].reverse().find((m) => m.role === "user");
           const rawText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content : "";
 
+          // Fallback plan reader handling
+          const isReadPlanIntent =
+            /\b(read|analyze|extract|review|parse)\s+(a\s+)?(plan|blueprint|drawing|sheet|takeoff)\b/i.test(rawText) ||
+            /\b(read\s+plan|plan\s+reader|read\s+blueprint)\b/i.test(rawText) ||
+            /^read\s+plan/i.test(rawText.trim());
+
+          if (isReadPlanIntent) {
+            return Response.json({
+              text: "Please upload your architectural plan set or blueprints below and Claude will read and extract all details.",
+              created_deal_id: null,
+              queued_feasibility_deal_id: null,
+              draft_order_id: null,
+              confirmed_order_id: null,
+              plan_reader_prompt: true,
+            });
+          }
+
           // Fallback document upload handling when Claude API key is not configured
           const isDocUploadIntent =
-            /\b(upload|add|attach|store)\s+(a\s+)?(document|file|plan|blueprint|drawing|pdf|invoice|bill|receipt|contract|permit)\b/i.test(rawText) ||
+            /\b(upload|add|attach|store)\s+(a\s+)?(document|file|invoice|bill|receipt|contract|permit)\b/i.test(rawText) ||
             /\b(document\s+upload|upload\s+doc|upload\s+document)\b/i.test(rawText) ||
             /^upload(\s+to\s+.*)?$/i.test(rawText.trim());
 
@@ -766,6 +798,7 @@ export const Route = createFileRoute("/api/foreman")({
         let createdEstimateId: string | null = null;
         let justCreatedDealId: string | null = null;
         let documentUploadPrompt: any = null;
+        let planReaderPrompt = false;
         let finalText = "";
 
         for (let i = 0; i < 10; i++) {
@@ -1177,6 +1210,9 @@ export const Route = createFileRoute("/api/foreman")({
                   selected_project_id: matchedId,
                   selected_project: matchedId ? projectOptions.find((p) => p.id === matchedId)?.name : null,
                 };
+              } else if (block.name === "prompt_plan_reader") {
+                planReaderPrompt = true;
+                out = { ok: true, message: "Plan reader prompt activated for user" };
               } else if (ANALYTICS_TOOL_NAMES.has(block.name!)) {
                 out = await runAnalyticsTool(block.name!, block.input, supabase);
               } else {
@@ -1210,6 +1246,7 @@ export const Route = createFileRoute("/api/foreman")({
           confirmed_order_id: lastConfirmedOrderId,
           created_estimate_id: createdEstimateId,
           document_upload_prompt: documentUploadPrompt,
+          plan_reader_prompt: planReaderPrompt,
         });
       },
     },

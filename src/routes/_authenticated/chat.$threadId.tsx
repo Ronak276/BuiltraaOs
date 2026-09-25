@@ -12,6 +12,7 @@ import { useIsHomeowner } from "@/hooks/use-user-type";
 import { exportChatAnswerToPdf } from "@/lib/chat-report-export";
 import { runFeasibilityStream } from "@/lib/feasibility-client";
 import { DocumentUploadCard } from "@/components/document-upload-card";
+import { PlanReaderCard } from "@/components/plan-reader-card";
 import type { DocumentUploadPrompt } from "@/lib/documents.functions";
 
 function isReportableAnswer(text: string) {
@@ -57,6 +58,7 @@ type Msg = {
   role: "user" | "assistant";
   content: string;
   uploadPrompt?: DocumentUploadPrompt;
+  planReaderPrompt?: boolean;
 };
 
 function ChatPage() {
@@ -196,7 +198,13 @@ function ChatInner({ threadId }: { threadId: string }) {
         created_deal_id?: string | null;
         queued_feasibility_deal_id?: string | null;
         document_upload_prompt?: DocumentUploadPrompt | null;
+        plan_reader_prompt?: boolean | null;
       };
+      const isReadPlanDirect =
+        /\b(read|analyze|extract|review)\s+(a\s+)?(plan|blueprint|drawing|sheet)\b/i.test(text) ||
+        /\b(read\s+plan|plan\s+reader|read\s+blueprint)\b/i.test(text) ||
+        /^read\s+plan/i.test(text.trim());
+
       const aText = data.text || "Done.";
       setMessages((m) => [
         ...m,
@@ -205,6 +213,7 @@ function ChatInner({ threadId }: { threadId: string }) {
           role: "assistant",
           content: aText,
           uploadPrompt: data.document_upload_prompt ?? undefined,
+          planReaderPrompt: data.plan_reader_prompt || isReadPlanDirect || undefined,
         },
       ]);
       void persist("assistant", aText);
@@ -384,6 +393,34 @@ function ChatInner({ threadId }: { threadId: string }) {
                 ) : (
                   <div className="space-y-2">
                     <ChatMarkdown content={m.content} />
+                    {m.planReaderPrompt && (
+                      <div className="pt-2 max-w-xl">
+                        <PlanReaderCard
+                          onDismiss={() => {
+                            setMessages((prev) =>
+                              prev.map((msg) =>
+                                msg.id === m.id ? { ...msg, planReaderPrompt: false } : msg
+                              )
+                            );
+                          }}
+                          onAnalyzed={(analysis, fileNames) => {
+                            const fileHeader = fileNames.length > 0 ? `📑 **Plan Analysis (${fileNames.join(", ")})**\n\n` : "";
+                            const fullText = `${fileHeader}${analysis}`;
+                            setMessages((prev) => [
+                              ...prev.map((msg) =>
+                                msg.id === m.id ? { ...msg, planReaderPrompt: false } : msg
+                              ),
+                              {
+                                id: crypto.randomUUID(),
+                                role: "assistant",
+                                content: fullText,
+                              },
+                            ]);
+                            void persist("assistant", fullText);
+                          }}
+                        />
+                      </div>
+                    )}
                     {m.uploadPrompt && (
                       <div className="pt-2 max-w-xl">
                         <DocumentUploadCard

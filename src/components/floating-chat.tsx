@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MessageSquare, X, Send, ShoppingCart, CheckCircle2, Sparkles, Building2, Calculator, GitCompare, FileDown, Paperclip, Upload, RefreshCw, Plus } from "lucide-react";
+import { MessageSquare, X, Send, ShoppingCart, CheckCircle2, Sparkles, Building2, Calculator, GitCompare, FileDown, Paperclip, Upload, RefreshCw, Plus, FileSearch } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { usePageContext } from "@/lib/page-context";
 import { useQueryClient } from "@tanstack/react-query";
@@ -17,6 +17,7 @@ import { getStripeEnvironment } from "@/lib/stripe";
 import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
 import { exportChatAnswerToPdf } from "@/lib/chat-report-export";
 import { DocumentUploadCard } from "@/components/document-upload-card";
+import { PlanReaderCard } from "@/components/plan-reader-card";
 import type { DocumentUploadPrompt } from "@/lib/documents.functions";
 
 
@@ -40,6 +41,7 @@ type Msg = {
   draftCard?: OrderDraftCard;
   confirmedCard?: OrderConfirmedCard;
   uploadPrompt?: DocumentUploadPrompt;
+  planReaderPrompt?: boolean;
 };
 
 export type OrderContext = {
@@ -379,6 +381,7 @@ export function FloatingChat() {
         draft_order_id: string | null;
         confirmed_order_id: string | null;
         document_upload_prompt?: DocumentUploadPrompt | null;
+        plan_reader_prompt?: boolean | null;
       };
 
       let dealCard: DealCard | undefined;
@@ -423,6 +426,11 @@ export function FloatingChat() {
         setOrderContext(null);
       }
 
+      const isReadPlanDirect =
+        /\b(read|analyze|extract|review)\s+(a\s+)?(plan|blueprint|drawing|sheet)\b/i.test(text) ||
+        /\b(read\s+plan|plan\s+reader|read\s+blueprint)\b/i.test(text) ||
+        /^read\s+plan/i.test(text.trim());
+
       const assistantText = data.text || (draftCard ? "Here's your order summary." : "Done.");
       setMessages((m) => [
         ...m,
@@ -434,6 +442,7 @@ export function FloatingChat() {
           draftCard,
           confirmedCard,
           uploadPrompt: data.document_upload_prompt ?? undefined,
+          planReaderPrompt: data.plan_reader_prompt || isReadPlanDirect || undefined,
         },
       ]);
       if (threadId) void persistChatMessage(threadId, "assistant", assistantText);
@@ -678,6 +687,33 @@ export function FloatingChat() {
                         </div>
                       </div>
                     )}
+                    {m.planReaderPrompt && (
+                      <PlanReaderCard
+                        compact
+                        onDismiss={() => {
+                          setMessages((prev) =>
+                            prev.map((msg) =>
+                              msg.id === m.id ? { ...msg, planReaderPrompt: false } : msg
+                            )
+                          );
+                        }}
+                        onAnalyzed={(analysis, fileNames) => {
+                          const fileHeader = fileNames.length > 0 ? `📑 **Plan Analysis (${fileNames.join(", ")})**\n\n` : "";
+                          const fullText = `${fileHeader}${analysis}`;
+                          setMessages((prev) => [
+                            ...prev.map((msg) =>
+                              msg.id === m.id ? { ...msg, planReaderPrompt: false } : msg
+                            ),
+                            {
+                              id: crypto.randomUUID(),
+                              role: "assistant",
+                              text: fullText,
+                            },
+                          ]);
+                          if (threadId) void persistChatMessage(threadId, "assistant", fullText);
+                        }}
+                      />
+                    )}
                     {m.uploadPrompt && (
                       <DocumentUploadCard
                         prompt={m.uploadPrompt}
@@ -808,6 +844,12 @@ const FOREMAN_SUGGESTIONS: { icon: typeof Building2; title: string; description:
     description: "To any project or deal vault",
     prompt: "I want to upload a document to a project",
   },
+  {
+    icon: FileSearch,
+    title: "Read Plan",
+    description: "Upload plans & extract all info",
+    prompt: "I want to read a plan — please upload and extract all info",
+  },
 ];
 
 export function ForemanWelcome({
@@ -844,7 +886,7 @@ export function ForemanWelcome({
         className={
           compact
             ? "grid grid-cols-2 gap-2"
-            : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+            : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
         }
       >
         {FOREMAN_SUGGESTIONS.map((s) => {
