@@ -1320,9 +1320,39 @@ export async function attachDocumentAsInlineBillToEstimate({
     console.warn("[attachDocumentAsInlineBillToEstimate] Supabase bill insert warning:", e);
   }
 
-  // 3. Ensure document is preserved in the deal's Document Vault
+  // 3. Ensure document is preserved in the deal's Document Vault & marked relevant/attached
   if (dealId && docName) {
     try {
+      const attachedExtractionData: ExtractedDocumentData = {
+        isRelevant: true,
+        vendor: vendor || null,
+        docNumber: docNumber || null,
+        docDate: docDate || null,
+        grandTotal: amount,
+        subtotal: amount,
+        detectedType: "VENDOR_INVOICE",
+        items: [
+          {
+            id: `ext_bill_${billId}`,
+            description: newItemDescription || docName,
+            total: amount,
+            quantity: 1,
+            unit: "ls",
+            unitCost: amount,
+            confidence: 1.0,
+            needsReview: false,
+            isExcluded: false,
+            pageNum: 1,
+            attachAsBill: true,
+          } as any,
+        ],
+        source: "buildos-bill-attachment",
+      };
+
+      // Overwrite any stale "isRelevant: false" cache
+      saveStoredExtraction(docName, attachedExtractionData);
+      if (storagePath) saveStoredExtraction(storagePath, attachedExtractionData);
+
       const { data: deal } = await supabase
         .from("deals")
         .select("documents")
@@ -1347,24 +1377,42 @@ export async function attachDocumentAsInlineBillToEstimate({
         size_bytes: null,
         created_at: new Date().toISOString(),
         url: docUrl || null,
+        folder: "Bills & Invoices",
+        category: "Vendor Invoice",
+        amount,
+        vendor: vendor || null,
+        extracted_data: attachedExtractionData,
       };
 
+      let nextDocs: any[];
       if (!hasMatch) {
-        const nextDocs = [docRecord, ...existingDocs];
-        await supabase
-          .from("deals")
-          .update({ documents: nextDocs as never })
-          .eq("id", dealId);
+        nextDocs = [docRecord, ...existingDocs];
+      } else {
+        nextDocs = existingDocs.map((d: any) =>
+          d.name === docName || (storagePath && (d.storage_path === storagePath || d.path === storagePath))
+            ? { ...d, ...docRecord, id: d.id }
+            : d
+        );
       }
+
+      await supabase
+        .from("deals")
+        .update({ documents: nextDocs as never })
+        .eq("id", dealId);
 
       if (typeof window !== "undefined") {
         try {
           const raw = localStorage.getItem(`deal_documents_vault_${dealId}`);
           const localList = raw ? JSON.parse(raw) : [];
-          if (!localList.some((d: any) => d.name === docName)) {
+          const matchIdx = localList.findIndex(
+            (d: any) => d.name === docName || (storagePath && (d.storage_path === storagePath || d.path === storagePath))
+          );
+          if (matchIdx >= 0) {
+            localList[matchIdx] = { ...localList[matchIdx], ...docRecord, id: localList[matchIdx].id };
+          } else {
             localList.unshift(docRecord);
-            localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(localList));
           }
+          localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(localList));
         } catch {}
       }
     } catch (e) {

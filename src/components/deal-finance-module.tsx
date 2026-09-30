@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   CircleDollarSign,
@@ -87,6 +87,9 @@ export function DealFinanceModule({
   underwriting: externalUw,
 }: DealFinanceModuleProps) {
   const [internalStrategy, setInternalStrategy] = useState<string>(parentStrategyKey);
+  useEffect(() => {
+    setInternalStrategy(parentStrategyKey);
+  }, [parentStrategyKey]);
   const activeStrategyKey = onSelectStrategy ? parentStrategyKey : internalStrategy;
 
   const handleStrategyChange = (newKey: string) => {
@@ -110,6 +113,7 @@ export function DealFinanceModule({
     arvEstimate: arvEstimate ?? deal.arv_estimate ?? null,
     strategyKey: activeStrategyKey,
     landOverride,
+    dealPurchasePrice: (deal as any)?.purchase_price ?? null,
   });
 
   const uw = externalUw ?? internalUw;
@@ -128,19 +132,30 @@ export function DealFinanceModule({
   // Derive exact figures matching Acceptance Criteria
   const roll = estimateFacts?.roll;
   const actualCost = roll?.actual ?? 0;
-  // If estimate has costToComplete roll, use it directly; otherwise fallback to projected construction minus actual
-  const costToComplete =
-    roll?.costToComplete !== undefined
-      ? roll.costToComplete
-      : Math.max(0, uw.constructionTotal - actualCost);
-  const projectedFinalCost =
-    roll?.projectedCost && roll.projectedCost > 0
-      ? roll.projectedCost
-      : uw.constructionTotal;
+
+  // Has a real estimate with priced line items been created?
+  const hasLiveEstimate =
+    (estimateFacts?.hard ?? 0) > 0 ||
+    (estimateFacts?.soft ?? 0) > 0 ||
+    (roll?.estimated ?? 0) > 0 ||
+    !!(estimateFacts as any)?.hasPricedItems;
+
+  const baselineBudget =
+    uw.constructionTotal > 0 ? uw.constructionTotal : uw.hard + uw.soft + uw.contingency;
+
   const originalBudget =
-    roll?.estimated && roll.estimated > 0
-      ? roll.estimated
-      : uw.hard + uw.soft + uw.contingency;
+    hasLiveEstimate && (roll?.estimated ?? 0) > 0 ? roll!.estimated : baselineBudget;
+
+  const costToComplete =
+    hasLiveEstimate && roll && (roll.costToComplete > 0 || roll.actual > 0)
+      ? roll.costToComplete
+      : Math.max(0, baselineBudget - actualCost);
+
+  const projectedFinalCost =
+    hasLiveEstimate && roll && roll.projectedCost > 0
+      ? roll.projectedCost
+      : (baselineBudget > 0 ? baselineBudget : originalBudget);
+
   const variance = projectedFinalCost - originalBudget;
 
   // Monthly Cash Flow projection (clean, no complicated charts)
@@ -389,22 +404,43 @@ export function DealFinanceModule({
             <span className="text-xs font-mono uppercase tracking-wider text-muted-foreground font-semibold">
               Projected Net Margin
             </span>
-            <span className="size-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <span
+              className={`size-8 rounded-xl flex items-center justify-center ${
+                uw.arv > 0 && uw.margin >= 0
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "bg-muted text-muted-foreground"
+              }`}
+            >
               <TrendingUp className="size-4" />
             </span>
           </div>
           <div className="mt-3">
             <div className="text-2xl lg:text-3xl font-display font-extrabold tabular-nums text-foreground">
-              {uw.margin.toFixed(1)}%
+              {uw.arv > 0 ? `${uw.margin.toFixed(1)}%` : "—"}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              Net Profit: <strong className="text-emerald-600 dark:text-emerald-400 font-mono">{money(uw.profit)}</strong>
+              {uw.arv > 0 ? (
+                <>
+                  Net Profit:{" "}
+                  <strong
+                    className={`font-mono ${
+                      uw.profit >= 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400"
+                    }`}
+                  >
+                    {money(uw.profit)}
+                  </strong>
+                </>
+              ) : (
+                <span className="text-muted-foreground/80 italic">Set ARV in Underwriting to calculate</span>
+              )}
             </p>
           </div>
           <div className="mt-3 pt-3 border-t border-border/60 flex items-center justify-between text-[11px] text-muted-foreground">
             <span>Return on Cost (ROC)</span>
             <span className="font-semibold font-mono text-foreground">
-              {uw.roi.toFixed(1)}%
+              {uw.arv > 0 ? `${uw.roi.toFixed(1)}%` : "—"}
             </span>
           </div>
         </div>
@@ -439,7 +475,7 @@ export function DealFinanceModule({
       </section>
 
       {/* SOURCE CLICK-THROUGH BANNER */}
-      {estimateFacts?.estimateId ? (
+      {hasLiveEstimate && estimateFacts?.estimateId ? (
         <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-3">
             <div className="size-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -450,7 +486,7 @@ export function DealFinanceModule({
                 <span>Linked Estimate Source:</span>
                 <span className="font-bold text-primary">"{estimateFacts.name}"</span>
                 <Badge variant="secondary" className="text-[10px] font-mono py-0 px-1.5 h-4">
-                  {estimateFacts.livingSf > 0 ? `${estimateFacts.livingSf.toLocaleString()} SF` : "Modeled"}
+                  {estimateFacts.livingSf > 0 ? `${estimateFacts.livingSf.toLocaleString()} SF` : "Priced Lines"}
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
@@ -468,11 +504,25 @@ export function DealFinanceModule({
           </Link>
         </div>
       ) : (
-        <div className="rounded-2xl border border-border bg-muted/20 p-4 flex items-center gap-3 text-xs text-muted-foreground">
-          <Info className="size-4 text-muted-foreground shrink-0" />
-          <span>
-            No estimate is linked yet. Construction numbers currently reflect the {currentPreset.label} underwriting model (${currentPreset.hardPerSf}/SF hard + {(currentPreset.softPct * 100).toFixed(0)}% soft).
-          </span>
+        <div className="rounded-2xl border border-border bg-muted/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-muted-foreground">
+          <div className="flex items-center gap-3">
+            <Info className="size-4 text-muted-foreground shrink-0" />
+            <span>
+              {estimateFacts?.estimateId
+                ? `Linked estimate "${estimateFacts.name}" has no priced items yet. Construction numbers currently reflect the ${currentPreset.label} underwriting baseline (${money(uw.constructionTotal)}).`
+                : `No estimate is linked yet. Construction numbers currently reflect the ${currentPreset.label} underwriting model (${money(uw.constructionTotal)}).`}
+            </span>
+          </div>
+          {estimateFacts?.estimateId && (
+            <Link
+              to="/estimates/$estimateId"
+              params={{ estimateId: estimateFacts.estimateId }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-lg border border-border bg-background text-foreground text-xs font-medium hover:bg-accent transition shrink-0"
+            >
+              <span>Add Items to Estimate</span>
+              <ArrowUpRight className="size-3" />
+            </Link>
+          )}
         </div>
       )}
 
@@ -514,23 +564,23 @@ export function DealFinanceModule({
                   <span>Hard Construction Costs</span>
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(estimateFacts?.hard ?? uw.hard)}
+                  {money(hasLiveEstimate && (estimateFacts?.hard ?? 0) > 0 ? estimateFacts!.hard : uw.hard)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(roll ? Math.round(roll.actual * (uw.hard / (uw.hard + uw.soft || 1))) : 0)}
+                  {money(hasLiveEstimate && roll ? Math.round(roll.actual * (uw.hard / (uw.hard + uw.soft || 1))) : 0)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400">
                   {money(
-                    roll
+                    hasLiveEstimate && roll && (roll.costToComplete > 0 || roll.actual > 0)
                       ? Math.round(roll.costToComplete * (uw.hard / (uw.hard + uw.soft || 1)))
-                      : uw.hard
+                      : (hasLiveEstimate && (estimateFacts?.hard ?? 0) > 0 ? estimateFacts!.hard : uw.hard)
                   )}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-foreground">
-                  {money(estimateFacts?.projectedHard ?? uw.hard)}
+                  {money(hasLiveEstimate && (estimateFacts?.projectedHard ?? 0) > 0 ? estimateFacts!.projectedHard : uw.hard)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money((estimateFacts?.projectedHard ?? uw.hard) - (estimateFacts?.hard ?? uw.hard))}
+                  {money((hasLiveEstimate && (estimateFacts?.projectedHard ?? 0) > 0 ? estimateFacts!.projectedHard : uw.hard) - (hasLiveEstimate && (estimateFacts?.hard ?? 0) > 0 ? estimateFacts!.hard : uw.hard))}
                 </td>
               </tr>
 
@@ -541,23 +591,23 @@ export function DealFinanceModule({
                   <span>Soft Costs &amp; Permits</span>
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(estimateFacts?.soft ?? uw.soft)}
+                  {money(hasLiveEstimate && (estimateFacts?.soft ?? 0) > 0 ? estimateFacts!.soft : uw.soft)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(roll ? Math.round(roll.actual * (uw.soft / (uw.hard + uw.soft || 1))) : 0)}
+                  {money(hasLiveEstimate && roll ? Math.round(roll.actual * (uw.soft / (uw.hard + uw.soft || 1))) : 0)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400">
                   {money(
-                    roll
+                    hasLiveEstimate && roll && (roll.costToComplete > 0 || roll.actual > 0)
                       ? Math.round(roll.costToComplete * (uw.soft / (uw.hard + uw.soft || 1)))
-                      : uw.soft
+                      : (hasLiveEstimate && (estimateFacts?.soft ?? 0) > 0 ? estimateFacts!.soft : uw.soft)
                   )}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-foreground">
-                  {money(estimateFacts?.projectedSoft ?? uw.soft)}
+                  {money(hasLiveEstimate && (estimateFacts?.projectedSoft ?? 0) > 0 ? estimateFacts!.projectedSoft : uw.soft)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money((estimateFacts?.projectedSoft ?? uw.soft) - (estimateFacts?.soft ?? uw.soft))}
+                  {money((hasLiveEstimate && (estimateFacts?.projectedSoft ?? 0) > 0 ? estimateFacts!.projectedSoft : uw.soft) - (hasLiveEstimate && (estimateFacts?.soft ?? 0) > 0 ? estimateFacts!.soft : uw.soft))}
                 </td>
               </tr>
 
@@ -626,7 +676,7 @@ export function DealFinanceModule({
             </h3>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            Target ARV: <strong className="text-foreground font-mono">{money(uw.arv)}</strong>
+            Target ARV: <strong className="text-foreground font-mono">{uw.arv > 0 ? money(uw.arv) : "—"}</strong>
           </span>
         </div>
 
@@ -673,7 +723,7 @@ export function DealFinanceModule({
           <div>
             <div className="text-xs text-muted-foreground">After Repair Value (ARV)</div>
             <div className="text-xl font-display font-extrabold text-primary font-mono mt-0.5">
-              {money(uw.arv)}
+              {uw.arv > 0 ? money(uw.arv) : "—"}
             </div>
           </div>
           <div className="h-8 w-px bg-border hidden sm:block" />
@@ -681,17 +731,21 @@ export function DealFinanceModule({
             <div className="text-xs text-muted-foreground">Projected Net Profit</div>
             <div
               className={`text-xl font-display font-extrabold font-mono mt-0.5 ${
-                uw.profit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"
+                uw.arv > 0
+                  ? uw.profit >= 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-rose-600 dark:text-rose-400"
+                  : "text-muted-foreground"
               }`}
             >
-              {money(uw.profit)}
+              {uw.arv > 0 ? money(uw.profit) : "—"}
             </div>
           </div>
           <div className="h-8 w-px bg-border hidden sm:block" />
           <div>
             <div className="text-xs text-muted-foreground">Net Margin on ARV</div>
             <div className="text-xl font-display font-extrabold text-foreground font-mono mt-0.5">
-              {uw.margin.toFixed(1)}%
+              {uw.arv > 0 ? `${uw.margin.toFixed(1)}%` : "—"}
             </div>
           </div>
         </div>

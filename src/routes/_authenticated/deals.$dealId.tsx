@@ -357,12 +357,107 @@ function DealDetail() {
     maxBuildableSf: ((form.max_buildable_sf as number | null) ?? deal?.max_buildable_sf) as number | null,
     arvEstimate: ((form.arv_estimate as number | null) ?? deal?.arv_estimate) as number | null,
     strategyKey,
+    dealPurchasePrice: ((form.purchase_price as number | null) ?? (deal as Record<string, unknown>)?.purchase_price) as number | null,
   });
+
+  const currentFd = ((form.feasibility_data ?? deal?.feasibility_data ?? {}) as Record<string, unknown>) || {};
+  const currentCounty = ((currentFd.county_property_data ?? {}) as Record<string, unknown>) || {};
 
   useEffect(() => {
     if (deal) {
-      setForm(deal);
-      formRef.current = deal;
+      const fd = ((deal.feasibility_data ?? {}) as Record<string, unknown>) || {};
+      const county = ((fd.county_property_data ?? {}) as Record<string, unknown>) || {};
+      const derivedEnv = ((fd.derived_envelope ?? {}) as Record<string, unknown>) || {};
+      const zoningEnv = ((fd.zoning_envelope ?? {}) as Record<string, unknown>) || {};
+      const setbacks = ((fd.setbacks ?? {}) as Record<string, unknown>) || {};
+
+      const extractedZoning =
+        deal.zoning_code ??
+        fd.zoning_code ??
+        (zoningEnv as any)?.zoning_code ??
+        (fd.jurisdiction as any)?.zoning ??
+        (fd.zoning as any)?.code ??
+        (fd.envelope as any)?.zoning_code ??
+        (county as any)?.zoning ??
+        null;
+
+      const extractedLotSize =
+        deal.lot_size_sf ??
+        fd.lot_size_sf ??
+        county.lot_size_sf ??
+        zoningEnv.lot_size_sf ??
+        (county.lot_width_ft && county.lot_depth_ft ? Number(county.lot_width_ft) * Number(county.lot_depth_ft) : null) ??
+        null;
+
+      const extractedApn =
+        deal.apn ??
+        fd.parcel_id ??
+        fd.apn ??
+        county.parcel_id ??
+        county.apn ??
+        null;
+
+      const extractedFrontSetback =
+        deal.setbacks_front ??
+        setbacks.front ??
+        fd.setbacks_front ??
+        null;
+
+      const extractedSideSetback =
+        deal.setbacks_side ??
+        setbacks.side ??
+        fd.setbacks_side ??
+        null;
+
+      const extractedRearSetback =
+        deal.setbacks_rear ??
+        setbacks.rear ??
+        fd.setbacks_rear ??
+        null;
+
+      const extractedHeight =
+        deal.max_height_ft ??
+        fd.max_height_ft ??
+        zoningEnv.max_height_ft ??
+        null;
+
+      const extractedWidth =
+        deal.max_width_ft ??
+        derivedEnv.max_width_ft ??
+        fd.max_width_ft ??
+        null;
+
+      const extractedDepth =
+        deal.max_depth_ft ??
+        derivedEnv.max_depth_ft ??
+        fd.max_depth_ft ??
+        null;
+
+      const countyLotFallback = extractedLotSize ? Math.round(Number(extractedLotSize) * 0.45 * 2) : null;
+      const extractedBuildable =
+        deal.max_buildable_sf ??
+        fd.max_buildable_sf ??
+        derivedEnv.max_buildable_sf ??
+        zoningEnv.max_buildable_sf ??
+        countyLotFallback ??
+        null;
+
+      const hydratedDeal = {
+        ...deal,
+        ...(deal.zoning_code == null && extractedZoning ? { zoning_code: String(extractedZoning).trim() } : {}),
+        ...(deal.lot_size_sf == null && extractedLotSize ? { lot_size_sf: Number(extractedLotSize) } : {}),
+        ...(deal.apn == null && extractedApn ? { apn: String(extractedApn).trim() } : {}),
+        ...(deal.setbacks_front == null && extractedFrontSetback != null ? { setbacks_front: Number(extractedFrontSetback) } : {}),
+        ...(deal.setbacks_side == null && extractedSideSetback != null ? { setbacks_side: Number(extractedSideSetback) } : {}),
+        ...(deal.setbacks_rear == null && extractedRearSetback != null ? { setbacks_rear: Number(extractedRearSetback) } : {}),
+        ...(deal.max_height_ft == null && extractedHeight != null ? { max_height_ft: Number(extractedHeight) } : {}),
+        ...(deal.max_width_ft == null && extractedWidth != null ? { max_width_ft: Number(extractedWidth) } : {}),
+        ...(deal.max_depth_ft == null && extractedDepth != null ? { max_depth_ft: Number(extractedDepth) } : {}),
+        ...(deal.max_buildable_sf == null && extractedBuildable != null ? { max_buildable_sf: Number(extractedBuildable) } : {}),
+      };
+
+      setForm(hydratedDeal);
+      formRef.current = hydratedDeal;
       if (deal.strategy) {
         setStrategyKey(deal.strategy);
       }
@@ -824,6 +919,7 @@ function DealDetail() {
     formRef.current = merged;
     setForm(merged);
     const { id: _id, created_at: _c, updated_at: _u, owner_id: _o, documents: _d, ...patch } = merged as Record<string, unknown>;
+    delete (patch as any).purchase_price;
     if (overrides && "documents" in overrides) {
       (patch as any).documents = overrides.documents;
     }
@@ -1082,10 +1178,10 @@ function DealDetail() {
                     <EditableInput value={form.state} onChange={(v) => set("state", v)} onBlur={() => save()} />
                   } />
                   <DetailRow label="APN" value={
-                    <EditableInput value={form.apn} onChange={(v) => set("apn", v)} onBlur={() => save()} />
+                    <EditableInput value={form.apn ?? currentFd.parcel_id ?? currentFd.apn ?? currentCounty.parcel_id ?? ""} onChange={(v) => set("apn", v)} onBlur={() => save()} />
                   } />
                   <DetailRow label="Lot Size" value={
-                    <EditableInput value={form.lot_size_sf} onChange={(v) => set("lot_size_sf", num(v))} onBlur={() => save()} type="number" suffix="SF" />
+                    <EditableInput value={form.lot_size_sf ?? currentCounty.lot_size_sf ?? currentFd.lot_size_sf ?? ""} onChange={(v) => set("lot_size_sf", num(v))} onBlur={() => save()} type="number" suffix="SF" />
                   } />
                 </DetailPanel>
                 <ZoningEnvelopePanel deal={deal as Record<string, unknown>} form={form} set={set} save={save} num={num} />
@@ -1171,13 +1267,13 @@ function DealDetail() {
               } />
               <DetailRow label="APN" value={
                 <div>
-                  <EditableInput value={form.apn} onChange={(v) => set("apn", v)} onBlur={() => save()} />
-                  {!form.apn && <p className="text-xs text-muted-foreground mt-1">Will be auto-filled after running feasibility, or enter manually</p>}
+                  <EditableInput value={form.apn ?? currentFd.parcel_id ?? currentFd.apn ?? currentCounty.parcel_id ?? ""} onChange={(v) => set("apn", v)} onBlur={() => save()} />
+                  {!form.apn && !currentFd.parcel_id && !currentFd.apn && !currentCounty.parcel_id && <p className="text-xs text-muted-foreground mt-1">Will be auto-filled after running feasibility, or enter manually</p>}
                 </div>
               } />
               <DetailRow label="Lot Size" value={
                 <EditableInput
-                  value={form.lot_size_sf}
+                  value={form.lot_size_sf ?? currentCounty.lot_size_sf ?? currentFd.lot_size_sf ?? ""}
                   onChange={(v) => set("lot_size_sf", num(v))}
                   onBlur={() => save()}
                   type="number"
@@ -1756,6 +1852,7 @@ function LandownerJourney({
     maxBuildableSf: deal.max_buildable_sf ?? null,
     arvEstimate: deal.arv_estimate ?? null,
     strategyKey,
+    dealPurchasePrice: (deal as Record<string, unknown>).purchase_price as number | null,
   });
 
   const triggerCta = (step: typeof LANDOWNER_STEP_BLUEPRINT[number]) => {
@@ -2124,23 +2221,26 @@ function ZoningEnvelopePanel({
   save: (overrides?: Record<string, unknown>) => Promise<void>;
   num: (v: string) => number | null;
 }) {
-  const fd = (form.feasibility_data ?? {}) as Record<string, unknown>;
+  const fd = (form.feasibility_data ?? deal.feasibility_data ?? {}) as Record<string, unknown>;
   const county = (fd.county_property_data ?? {}) as Record<string, unknown>;
-  const setbacksObj = (fd.setbacks && typeof fd.setbacks === "object" ? fd.setbacks : {}) as Record<string, unknown>;
-  const envObj = (fd.zoning_envelope && typeof fd.zoning_envelope === "object" ? fd.zoning_envelope : (fd.envelope && typeof fd.envelope === "object" ? fd.envelope : {})) as Record<string, unknown>;
-  const envSetbacks = (envObj.setbacks && typeof envObj.setbacks === "object" ? envObj.setbacks : {}) as Record<string, unknown>;
+  const derivedEnv = (fd.derived_envelope ?? {}) as Record<string, unknown>;
+  const zoningEnv = (fd.zoning_envelope ?? {}) as Record<string, unknown>;
+  const setbacks = (fd.setbacks ?? {}) as Record<string, unknown>;
 
-  const effectiveFront = form.setbacks_front ?? setbacksObj.front ?? (fd as any).setbacks_front ?? envSetbacks.front ?? null;
-  const effectiveSide = form.setbacks_side ?? setbacksObj.side ?? (fd as any).setbacks_side ?? envSetbacks.side ?? null;
-  const effectiveRear = form.setbacks_rear ?? setbacksObj.rear ?? (fd as any).setbacks_rear ?? envSetbacks.rear ?? null;
-  const effectiveHeight = form.max_height_ft ?? fd.max_height_ft ?? envObj.max_height_ft ?? null;
-  const effectiveWidth = form.max_width_ft ?? (fd.derived_envelope as any)?.max_width_ft ?? envObj.max_width_ft ?? null;
-  const effectiveDepth = form.max_depth_ft ?? (fd.derived_envelope as any)?.max_depth_ft ?? envObj.max_depth_ft ?? null;
-  const effectiveBuildable = form.max_buildable_sf ?? (fd.derived_envelope as any)?.max_buildable_sf ?? fd.max_buildable_sf ?? envObj.max_buildable_sf ?? null;
+  const currentZoningCode = (form.zoning_code as string) || (deal.zoning_code as string) || ((fd as any).zoning_district as string) || ((fd as any).zoning_code as string) || null;
 
-  const lotWidth = county.lot_width_ft ?? null;
-  const lotDepth = county.lot_depth_ft ?? null;
-  const coverage = fd.max_lot_coverage_pct ?? null;
+  const lotWidth = county.lot_width_ft ?? fd.lot_width_ft ?? form.lot_width_ft ?? (deal as any).lot_width_ft ?? null;
+  const lotDepth = county.lot_depth_ft ?? fd.lot_depth_ft ?? form.lot_depth_ft ?? (deal as any).lot_depth_ft ?? null;
+  const coverage = fd.max_lot_coverage_pct ?? (zoningEnv as any)?.max_lot_coverage_pct ?? (deal as any).max_lot_coverage_pct ?? null;
+
+  const frontVal = form.setbacks_front ?? setbacks.front ?? fd.setbacks_front ?? null;
+  const sideVal = form.setbacks_side ?? setbacks.side ?? fd.setbacks_side ?? null;
+  const rearVal = form.setbacks_rear ?? setbacks.rear ?? fd.setbacks_rear ?? null;
+  const heightVal = form.max_height_ft ?? fd.max_height_ft ?? (zoningEnv as any)?.max_height_ft ?? null;
+  const widthVal = form.max_width_ft ?? derivedEnv.max_width_ft ?? fd.max_width_ft ?? null;
+  const depthVal = form.max_depth_ft ?? derivedEnv.max_depth_ft ?? fd.max_depth_ft ?? null;
+  const lotSizeFallback = (Number(form.lot_size_sf) || Number(county.lot_size_sf) || Number(fd.lot_size_sf) || (lotWidth && lotDepth ? Number(lotWidth) * Number(lotDepth) : 0)) * 0.45 * 2;
+  const buildableVal = form.max_buildable_sf ?? fd.max_buildable_sf ?? derivedEnv.max_buildable_sf ?? zoningEnv.max_buildable_sf ?? (lotSizeFallback > 0 ? Math.round(lotSizeFallback) : null);
 
   const n = (v: unknown): number | null => {
     if (v === null || v === undefined || v === "") return null;
@@ -2151,24 +2251,24 @@ function ZoningEnvelopePanel({
   /** Re-derive the envelope from current inputs + any explicit updates, and save to DB. */
   const recalc = async (explicitChanges?: Record<string, unknown>) => {
     const currentForm = { ...form, ...(explicitChanges ?? {}) };
-    const currentFd = ((currentForm.feasibility_data ?? {}) as Record<string, unknown>);
+    const currentFd = ((currentForm.feasibility_data ?? deal.feasibility_data ?? {}) as Record<string, unknown>);
     const currentCounty = ((currentFd.county_property_data ?? {}) as Record<string, unknown>);
 
-    const frontVal = n(currentForm.setbacks_front ?? effectiveFront);
-    const sideVal = n(currentForm.setbacks_side ?? effectiveSide);
-    const rearVal = n(currentForm.setbacks_rear ?? effectiveRear);
-    const lotWidthVal = n(currentCounty.lot_width_ft);
-    const lotDepthVal = n(currentCounty.lot_depth_ft);
-    const coverageVal = n(currentFd.max_lot_coverage_pct);
+    const frontN = n(currentForm.setbacks_front ?? frontVal);
+    const sideN = n(currentForm.setbacks_side ?? sideVal);
+    const rearN = n(currentForm.setbacks_rear ?? rearVal);
+    const lotWidthVal = n(currentCounty.lot_width_ft ?? lotWidth);
+    const lotDepthVal = n(currentCounty.lot_depth_ft ?? lotDepth);
+    const coverageVal = n(currentFd.max_lot_coverage_pct ?? coverage);
     const lotSizeVal = n(currentForm.lot_size_sf) ?? (lotWidthVal != null && lotDepthVal != null ? lotWidthVal * lotDepthVal : null);
 
     const env = deriveBuildableEnvelope({
       lotWidth: lotWidthVal,
       lotDepth: lotDepthVal,
       lotSize: lotSizeVal,
-      front: frontVal,
-      side: sideVal,
-      rear: rearVal,
+      front: frontN,
+      side: sideN,
+      rear: rearN,
       coveragePct: coverageVal,
     });
 
@@ -2215,10 +2315,10 @@ function ZoningEnvelopePanel({
         <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Zoning</span>
         <div className="flex items-center gap-2 min-w-0">
           <span className="px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-display font-bold shrink-0">
-            {(form.zoning_code as string) || (deal.zoning_code as string) || "—"}
+            {currentZoningCode || "—"}
           </span>
           <EditableInput
-            value={form.zoning_code || deal.zoning_code}
+            value={currentZoningCode}
             onChange={(v) => {
               set("zoning_code", v);
               void save({ zoning_code: v });
@@ -2233,14 +2333,14 @@ function ZoningEnvelopePanel({
       )}
 
       <SetbackDiagram
-        front={Number(effectiveFront) || 0}
-        side={Number(effectiveSide) || 0}
-        rear={Number(effectiveRear) || 0}
+        front={Number(frontVal) || 0}
+        side={Number(sideVal) || 0}
+        rear={Number(rearVal) || 0}
       />
 
       <DetailRow label="Front Setback" value={
         <EditableInput
-          value={effectiveFront}
+          value={frontVal}
           onChange={(v) => {
             const val = num(v);
             set("setbacks_front", val);
@@ -2252,7 +2352,7 @@ function ZoningEnvelopePanel({
       } />
       <DetailRow label="Side Setback" value={
         <EditableInput
-          value={effectiveSide}
+          value={sideVal}
           onChange={(v) => {
             const val = num(v);
             set("setbacks_side", val);
@@ -2264,7 +2364,7 @@ function ZoningEnvelopePanel({
       } />
       <DetailRow label="Rear Setback" value={
         <EditableInput
-          value={effectiveRear}
+          value={rearVal}
           onChange={(v) => {
             const val = num(v);
             set("setbacks_rear", val);
@@ -2322,7 +2422,7 @@ function ZoningEnvelopePanel({
       } />
       <DetailRow label="Max Height" value={
         <EditableInput
-          value={effectiveHeight}
+          value={heightVal}
           onChange={(v) => {
             const val = num(v);
             set("max_height_ft", val);
@@ -2335,7 +2435,7 @@ function ZoningEnvelopePanel({
       <DetailRow label="Max Width × Depth" value={
         <div className="flex items-center gap-1.5 justify-end">
           <EditableInput
-            value={effectiveWidth}
+            value={widthVal}
             onChange={(v) => {
               const val = num(v);
               set("max_width_ft", val);
@@ -2346,7 +2446,7 @@ function ZoningEnvelopePanel({
           />
           <span className="text-muted-foreground">×</span>
           <EditableInput
-            value={effectiveDepth}
+            value={depthVal}
             onChange={(v) => {
               const val = num(v);
               set("max_depth_ft", val);
@@ -2360,7 +2460,7 @@ function ZoningEnvelopePanel({
       } />
       <DetailRow label="Max Buildable" value={
         <EditableInput
-          value={effectiveBuildable}
+          value={buildableVal}
           onChange={(v) => {
             const val = num(v);
             set("max_buildable_sf", val);
@@ -2415,6 +2515,7 @@ function EditableInput({
   type = "text",
   suffix,
   compact,
+  placeholder,
 }: {
   value: unknown;
   onChange: (v: string) => void;
@@ -2422,6 +2523,7 @@ function EditableInput({
   type?: string;
   suffix?: string;
   compact?: boolean;
+  placeholder?: string;
 }) {
   const cls = `${compact ? "w-14" : "w-full"} bg-transparent border-0 border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5 text-sm font-medium text-right tabular-nums text-foreground`;
   return (
@@ -2429,6 +2531,7 @@ function EditableInput({
       {type === "number" ? (
         <NumericInput
           value={(value as string | number | null | undefined) ?? ""}
+          placeholder={placeholder}
           onCommit={(plain: string) => {
             onChange(plain);
             if (onBlur) onBlur(plain);
@@ -2439,6 +2542,7 @@ function EditableInput({
         <input
           type={type}
           value={(value as string | number | null | undefined) ?? ""}
+          placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -2670,6 +2774,7 @@ function UnderwritingPanel({
     arvEstimate: ((form.arv_estimate as number | null) ?? deal.arv_estimate) as number | null,
     strategyKey,
     landOverride: localAcq !== "" && localAcq != null ? Number(localAcq) : (overrides.land_cost ?? null),
+    dealPurchasePrice: ((form.purchase_price as number | null) ?? (deal as Record<string, unknown>).purchase_price) as number | null,
   });
 
   useEffect(() => {
@@ -2677,12 +2782,12 @@ function UnderwritingPanel({
       setLocalAcq(Number(acquisition.purchase_price));
     } else if (actuals?.land != null && Number(actuals.land) > 0) {
       setLocalAcq(Number(actuals.land));
-    } else if (uw?.land != null && Number(uw.land) > 0) {
-      setLocalAcq(Number(uw.land));
     } else if (overrides.land_cost != null && Number(overrides.land_cost) > 0) {
       setLocalAcq(Number(overrides.land_cost));
-    } else if (form.purchase_price != null && form.purchase_price !== "") {
+    } else if (form.purchase_price != null && Number(form.purchase_price) > 0) {
       setLocalAcq(Number(form.purchase_price));
+    } else if (uw?.land != null && Number(uw.land) > 0) {
+      setLocalAcq(Number(uw.land));
     }
   }, [acquisition?.purchase_price, actuals?.land, uw?.land, overrides.land_cost, form.purchase_price]);
 
@@ -2858,6 +2963,7 @@ function UnderwritingPanel({
           >
             <EditableInput
               value={overrides.buildable_sf ?? (envelopeSf || "")}
+              placeholder={envelopeSf > 0 ? String(envelopeSf) : undefined}
               onChange={(v) => applyOverride("buildable_sf", v, true)}
               type="number"
               suffix="SF"
@@ -2872,11 +2978,12 @@ function UnderwritingPanel({
                       ? ` · plus ${(estimateFacts.lanai + estimateFacts.porch).toLocaleString("en-US")} SF lanai & porch`
                       : ""
                   }. This is what the project cost is built from.`
-                : "No estimate yet — generate one and this fills in automatically, or enter it here."
+                : "No estimate yet — modeled from zoning envelope or standard build, or enter it here."
             }
           >
             <EditableInput
-              value={overrides.built_sf ?? (estimateFacts?.livingSf || "")}
+              value={overrides.built_sf ?? (estimateFacts?.livingSf || uw.builtSf || "")}
+              placeholder={String(uw.builtSf || 2400)}
               onChange={(v) => applyOverride("built_sf", v, true)}
               type="number"
               suffix="SF"
@@ -2893,7 +3000,8 @@ function UnderwritingPanel({
             source={uw.sources.land}
           >
             <EditableInput
-              value={localAcq !== "" && localAcq != null ? localAcq : (overrides.land_cost ?? "")}
+              value={localAcq !== "" && localAcq != null ? localAcq : (overrides.land_cost ?? (uw.land > 0 ? uw.land : ""))}
+              placeholder={uw.land > 0 ? String(uw.land) : undefined}
               onChange={(v) => {
                 const numVal = v === "" ? "" : Number(v);
                 setLocalAcq(numVal);

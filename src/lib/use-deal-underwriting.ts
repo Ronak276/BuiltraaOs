@@ -51,6 +51,7 @@ export function useDealUnderwriting({
   arvEstimate,
   strategyKey,
   landOverride,
+  dealPurchasePrice,
 }: {
   dealId: string;
   feasibilityData: unknown;
@@ -59,6 +60,8 @@ export function useDealUnderwriting({
   strategyKey: string;
   /** Locally-edited purchase price (Underwriting tab input) before it is saved. */
   landOverride?: number | "" | null;
+  /** Deal-level purchase price fallback if not on acquisition record */
+  dealPurchasePrice?: number | null;
 }) {
   const preset = STRATEGY_PRESETS.find((p) => p.id === strategyKey) ?? STRATEGY_PRESETS[0];
   const overrides = readOverrides(feasibilityData);
@@ -143,6 +146,13 @@ export function useDealUnderwriting({
         soft: Math.round(soft),
         projectedHard: Math.round(projectedHard),
         projectedSoft: Math.round(projectedSoft),
+        hasPricedItems:
+          hard > 0 ||
+          soft > 0 ||
+          (items ?? []).some(
+            (it) => (Number(it.actual_cost) || 0) > 0 || (Number(it.cost_to_complete) || 0) > 0,
+          ),
+        itemCount: (items ?? []).length,
         /** actual-to-date / cost-to-complete / projected final cost */
         roll: rollupCosting((items ?? []) as CostingItem[]),
       };
@@ -176,15 +186,60 @@ export function useDealUnderwriting({
   });
 
   const fd = (feasibilityData ?? {}) as Record<string, unknown>;
-  const envelope = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
-  const envelopeSf = Number(maxBuildableSf) || Number(envelope.max_buildable_sf) || 0;
-  const arv = Math.round((Number(arvEstimate) || 0) * preset.arvMult);
+  const county = (fd.county_property_data ?? {}) as Record<string, unknown>;
+  const derivedEnv = (fd.derived_envelope ?? {}) as Record<string, unknown>;
+  const zoningEnv = (fd.zoning_envelope ?? {}) as Record<string, unknown>;
+  const maxEnv = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
+  const envObj = (fd.envelope ?? {}) as Record<string, unknown>;
+
+  const countyLotSize = Number(county.lot_size_sf) || Number(fd.lot_size_sf) || 0;
+  const countyLotFallback = countyLotSize > 0 ? Math.round(countyLotSize * 0.45 * 2) : 0;
+
+  const envelopeSf =
+    Number(maxBuildableSf) ||
+    Number(fd.max_buildable_sf) ||
+    Number(derivedEnv.max_buildable_sf) ||
+    Number(zoningEnv.max_buildable_sf) ||
+    Number(maxEnv.max_buildable_sf) ||
+    Number(envObj.max_buildable_sf) ||
+    countyLotFallback ||
+    0;
+
+  const existingStructure = (county.existing_structure ?? {}) as Record<string, unknown>;
+  const existingSqft =
+    Number(existingStructure.sqft) ||
+    Number(fd.existing_structure_sqft) ||
+    Number(fd.existing_sqft) ||
+    0;
+
+  const defaultLivingSf =
+    (envelopeSf > 0 ? envelopeSf : null) ??
+    (existingSqft > 0 ? existingSqft : null) ??
+    2400;
+
+  const rawArv =
+    Number(arvEstimate) ||
+    Number(fd.arv_estimate) ||
+    Number(fd.estimated_arv) ||
+    Number(fd.arv) ||
+    Number((county as any)?.total_market_value) ||
+    0;
+  const arv = Math.round(rawArv * preset.arvMult);
   const alloc = (acquisition?.settlement_allocations ?? null) as Record<string, number> | null;
+  const rawLandAlloc = alloc && Number(alloc.land_purchase) > 0 ? Number(alloc.land_purchase) : null;
+  const rawAcqPrice = acquisition?.purchase_price && Number(acquisition.purchase_price) > 0 ? Number(acquisition.purchase_price) : null;
+  const rawDealPrice = dealPurchasePrice && Number(dealPurchasePrice) > 0 ? Number(dealPurchasePrice) : null;
+  const fallbackFromArv = arv > 0 ? Math.round(arv * 0.25) : 0;
+  const countyLandVal = Number((county as any).land_value) || Number((county as any).tax_assessed_value) || 0;
+
   let resolvedLand = Number(
     (landOverride === "" || landOverride == null ? null : landOverride) ??
       overrides.land_cost ??
-      acquisition?.purchase_price ??
-      alloc?.land_purchase ??
+      rawAcqPrice ??
+      rawLandAlloc ??
+      rawDealPrice ??
+      (fallbackFromArv > 0 ? fallbackFromArv : null) ??
+      (countyLandVal > 0 ? countyLandVal : null) ??
       0,
   );
 
@@ -205,7 +260,7 @@ export function useDealUnderwriting({
     () =>
       settlementVerified || resolvedLand > 0
         ? {
-            land: Number(alloc?.land_purchase) || (resolvedLand > 0 ? resolvedLand : null),
+            land: alloc && Number(alloc.land_purchase) > 0 ? Number(alloc.land_purchase) : null,
             acqFee:
               (Number(alloc?.acquisition_fee) || 0) +
                 (Number(alloc?.commissions) || 0) +
@@ -237,6 +292,7 @@ export function useDealUnderwriting({
       computeUnderwriting({
         envelopeSf,
         estimateSf: estimateFacts?.livingSf ?? 0,
+        defaultLivingSf,
         // Construction uses projected final cost, not cost-to-complete or static estimated basis
         estimateHardCost:
           estimateFacts?.projectedHard && estimateFacts.projectedHard > 0
@@ -259,6 +315,7 @@ export function useDealUnderwriting({
     [
       envelopeSf,
       estimateFacts,
+      defaultLivingSf,
       preset,
       landFromDb,
       arv,
@@ -277,6 +334,7 @@ export function useDealUnderwriting({
     estimateFacts,
     scheduleMonths: scheduleMonths ?? null,
     envelopeSf,
+    defaultLivingSf,
     arv,
     landFromDb,
     actuals,

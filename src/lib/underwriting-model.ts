@@ -155,7 +155,8 @@ export type UwInput = {
   financingActuals?: FinancingActuals;
   /** Builder's risk premium already carried inside the construction estimate. */
   estimateBuildersRisk?: number | null;
-
+  /** Sensible fallback SF when no estimate or override is present (e.g. from envelope, existing structure, or 2,400) */
+  defaultLivingSf?: number | null;
 };
 
 
@@ -172,21 +173,26 @@ export function computeUnderwriting(input: UwInput) {
   const ov = input.overrides ?? {};
 
   const envelopeSf = numOr(ov.buildable_sf, input.envelopeSf);
-  const builtSf = numOr(ov.built_sf, input.estimateSf || 0);
+  const defaultLivingSf = input.defaultLivingSf ?? (envelopeSf > 0 ? envelopeSf : 2400);
+  const builtSf = numOr(ov.built_sf, input.estimateSf > 0 ? input.estimateSf : defaultLivingSf);
   const sfSource = ov.built_sf != null && ov.built_sf !== ("" as unknown as number)
     ? "manual"
     : input.estimateSf > 0
     ? "estimate"
-    : "none";
+    : "modeled";
 
-  const costingSf = builtSf || envelopeSf;
+  const costingSf = builtSf || envelopeSf || defaultLivingSf;
   const hardPerSf = numOr(ov.hard_per_sf, input.presetHardPerSf);
 
   const hardFromEstimate = input.estimateHardCost > 0;
   const hard = Math.round(
     numOr(
       ov.hard_cost,
-      hardFromEstimate ? input.estimateHardCost : costingSf > 0 ? costingSf * hardPerSf : input.arv * 0.55,
+      hardFromEstimate
+        ? input.estimateHardCost
+        : costingSf > 0
+        ? costingSf * hardPerSf
+        : (input.arv > 0 ? input.arv * 0.55 : 2400 * hardPerSf),
     ),
   );
 

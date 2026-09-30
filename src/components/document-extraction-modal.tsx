@@ -436,6 +436,8 @@ export function DocumentExtractionModal({
       qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
       qc.invalidateQueries({ queryKey: ["deal-estimate-items", dealId] });
       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal-document-attached-bills", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal", dealId] });
 
       toast.success(
         `✨ Attached "${docName}" ($${finalAmt.toLocaleString("en-US", { minimumFractionDigits: 2 })}) inline to ${res.targetDescription}!`,
@@ -676,6 +678,9 @@ export function DocumentExtractionModal({
         qc.invalidateQueries({ queryKey: ["estimate-bills"] });
         qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
         qc.invalidateQueries({ queryKey: ["deal-estimate-items", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal-document-attached-bills", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal", dealId] });
 
         toast.success(
           `Posted ${result.postedCount} line(s) with ${result.attachedBillsCount} inline bill(s) attached to Estimate!`,

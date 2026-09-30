@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -228,7 +228,32 @@ export function DealDocumentVault({
         console.warn("[deal-document-vault] storage recovery error:", err);
       }
 
-      const combined = Array.from(byId.values());
+      // Deduplicate rows by canonical key (name/path for files, id/name for folders)
+      const dedupedMap = new Map<string, DocRow>();
+      for (const d of Array.from(byId.values())) {
+        const canonicalKey = d.kind === "folder"
+          ? `folder_${d.parent_id || "root"}_${d.name.toLowerCase().trim()}`
+          : `file_${(d.storage_path || d.name).toLowerCase().trim().replace(/^\d+-/, "")}`;
+
+        const existing = dedupedMap.get(canonicalKey);
+        if (!existing) {
+          dedupedMap.set(canonicalKey, d);
+        } else {
+          // Merge metadata, preferring rows with extracted_data or storage_path or DB id
+          dedupedMap.set(canonicalKey, {
+            ...existing,
+            ...d,
+            id: existing.id.startsWith("storage_") ? d.id : existing.id,
+            storage_path: d.storage_path || existing.storage_path,
+            url: d.url || existing.url,
+            extracted_data: d.extracted_data || existing.extracted_data,
+            size_bytes: d.size_bytes || existing.size_bytes,
+            created_at: existing.created_at || d.created_at,
+          });
+        }
+      }
+
+      const combined = Array.from(dedupedMap.values());
       for (const d of combined) {
         if (d.extracted_data) {
           saveStoredExtraction(d.id, d.extracted_data, d.name);
@@ -257,6 +282,8 @@ export function DealDocumentVault({
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+    qc.invalidateQueries({ queryKey: ["deal-document-attached-bills", dealId] });
+    qc.invalidateQueries({ queryKey: ["estimate-bills"] });
     qc.invalidateQueries({ queryKey: ["deal", dealId] });
     qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
   };
@@ -340,6 +367,91 @@ export function DealDocumentVault({
   const [extractingDocIds, setExtractingDocIds] = useState<Set<string>>(new Set());
   const [extractionVersion, setExtractionVersion] = useState(0);
 
+  // Query all bills attached to estimate items for this deal
+  const { data: attachedBills = [] } = useQuery({
+    queryKey: ["deal-document-attached-bills", dealId],
+    queryFn: async () => {
+      try {
+        const { data: est } = await supabase
+          .from("estimates")
+          .select("id")
+          .eq("deal_id", dealId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const allBills: Array<{
+          id: string;
+          item_id: string;
+          document_file_name?: string | null;
+          document_storage_path?: string | null;
+          amount?: number | null;
+          vendor_name?: string | null;
+        }> = [];
+
+        if (est?.id) {
+          const { data } = await supabase
+            .from("estimate_item_bills")
+            .select("id, item_id, vendor_name, amount, document_storage_path, document_file_name, notes")
+            .eq("estimate_id", est.id);
+
+          if (data && Array.isArray(data)) {
+            for (const b of data) {
+              allBills.push({
+                id: b.id,
+                item_id: b.item_id,
+                document_file_name: b.document_file_name,
+                document_storage_path: b.document_storage_path,
+                amount: Number(b.amount) || 0,
+                vendor_name: b.vendor_name,
+              });
+            }
+          }
+
+          // Also check localStorage bills
+          try {
+            const raw = localStorage.getItem(`estimate-bills:${est.id}`);
+            if (raw) {
+              const localList = JSON.parse(raw);
+              if (Array.isArray(localList)) {
+                for (const lb of localList) {
+                  allBills.push({
+                    id: lb.id,
+                    item_id: lb.item_id || lb.estimate_item_id,
+                    document_file_name: lb.document_file_name || lb.document_name || lb.doc_name,
+                    document_storage_path: lb.document_storage_path || lb.storage_path,
+                    amount: Number(lb.amount) || 0,
+                    vendor_name: lb.vendor_name || lb.vendor,
+                  });
+                }
+              }
+            }
+          } catch {}
+        }
+        return allBills;
+      } catch (err) {
+        console.warn("[deal-document-vault] attached bills fetch error:", err);
+        return [];
+      }
+    },
+    enabled: !!dealId,
+  });
+
+  // Fast map of attached bills by doc name and storage path
+  const attachedBillsByDoc = useMemo(() => {
+    const map = new Map<string, { id: string; itemId: string; amount: number; vendor?: string }>();
+    for (const b of attachedBills) {
+      const amt = Number(b.amount) || 0;
+      if (b.document_file_name) {
+        map.set(b.document_file_name.toLowerCase().trim(), { id: b.id, itemId: b.item_id, amount: amt, vendor: b.vendor_name || undefined });
+      }
+      if (b.document_storage_path) {
+        map.set(b.document_storage_path.toLowerCase().trim(), { id: b.id, itemId: b.item_id, amount: amt, vendor: b.vendor_name || undefined });
+      }
+    }
+    return map;
+  }, [attachedBills]);
+
   const getRowDocTag = (row: DocRow): Canonical5DocType | null => {
     const stored = getStoredDocTag(row.id);
     if (stored) return stored;
@@ -348,9 +460,15 @@ export function DealDocumentVault({
 
   const getDocExtraction = (row: DocRow): ExtractedDocumentData | null => {
     if (row.extracted_data && (row.extracted_data.isRelevant === false || (row.extracted_data.items && row.extracted_data.items.length > 0))) {
+      if (row.extracted_data.items && row.extracted_data.items.length > 0) {
+        return { ...row.extracted_data, isRelevant: true };
+      }
       return row.extracted_data;
     }
     const stored = getStoredExtraction(row.id) || getStoredExtraction(row.name);
+    if (stored && stored.items && stored.items.length > 0) {
+      return { ...stored, isRelevant: true };
+    }
     return stored;
   };
 
@@ -1004,6 +1122,11 @@ export function DealDocumentVault({
                     const isExtractingBg = extractingDocIds.has(row.id);
                     const extraction = getDocExtraction(row);
                     const itemCount = extraction?.items?.length || 0;
+                    const attachedBill =
+                      attachedBillsByDoc.get(row.name.toLowerCase().trim()) ||
+                      (row.storage_path ? attachedBillsByDoc.get(row.storage_path.toLowerCase().trim()) : undefined) ||
+                      attachedBillsByDoc.get(row.id);
+                    const isAttached = !!attachedBill;
 
                     if (isExtractingBg) {
                       return (
@@ -1020,7 +1143,41 @@ export function DealDocumentVault({
                       );
                     }
 
-                    if (extraction && extraction.isRelevant === false) {
+                    // 1. If document is already matched & attached to an estimate bill:
+                    if (isAttached) {
+                      return (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setExtractingDoc(row)}
+                          className="h-7 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 hover:border-emerald-500 shrink-0 font-medium shadow-sm transition"
+                          title={`Matched & Attached inline to estimate line (${attachedBill.amount ? `$${attachedBill.amount.toLocaleString()}` : "Active"})`}
+                        >
+                          <CheckCircle2 className="size-3 text-emerald-500" />
+                          <span>Attached to Line {attachedBill.amount ? `($${attachedBill.amount.toLocaleString()})` : ""}</span>
+                        </Button>
+                      );
+                    }
+
+                    // 2. If extraction has extracted line items:
+                    if (extraction && itemCount > 0) {
+                      return (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setExtractingDoc(row)}
+                          className="h-7 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 hover:border-emerald-500 shrink-0 font-medium shadow-sm transition"
+                          title="Auto-extracted line items — click to view & attach to estimate"
+                        >
+                          <CheckCircle2 className="size-3 text-emerald-500" />
+                          <span>View Extracted ({itemCount})</span>
+                        </Button>
+                      );
+                    }
+
+                    // 3. Only if extraction explicitly confirmed irrelevant AND has 0 items AND is not a financial document name
+                    const isFinancialDoc = /invoice|bill|receipt|paint|drywall|draw|alta|settlement|closing|tax|lender|statement|hardware|supply/i.test(row.name);
+                    if (extraction && extraction.isRelevant === false && !isFinancialDoc) {
                       return (
                         <Button
                           size="sm"
@@ -1031,21 +1188,6 @@ export function DealDocumentVault({
                         >
                           <AlertTriangle className="size-3 text-destructive" />
                           <span>Irrelevant Doc</span>
-                        </Button>
-                      );
-                    }
-
-                    if (extraction && itemCount > 0) {
-                      return (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setExtractingDoc(row)}
-                          className="h-7 px-2.5 text-xs gap-1.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 hover:border-emerald-500 shrink-0 font-medium shadow-sm transition"
-                          title="Auto-extracted in background — click to view line items"
-                        >
-                          <CheckCircle2 className="size-3 text-emerald-500" />
-                          <span>View Extracted ({itemCount})</span>
                         </Button>
                       );
                     }
