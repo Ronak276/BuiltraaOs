@@ -336,6 +336,12 @@ function DealDetail() {
     summaryLine: string;
   } | null>(null);
 
+  const handleStrategyChange = (k: string) => {
+    setStrategyKey(k);
+    set("strategy", k);
+    void save({ strategy: k });
+  };
+
   const [activeMainTab, setActiveMainTab] = useState<string>(search.tab || "roadmap");
   const [vaultInitialFolder, setVaultInitialFolder] = useState<string | null>(null);
 
@@ -357,6 +363,23 @@ function DealDetail() {
     if (deal) {
       setForm(deal);
       formRef.current = deal;
+      if (deal.strategy) {
+        setStrategyKey(deal.strategy);
+      }
+      if (!deal.zoning_code && deal.feasibility_data) {
+        const fd = deal.feasibility_data as any;
+        const extractedZoning =
+          fd.zoning_code ??
+          fd.zoning_envelope?.zoning_code ??
+          fd.jurisdiction?.zoning ??
+          fd.zoning?.code ??
+          fd.envelope?.zoning_code;
+        if (extractedZoning && typeof extractedZoning === "string" && extractedZoning.trim()) {
+          const z = extractedZoning.trim();
+          setForm((prev) => ({ ...prev, zoning_code: z }));
+          void save({ zoning_code: z });
+        }
+      }
     }
   }, [deal]);
 
@@ -824,6 +847,7 @@ function DealDetail() {
 
   const currentStage = ((form.status as string) ?? "New") as PipelineStage;
   const decision = (form.decision as string | null) ?? null;
+  const linkedProjectId = ((deal as any)?.project_id ?? existingProject?.id ?? null) as string | null;
 
   return (
     <>
@@ -843,7 +867,6 @@ function DealDetail() {
                 project_id?: string | null;
                 lifecycle?: string | null;
               };
-              const linkedProjectId = d.project_id ?? existingProject?.id ?? null;
               const phase = (d.lifecycle ?? "pipeline") as DealLifecycle;
               const isActive = phase !== "pipeline" || d.converted_to_project === true;
 
@@ -886,9 +909,23 @@ function DealDetail() {
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
         {/* breadcrumb */}
         <div className="flex items-center justify-between">
-          <Link to="/deals" className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground hover:text-primary">
-            ← Back to {isHomeowner ? "my property" : "deals"}
-          </Link>
+          <div className="flex items-center gap-2.5">
+            <Link to="/deals" className="text-[11px] font-mono uppercase tracking-widest text-muted-foreground hover:text-primary">
+              ← Back to {isHomeowner ? "my property" : "deals"}
+            </Link>
+            {linkedProjectId && (
+              <>
+                <span className="text-muted-foreground/40 text-xs">·</span>
+                <Link
+                  to="/projects/$projectId"
+                  params={{ projectId: linkedProjectId }}
+                  className="text-[11px] font-mono uppercase tracking-widest text-primary hover:underline"
+                >
+                  View Project Execution →
+                </Link>
+              </>
+            )}
+          </div>
           <p className="text-[11px] font-mono text-muted-foreground">
             Created {new Date(deal.created_at).toLocaleDateString(undefined, { dateStyle: "medium" })} by {ownerProfile?.display_name ?? "—"}
           </p>
@@ -1003,7 +1040,7 @@ function DealDetail() {
                   save={save}
                   num={num}
                   strategyKey={strategyKey}
-                  setStrategyKey={setStrategyKey}
+                  setStrategyKey={handleStrategyChange}
                   isHomeowner={isHomeowner}
                   onRequestBuildDetails={() => setArvChatOpen(true)}
                 />
@@ -1410,7 +1447,7 @@ function DealDetail() {
                   save={save}
                   num={num}
                   strategyKey={strategyKey}
-                  setStrategyKey={setStrategyKey}
+                  setStrategyKey={handleStrategyChange}
                   isHomeowner={isHomeowner}
                   onRequestBuildDetails={() => setArvChatOpen(true)}
                 />
@@ -1437,7 +1474,7 @@ function DealDetail() {
                   maxBuildableSf={(form.max_buildable_sf as number | null) ?? deal.max_buildable_sf}
                   arvEstimate={(form.arv_estimate as number | null) ?? deal.arv_estimate}
                   strategyKey={strategyKey}
-                  onSelectStrategy={setStrategyKey}
+                  onSelectStrategy={handleStrategyChange}
                   underwriting={dealUw}
                 />
               </TabsContent>
@@ -1934,7 +1971,8 @@ function StageChevronBar({ current, onChange, isHomeowner }: { current: Pipeline
     Decision: "Is this worth doing?",
   };
   const { names } = usePipelineStages();
-  const stages = names.includes(current) ? names : [...names, current];
+  const uniqueNames = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
+  const stages = uniqueNames.includes(current) ? uniqueNames : [...uniqueNames, current];
   const currentIdx = stages.indexOf(current);
   return (
     <div className="flex items-stretch w-full overflow-x-auto rounded-lg border border-border bg-background">
@@ -1943,7 +1981,7 @@ function StageChevronBar({ current, onChange, isHomeowner }: { current: Pipeline
         const active = i === currentIdx;
         return (
           <button
-            key={stage}
+            key={`${stage}-${i}`}
             onClick={() => onChange(stage)}
             className={`relative flex-1 min-w-[110px] px-4 py-2.5 text-xs font-display font-bold uppercase tracking-wider transition
               ${active ? "bg-primary text-primary-foreground" : done ? "bg-primary/10 text-primary" : "bg-transparent text-muted-foreground hover:bg-accent/40"}
@@ -1959,9 +1997,9 @@ function StageChevronBar({ current, onChange, isHomeowner }: { current: Pipeline
                   : "polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%)",
             }}
           >
-            <span className="inline-flex items-center gap-1.5">
-              {done && <CheckCircle2 className="size-3.5" />}
-              {isHomeowner ? STAGE_LABELS_LANDOWNER[stage] ?? stage : stage}
+            <span className="inline-flex items-center gap-1.5 truncate">
+              {done && <CheckCircle2 className="size-3.5 shrink-0" />}
+              <span className="truncate">{isHomeowner ? STAGE_LABELS_LANDOWNER[stage] ?? stage : stage}</span>
             </span>
           </button>
         );

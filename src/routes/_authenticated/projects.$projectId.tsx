@@ -28,6 +28,7 @@ import {
   Sparkles,
   ArrowLeft,
   Plus,
+  MapPin,
 } from "lucide-react";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
@@ -295,6 +296,13 @@ function ProjectDetail() {
         title={project.name || "Project"}
         action={
           <div className="flex items-center gap-2">
+            {dealId && (
+              <Link to="/deals/$dealId" params={{ dealId }}>
+                <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5">
+                  <MapPin className="size-3.5" /> Acquisition & Deal Hub →
+                </Button>
+              </Link>
+            )}
             {project.estimate_id && (
               <Link to="/estimates/$estimateId" params={{ estimateId: project.estimate_id }}>
                 <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5">
@@ -311,7 +319,7 @@ function ProjectDetail() {
         }
       />
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
-        <SectionA project={project} qc={qc} />
+        <SectionA project={project} qc={qc} deal={linkedDeal ?? null} />
         {schedule ? (
           <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} />
         ) : (
@@ -346,7 +354,15 @@ function ProjectDetail() {
 // ============================================================
 // SECTION A — Project Header
 // ============================================================
-function SectionA({ project, qc }: { project: ProjectRow; qc: ReturnType<typeof useQueryClient> }) {
+function SectionA({
+  project,
+  qc,
+  deal,
+}: {
+  project: ProjectRow;
+  qc: ReturnType<typeof useQueryClient>;
+  deal?: { address: string | null } | null;
+}) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
 
@@ -413,7 +429,7 @@ function SectionA({ project, qc }: { project: ProjectRow; qc: ReturnType<typeof 
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="min-w-0">
               <h1 className="font-display font-bold text-2xl truncate">{project.name}</h1>
-              <p className="text-sm text-muted-foreground truncate">{project.address ?? "No address on file"}</p>
+              <p className="text-sm text-muted-foreground truncate">{project.address ?? deal?.address ?? (project as any).description ?? "No address on file"}</p>
             </div>
             <div className="flex items-center gap-2">
               <Select value={project.current_phase ?? "Pre-Construction"} onValueChange={(v) => update({ current_phase: v })}>

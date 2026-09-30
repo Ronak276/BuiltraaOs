@@ -34,11 +34,37 @@ export function stageAccent(name: string, index?: number): string {
   return ACCENTS[h % ACCENTS.length];
 }
 
+/** Deduplicate an array of pipeline stage rows by name (case-insensitive), preserving the first occurrence. */
+export function deduplicateStages(rows: PipelineStageRow[]): PipelineStageRow[] {
+  const seen = new Set<string>();
+  const unique: PipelineStageRow[] = [];
+  for (const r of rows) {
+    const key = (r.name || "").trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(r);
+  }
+  return unique;
+}
+
 async function seedDefaults(): Promise<PipelineStageRow[]> {
   const { data: auth } = await supabase.auth.getUser();
   const uid = auth.user?.id;
   if (!uid) return [];
   const company_id = await resolveCompanyId();
+
+  // Guard against concurrent seed calls or existing stages
+  let checkQuery = supabase.from("deal_pipeline_stages").select("*");
+  if (company_id) {
+    checkQuery = checkQuery.eq("company_id", company_id);
+  } else {
+    checkQuery = checkQuery.eq("owner_id", uid).is("company_id", null);
+  }
+  const { data: existing } = await checkQuery;
+  if (existing && existing.length > 0) {
+    return deduplicateStages(existing as PipelineStageRow[]);
+  }
+
   const rows = DEFAULT_STAGE_NAMES.map((name, i) => ({
     owner_id: uid,
     company_id,
@@ -47,8 +73,13 @@ async function seedDefaults(): Promise<PipelineStageRow[]> {
     is_default: true,
   }));
   const { data, error } = await supabase.from("deal_pipeline_stages").insert(rows).select("*");
-  if (error) throw error;
-  return (data ?? []) as PipelineStageRow[];
+  if (error) {
+    // If a concurrent seed happened, retrieve existing stages instead of throwing
+    const { data: fallback } = await checkQuery;
+    if (fallback && fallback.length > 0) return deduplicateStages(fallback as PipelineStageRow[]);
+    throw error;
+  }
+  return deduplicateStages((data ?? []) as PipelineStageRow[]);
 }
 
 export function usePipelineStages() {
@@ -56,10 +87,23 @@ export function usePipelineStages() {
     queryKey: PIPELINE_STAGES_QUERY_KEY,
     queryFn: async () => {
       try {
-        const { data, error } = await supabase
+        const { data: auth } = await supabase.auth.getUser();
+        const uid = auth.user?.id;
+        const company_id = await resolveCompanyId();
+
+        let q = supabase
           .from("deal_pipeline_stages")
           .select("*")
-          .order("position", { ascending: true });
+          .order("position", { ascending: true })
+          .order("created_at", { ascending: true });
+
+        if (company_id) {
+          q = q.eq("company_id", company_id);
+        } else if (uid) {
+          q = q.eq("owner_id", uid).is("company_id", null);
+        }
+
+        const { data, error } = await q;
         if (error) {
           console.warn("[usePipelineStages] Table unavailable, using defaults:", error.message);
           return DEFAULT_STAGE_NAMES.map((name, i) => ({
@@ -73,7 +117,24 @@ export function usePipelineStages() {
             company_id: null,
           }));
         }
-        let rows = (data ?? []) as PipelineStageRow[];
+
+        // Auto-cleanup: if multiple DB rows share the same name, remove the duplicate rows from the DB in background
+        const rawList = (data ?? []) as PipelineStageRow[];
+        const seenNames = new Set<string>();
+        const duplicateIds: string[] = [];
+        for (const r of rawList) {
+          const key = (r.name || "").trim().toLowerCase();
+          if (seenNames.has(key)) {
+            duplicateIds.push(r.id);
+          } else {
+            seenNames.add(key);
+          }
+        }
+        if (duplicateIds.length > 0) {
+          void supabase.from("deal_pipeline_stages").delete().in("id", duplicateIds);
+        }
+
+        let rows = deduplicateStages(rawList);
         if (rows.length === 0) {
           try {
             rows = await seedDefaults();
@@ -109,7 +170,9 @@ export function usePipelineStages() {
   });
 
   const stages = query.data ?? [];
-  const names = stages.length ? stages.map((s) => s.name) : [...DEFAULT_STAGE_NAMES];
+  const names = stages.length
+    ? Array.from(new Set(stages.map((s) => s.name.trim())))
+    : [...DEFAULT_STAGE_NAMES];
   return { ...query, stages, names };
 }
 
@@ -121,27 +184,58 @@ export function useStageActions() {
   };
 
   const create = async (name: string, position: number) => {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Stage name cannot be empty");
     const { data: auth } = await supabase.auth.getUser();
     const uid = auth.user?.id;
     if (!uid) throw new Error("Not signed in");
     const company_id = await resolveCompanyId();
+
+    // Check for duplicate stage names in the same company/owner context
+    let dupQuery = supabase.from("deal_pipeline_stages").select("id").ilike("name", trimmed);
+    if (company_id) {
+      dupQuery = dupQuery.eq("company_id", company_id);
+    } else {
+      dupQuery = dupQuery.eq("owner_id", uid).is("company_id", null);
+    }
+    const { data: existingDupes } = await dupQuery;
+    if (existingDupes && existingDupes.length > 0) {
+      throw new Error(`A stage named "${trimmed}" already exists`);
+    }
+
     const { error } = await supabase
       .from("deal_pipeline_stages")
-      .insert({ owner_id: uid, company_id, name, position, is_default: false });
+      .insert({ owner_id: uid, company_id, name: trimmed, position, is_default: false });
     if (error) throw error;
     invalidate();
   };
 
   /** Rename a stage and cascade the new label onto every deal currently in it. */
   const rename = async (id: string, oldName: string, newName: string) => {
-    if (!newName.trim() || newName === oldName) return;
-    const { error } = await supabase
-      .from("deal_pipeline_stages")
-      .update({ name: newName.trim() })
-      .eq("id", id);
-    if (error) throw error;
-    const { error: dErr } = await supabase.from("deals").update({ status: newName.trim() }).eq("status", oldName);
-    if (dErr) throw dErr;
+    const from = oldName.trim();
+    const to = newName.trim();
+    if (!to || to === from) return;
+
+    const company_id = await resolveCompanyId();
+    const { data: auth } = await supabase.auth.getUser();
+    const uid = auth.user?.id;
+
+    // Update all duplicate rows with this name in the workspace, or fallback by ID
+    let updateQ = supabase.from("deal_pipeline_stages").update({ name: to }).ilike("name", from);
+    if (company_id) {
+      updateQ = updateQ.or(`company_id.eq.${company_id},owner_id.eq.${uid}`);
+    } else if (uid) {
+      updateQ = updateQ.eq("owner_id", uid);
+    }
+    const { error } = await updateQ;
+    if (error) {
+      const { error: idErr } = await supabase.from("deal_pipeline_stages").update({ name: to }).eq("id", id);
+      if (idErr) throw idErr;
+    }
+
+    const { error: dErr } = await supabase.from("deals").update({ status: to }).eq("status", from);
+    if (dErr) console.warn("Failed to cascade renamed stage to deals:", dErr.message);
+
     invalidate();
   };
 
@@ -156,23 +250,48 @@ export function useStageActions() {
 
   /** Delete a stage; any deals in it move to `moveTo`. */
   const remove = async (stage: PipelineStageRow, moveTo: string | null) => {
+    const stageName = stage.name.trim();
+    const company_id = await resolveCompanyId();
+    const { data: auth } = await supabase.auth.getUser();
+    const uid = auth.user?.id;
+
     if (moveTo) {
-      const { error } = await supabase.from("deals").update({ status: moveTo }).eq("status", stage.name);
-      if (error) throw error;
+      const { error: dErr } = await supabase.from("deals").update({ status: moveTo }).eq("status", stageName);
+      if (dErr) console.warn("Failed to cascade deals on stage deletion:", dErr.message);
     }
-    const { error } = await supabase.from("deal_pipeline_stages").delete().eq("id", stage.id);
-    if (error) throw error;
+
+    // Delete ALL database rows matching this stage name within the workspace
+    let delQ = supabase.from("deal_pipeline_stages").delete().ilike("name", stageName);
+    if (company_id) {
+      delQ = delQ.or(`company_id.eq.${company_id},owner_id.eq.${uid}`);
+    } else if (uid) {
+      delQ = delQ.eq("owner_id", uid);
+    }
+    const { error } = await delQ;
+    if (error) {
+      const { error: idErr } = await supabase.from("deal_pipeline_stages").delete().eq("id", stage.id);
+      if (idErr) throw idErr;
+    }
+
     invalidate();
   };
 
-  const resetToDefaults = async (existing: PipelineStageRow[]) => {
-    if (existing.length) {
-      const { error } = await supabase
-        .from("deal_pipeline_stages")
-        .delete()
-        .in("id", existing.map((s) => s.id));
-      if (error) throw error;
+  const resetToDefaults = async (_existing?: PipelineStageRow[]) => {
+    const { data: auth } = await supabase.auth.getUser();
+    const uid = auth.user?.id;
+    if (!uid) throw new Error("Not signed in");
+    const company_id = await resolveCompanyId();
+
+    // Delete all stages for this user or company
+    let delQ = supabase.from("deal_pipeline_stages").delete();
+    if (company_id) {
+      delQ = delQ.or(`company_id.eq.${company_id},owner_id.eq.${uid}`);
+    } else {
+      delQ = delQ.eq("owner_id", uid);
     }
+    const { error } = await delQ;
+    if (error) throw error;
+
     await seedDefaults();
     invalidate();
   };

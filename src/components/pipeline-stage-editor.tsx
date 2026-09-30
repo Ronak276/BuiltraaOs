@@ -16,6 +16,7 @@ import {
   usePipelineStages,
   useStageActions,
   stageAccent,
+  deduplicateStages,
   type PipelineStageRow,
 } from "@/hooks/use-pipeline-stages";
 
@@ -36,7 +37,7 @@ export function PipelineStageEditor({
   // setState on every render.
   const stageSignature = stages.map((s) => `${s.id}:${s.name}:${s.position}`).join("|");
   useEffect(() => {
-    if (open) setDraft(stages);
+    if (open) setDraft(deduplicateStages(stages));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, stageSignature]);
 
@@ -63,11 +64,12 @@ export function PipelineStageEditor({
   };
 
   const handleDelete = async (stage: PipelineStageRow) => {
+    const stageName = stage.name.trim();
     const { count } = await supabase
       .from("deals")
       .select("id", { count: "exact", head: true })
-      .eq("status", stage.name);
-    const others = draft.filter((s) => s.id !== stage.id);
+      .eq("status", stageName);
+    const others = draft.filter((s) => s.name.trim().toLowerCase() !== stageName.toLowerCase());
     if (others.length === 0) {
       toast.error("You need at least one stage.");
       return;
@@ -76,11 +78,18 @@ export function PipelineStageEditor({
     if ((count ?? 0) > 0) {
       moveTo = others[0].name;
       const ok = window.confirm(
-        `${count} deal${count === 1 ? "" : "s"} are in "${stage.name}". They'll be moved to "${moveTo}". Continue?`,
+        `${count} deal${count === 1 ? "" : "s"} are in "${stageName}". They'll be moved to "${moveTo}". Continue?`,
       );
       if (!ok) return;
     }
-    await run(() => remove(stage, moveTo), "Stage removed");
+    // Optimistically update draft
+    const prevDraft = draft;
+    setDraft(others);
+    try {
+      await run(() => remove(stage, moveTo), "Stage removed");
+    } catch {
+      setDraft(prevDraft);
+    }
   };
 
   return (
@@ -118,8 +127,10 @@ export function PipelineStageEditor({
                   className="h-8 border-0 bg-transparent px-1 shadow-none focus-visible:ring-1"
                   onBlur={(e) => {
                     const v = e.target.value.trim();
-                    if (v && v !== stage.name) void run(() => rename(stage.id, stage.name, v), "Stage renamed");
-                    else e.target.value = stage.name;
+                    if (v && v !== stage.name) {
+                      setDraft((prev) => prev.map((s) => (s.id === stage.id ? { ...s, name: v } : s)));
+                      void run(() => rename(stage.id, stage.name, v), "Stage renamed");
+                    } else e.target.value = stage.name;
                   }}
                 />
                 <button
@@ -160,14 +171,26 @@ export function PipelineStageEditor({
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && newName.trim()) {
-                void run(() => create(newName.trim(), draft.length), "Stage added").then(() => setNewName(""));
+                const clean = newName.trim();
+                if (draft.some((s) => s.name.trim().toLowerCase() === clean.toLowerCase())) {
+                  toast.error(`A stage named "${clean}" already exists.`);
+                  return;
+                }
+                void run(() => create(clean, draft.length), "Stage added").then(() => setNewName(""));
               }
             }}
           />
           <Button
             variant="secondary"
             disabled={busy || !newName.trim()}
-            onClick={() => void run(() => create(newName.trim(), draft.length), "Stage added").then(() => setNewName(""))}
+            onClick={() => {
+              const clean = newName.trim();
+              if (draft.some((s) => s.name.trim().toLowerCase() === clean.toLowerCase())) {
+                toast.error(`A stage named "${clean}" already exists.`);
+                return;
+              }
+              void run(() => create(clean, draft.length), "Stage added").then(() => setNewName(""));
+            }}
           >
             <Plus className="size-4" /> Add
           </Button>
@@ -179,7 +202,7 @@ export function PipelineStageEditor({
             disabled={busy}
             onClick={() => {
               if (!window.confirm("Reset to the BuildOS default stages?")) return;
-              void run(() => resetToDefaults(draft), "Stages reset");
+              void run(() => resetToDefaults(), "Stages reset");
             }}
           >
             <RotateCcw className="size-4" /> Reset to defaults

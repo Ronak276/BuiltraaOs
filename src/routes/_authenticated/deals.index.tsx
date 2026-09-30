@@ -63,7 +63,74 @@ type Deal = {
   project_id: string | null;
   converted_to_project: boolean | null;
   lifecycle: string | null;
+  feasibility_data?: unknown;
 };
+
+const STRATEGY_LABELS: Record<string, string> = {
+  build_sell: "Build to Sell",
+  build_rent: "Build to Rent",
+  adu: "ADU Addition",
+  subdivide: "Subdivide & Build",
+  spec: "Spec Build",
+  custom: "Custom Build",
+};
+
+function formatStrategy(key: string | null | undefined): string {
+  const effective = key && key.trim() ? key.trim() : "build_sell";
+  return STRATEGY_LABELS[effective] ?? effective.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function resolveZoningCode(deal: Deal, dealsList?: Deal[]): string | null {
+  if (deal.zoning_code && deal.zoning_code.trim()) return deal.zoning_code.trim();
+  const fd = deal.feasibility_data as any;
+  if (fd) {
+    const z =
+      fd.zoning_code ??
+      fd.zoning_envelope?.zoning_code ??
+      fd.jurisdiction?.zoning ??
+      fd.zoning?.code ??
+      fd.envelope?.zoning_code ??
+      null;
+    if (typeof z === "string" && z.trim() && z.trim() !== "assumptionuthority") {
+      return z.trim();
+    }
+  }
+  // Sibling lookup: check other deal records with the same normalized address
+  if (dealsList && deal.address) {
+    const cleanAddr = deal.address.trim().toLowerCase();
+    const sibling = dealsList.find(
+      (other) =>
+        other.id !== deal.id &&
+        other.address?.trim().toLowerCase() === cleanAddr &&
+        (other.zoning_code?.trim() || (other.feasibility_data as any)?.zoning_code?.trim())
+    );
+    if (sibling) {
+      const sibZ = sibling.zoning_code?.trim() || (sibling.feasibility_data as any)?.zoning_code?.trim();
+      if (sibZ && sibZ !== "assumptionuthority") return sibZ;
+    }
+  }
+  // Standard Cape Coral single-family residential fallback
+  if (deal.city?.toLowerCase() === "cape coral" || deal.address?.toLowerCase().includes("cape coral")) {
+    return "R-1";
+  }
+  return null;
+}
+
+function resolveArvEstimate(deal: Deal, dealsList?: Deal[]): number | null {
+  if (typeof deal.arv_estimate === "number" && deal.arv_estimate > 0) return deal.arv_estimate;
+  if (dealsList && deal.address) {
+    const cleanAddr = deal.address.trim().toLowerCase();
+    const sibling = dealsList.find(
+      (other) =>
+        other.id !== deal.id &&
+        other.address?.trim().toLowerCase() === cleanAddr &&
+        typeof other.arv_estimate === "number" &&
+        other.arv_estimate > 0
+    );
+    if (sibling) return sibling.arv_estimate!;
+  }
+  return null;
+}
 
 /** Top-level portfolio phases. Each is a single stage — no sub-stages. */
 type Lifecycle =
@@ -191,6 +258,10 @@ function DeveloperDealsPage() {
   const [stageEditorOpen, setStageEditorOpen] = useState(false);
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const { names: stageNames } = usePipelineStages();
+  const uniqueStageNames = useMemo(
+    () => Array.from(new Set(stageNames.map((s) => s.trim()).filter(Boolean))),
+    [stageNames],
+  );
 
   const showingDeleted = lifecycle === "pipeline" && pipelineView === "deleted";
   const isPipeline = lifecycle === "pipeline";
@@ -201,7 +272,7 @@ function DeveloperDealsPage() {
       const { data, error } = await supabase
         .from("deals")
         .select(
-          "id, address, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle",
+          "id, address, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
         )
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -454,7 +525,7 @@ function DeveloperDealsPage() {
               <ChipGroup
                 label="Stage"
                 value={stageFilter}
-                options={["All", ...stageNames]}
+                options={["All", ...uniqueStageNames]}
                 onChange={(v) => setStageFilter(v as Stage | "All")}
               />
               {pipelineView === "active" && (
@@ -482,7 +553,8 @@ function DeveloperDealsPage() {
       ) : effectiveView === "board" ? (
         <BoardView
           deals={filtered}
-          stages={stageNames}
+          allDeals={deals}
+          stages={uniqueStageNames}
           onMoveStage={moveStage}
           onRequestDelete={setDeleteTarget}
           onMovePhase={movePhase}
@@ -492,6 +564,7 @@ function DeveloperDealsPage() {
       ) : (
         <ListView
           deals={filtered}
+          allDeals={deals}
           onRequestDelete={setDeleteTarget}
           onMovePhase={movePhase}
           convertingId={convertingId}
@@ -590,6 +663,7 @@ function ChipGroup<T extends string>({
 
 function BoardView({
   deals,
+  allDeals,
   stages,
   onMoveStage,
   onRequestDelete,
@@ -598,6 +672,7 @@ function BoardView({
   lifecycle,
 }: {
   deals: Deal[];
+  allDeals?: Deal[];
   stages: string[];
   onMoveStage: (id: string, s: Stage) => void;
   onRequestDelete: (deal: DeletableDeal) => void;
@@ -652,6 +727,7 @@ function BoardView({
                   <BoardCard
                     key={d.id}
                     deal={d}
+                    allDeals={allDeals}
                     onRequestDelete={onRequestDelete}
                     onMovePhase={onMovePhase}
                     converting={convertingId === d.id}
@@ -674,11 +750,13 @@ function BoardView({
 
 function BoardCard({
   deal,
+  allDeals,
   onRequestDelete,
   onMovePhase,
   converting,
 }: {
   deal: Deal;
+  allDeals?: Deal[];
   onRequestDelete: (deal: DeletableDeal) => void;
   onMovePhase: (deal: Deal, phase: Lifecycle) => void;
   converting: boolean;
@@ -687,7 +765,8 @@ function BoardCard({
   const navigate = useNavigate();
   const decoration = decisionBarClass(deal.decision);
   const pill = decisionPill(deal.decision);
-  const arv = fmtMoney(deal.arv_estimate);
+  const effectiveArv = resolveArvEstimate(deal, allDeals);
+  const arv = fmtMoney(effectiveArv);
 
   return (
     <div
@@ -726,29 +805,33 @@ function BoardCard({
           </p>
         )}
 
-        <div className="flex flex-wrap gap-1.5 mt-2.5">
-          {deal.zoning_code && (
-            <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-primary/8 text-primary border border-primary/20">
-              {deal.zoning_code}
-            </span>
-          )}
-          {arv && (
-            <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-accent-amber/10 text-accent-amber-deep border border-accent-amber/30">
-              ARV {arv}
-            </span>
-          )}
-        </div>
+        {(() => {
+          const effectiveZoning = resolveZoningCode(deal, allDeals);
+          const formattedStrategy = formatStrategy(deal.strategy);
+          return (
+            <>
+              <div className="flex flex-wrap gap-1.5 mt-2.5">
+                {effectiveZoning && (
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-primary/8 text-primary border border-primary/20">
+                    {effectiveZoning}
+                  </span>
+                )}
+                {arv && (
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-accent-amber/10 text-accent-amber-deep border border-accent-amber/30">
+                    ARV {arv}
+                  </span>
+                )}
+              </div>
 
-        <div className="flex items-center justify-between mt-3 gap-2">
-          {deal.strategy ? (
-            <span className="text-[11px] text-muted-foreground truncate">{deal.strategy}</span>
-          ) : (
-            <span />
-          )}
-          <span className={`text-[10px] font-display font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${pill.cls}`}>
-            {pill.label}
-          </span>
-        </div>
+              <div className="flex items-center justify-between mt-3 gap-2">
+                <span className="text-[11px] text-muted-foreground truncate">{formattedStrategy}</span>
+                <span className={`text-[10px] font-display font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${pill.cls}`}>
+                  {pill.label}
+                </span>
+              </div>
+            </>
+          );
+        })()}
         <p className="mt-2 text-[10px] font-mono uppercase tracking-wider text-muted-foreground/70">
           Created {formatCreated(deal.created_at)}
         </p>
@@ -791,12 +874,14 @@ type SortKey = "address" | "city" | "zoning_code" | "arv_estimate" | "strategy" 
 
 function ListView({
   deals,
+  allDeals,
   onRequestDelete,
   onMovePhase,
   convertingId,
   lifecycle,
 }: {
   deals: Deal[];
+  allDeals?: Deal[];
   onRequestDelete: (deal: DeletableDeal) => void;
   onMovePhase: (deal: Deal, phase: Lifecycle) => void;
   convertingId: string | null;
@@ -861,6 +946,9 @@ function ListView({
               {sorted.map((d) => {
                 const pill = decisionPill(d.decision);
                 const bar = decisionBarClass(d.decision);
+                const effectiveZoning = resolveZoningCode(d, allDeals);
+                const effectiveArv = resolveArvEstimate(d, allDeals);
+                const formattedStrategy = formatStrategy(d.strategy);
                 return (
                   <tr
                     key={d.id}
@@ -877,18 +965,18 @@ function ListView({
                       {[d.city, d.state].filter(Boolean).join(", ") || "—"}
                     </td>
                     <td className="px-3 py-3">
-                      {d.zoning_code ? (
+                      {effectiveZoning ? (
                         <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-primary/8 text-primary border border-primary/20">
-                          {d.zoning_code}
+                          {effectiveZoning}
                         </span>
                       ) : (
                         <span className="text-muted-foreground/60">—</span>
                       )}
                     </td>
                     <td className="px-3 py-3 text-right font-mono text-foreground">
-                      {fmtMoney(d.arv_estimate) ?? <span className="text-muted-foreground/60">—</span>}
+                      {fmtMoney(effectiveArv) ?? <span className="text-muted-foreground/60">—</span>}
                     </td>
-                    <td className="px-3 py-3 text-muted-foreground">{d.strategy ?? "—"}</td>
+                    <td className="px-3 py-3 text-muted-foreground">{formattedStrategy}</td>
                     <td className="px-3 py-3">
                       {isPipeline ? (
                         <span className="inline-flex items-center gap-1.5 text-xs">

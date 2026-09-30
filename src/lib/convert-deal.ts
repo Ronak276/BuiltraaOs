@@ -7,7 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 export async function convertDealToProject(dealId: string): Promise<string> {
   const { data: deal, error: dealErr } = await supabase
     .from("deals")
-    .select("id, address, city, state, arv_estimate, project_id, owner_id")
+    .select("id, address, city, state, arv_estimate, project_id, owner_id, max_buildable_sf, strategy, zoning_code")
     .eq("id", dealId)
     .maybeSingle();
   if (dealErr) throw new Error(dealErr.message);
@@ -34,22 +34,43 @@ export async function convertDealToProject(dealId: string): Promise<string> {
     .limit(1)
     .maybeSingle();
 
+  const projectName = [deal.address, deal.city].filter(Boolean).join(", ") || "New project";
+  const sf = typeof deal.max_buildable_sf === "number" ? deal.max_buildable_sf : null;
+  const contractVal = typeof deal.arv_estimate === "number" ? deal.arv_estimate : null;
+
   if (!projectId) {
     const { data: created, error: insErr } = await supabase
       .from("projects")
       .insert({
         owner_id: deal.owner_id,
-        name: [deal.address, deal.city].filter(Boolean).join(", ") || "New project",
+        name: projectName,
         deal_id: dealId,
         source_deal_id: dealId,
         estimate_id: est?.id ?? null,
         current_phase: "Pre-Construction",
         converted_from_deal: true,
+        contract_value: contractVal,
+        finished_living_sf: sf,
+        description: [deal.address, deal.city, deal.state].filter(Boolean).join(", ") || null,
       })
       .select("id")
       .single();
     if (insErr) throw new Error(insErr.message);
     projectId = created.id;
+  } else {
+    // If project already exists, backfill missing fields
+    const patch: {
+      deal_id: string;
+      source_deal_id: string;
+      contract_value?: number | null;
+      finished_living_sf?: number | null;
+    } = {
+      deal_id: dealId,
+      source_deal_id: dealId,
+    };
+    if (contractVal != null) patch.contract_value = contractVal;
+    if (sf != null) patch.finished_living_sf = sf;
+    await supabase.from("projects").update(patch).eq("id", projectId);
   }
 
   const { error: updErr } = await supabase
