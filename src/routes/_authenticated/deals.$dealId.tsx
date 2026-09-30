@@ -468,24 +468,13 @@ function DealDetail() {
     };
   }, [dealId, qc]);
 
-  // Deterministic trigger + stale-job recovery: drive a "queued" job
-  // immediately (nothing else has started it yet), or a "running" one only
-  // if it's stuck past STALE_FEASIBILITY_JOB_MS (dropped stream/connection
-  // with nothing left advancing it) — since there's no cron/queue infra
-  // wired up in this repo to sweep stuck jobs proactively, whoever next
-  // opens the deal page is the recovery mechanism.
+  // Deterministic trigger + auto-driving for queued / running jobs:
+  // Drives the stream immediately on page load so background feasibility runs to completion.
   const drivingRef = useRef<string | null>(null);
   useEffect(() => {
     if (!deal) return;
     const job = (deal.feasibility_data as { job?: { status?: string } } | null)?.job;
     if (job?.status !== "queued" && job?.status !== "running") return;
-    if (job.status === "running") {
-      const updatedAtMs = new Date(deal.updated_at).getTime();
-      // Keep in sync with STALE_FEASIBILITY_JOB_MS in src/lib/foreman-feasibility.ts
-      // (not imported directly — that module is server-only).
-      const STALE_FEASIBILITY_JOB_MS = 5 * 60 * 1000;
-      if (Date.now() - updatedAtMs <= STALE_FEASIBILITY_JOB_MS) return;
-    }
     if (drivingRef.current === deal.id) return;
     drivingRef.current = deal.id;
 
@@ -4887,20 +4876,44 @@ function FeasibilityStatusBanner({
   const status = job?.status;
 
   if (status === "queued" || status === "running") {
+    const handleRestart = async () => {
+      setIsRerunning(true);
+      toast.info("Feasibility restarted in background", {
+        description: "Feel free to browse other pages. We will notify you when the report is ready.",
+      });
+      await rerunFeasibility(dealId);
+      setIsRerunning(false);
+      onRerun();
+    };
+
     return (
-      <Alert className="border-sky-500/40 bg-sky-500/10 text-sky-100">
-        <Loader2 className="size-4 animate-spin text-sky-400" />
-        <AlertTitle className="text-sky-200 flex items-center gap-2">
-          <span>{status === "queued" ? "Feasibility queued" : "Feasibility running in background"}</span>
-          <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-500/30">
-            Safe to navigate away
-          </span>
-        </AlertTitle>
-        <AlertDescription className="text-sky-100/80 text-xs mt-1">
-          {status === "queued"
-            ? "Feasibility analysis is queued and will start shortly…"
-            : "BuildOS is researching municipal zoning codes, setbacks, and calculating the buildable envelope in the background. You can safely navigate away — your report will finish and be saved automatically."}
-        </AlertDescription>
+      <Alert className="border-sky-500/40 bg-sky-500/10 text-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <Loader2 className="size-4 animate-spin text-sky-400 mt-0.5 shrink-0" />
+          <div>
+            <AlertTitle className="text-sky-200 flex items-center gap-2">
+              <span>{status === "queued" ? "Feasibility queued" : "Feasibility running in background"}</span>
+              <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-500/30">
+                Safe to navigate away
+              </span>
+            </AlertTitle>
+            <AlertDescription className="text-sky-100/80 text-xs mt-1">
+              {status === "queued"
+                ? "Feasibility analysis is queued and will start shortly…"
+                : "BuildOS is researching municipal zoning codes, setbacks, and calculating the buildable envelope in the background. You can safely navigate away — your report will finish and be saved automatically."}
+            </AlertDescription>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={handleRestart}
+          disabled={isRerunning}
+          className="shrink-0 text-xs border-sky-500/30 text-sky-200 hover:bg-sky-500/20 hover:text-white"
+        >
+          {isRerunning && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
+          Restart Analysis
+        </Button>
       </Alert>
     );
   }

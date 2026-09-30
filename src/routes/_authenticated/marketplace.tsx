@@ -238,7 +238,13 @@ function MarketplacePage() {
     },
   });
 
-  const buildosServices = services.filter((s) => s.type === "buildos");
+  const buildosServices = services.filter((s) => {
+    if (s.type !== "buildos") return false;
+    const n = s.name.trim().toLowerCase();
+    if (n === "new service" || n === "new service for 0" || n === "new service for $0") return false;
+    if (s.base_price === 0 && n.includes("new service")) return false;
+    return true;
+  });
 
   // Vendor browse & filter controls (UI-only; filters the loaded vendor set)
   const [categoryFilter, setCategoryFilter] = useState<"all" | Vendor["category"]>("all");
@@ -376,11 +382,18 @@ function MarketplacePage() {
 
             {/* Design Models */}
             <section className="space-y-4">
-              <div>
-                <h2 className="font-display text-2xl font-bold">Design Models</h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Pre-stamped plan sets — fast path to permit-ready drawings.
-                </p>
+              <div className="flex items-center gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-display text-2xl font-bold">Design Models</h2>
+                    <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-xs font-semibold">
+                      Coming Soon
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Pre-stamped plan sets — fast path to permit-ready drawings.
+                  </p>
+                </div>
               </div>
               <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
                 {plansLoading && planModels.length === 0
