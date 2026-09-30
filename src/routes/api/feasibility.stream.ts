@@ -117,9 +117,9 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
     const urlMatch = strippedS.match(/"zoning_source_url"\s*:\s*"([^"]+)"/);
     if (urlMatch) result.zoning_source_url = urlMatch[1];
 
-    const frontMatch = strippedS.match(/"front"\s*:\s*([0-9.]+)/);
-    const sideMatch = strippedS.match(/"side"\s*:\s*([0-9.]+)/);
-    const rearMatch = strippedS.match(/"rear"\s*:\s*([0-9.]+)/);
+    const frontMatch = strippedS.match(/"front"\s*:\s*"?([0-9.]+)/i);
+    const sideMatch = strippedS.match(/"side"\s*:\s*"?([0-9.]+)/i);
+    const rearMatch = strippedS.match(/"rear"\s*:\s*"?([0-9.]+)/i);
     if (frontMatch || sideMatch || rearMatch) {
       result.setbacks = {
         front: frontMatch ? parseFloat(frontMatch[1]) : null,
@@ -128,16 +128,16 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
       };
     }
 
-    const heightMatch = strippedS.match(/"max_height_ft"\s*:\s*([0-9.]+)/);
+    const heightMatch = strippedS.match(/"max_height_ft"\s*:\s*"?([0-9.]+)/i);
     if (heightMatch) result.max_height_ft = parseFloat(heightMatch[1]);
 
-    const covMatch = strippedS.match(/"max_lot_coverage_pct"\s*:\s*([0-9.]+)/);
+    const covMatch = strippedS.match(/"max_lot_coverage_pct"\s*:\s*"?([0-9.]+)/i);
     if (covMatch) result.max_lot_coverage_pct = parseFloat(covMatch[1]);
 
-    const bldMatch = strippedS.match(/"max_buildable_sf"\s*:\s*([0-9.]+)/);
+    const bldMatch = strippedS.match(/"max_buildable_sf"\s*:\s*"?([0-9.]+)/i);
     if (bldMatch) result.max_buildable_sf = parseFloat(bldMatch[1]);
 
-    const lotSizeMatch = strippedS.match(/"lot_size_sf"\s*:\s*([0-9.]+)/);
+    const lotSizeMatch = strippedS.match(/"lot_size_sf"\s*:\s*"?([0-9.]+)/i);
     if (lotSizeMatch) {
       result.county_property_data = {
         lot_size_sf: parseFloat(lotSizeMatch[1]),

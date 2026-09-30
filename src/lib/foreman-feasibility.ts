@@ -465,10 +465,24 @@ export type FeasibilityDebug = {
 
 // Dimensional fields are nullable ("not found"). Defensively coerce any stray
 // sentinel the model might still emit (-1, 0, negative, NaN) to null so a
-// placeholder never reaches the deal columns or the UI. 0 is not a real
-// setback/height in a zoning code, so treating it as "not found" is safe here.
+// placeholder never reaches the deal columns or the UI. Also extracts numbers
+// from strings with units (e.g. "20 ft", "20'", "20 feet", "20.5").
 function cleanDimension(value: unknown): number | null {
-  const n = typeof value === "number" ? value : Number(value);
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return value;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || /^(null|none|n\/a|unknown|undefined|pending)$/i.test(trimmed)) return null;
+    const match = trimmed.match(/([0-9]+(?:\.[0-9]+)?)/);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return null;
   return n;
 }
@@ -609,14 +623,20 @@ export function buildInitialFeasibilityDealPatch(
   debug?: FeasibilityDebug,
 ) {
   const setbacks = (feas.setbacks && typeof feas.setbacks === "object" ? feas.setbacks : {}) as Record<string, unknown>;
+  const envelope = (feas.zoning_envelope && typeof feas.zoning_envelope === "object" ? feas.zoning_envelope : (feas.envelope && typeof feas.envelope === "object" ? feas.envelope : {})) as Record<string, unknown>;
+  const envSetbacks = (envelope.setbacks && typeof envelope.setbacks === "object" ? envelope.setbacks : {}) as Record<string, unknown>;
   const county = (feas.county_property_data && typeof feas.county_property_data === "object" ? feas.county_property_data : {}) as Record<string, unknown>;
   const fieldConf = (feas.field_confidence ?? {}) as Record<string, string>;
   const parcelId = typeof feas.parcel_id === "string" && feas.parcel_id.trim() ? feas.parcel_id.trim() : null;
 
-  const front = cleanDimension(setbacks.front);
-  const side = cleanDimension(setbacks.side);
-  const rear = cleanDimension(setbacks.rear);
-  const lotSize = cleanDimension(county.lot_size_sf);
+  const rawFront = setbacks.front ?? (feas as any).setbacks_front ?? (feas as any).setback_front ?? (feas as any).front_setback ?? envSetbacks.front ?? (envelope as any).setbacks_front ?? (envelope as any).front;
+  const rawSide = setbacks.side ?? (feas as any).setbacks_side ?? (feas as any).setback_side ?? (feas as any).side_setback ?? envSetbacks.side ?? (envelope as any).setbacks_side ?? (envelope as any).side;
+  const rawRear = setbacks.rear ?? (feas as any).setbacks_rear ?? (feas as any).setback_rear ?? (feas as any).rear_setback ?? envSetbacks.rear ?? (envelope as any).setbacks_rear ?? (envelope as any).rear;
+
+  const front = cleanDimension(rawFront);
+  const side = cleanDimension(rawSide);
+  const rear = cleanDimension(rawRear);
+  const lotSize = cleanDimension(county.lot_size_sf ?? (feas as any).lot_size_sf);
   const env = deriveBuildableEnvelope({
     lotWidth: cleanDimension(county.lot_width_ft),
     lotDepth: cleanDimension(county.lot_depth_ft),
