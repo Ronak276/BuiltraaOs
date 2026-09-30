@@ -15,6 +15,20 @@ export const DEFAULT_STAGE_NAMES = ["New", "Feasibility", "Strategy", "Underwrit
 
 export const PIPELINE_STAGES_QUERY_KEY = ["deal-pipeline-stages"] as const;
 
+export function isValidStageName(name: string | null | undefined): boolean {
+  if (!name || typeof name !== "string") return false;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length < 2 || trimmed.length > 30) return false;
+  // Filter out strings that look like street addresses or corrupted deal address entries
+  if (/^\d+\s+[A-Za-z0-9\s.,#-]+(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Blvd|Boulevard|Way|Ct|Court|Pl|Place|Ln|Lane|Hwy|Highway)\b/i.test(trimmed)) {
+    return false;
+  }
+  if (/[A-Za-z]+,\s*[A-Z]{2}\b/i.test(trimmed)) {
+    return false;
+  }
+  return true;
+}
+
 /** Stable accent color for any stage name (custom stages get a color automatically). */
 const ACCENTS = [
   "bg-slate-400",
@@ -39,10 +53,12 @@ export function deduplicateStages(rows: PipelineStageRow[]): PipelineStageRow[] 
   const seen = new Set<string>();
   const unique: PipelineStageRow[] = [];
   for (const r of rows) {
-    const key = (r.name || "").trim().toLowerCase();
+    const rawName = (r.name || "").trim();
+    if (!isValidStageName(rawName)) continue;
+    const key = rawName.toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    unique.push(r);
+    unique.push({ ...r, name: rawName });
   }
   return unique;
 }
@@ -118,20 +134,25 @@ export function usePipelineStages() {
           }));
         }
 
-        // Auto-cleanup: if multiple DB rows share the same name, remove the duplicate rows from the DB in background
+        // Auto-cleanup: if multiple DB rows share the same name or have invalid names (like addresses), clean them up
         const rawList = (data ?? []) as PipelineStageRow[];
         const seenNames = new Set<string>();
-        const duplicateIds: string[] = [];
+        const badOrDuplicateIds: string[] = [];
         for (const r of rawList) {
-          const key = (r.name || "").trim().toLowerCase();
+          const rawName = (r.name || "").trim();
+          if (!isValidStageName(rawName)) {
+            badOrDuplicateIds.push(r.id);
+            continue;
+          }
+          const key = rawName.toLowerCase();
           if (seenNames.has(key)) {
-            duplicateIds.push(r.id);
+            badOrDuplicateIds.push(r.id);
           } else {
             seenNames.add(key);
           }
         }
-        if (duplicateIds.length > 0) {
-          void supabase.from("deal_pipeline_stages").delete().in("id", duplicateIds);
+        if (badOrDuplicateIds.length > 0) {
+          void supabase.from("deal_pipeline_stages").delete().in("id", badOrDuplicateIds);
         }
 
         let rows = deduplicateStages(rawList);
@@ -169,11 +190,21 @@ export function usePipelineStages() {
     retry: false,
   });
 
-  const stages = query.data ?? [];
-  const names = stages.length
-    ? Array.from(new Set(stages.map((s) => s.name.trim())))
-    : [...DEFAULT_STAGE_NAMES];
-  return { ...query, stages, names };
+  const stages = (query.data && query.data.length > 0)
+    ? query.data
+    : DEFAULT_STAGE_NAMES.map((name, i) => ({
+        id: `default-${i}`,
+        name,
+        position: i,
+        is_default: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        owner_id: "default",
+        company_id: null,
+      }));
+  const names = Array.from(new Set(stages.map((s) => s.name.trim()).filter(isValidStageName)));
+  const finalNames = names.length > 0 ? names : [...DEFAULT_STAGE_NAMES];
+  return { ...query, stages, names: finalNames };
 }
 
 export function useStageActions() {

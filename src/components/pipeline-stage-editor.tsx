@@ -17,6 +17,7 @@ import {
   useStageActions,
   stageAccent,
   deduplicateStages,
+  isValidStageName,
   type PipelineStageRow,
 } from "@/hooks/use-pipeline-stages";
 
@@ -128,6 +129,11 @@ export function PipelineStageEditor({
                   onBlur={(e) => {
                     const v = e.target.value.trim();
                     if (v && v !== stage.name) {
+                      if (!isValidStageName(v)) {
+                        toast.error("Please enter a valid stage name (not a property address or invalid format).");
+                        e.target.value = stage.name;
+                        return;
+                      }
                       setDraft((prev) => prev.map((s) => (s.id === stage.id ? { ...s, name: v } : s)));
                       void run(() => rename(stage.id, stage.name, v), "Stage renamed");
                     } else e.target.value = stage.name;
@@ -172,6 +178,10 @@ export function PipelineStageEditor({
             onKeyDown={(e) => {
               if (e.key === "Enter" && newName.trim()) {
                 const clean = newName.trim();
+                if (!isValidStageName(clean)) {
+                  toast.error("Please enter a valid stage name (not a property address or invalid format).");
+                  return;
+                }
                 if (draft.some((s) => s.name.trim().toLowerCase() === clean.toLowerCase())) {
                   toast.error(`A stage named "${clean}" already exists.`);
                   return;
@@ -185,6 +195,10 @@ export function PipelineStageEditor({
             disabled={busy || !newName.trim()}
             onClick={() => {
               const clean = newName.trim();
+              if (!isValidStageName(clean)) {
+                toast.error("Please enter a valid stage name (not a property address or invalid format).");
+                return;
+              }
               if (draft.some((s) => s.name.trim().toLowerCase() === clean.toLowerCase())) {
                 toast.error(`A stage named "${clean}" already exists.`);
                 return;

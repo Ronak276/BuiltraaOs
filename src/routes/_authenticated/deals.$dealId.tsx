@@ -55,7 +55,7 @@ import {
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { usePipelineStages } from "@/hooks/use-pipeline-stages";
+import { usePipelineStages, isValidStageName, DEFAULT_STAGE_NAMES } from "@/hooks/use-pipeline-stages";
 import { getLocalActivities } from "@/lib/activity-logger";
 import { DealFinancialReport } from "@/components/deal-financial-report";
 import { DealFinanceModule } from "@/components/deal-finance-module";
@@ -1971,9 +1971,10 @@ function StageChevronBar({ current, onChange, isHomeowner }: { current: Pipeline
     Decision: "Is this worth doing?",
   };
   const { names } = usePipelineStages();
-  const uniqueNames = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
-  const stages = uniqueNames.includes(current) ? uniqueNames : [...uniqueNames, current];
-  const currentIdx = stages.indexOf(current);
+  const validStages = names.filter(isValidStageName);
+  const stages = validStages.length > 0 ? validStages : [...DEFAULT_STAGE_NAMES];
+  const activeStage = stages.includes(current) ? current : stages[0];
+  const currentIdx = stages.indexOf(activeStage);
   return (
     <div className="flex items-stretch w-full overflow-x-auto rounded-lg border border-border bg-background">
       {stages.map((stage, i) => {
