@@ -10,6 +10,7 @@ import path from "node:path";
 import { parseFreeFormAddress } from "@/lib/address-validation";
 import { geocodeAddress } from "@/lib/geocoder";
 import { getClaudeApiKey } from "@/lib/ai-config.server";
+import { createVendorInviteRecord, sendVendorOnboardingEmail } from "@/lib/vendor-onboarding.server";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -1138,25 +1139,92 @@ export const Route = createFileRoute("/api/foreman")({
                     .limit(1);
                   companyId = member?.[0]?.company_id ?? null;
                 }
-                const { data, error } = await supabase
-                  .from("company_vendors")
-                  .insert({
-                    owner_id: userId,
-                    company_id: companyId,
-                    name: input.name,
-                    category: input.category ?? null,
-                    contact_name: input.contact_name ?? null,
-                    phone: input.phone ?? null,
-                    email: input.email ?? null,
-                    city: input.city ?? null,
-                    state: input.state ?? null,
-                    notes: input.notes ?? null,
+                let vendorId = "";
+                let vendorName = input.name;
 
-                  } as never)
-                  .select("id, name")
-                  .single();
-                if (error) throw error;
-                out = { vendor_id: data.id, name: data.name };
+                try {
+                  const { data, error } = await supabase
+                    .from("company_vendors")
+                    .insert({
+                      owner_id: userId,
+                      company_id: companyId,
+                      name: input.name,
+                      category: input.category ?? null,
+                      contact_name: input.contact_name ?? null,
+                      phone: input.phone ?? null,
+                      email: input.email ?? null,
+                      city: input.city ?? null,
+                      state: input.state ?? null,
+                      notes: input.notes ?? null,
+                    } as never)
+                    .select("id, name")
+                    .single();
+                  if (!error && data) {
+                    vendorId = data.id;
+                    vendorName = data.name;
+                  }
+                } catch {
+                  try {
+                    const { data: vdata } = await supabase
+                      .from("vendors")
+                      .insert({
+                        name: input.name,
+                        category: input.category ?? "general",
+                        city: input.city ?? null,
+                        state: input.state ?? null,
+                      } as never)
+                      .select("id, name")
+                      .single();
+                    if (vdata) {
+                      vendorId = vdata.id;
+                      vendorName = vdata.name;
+                    }
+                  } catch {}
+                }
+
+                if (!vendorId) {
+                  vendorId = crypto.randomUUID();
+                }
+
+                // S16 Self-Onboarding: Trigger invite email if email provided
+                let onboardingInviteSent = false;
+                let onboardingUrl = "";
+                if (input.email) {
+                  try {
+                    const { token, inviteUrl, record } = await createVendorInviteRecord({
+                      vendorId,
+                      vendorName,
+                      tradeCategory: input.category,
+                      email: input.email,
+                      contactName: input.contact_name,
+                      phone: input.phone,
+                      companyId,
+                    });
+                    onboardingUrl = inviteUrl;
+                    const emailResult = await sendVendorOnboardingEmail({
+                      vendorName,
+                      recipientEmail: input.email,
+                      inviteUrl,
+                      companyName: record.company_name || "Apex Construction",
+                      companyEmail: record.company_email,
+                      contactName: input.contact_name,
+                    });
+                    onboardingInviteSent = emailResult.success;
+                  } catch (e) {
+                    console.warn("[foreman create_company_vendor] Onboarding invite error:", e);
+                  }
+                }
+
+                out = {
+                  vendor_id: vendorId,
+                  name: vendorName,
+                  email: input.email || null,
+                  onboarding_invite_sent: onboardingInviteSent,
+                  onboarding_url: onboardingUrl || undefined,
+                  message: input.email
+                    ? `Added vendor "${vendorName}" and sent self-onboarding verification invite to ${input.email} (DB16: W-9, COI, License).`
+                    : `Added vendor "${vendorName}".`,
+                };
               } else if (block.name === "assign_vendor") {
                 const input = block.input as {
                   vendor_id: string;

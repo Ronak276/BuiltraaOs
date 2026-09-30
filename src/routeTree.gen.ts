@@ -16,7 +16,11 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AcceptInviteRouteImport } from './routes/accept-invite'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as VendorOnboardTokenRouteImport } from './routes/vendor-onboard.$token'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
+import { Route as ApiVendorSaveRouteImport } from './routes/api/vendor-save'
+import { Route as ApiVendorOnboardRouteImport } from './routes/api/vendor-onboard'
+import { Route as ApiVendorInviteRouteImport } from './routes/api/vendor-invite'
 import { Route as ApiSendReportEmailRouteImport } from './routes/api/send-report-email'
 import { Route as ApiGeocodeRouteImport } from './routes/api/geocode'
 import { Route as ApiForemanRouteImport } from './routes/api/foreman'
@@ -80,9 +84,29 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VendorOnboardTokenRoute = VendorOnboardTokenRouteImport.update({
+  id: '/vendor-onboard/$token',
+  path: '/vendor-onboard/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignTokenRoute = SignTokenRouteImport.update({
   id: '/sign/$token',
   path: '/sign/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVendorSaveRoute = ApiVendorSaveRouteImport.update({
+  id: '/api/vendor-save',
+  path: '/api/vendor-save',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVendorOnboardRoute = ApiVendorOnboardRouteImport.update({
+  id: '/api/vendor-onboard',
+  path: '/api/vendor-onboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVendorInviteRoute = ApiVendorInviteRouteImport.update({
+  id: '/api/vendor-invite',
+  path: '/api/vendor-invite',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSendReportEmailRoute = ApiSendReportEmailRouteImport.update({
@@ -259,7 +283,11 @@ export interface FileRoutesByFullPath {
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/api/send-report-email': typeof ApiSendReportEmailRoute
+  '/api/vendor-invite': typeof ApiVendorInviteRoute
+  '/api/vendor-onboard': typeof ApiVendorOnboardRoute
+  '/api/vendor-save': typeof ApiVendorSaveRoute
   '/sign/$token': typeof SignTokenRoute
+  '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
   '/estimates/$estimateId': typeof AuthenticatedEstimatesEstimateIdRoute
@@ -296,7 +324,11 @@ export interface FileRoutesByTo {
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/api/send-report-email': typeof ApiSendReportEmailRoute
+  '/api/vendor-invite': typeof ApiVendorInviteRoute
+  '/api/vendor-onboard': typeof ApiVendorOnboardRoute
+  '/api/vendor-save': typeof ApiVendorSaveRoute
   '/sign/$token': typeof SignTokenRoute
+  '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
   '/estimates/$estimateId': typeof AuthenticatedEstimatesEstimateIdRoute
@@ -335,7 +367,11 @@ export interface FileRoutesById {
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/api/send-report-email': typeof ApiSendReportEmailRoute
+  '/api/vendor-invite': typeof ApiVendorInviteRoute
+  '/api/vendor-onboard': typeof ApiVendorOnboardRoute
+  '/api/vendor-save': typeof ApiVendorSaveRoute
   '/sign/$token': typeof SignTokenRoute
+  '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
   '/_authenticated/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
   '/_authenticated/estimates/$estimateId': typeof AuthenticatedEstimatesEstimateIdRoute
@@ -374,7 +410,11 @@ export interface FileRouteTypes {
     | '/api/foreman'
     | '/api/geocode'
     | '/api/send-report-email'
+    | '/api/vendor-invite'
+    | '/api/vendor-onboard'
+    | '/api/vendor-save'
     | '/sign/$token'
+    | '/vendor-onboard/$token'
     | '/chat/$threadId'
     | '/deals/$dealId'
     | '/estimates/$estimateId'
@@ -411,7 +451,11 @@ export interface FileRouteTypes {
     | '/api/foreman'
     | '/api/geocode'
     | '/api/send-report-email'
+    | '/api/vendor-invite'
+    | '/api/vendor-onboard'
+    | '/api/vendor-save'
     | '/sign/$token'
+    | '/vendor-onboard/$token'
     | '/chat/$threadId'
     | '/deals/$dealId'
     | '/estimates/$estimateId'
@@ -449,7 +493,11 @@ export interface FileRouteTypes {
     | '/api/foreman'
     | '/api/geocode'
     | '/api/send-report-email'
+    | '/api/vendor-invite'
+    | '/api/vendor-onboard'
+    | '/api/vendor-save'
     | '/sign/$token'
+    | '/vendor-onboard/$token'
     | '/_authenticated/chat/$threadId'
     | '/_authenticated/deals/$dealId'
     | '/_authenticated/estimates/$estimateId'
@@ -480,7 +528,11 @@ export interface RootRouteChildren {
   ApiForemanRoute: typeof ApiForemanRoute
   ApiGeocodeRoute: typeof ApiGeocodeRoute
   ApiSendReportEmailRoute: typeof ApiSendReportEmailRoute
+  ApiVendorInviteRoute: typeof ApiVendorInviteRoute
+  ApiVendorOnboardRoute: typeof ApiVendorOnboardRoute
+  ApiVendorSaveRoute: typeof ApiVendorSaveRoute
   SignTokenRoute: typeof SignTokenRoute
+  VendorOnboardTokenRoute: typeof VendorOnboardTokenRoute
   ApiFeasibilityStreamRoute: typeof ApiFeasibilityStreamRoute
   ApiPublicForemanBriefingRoute: typeof ApiPublicForemanBriefingRoute
   ApiPublicPaymentsWebhookRoute: typeof ApiPublicPaymentsWebhookRoute
@@ -537,11 +589,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/vendor-onboard/$token': {
+      id: '/vendor-onboard/$token'
+      path: '/vendor-onboard/$token'
+      fullPath: '/vendor-onboard/$token'
+      preLoaderRoute: typeof VendorOnboardTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sign/$token': {
       id: '/sign/$token'
       path: '/sign/$token'
       fullPath: '/sign/$token'
       preLoaderRoute: typeof SignTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vendor-save': {
+      id: '/api/vendor-save'
+      path: '/api/vendor-save'
+      fullPath: '/api/vendor-save'
+      preLoaderRoute: typeof ApiVendorSaveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vendor-onboard': {
+      id: '/api/vendor-onboard'
+      path: '/api/vendor-onboard'
+      fullPath: '/api/vendor-onboard'
+      preLoaderRoute: typeof ApiVendorOnboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vendor-invite': {
+      id: '/api/vendor-invite'
+      path: '/api/vendor-invite'
+      fullPath: '/api/vendor-invite'
+      preLoaderRoute: typeof ApiVendorInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/send-report-email': {
@@ -817,7 +897,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiForemanRoute: ApiForemanRoute,
   ApiGeocodeRoute: ApiGeocodeRoute,
   ApiSendReportEmailRoute: ApiSendReportEmailRoute,
+  ApiVendorInviteRoute: ApiVendorInviteRoute,
+  ApiVendorOnboardRoute: ApiVendorOnboardRoute,
+  ApiVendorSaveRoute: ApiVendorSaveRoute,
   SignTokenRoute: SignTokenRoute,
+  VendorOnboardTokenRoute: VendorOnboardTokenRoute,
   ApiFeasibilityStreamRoute: ApiFeasibilityStreamRoute,
   ApiPublicForemanBriefingRoute: ApiPublicForemanBriefingRoute,
   ApiPublicPaymentsWebhookRoute: ApiPublicPaymentsWebhookRoute,

@@ -356,7 +356,7 @@ RETURN ONLY VALID JSON.`;
                       parsed.irrelevance_reason ||
                       parsed.irrelevanceReason ||
                       "This document does not appear to contain recognizable financial, permit, or construction lines.",
-                    detectedType: parsed.doc_type || detectedType || "IRRELEVANT_DOCUMENT",
+                    detectedType: parsed.doc_type || detectedType || "PROJECT_DOCUMENT",
                     vendor: parsed.vendor ?? null,
                     docDate: parsed.doc_date ?? parsed.docDate ?? null,
                     docNumber: parsed.doc_number ?? parsed.docNumber ?? null,

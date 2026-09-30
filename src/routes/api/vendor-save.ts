@@ -1,0 +1,222 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { CompanyVendor } from "@/hooks/use-company-vendors";
+
+const ALLOWED_DB_CATEGORIES = ["survey", "surveyor", "geotech", "environmental", "general"];
+
+function sanitizeDbCategory(cat?: string | null): string {
+  if (!cat) return "general";
+  const lower = cat.toLowerCase().trim();
+  return ALLOWED_DB_CATEGORIES.includes(lower) ? lower : "general";
+}
+
+export const Route = createFileRoute("/api/vendor-save")({
+  server: {
+    handlers: {
+      GET: async ({ request }) => {
+        try {
+          const url = new URL(request.url);
+          const activeOnly = url.searchParams.get("activeOnly") === "true";
+
+          // 1. Fetch from vendors table with admin client (bypasses RLS)
+          let q = (supabaseAdmin as any).from("vendors").select("*").order("created_at", { ascending: false });
+          if (activeOnly) q = q.eq("is_active", true);
+          const { data: vdata, error: verror } = await q;
+
+          if (verror) {
+            console.warn("[api/vendor-save GET] vendors query warning:", verror);
+          }
+
+          // 2. Fetch extended payloads from app_settings with admin client
+          const { data: sdata } = await (supabaseAdmin as any)
+            .from("app_settings")
+            .select("key, value")
+            .like("key", "vendor_compliance:%");
+
+          const complianceMap: Record<string, any> = {};
+          if (sdata && Array.isArray(sdata)) {
+            for (const row of sdata) {
+              try {
+                const parsed = JSON.parse(row.value);
+                const vId = row.key.replace("vendor_compliance:", "");
+                complianceMap[vId] = parsed;
+                if (parsed.vendor_id) complianceMap[parsed.vendor_id] = parsed;
+              } catch {}
+            }
+          }
+
+          const vendors: CompanyVendor[] = (vdata || []).map((v: any) => {
+            const comp = complianceMap[v.id] || {};
+            return {
+              id: v.id,
+              company_id: comp.company_id || null,
+              name: comp.name || comp.vendor_name || v.name,
+              category: comp.category || comp.trade_category || v.category,
+              contact_name: comp.contact_name || null,
+              email: comp.email || null,
+              phone: comp.phone || null,
+              address: comp.address || null,
+              city: comp.city || v.city || null,
+              state: comp.state || v.state || null,
+              website: comp.website || null,
+              license_number: comp.license_number || null,
+              payment_terms: comp.payment_terms || null,
+              deposit_pct: comp.deposit_pct || null,
+              net_days: comp.net_days || null,
+              notes: comp.notes || v.blurb || null,
+              is_active: comp.is_active !== undefined ? comp.is_active : (v.is_active ?? true),
+              created_at: v.created_at,
+              updated_at: comp.updated_at || v.updated_at,
+              onboarding_status: comp.onboarding_status || "pending",
+              compliance_status: comp.compliance_status || "pending_docs",
+              coi_expiration_date: comp.coi_expiration_date || null,
+              w9_url: comp.w9_url || null,
+              coi_url: comp.coi_url || null,
+              license_url: comp.license_url || null,
+              invited_at: comp.invited_at || null,
+              documents: comp.documents || [],
+            };
+          });
+
+          return Response.json({ success: true, vendors });
+        } catch (err) {
+          console.error("[api/vendor-save GET] Error:", err);
+          return Response.json({ error: "Failed to list vendors" }, { status: 500 });
+        }
+      },
+
+      POST: async ({ request }) => {
+        try {
+          const body = (await request.json()) as {
+            action: "create" | "update" | "delete";
+            id?: string;
+            patch?: Partial<CompanyVendor>;
+          };
+
+          const { action, id, patch } = body;
+
+          if (action === "create") {
+            const vendorId = id || crypto.randomUUID();
+            const name = patch?.name || "New vendor";
+            const category = patch?.category || "general";
+            const dbCat = sanitizeDbCategory(category);
+
+            // 1. Insert into vendors table
+            let insertedId = vendorId;
+            try {
+              const { data: vdata } = await (supabaseAdmin as any)
+                .from("vendors")
+                .insert({
+                  name,
+                  category: dbCat,
+                  city: patch?.city || null,
+                  state: patch?.state || null,
+                  is_active: patch?.is_active ?? true,
+                })
+                .select("id")
+                .single();
+              if (vdata?.id) insertedId = vdata.id;
+            } catch (err) {
+              console.warn("[api/vendor-save create] vendors insert notice:", err);
+            }
+
+            // 2. Persist full extended payload to app_settings
+            const fullRecord: Partial<CompanyVendor> = {
+              ...patch,
+              id: insertedId,
+              name,
+              category,
+              is_active: patch?.is_active ?? true,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            };
+
+            await (supabaseAdmin as any).from("app_settings").upsert({
+              key: `vendor_compliance:${insertedId}`,
+              value: JSON.stringify(fullRecord),
+              description: `Extended vendor record for ${name}`,
+              updated_at: new Date().toISOString(),
+            });
+
+            return Response.json({ success: true, vendor: fullRecord });
+          }
+
+          if (action === "update" && id) {
+            // 1. Update basic fields in vendors table (with safe category)
+            try {
+              const updatePayload: Record<string, any> = {
+                updated_at: new Date().toISOString(),
+              };
+              if (patch?.name !== undefined) updatePayload.name = patch.name;
+              if (patch?.category !== undefined) updatePayload.category = sanitizeDbCategory(patch.category);
+              if (patch?.city !== undefined) updatePayload.city = patch.city;
+              if (patch?.state !== undefined) updatePayload.state = patch.state;
+              if (patch?.is_active !== undefined) updatePayload.is_active = patch.is_active;
+
+              await (supabaseAdmin as any)
+                .from("vendors")
+                .update(updatePayload)
+                .eq("id", id);
+            } catch (err) {
+              console.warn("[api/vendor-save update] vendors update notice:", err);
+            }
+
+            // 2. Also update extended fields in app_settings
+            let existing: Partial<CompanyVendor> = {};
+            try {
+              const { data } = await (supabaseAdmin as any)
+                .from("app_settings")
+                .select("value")
+                .eq("key", `vendor_compliance:${id}`)
+                .maybeSingle();
+              if (data?.value) existing = JSON.parse(data.value);
+            } catch {}
+
+            const merged = {
+              ...existing,
+              ...patch,
+              id,
+              vendor_id: id,
+              name: patch?.name !== undefined ? patch.name : (existing.name || "Vendor"),
+              vendor_name: patch?.name !== undefined ? patch.name : (existing.name || "Vendor"),
+              category: patch?.category !== undefined ? patch.category : (existing.category || "general"),
+              trade_category: patch?.category !== undefined ? patch.category : (existing.category || "general"),
+              updated_at: new Date().toISOString(),
+            };
+
+            await (supabaseAdmin as any).from("app_settings").upsert({
+              key: `vendor_compliance:${id}`,
+              value: JSON.stringify(merged),
+              description: `Extended vendor record for ${merged.name || id}`,
+              updated_at: new Date().toISOString(),
+            });
+
+            return Response.json({ success: true, vendor: merged });
+          }
+
+          if (action === "delete" && id) {
+            try {
+              await (supabaseAdmin as any).from("vendors").delete().eq("id", id);
+            } catch {}
+            try {
+              await (supabaseAdmin as any).from("company_vendors").delete().eq("id", id);
+            } catch {}
+            try {
+              await (supabaseAdmin as any).from("app_settings").delete().eq("key", `vendor_compliance:${id}`);
+            } catch {}
+
+            return Response.json({ success: true, id });
+          }
+
+          return Response.json({ error: "Invalid action or parameters" }, { status: 400 });
+        } catch (err) {
+          console.error("[api/vendor-save] Error:", err);
+          return Response.json(
+            { error: err instanceof Error ? err.message : "Failed to execute vendor action" },
+            { status: 500 }
+          );
+        }
+      },
+    },
+  },
+});

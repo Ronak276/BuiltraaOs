@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   AlertTriangle,
   Receipt,
+  Eye,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -569,8 +570,9 @@ export function DealDocumentVault({
   };
 
   const autoExtractAllUnextracted = async () => {
+    const isMedia = (name: string) => /\.(jfif|jpg|jpeg|png|webp|gif|heic|svg|mp4|mov|avi)$/i.test(name);
     const unextracted = files.filter(
-      (f) => !extractingDocIds.has(f.id) && !getDocExtraction(f)
+      (f) => !extractingDocIds.has(f.id) && !getDocExtraction(f) && (!isMedia(f.name) || /invoice|bill|receipt/i.test(f.name))
     );
     if (unextracted.length === 0) {
       toast.info("All documents are already extracted!");
@@ -693,9 +695,12 @@ export function DealDocumentVault({
       setTagVersion((v) => v + 1);
       refresh();
 
-      // Automatically trigger background extraction for each newly uploaded document
+      // Automatically trigger background extraction for each newly uploaded document (skip plain photos/media)
+      const isMedia = (name: string) => /\.(jfif|jpg|jpeg|png|webp|gif|heic|svg|mp4|mov|avi)$/i.test(name);
       for (const item of newItems) {
-        void triggerBackgroundExtraction(item);
+        if (!isMedia(item.name) || /invoice|bill|receipt/i.test(item.name)) {
+          void triggerBackgroundExtraction(item);
+        }
       }
 
       // If a single document was uploaded, open extraction modal immediately so it auto-extracts live on screen
@@ -1175,19 +1180,19 @@ export function DealDocumentVault({
                       );
                     }
 
-                    // 3. Only if extraction explicitly confirmed irrelevant AND has 0 items AND is not a financial document name
-                    const isFinancialDoc = /invoice|bill|receipt|paint|drywall|draw|alta|settlement|closing|tax|lender|statement|hardware|supply/i.test(row.name);
-                    if (extraction && extraction.isRelevant === false && !isFinancialDoc) {
+                    // 3. Media / photo files — render clean preview action (never show irrelevant doc)
+                    const isMedia = /\.(jfif|jpg|jpeg|png|webp|gif|heic|svg|mp4|mov|avi)$/i.test(row.name);
+                    if (isMedia) {
                       return (
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => setExtractingDoc(row)}
-                          className="h-7 px-2.5 text-xs gap-1.5 border-destructive/30 text-destructive bg-destructive/10 hover:bg-destructive/15 shrink-0 font-medium transition"
-                          title="Document does not contain financial data"
+                          onClick={() => openFile(row)}
+                          className="h-7 px-2.5 text-xs gap-1.5 border-border hover:border-primary/50 text-muted-foreground hover:text-foreground shrink-0 font-medium transition"
+                          title="Preview photo / media"
                         >
-                          <AlertTriangle className="size-3 text-destructive" />
-                          <span>Irrelevant Doc</span>
+                          <Eye className="size-3" />
+                          <span>View</span>
                         </Button>
                       );
                     }

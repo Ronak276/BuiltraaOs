@@ -303,10 +303,10 @@ export function EstimateUploadBillDialog({
       if (res.ok) {
         const data = await res.json();
         if (data.isRelevant === false) {
-          toast.error("Document Irrelevant / Missing Financial Data", {
-            description: data.irrelevanceReason || "This document does not appear to contain recognizable financial or bill data.",
+          toast.info("No Financial Data Found", {
+            description: data.irrelevanceReason || "This document does not contain recognizable invoice totals or line items.",
           });
-          setExtractedSummary("Document irrelevant — no financial data found");
+          setExtractedSummary("No financial data found in document");
           setSelectedFile(null);
           return;
         }

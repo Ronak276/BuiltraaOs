@@ -641,8 +641,8 @@ export function DocumentExtractionModal({
   };
 
   const handleConfirmPost = async () => {
-    if (docMeta.isRelevant === false || items.length === 0) {
-      toast.error("No line items can be posted from an irrelevant document.");
+    if (items.length === 0) {
+      toast.error("Please add at least one line item to post.");
       return;
     }
     setIsPosting(true);
@@ -773,12 +773,12 @@ export function DocumentExtractionModal({
           <div className="flex items-center justify-between flex-wrap gap-2">
             <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
               <Sparkles className="size-5 text-amber-500" />
-              {docMeta.isRelevant === false ? "Document Review & Status" : "Extracted Financial Lines & Estimate Routing"}
+              {docMeta.isRelevant === false ? "Document Review & Details" : "Extracted Financial Lines & Estimate Routing"}
             </DialogTitle>
             <div className="flex items-center gap-2">
               {!isExtracting && docMeta.isRelevant === false && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-destructive/15 text-destructive border border-destructive/25 flex items-center gap-1">
-                  <AlertTriangle className="size-3" /> Irrelevant Document
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted text-muted-foreground border border-border flex items-center gap-1">
+                  <FileText className="size-3" /> Project Document / Media
                 </span>
               )}
               {!isExtracting && docMeta.isRelevant !== false && items.length > 0 && (
@@ -823,19 +823,19 @@ export function DocumentExtractionModal({
           </div>
         ) : (docMeta.isRelevant === false && !overrideIrrelevantMode) ? (
           <div className="space-y-4 py-3">
-            {/* Irrelevant Document Alert */}
-            <div className="p-5 rounded-2xl border border-destructive/30 bg-destructive/10 dark:bg-destructive/5 space-y-2.5">
+            {/* Non-financial document info banner */}
+            <div className="p-5 rounded-2xl border border-border bg-muted/30 space-y-2.5">
               <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5">
-                <div className="p-2.5 rounded-xl bg-destructive/15 text-destructive shrink-0">
-                  <AlertTriangle className="size-5 text-destructive" />
+                <div className="p-2.5 rounded-xl bg-primary/10 text-primary shrink-0">
+                  <FileText className="size-5" />
                 </div>
                 <div className="space-y-1 flex-1 text-center sm:text-left">
-                  <h3 className="text-sm font-bold text-destructive dark:text-red-400">
-                    Document Irrelevant / Missing Financial Data
+                  <h3 className="text-sm font-bold text-foreground">
+                    No Financial Line Items Found
                   </h3>
-                  <p className="text-xs text-foreground/85 leading-relaxed">
+                  <p className="text-xs text-muted-foreground leading-relaxed">
                     {docMeta.irrelevanceReason ||
-                      "This document does not appear to contain recognizable financial data (invoices, settlements, tax bills, lien waivers, or construction receipts)."}
+                      "This document appears to be a site photo, drawing, or project document rather than a vendor invoice or bill."}
                   </p>
                 </div>
               </div>
