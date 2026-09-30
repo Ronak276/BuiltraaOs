@@ -1037,14 +1037,22 @@ function DealDetail() {
                         </option>
                       ))}
                     </select>
-                    {linkedProjectId && (
+                    {linkedProjectId ? (
                       <Link
                         to="/projects/$projectId"
                         params={{ projectId: linkedProjectId }}
-                        className="text-xs font-display font-bold px-4 py-2 rounded-md border border-border hover:bg-accent/60"
+                        className="text-xs font-display font-bold px-4 py-2 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 transition flex items-center gap-1.5 shadow-2xs"
                       >
                         View Project →
                       </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={convert}
+                        className="text-xs font-display font-bold px-4 py-2 rounded-md border border-primary/40 bg-primary text-primary-foreground hover:bg-primary/90 transition shadow-2xs"
+                      >
+                        Initialize Project →
+                      </button>
                     )}
                   </div>
                 );

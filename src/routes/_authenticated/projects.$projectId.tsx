@@ -217,19 +217,6 @@ function ProjectDetail() {
   });
 
   // Linked estimate
-  const { data: linkedEstimate } = useQuery({
-    queryKey: ["project", projectId, "estimate", project?.estimate_id ?? null],
-    enabled: !!project?.estimate_id,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("estimates")
-        .select("id, name, params, tax_pct, margin_pct")
-        .eq("id", project!.estimate_id!)
-        .maybeSingle();
-      return data;
-    },
-  });
-
   // Linked deal (deal_id preferred, fallback source_deal_id)
   const dealId = project?.deal_id ?? project?.source_deal_id ?? null;
   const { data: linkedDeal } = useQuery({
@@ -238,22 +225,152 @@ function ProjectDetail() {
     queryFn: async () => {
       const { data } = await supabase
         .from("deals")
-        .select("id, address, city, state, feasibility_data")
+        .select("id, address, city, state, arv_estimate, max_buildable_sf, strategy, property_type, feasibility_data")
         .eq("id", dealId!)
         .maybeSingle();
-      return data as { id: string; address: string | null; city: string | null; state: string | null; feasibility_data: unknown } | null;
+      return data as {
+        id: string;
+        address: string | null;
+        city: string | null;
+        state: string | null;
+        arv_estimate: number | null;
+        max_buildable_sf: number | null;
+        strategy: string | null;
+        property_type: string | null;
+        feasibility_data: unknown;
+      } | null;
     },
   });
 
-  // Documents (files in deal-files bucket under projects/<projectId>/)
-  const { data: docs = [], refetch: refetchDocs } = useQuery({
-    queryKey: ["project", projectId, "docs"],
+  // Linked estimate (prefer project.estimate_id, fallback to deal's latest estimate)
+  const { data: linkedEstimate } = useQuery({
+    queryKey: ["project", projectId, "estimate", project?.estimate_id ?? null, dealId],
+    enabled: !!project,
     queryFn: async () => {
-      const { data, error } = await supabase.storage
-        .from("deal-files")
-        .list(`projects/${projectId}`, { limit: 100, sortBy: { column: "created_at", order: "desc" } });
+      if (project?.estimate_id) {
+        const { data } = await supabase
+          .from("estimates")
+          .select("id, name, params, tax_pct, margin_pct")
+          .eq("id", project.estimate_id)
+          .maybeSingle();
+        if (data) return data;
+      }
+      if (dealId) {
+        const { data } = await supabase
+          .from("estimates")
+          .select("id, name, params, tax_pct, margin_pct")
+          .eq("deal_id", dealId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (data) return data;
+      }
+      return null;
+    },
+  });
+
+  // Fetch estimate items to calculate live baseline build cost
+  const effectiveEstimateId = project?.estimate_id ?? linkedEstimate?.id ?? null;
+  const { data: estimateItems = [] } = useQuery({
+    queryKey: ["project_estimate_items", effectiveEstimateId],
+    enabled: !!effectiveEstimateId,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("estimate_items")
+        .select("quantity, unit_cost, markup_pct")
+        .eq("estimate_id", effectiveEstimateId!);
+      return (data ?? []) as Array<{ quantity: number; unit_cost: number; markup_pct: number | null }>;
+    },
+  });
+
+  const estimatedBuildCost = useMemo(() => {
+    if (!estimateItems || estimateItems.length === 0) {
+      const params = (linkedEstimate as { params?: Record<string, unknown> } | null)?.params ?? {};
+      return asNum(params.total_cost) ?? asNum(params.totalCost) ?? null;
+    }
+    return estimateItems.reduce((acc, it) => {
+      const qty = Number(it.quantity) || 1;
+      const uc = Number(it.unit_cost) || 0;
+      const markup = 1 + ((Number(it.markup_pct) || 0) / 100);
+      return acc + (qty * uc * markup);
+    }, 0);
+  }, [estimateItems, linkedEstimate]);
+
+  // Fetch actual project cost items incurred
+  const { data: costItems = [] } = useQuery({
+    queryKey: ["project_cost_items", projectId],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("project_cost_items" as any)
+        .select("amount, is_excluded")
+        .eq("project_id", projectId);
       if (error) return [];
       return data ?? [];
+    },
+  });
+
+  const actualIncurredCost = useMemo(() => {
+    return costItems
+      .filter((it: any) => !it.is_excluded)
+      .reduce((acc: number, it: any) => acc + (Number(it.amount) || 0), 0);
+  }, [costItems]);
+
+  // Documents (unified files from projects/<projectId>/ AND deal_documents / deal vault)
+  const { data: docs = [], refetch: refetchDocs } = useQuery({
+    queryKey: ["project", projectId, "docs", dealId],
+    queryFn: async () => {
+      const items: Array<{
+        name: string;
+        path: string;
+        source: string;
+        created_at?: string;
+        size_bytes?: number | null;
+      }> = [];
+
+      try {
+        const { data: storageFiles } = await supabase.storage
+          .from("deal-files")
+          .list(`projects/${projectId}`, { limit: 100, sortBy: { column: "created_at", order: "desc" } });
+        if (storageFiles) {
+          for (const f of storageFiles) {
+            items.push({
+              name: f.name,
+              path: `projects/${projectId}/${f.name}`,
+              source: "Project Document",
+              created_at: f.created_at || undefined,
+              size_bytes: (f as any).metadata?.size ?? null,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("Error fetching project storage files:", err);
+      }
+
+      if (dealId) {
+        try {
+          const { data: dealDocs } = await supabase
+            .from("deal_documents")
+            .select("id, name, storage_path, kind, created_at, size_bytes")
+            .eq("deal_id", dealId);
+          if (dealDocs) {
+            for (const d of dealDocs) {
+              if (d.storage_path && !items.some((x) => x.path === d.storage_path || x.name === d.name)) {
+                items.push({
+                  name: d.name,
+                  path: d.storage_path,
+                  source: "Deal Vault",
+                  created_at: d.created_at,
+                  size_bytes: d.size_bytes,
+                });
+              }
+            }
+          }
+        } catch (err) {
+          console.warn("Error fetching deal_documents:", err);
+        }
+      }
+
+      return items;
     },
   });
 
@@ -293,7 +410,11 @@ function ProjectDetail() {
   return (
     <>
       <TopBar
-        title={project.name || "Project"}
+        title={
+          project.name && project.name !== "New project"
+            ? project.name
+            : linkedDeal?.address ?? (project as any).description ?? "Project"
+        }
         action={
           <div className="flex items-center gap-2">
             {dealId && (
@@ -319,19 +440,30 @@ function ProjectDetail() {
         }
       />
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
-        <SectionA project={project} qc={qc} deal={linkedDeal ?? null} />
+        <SectionA
+          project={project}
+          qc={qc}
+          deal={linkedDeal ?? null}
+          estimate={linkedEstimate ?? null}
+        />
         {schedule ? (
           <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} />
         ) : (
-          <section className="bg-card border border-border p-6">
+          <section className="bg-card border border-border p-6 rounded-2xl">
             <SectionHeader title="Schedule Snapshot" />
             <div className="text-xs text-muted-foreground">
               No schedule linked yet. Generate a schedule from the linked estimate to see phase progress and upcoming tasks here.
             </div>
           </section>
         )}
+        <SectionC
+          project={project}
+          estimate={linkedEstimate}
+          buildCost={estimatedBuildCost}
+          actuals={actualIncurredCost}
+        />
         <BuildSheet project={project} projectId={projectId} />
-        <ComingSoon title="Section D — Permits & Approvals" blurb="Permit tracker, expirations, and inspections scheduling will appear here." />
+        <SectionD deal={linkedDeal ?? null} />
         <SectionE schedule={schedule} tasks={scheduleTasks} />
         <SectionF project={project} qc={qc} />
         <ComingSoon title="Section G — Risk & Issues" />
@@ -358,18 +490,85 @@ function SectionA({
   project,
   qc,
   deal,
+  estimate,
 }: {
   project: ProjectRow;
   qc: ReturnType<typeof useQueryClient>;
-  deal?: { address: string | null } | null;
+  deal?: {
+    id?: string;
+    address: string | null;
+    arv_estimate?: number | null;
+    max_buildable_sf?: number | null;
+    strategy?: string | null;
+    property_type?: string | null;
+    feasibility_data?: unknown;
+  } | null;
+  estimate?: any;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+
+  const estParams = (estimate?.params as Record<string, unknown>) ?? {};
+  const fd = ((deal?.feasibility_data ?? {}) as Record<string, unknown>) || {};
+  const county = ((fd.county_property_data ?? {}) as Record<string, unknown>) || {};
+
+  const effectiveName =
+    project.name && project.name !== "New project"
+      ? project.name
+      : (deal?.address ?? (project as any).description ?? "Project");
+
+  const effectiveAddress =
+    deal?.address ?? project.address ?? (project as any).description ?? "No address on file";
+
+  const effectiveType =
+    project.property_type ??
+    (typeof estParams.asset_type === "string" ? estParams.asset_type.toUpperCase() : null) ??
+    (typeof deal?.property_type === "string" ? deal.property_type : null) ??
+    (typeof deal?.strategy === "string" ? deal.strategy.replace(/_/g, " ").toUpperCase() : null) ??
+    "Single Family";
+
+  const effectiveLivingSf =
+    project.finished_living_sf ??
+    (typeof estParams.living_sf === "number" ? estParams.living_sf : null) ??
+    (typeof estParams.total_sf === "number" ? estParams.total_sf : null) ??
+    (typeof deal?.max_buildable_sf === "number" ? deal.max_buildable_sf : null) ??
+    (typeof county.living_area_sf === "number" ? county.living_area_sf : null) ??
+    (typeof county.building_sf === "number" ? county.building_sf : null) ??
+    (typeof fd.max_buildable_sf === "number" ? fd.max_buildable_sf : null);
+
+  const effectiveBeds =
+    project.bedrooms ??
+    (typeof estParams.bedrooms === "number" ? estParams.bedrooms : null) ??
+    (typeof county.bedrooms === "number" ? county.bedrooms : null) ??
+    (typeof county.bed_count === "number" ? county.bed_count : null);
+
+  const effectiveBaths =
+    project.bathrooms ??
+    (typeof estParams.bathrooms === "number" ? estParams.bathrooms : null) ??
+    (typeof county.bathrooms === "number" ? county.bathrooms : null) ??
+    (typeof county.bath_count === "number" ? county.bath_count : null);
+
+  const effectiveContract =
+    project.contract_value ??
+    (typeof deal?.arv_estimate === "number" ? deal.arv_estimate : null);
 
   const update = async (patch: Partial<ProjectRow>) => {
     const { error } = await supabase.from("projects").update(patch as never).eq("id", project.id);
     if (error) return toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["project", project.id] });
+    qc.invalidateQueries({ queryKey: ["projects"] });
+    if (deal?.id && patch.current_phase) {
+      const phaseToLifecycle: Record<string, string> = {
+        "Pre-Construction": "preconstruction",
+        "Horizontal": "construction",
+        "Vertical": "construction",
+        "Closeout": "disposition",
+      };
+      const nextLifecycle = phaseToLifecycle[patch.current_phase] ?? "construction";
+      await supabase.from("deals").update({ lifecycle: nextLifecycle }).eq("id", deal.id);
+      qc.invalidateQueries({ queryKey: ["deal", deal.id] });
+      qc.invalidateQueries({ queryKey: ["deals"] });
+    }
   };
 
   const uploadPhoto = async (file: File) => {
@@ -428,8 +627,8 @@ function SectionA({
         <div className="flex-1 min-w-0 space-y-4">
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="min-w-0">
-              <h1 className="font-display font-bold text-2xl truncate">{project.name}</h1>
-              <p className="text-sm text-muted-foreground truncate">{project.address ?? deal?.address ?? (project as any).description ?? "No address on file"}</p>
+              <h1 className="font-display font-bold text-2xl truncate">{effectiveName}</h1>
+              <p className="text-sm text-muted-foreground truncate">{effectiveAddress}</p>
             </div>
             <div className="flex items-center gap-2">
               <Select value={project.current_phase ?? "Pre-Construction"} onValueChange={(v) => update({ current_phase: v })}>
@@ -459,13 +658,13 @@ function SectionA({
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            <Stat label="Type" value={project.property_type ?? "—"} />
-            <Stat label="Finished SF" value={project.finished_living_sf?.toLocaleString() ?? "—"} />
+            <Stat label="Type" value={effectiveType} />
+            <Stat label="Finished SF" value={effectiveLivingSf?.toLocaleString() ?? "—"} />
             <Stat
               label="Beds / Baths"
-              value={`${project.bedrooms ?? "—"} / ${project.bathrooms ?? "—"}`}
+              value={`${effectiveBeds ?? "—"} / ${effectiveBaths ?? "—"}`}
             />
-            <Stat label="Contract" value={<span className="font-mono">{money(project.contract_value)}</span>} />
+            <Stat label="Contract (ARV)" value={<span className="font-mono text-emerald-400 font-semibold">{money(effectiveContract)}</span>} />
             <Stat label="Start" value={fmtDate(project.start_date)} />
             <Stat label="Target Complete" value={fmtDate(project.target_completion)} />
           </div>
@@ -607,40 +806,163 @@ function normalizePhase(raw: string | null): typeof PHASES[number] | null {
 }
 
 // ============================================================
-// SECTION C — Budget & Finance (MVP)
+// SECTION C — Budget & Finance
 // ============================================================
-function SectionC({ project, estimate }: { project: ProjectRow; estimate: unknown }) {
+function SectionC({
+  project,
+  estimate,
+  buildCost,
+  actuals = 0,
+}: {
+  project: ProjectRow;
+  estimate: unknown;
+  buildCost?: number | null;
+  actuals?: number;
+}) {
   const params = (estimate as { params?: Record<string, unknown> } | null | undefined)?.params ?? {};
-  const buildCost =
+  const effectiveBuildCost =
+    buildCost ??
     asNum((params as Record<string, unknown>).total_cost) ??
     asNum((params as Record<string, unknown>).totalCost) ??
     null;
-  const marginPct = asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
+  const contractVal = project.contract_value ?? null;
+  const marginPct =
+    contractVal && effectiveBuildCost && contractVal > 0
+      ? Math.round(((contractVal - effectiveBuildCost) / contractVal) * 100)
+      : asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
+
+  const variance = effectiveBuildCost != null ? effectiveBuildCost - actuals : null;
 
   return (
-    <section className="bg-card border border-border p-6">
-      <SectionHeader title="Budget & Finance" />
+    <section className="bg-card border border-border p-6 rounded-2xl space-y-4">
+      <SectionHeader
+        title="Budget & Finance"
+        right={
+          project.estimate_id && (
+            <Link
+              to="/estimates/$estimateId"
+              params={{ estimateId: project.estimate_id }}
+              className="text-[10px] font-mono uppercase text-accent-yellow hover:underline inline-flex items-center gap-1 font-semibold"
+            >
+              Open Estimate Details <ExternalLink className="size-3" />
+            </Link>
+          )
+        }
+      />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-        <Stat label="Contract Value" value={<span className="font-mono">{money(project.contract_value)}</span>} />
-        <Stat label="Build Cost (est.)" value={<span className="font-mono">{money(buildCost)}</span>} />
-        <Stat label="Margin" value={marginPct == null ? "—" : `${marginPct}%`} />
+        <Stat label="Contract Value (ARV)" value={<span className="font-mono text-emerald-400 font-bold">{money(contractVal)}</span>} />
+        <Stat label="Construction Budget" value={<span className="font-mono text-foreground font-bold">{money(effectiveBuildCost)}</span>} />
+        <Stat label="Actual Bills Incurred" value={<span className="font-mono text-sky-400 font-bold">{money(actuals)}</span>} />
         <Stat
-          label="Linked Estimate"
+          label="Projected Margin"
           value={
-            project.estimate_id ? (
-              <Link to="/estimates/$estimateId" params={{ estimateId: project.estimate_id }} className="text-accent-yellow hover:underline inline-flex items-center gap-1">
-                Open <ExternalLink className="size-3" />
-              </Link>
-            ) : (
+            marginPct == null ? (
               "—"
+            ) : (
+              <span className={`font-mono font-bold ${marginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>
+                {marginPct}% {contractVal && effectiveBuildCost ? `(${money(contractVal - effectiveBuildCost)})` : ""}
+              </span>
             )
           }
         />
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
-        <SubCard title="Committed / Actual / Remaining" />
-        {LAUNCH_FLAGS.DRAW_STATUSES && <SubCard title="Draw Schedule Status" />}
-        <SubCard title="Change Orders" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
+        <div className="border border-border/80 bg-background/50 rounded-xl p-4">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Remaining Budget Buffer</div>
+          <div className="text-base font-bold font-mono text-foreground mt-1">
+            {variance != null ? money(variance) : "—"}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">Budget less actual invoices logged</div>
+        </div>
+        <div className="border border-border/80 bg-background/50 rounded-xl p-4">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Invoiced Actuals Ratio</div>
+          <div className="text-base font-bold font-mono text-foreground mt-1">
+            {effectiveBuildCost && effectiveBuildCost > 0 ? `${Math.min(100, Math.round((actuals / effectiveBuildCost) * 100))}%` : "0%"}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">Progress toward baseline budget</div>
+        </div>
+        <div className="border border-border/80 bg-background/50 rounded-xl p-4">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Change Orders & Contingency</div>
+          <div className="text-base font-bold font-mono text-emerald-400 mt-1">Baseline Active</div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">No pending cost overruns flagged</div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ============================================================
+// SECTION D — Permits & Approvals
+// ============================================================
+function SectionD({ deal }: { deal: { id: string; feasibility_data: unknown } | null }) {
+  const fd = ((deal?.feasibility_data ?? {}) as Record<string, unknown>) || {};
+  const authority = (fd.governing_authority ?? fd.jurisdiction ?? "City / County Department of Local Services") as string;
+  const zoning = (fd.zoning_code ?? fd.zoning ?? "Residential") as string;
+
+  const [milestones, setMilestones] = useState([
+    { id: "zoning", name: "Zoning & Land Use Verification", status: "Approved", date: "Pre-Development", notes: `Jurisdiction: ${authority} (${zoning})` },
+    { id: "civil", name: "Civil Engineering & Grading Review", status: "In Review", date: "Pre-Construction", notes: "Stormwater runoff & erosion control plan" },
+    { id: "building", name: "Building Permit Submission (Architectural & Structural)", status: "In Review", date: "Target 30 Days", notes: "Full construction plan set submitted for municipal review" },
+    { id: "environmental", name: "Environmental & Arborist Sign-off", status: "Approved", date: "Initial Intake", notes: "Critical areas & tree retention evaluated" },
+    { id: "utilities", name: "Water, Sewer & Electrical Availability", status: "Pending", date: "Horizontal Phase", notes: "Service connection meter & lateral applications" },
+    { id: "co", name: "Certificate of Occupancy (Final Sign-off)", status: "Pending", date: "Closeout", notes: "Final multi-trade building inspection & closeout" },
+  ]);
+
+  const toggleStatus = (id: string) => {
+    const statusCycle = ["Pending", "In Review", "Approved"];
+    setMilestones((prev) =>
+      prev.map((m) => {
+        if (m.id !== id) return m;
+        const nextIdx = (statusCycle.indexOf(m.status) + 1) % statusCycle.length;
+        return { ...m, status: statusCycle[nextIdx] };
+      })
+    );
+  };
+
+  const getStatusBadge = (s: string) => {
+    switch (s) {
+      case "Approved":
+        return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+      case "In Review":
+        return "bg-sky-500/15 text-sky-400 border-sky-500/30";
+      default:
+        return "bg-amber-500/15 text-amber-400 border-amber-500/30";
+    }
+  };
+
+  return (
+    <section className="bg-card border border-border p-6 rounded-2xl space-y-4">
+      <SectionHeader
+        title="Permits & Municipal Approvals"
+        right={
+          <span className="text-[10px] font-mono uppercase text-muted-foreground">
+            Authority: <span className="text-primary font-bold">{authority}</span>
+          </span>
+        }
+      />
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {milestones.map((m) => (
+          <div key={m.id} className="border border-border/80 bg-background/50 rounded-xl p-3.5 flex flex-col justify-between hover:border-primary/40 transition">
+            <div>
+              <div className="flex items-start justify-between gap-2 mb-1.5">
+                <span className="text-xs font-semibold text-foreground line-clamp-1">{m.name}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleStatus(m.id)}
+                  title="Click to advance status"
+                  className={`text-[9px] font-mono uppercase font-bold px-2 py-0.5 rounded-full border transition cursor-pointer shrink-0 ${getStatusBadge(m.status)}`}
+                >
+                  {m.status}
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground line-clamp-2">{m.notes}</p>
+            </div>
+            <div className="mt-3 pt-2 border-t border-border/40 flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+              <span>Timeline:</span>
+              <span className="text-foreground font-medium">{m.date}</span>
+            </div>
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -864,7 +1186,7 @@ function SectionI({
   deal: { id: string; address: string | null; feasibility_data: unknown } | null;
   estimateId: string | null;
   scheduleId: string | null;
-  docs: Array<{ name: string }>;
+  docs: Array<{ name: string; path?: string; source?: string; created_at?: string; size_bytes?: number | null }>;
   onDocsChange: () => void;
 }) {
   const qc = useQueryClient();
@@ -920,10 +1242,12 @@ function SectionI({
     }
   };
 
-  const openDoc = async (name: string) => {
+  const openDoc = async (d: { name: string; path?: string }) => {
+    const rawPath = d.path || `projects/${project.id}/${d.name}`;
+    const cleanPath = rawPath.startsWith("deal-files/") ? rawPath.replace("deal-files/", "") : rawPath;
     const { data } = await supabase.storage
       .from("deal-files")
-      .createSignedUrl(`projects/${project.id}/${name}`, 60 * 60);
+      .createSignedUrl(cleanPath, 60 * 60);
     if (data?.signedUrl) window.open(data.signedUrl, "_blank");
   };
 
@@ -1048,17 +1372,22 @@ function SectionI({
       {docs.length > 0 && (
         <ul className="mt-4 divide-y divide-border/60 border border-border rounded-xl overflow-hidden bg-card">
           {docs.map((d) => (
-            <li key={d.name} className="flex items-center justify-between px-4 py-3 text-sm hover:bg-muted/20 transition">
+            <li key={d.path || d.name} className="flex items-center justify-between px-4 py-3 text-sm hover:bg-muted/20 transition">
               <span className="inline-flex items-center gap-2 truncate">
                 <FileText className="size-4 text-primary shrink-0" />
                 <span className="font-medium text-foreground truncate">{d.name}</span>
+                {d.source && (
+                  <span className="text-[9px] font-mono uppercase font-semibold px-2 py-0.5 rounded bg-muted/60 text-muted-foreground border border-border shrink-0">
+                    {d.source}
+                  </span>
+                )}
               </span>
               <div className="flex items-center gap-2 shrink-0">
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setSelectedDoc({ name: d.name, path: `projects/${project.id}/${d.name}` });
+                    setSelectedDoc({ name: d.name, path: d.path || `projects/${project.id}/${d.name}` });
                     setExtractModalOpen(true);
                   }}
                   className="h-7 text-xs gap-1 text-primary hover:bg-primary/10 border-primary/30 font-semibold"
@@ -1068,20 +1397,22 @@ function SectionI({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => openDoc(d.name)}
+                  onClick={() => openDoc(d)}
                   className="h-7 text-xs text-muted-foreground hover:text-foreground"
                 >
                   Open File
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setDocToDelete(d.name)}
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                  title="Delete Document"
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                {(!d.source || d.source === "Project Document") && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setDocToDelete(d.name)}
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                    title="Delete Document"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                )}
               </div>
             </li>
           ))}

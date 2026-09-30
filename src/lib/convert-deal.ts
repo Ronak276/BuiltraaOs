@@ -2,12 +2,12 @@ import { supabase } from "@/integrations/supabase/client";
 
 /**
  * Move a deal into construction: find or create the project that represents it,
- * then link the two. Safe to call twice — an existing project is reused.
+ * then link the two. Safe to call twice — an existing project is reused and updated.
  */
 export async function convertDealToProject(dealId: string): Promise<string> {
   const { data: deal, error: dealErr } = await supabase
     .from("deals")
-    .select("id, address, city, state, arv_estimate, project_id, owner_id, max_buildable_sf, strategy, zoning_code")
+    .select("id, address, city, state, arv_estimate, project_id, owner_id, max_buildable_sf, strategy, zoning_code, feasibility_data")
     .eq("id", dealId)
     .maybeSingle();
   if (dealErr) throw new Error(dealErr.message);
@@ -18,8 +18,8 @@ export async function convertDealToProject(dealId: string): Promise<string> {
   if (!projectId) {
     const { data: existing } = await supabase
       .from("projects")
-      .select("id")
-      .eq("deal_id", dealId)
+      .select("id, name")
+      .or(`deal_id.eq.${dealId},source_deal_id.eq.${dealId}`)
       .limit(1)
       .maybeSingle();
     projectId = existing?.id ?? null;
@@ -28,15 +28,31 @@ export async function convertDealToProject(dealId: string): Promise<string> {
   // Carry over the newest estimate on the deal, if there is one.
   const { data: est } = await supabase
     .from("estimates")
-    .select("id")
+    .select("id, params, name")
     .eq("deal_id", dealId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
 
-  const projectName = [deal.address, deal.city].filter(Boolean).join(", ") || "New project";
-  const sf = typeof deal.max_buildable_sf === "number" ? deal.max_buildable_sf : null;
+  const projectName = [deal.address, deal.city].filter(Boolean).join(", ") || deal.address || "New project";
+  const estParams = (est?.params ?? {}) as Record<string, unknown>;
+  const livingSf =
+    typeof estParams.living_sf === "number"
+      ? estParams.living_sf
+      : typeof estParams.total_sf === "number"
+      ? estParams.total_sf
+      : typeof deal.max_buildable_sf === "number"
+      ? deal.max_buildable_sf
+      : null;
+
+  const beds = typeof estParams.bedrooms === "number" ? estParams.bedrooms : null;
+  const baths = typeof estParams.bathrooms === "number" ? estParams.bathrooms : null;
+  const propType =
+    typeof estParams.asset_type === "string"
+      ? estParams.asset_type.toUpperCase()
+      : "Single Family";
   const contractVal = typeof deal.arv_estimate === "number" ? deal.arv_estimate : null;
+  const desc = [deal.address, deal.city, deal.state].filter(Boolean).join(", ") || null;
 
   if (!projectId) {
     const { data: created, error: insErr } = await supabase
@@ -48,29 +64,35 @@ export async function convertDealToProject(dealId: string): Promise<string> {
         source_deal_id: dealId,
         estimate_id: est?.id ?? null,
         current_phase: "Pre-Construction",
+        phase: "Pre-Construction",
         converted_from_deal: true,
         contract_value: contractVal,
-        finished_living_sf: sf,
-        description: [deal.address, deal.city, deal.state].filter(Boolean).join(", ") || null,
+        finished_living_sf: livingSf,
+        bedrooms: beds,
+        bathrooms: baths,
+        property_type: propType,
+        description: desc,
       })
       .select("id")
       .single();
     if (insErr) throw new Error(insErr.message);
     projectId = created.id;
   } else {
-    // If project already exists, backfill missing fields
-    const patch: {
-      deal_id: string;
-      source_deal_id: string;
-      contract_value?: number | null;
-      finished_living_sf?: number | null;
-    } = {
+    // If project already exists, heal and backfill missing or stale fields
+    const patch: Record<string, unknown> = {
       deal_id: dealId,
       source_deal_id: dealId,
     };
+    if (projectName) patch.name = projectName;
     if (contractVal != null) patch.contract_value = contractVal;
-    if (sf != null) patch.finished_living_sf = sf;
-    await supabase.from("projects").update(patch).eq("id", projectId);
+    if (livingSf != null) patch.finished_living_sf = livingSf;
+    if (beds != null) patch.bedrooms = beds;
+    if (baths != null) patch.bathrooms = baths;
+    if (propType) patch.property_type = propType;
+    if (est?.id) patch.estimate_id = est.id;
+    if (desc) patch.description = desc;
+
+    await supabase.from("projects").update(patch as never).eq("id", projectId);
   }
 
   const { error: updErr } = await supabase
@@ -108,6 +130,21 @@ export const DEAL_LIFECYCLE_LABELS: Record<DealLifecycle, string> = {
   completed: "Completed",
 };
 
+export function mapLifecycleToProjectPhase(phase: DealLifecycle): "Pre-Construction" | "Horizontal" | "Vertical" | "Closeout" {
+  switch (phase) {
+    case "preconstruction":
+    case "permitting":
+      return "Pre-Construction";
+    case "construction":
+      return "Vertical";
+    case "disposition":
+    case "completed":
+      return "Closeout";
+    default:
+      return "Pre-Construction";
+  }
+}
+
 /**
  * Move a property between portfolio phases. Entering any active phase turns the
  * deal into a project (idempotent); returning to pipeline just unsets the phase.
@@ -122,10 +159,15 @@ export async function setDealLifecycle(
   }
   if (projectId) {
     const phaseLabel = DEAL_LIFECYCLE_LABELS[phase] || "Pre-Construction";
-    await supabase.from("projects").update({ current_phase: phaseLabel }).eq("id", projectId);
+    const validPhase = mapLifecycleToProjectPhase(phase);
+    await supabase.from("projects").update({ current_phase: phaseLabel, phase: validPhase }).eq("id", projectId);
   }
-  const { error } = await supabase.from("deals").update({ lifecycle: phase }).eq("id", dealId);
+  const { error } = await supabase.from("deals").update({
+    lifecycle: phase,
+    converted_to_project: phase !== "pipeline",
+  }).eq("id", dealId);
   if (error) throw new Error(error.message);
   return projectId;
 }
+
 
