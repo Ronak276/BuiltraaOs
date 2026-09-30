@@ -52,6 +52,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // Global listener for background feasibility completions across any deal
   const completedJobsRef = useRef<Set<string>>(new Set());
+  const mountTimeRef = useRef<number>(Date.now());
   useEffect(() => {
     const channel = supabase
       .channel("global-feasibility-monitor")
@@ -71,8 +72,27 @@ export function AppShell({ children }: { children: ReactNode }) {
             } | null;
           };
           if (!deal?.id) return;
+
+          // If the previous deal state was already complete, this is a stage change or field edit — not a new feasibility run
+          const oldDeal = payload.old as {
+            feasibility_data?: {
+              job?: {
+                status?: string;
+              };
+            } | null;
+          } | undefined;
+          if (oldDeal?.feasibility_data?.job?.status === "complete") {
+            return;
+          }
+
           const job = deal.feasibility_data?.job;
           if (job?.status === "complete") {
+            const completedAtMs = job.completed_at ? new Date(job.completed_at).getTime() : 0;
+            // Only toast if the completion actually occurred after mount or within the last 30 seconds
+            if (completedAtMs && completedAtMs < mountTimeRef.current - 30000) {
+              return;
+            }
+
             const completionKey = `${deal.id}:${job.completed_at || "done"}`;
             if (!completedJobsRef.current.has(completionKey)) {
               completedJobsRef.current.add(completionKey);

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { createFeasibilityJob, isFeasibilityJobEnvelope, STALE_FEASIBILITY_JOB_MS } from "@/lib/foreman-feasibility";
+import { createFeasibilityJob, isFeasibilityJobEnvelope, STALE_FEASIBILITY_JOB_MS, formatFeasibilitySummary } from "@/lib/foreman-feasibility";
 import { buildConstructionEstimate, ConstructionParamsSchema } from "@/lib/estimates.functions";
 import { MODEL } from "@/lib/ai-model";
 import { ANALYTICS_TOOLS, ANALYTICS_TOOL_NAMES, runAnalyticsTool } from "@/lib/foreman-analytics";
@@ -17,7 +17,9 @@ const ANTHROPIC_VERSION = "2023-06-01";
 
 const AGENT_SYSTEM = `You are Foreman, the BuildOS in-platform agent. You help developers manage deals and place service orders.
 
-DEAL INTAKE: When the user asks to add a deal, log a property, or analyze an address, extract the address and call create_deal — feasibility analysis starts automatically. Tell the user feasibility is running and the deal card will update shortly. Every distinct property address the user provides is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume a new address refers to an existing deal. Only use run_feasibility to manually retry feasibility on an existing deal (e.g. the user asks to re-run it, or a previous attempt errored). This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
+DEAL INTAKE & FEASIBILITY: When the user asks to add a deal, log a property, or analyze an address, extract the address and call create_deal — feasibility analysis starts automatically. Tell the user feasibility is running and the deal card will update shortly. Every distinct property address the user provides is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume a new address refers to an existing deal.
+Once feasibility analysis is run and a report is generated for a deal, that feasibility report is permanent for that deal — do NOT re-run feasibility on it when stages change or during normal conversation. If the user asks about feasibility on an existing deal that already has a report (or when browsing deals), use get_deals or get_deal_dossier to read and report the existing completed feasibility data. Only use run_feasibility if a previous attempt failed/errored or if the user explicitly demands a forced re-run.
+This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
 
 ORDER FLOW: When the user is ordering a service (an order context will be supplied), do this:
 1. Call get_service to load the service details.
@@ -864,28 +866,47 @@ export const Route = createFileRoute("/api/foreman")({
                 queuedFeasibilityDealId = data.id;
                 out = { deal_id: data.id, feasibility: "queued_automatically" };
               } else if (block.name === "run_feasibility") {
-                const input = block.input as { deal_id: string; address: string };
+                const input = block.input as { deal_id: string; address: string; force?: boolean };
                 const { data: existingDeal, error: dealErr } = await supabase
                   .from("deals")
-                  .select("feasibility_data, updated_at")
+                  .select("feasibility_data, updated_at, status, address")
                   .eq("id", input.deal_id)
                   .single();
                 if (dealErr) throw dealErr;
 
                 const existingData = existingDeal.feasibility_data;
                 const existingEnvelope = isFeasibilityJobEnvelope(existingData) ? existingData : null;
-                const isFinished = existingEnvelope?.job?.status === "error" || existingEnvelope?.job?.status === "complete";
-                // A job stuck at "queued"/"running" past this window means an
-                // earlier attempt died mid-flight (e.g. dropped continuation)
-                // with nothing left driving it — treat it as eligible for a
-                // fresh run rather than leaving it wedged forever.
+                const isAlreadyComplete = existingEnvelope?.job?.status === "complete";
+
+                // If feasibility is already complete and user didn't explicitly force a rerun, retain existing report and DO NOT re-queue!
+                if (isAlreadyComplete && !input.force) {
+                  out = {
+                    ok: true,
+                    already_completed: true,
+                    deal_id: input.deal_id,
+                    address: existingDeal.address || input.address,
+                    message: "Feasibility analysis is already completed for this deal. Existing report is preserved.",
+                    summary: formatFeasibilitySummary(existingData as Record<string, unknown>),
+                  };
+                  toolResults.push({
+                    type: "tool_result",
+                    tool_use_id: block.id!,
+                    content: JSON.stringify(out),
+                  });
+                  continue;
+                }
+
+                const isError = existingEnvelope?.job?.status === "error";
                 const isStale =
                   !!existingEnvelope &&
-                  !isFinished &&
+                  !isError &&
+                  !isAlreadyComplete &&
                   Date.now() - new Date(existingDeal.updated_at).getTime() > STALE_FEASIBILITY_JOB_MS;
-                const envelope = (!existingEnvelope || isFinished || isStale)
+
+                const envelope = (!existingEnvelope || isError || isStale || input.force)
                   ? createFeasibilityJob(input.address)
                   : existingEnvelope;
+
                 const { error } = await supabase
                   .from("deals")
                   .update({
@@ -900,13 +921,30 @@ export const Route = createFileRoute("/api/foreman")({
                 const input = (block.input ?? {}) as { status_filter?: string };
                 let q = supabase
                   .from("deals")
-                  .select("id, address, city, state, status, decision, zoning_code, arv_estimate, max_buildable_sf, strategy")
+                  .select("id, address, city, state, status, decision, zoning_code, arv_estimate, max_buildable_sf, strategy, feasibility_data")
                   .order("created_at", { ascending: false })
                   .limit(20);
                 if (input.status_filter) q = q.eq("status", input.status_filter);
                 const { data, error } = await q;
                 if (error) throw error;
-                out = { deals: data };
+                const mappedDeals = (data ?? []).map((d) => {
+                  const fd = d.feasibility_data as any;
+                  const feasibilityStatus = fd?.job?.status ?? (d.zoning_code ? "complete" : "none");
+                  return {
+                    id: d.id,
+                    address: d.address,
+                    city: d.city,
+                    state: d.state,
+                    status: d.status,
+                    decision: d.decision,
+                    zoning_code: d.zoning_code,
+                    arv_estimate: d.arv_estimate,
+                    max_buildable_sf: d.max_buildable_sf,
+                    strategy: d.strategy,
+                    feasibility_status: feasibilityStatus,
+                  };
+                });
+                out = { deals: mappedDeals };
               } else if (block.name === "get_service") {
                 const input = block.input as { service_id: string };
                 const { data, error } = await supabase

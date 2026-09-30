@@ -4883,7 +4883,11 @@ function RunFeasibilityButton({
     );
   }
 
-  if (feasibilityData && status !== "error" && status !== "complete" && status !== undefined) {
+  if (status === "complete") {
+    return null;
+  }
+
+  if (feasibilityData && status !== "error" && status !== undefined) {
     return null;
   }
 
