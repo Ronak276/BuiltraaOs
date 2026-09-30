@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useAllDealFinance } from "@/hooks/use-finance";
 import { dealCostLines } from "@/lib/finance/cost-statement";
@@ -70,8 +70,14 @@ export function PortfolioRollupTable({
   const navigate = useNavigate();
   const { data: allDealsFinance = [], isLoading } = useAllDealFinance(true);
   const [internalSearch, setInternalSearch] = useState("");
+  const [activePhase, setActivePhase] = useState<string>(lifecycleFilter);
 
-  // Process rows using 100% existing P&L data (R6 parity)
+  // Sync when parent filter changes
+  useEffect(() => {
+    setActivePhase(lifecycleFilter);
+  }, [lifecycleFilter]);
+
+  // Process rows using 100% existing P&L data
   const rows = useMemo<ProjectPositionRow[]>(() => {
     return allDealsFinance.map((f) => {
       const lines = dealCostLines(f);
@@ -84,18 +90,28 @@ export function PortfolioRollupTable({
 
       const committedBills =
         f.bills?.reduce((s, b) => s + (Number(b.amount) || 0), 0) ?? 0;
-      const committedAcq = f.uw.settlementVerified ? f.uw.acquisitionTotal : 0;
-      const committed = Math.max(actual, committedBills + committedAcq);
+      const committedAcq = f.uw.settlementVerified ? f.uw.acquisitionTotal : (Number(f.uw.land) || 0);
+      const committedTasks = f.tasks?.reduce((s, t) => s + (Number(t.amount) || 0), 0) ?? 0;
+      const committed = Math.max(actual, committedBills + committedAcq, committedTasks);
 
       const arv = Number(f.deal.arv) || f.uw.arv || 0;
       const projectedProfit = arv > 0 ? arv - projectedCost : f.uw.profit;
       const projectedMargin = arv > 0 ? (projectedProfit / arv) * 100 : f.uw.margin;
 
+      // Normalize lifecycle
+      let rawLc = (f.deal.lifecycle || "pipeline").toLowerCase().replace(/[-_\s]/g, "");
+      if (rawLc.includes("construction") || rawLc.includes("undercon")) rawLc = "construction";
+      else if (rawLc.includes("precon")) rawLc = "preconstruction";
+      else if (rawLc.includes("permit")) rawLc = "permitting";
+      else if (rawLc.includes("dispos")) rawLc = "disposition";
+      else if (rawLc.includes("complet") || rawLc.includes("close")) rawLc = "completed";
+      else if (!rawLc || rawLc === "active") rawLc = "pipeline";
+
       return {
         id: f.deal.id,
         address: f.deal.address || "Untitled Project",
         cityState: [f.deal.city, f.deal.state].filter(Boolean).join(", "),
-        lifecycle: (f.deal.lifecycle || "pipeline").toLowerCase(),
+        lifecycle: rawLc,
         status: f.deal.status || "Active",
         totalBudget,
         actual,
@@ -110,12 +126,37 @@ export function PortfolioRollupTable({
     });
   }, [allDealsFinance]);
 
+  // Counts per lifecycle
+  const phaseCounts = useMemo(() => {
+    const c: Record<string, number> = {
+      all: rows.length,
+      pipeline: 0,
+      preconstruction: 0,
+      permitting: 0,
+      construction: 0,
+      disposition: 0,
+      completed: 0,
+    };
+    for (const r of rows) {
+      if (c[r.lifecycle] !== undefined) c[r.lifecycle] += 1;
+      else c.pipeline += 1;
+    }
+    return c;
+  }, [rows]);
+
   // Filter rows by query and lifecycle phase
   const filteredRows = useMemo(() => {
     const q = (searchQuery || internalSearch).trim().toLowerCase();
+    const effectivePhase = activePhase.toLowerCase().replace(/[-_\s]/g, "");
+
     return rows.filter((r) => {
-      if (lifecycleFilter !== "all" && r.lifecycle !== lifecycleFilter.toLowerCase()) {
-        return false;
+      if (effectivePhase !== "all" && effectivePhase !== "") {
+        if (effectivePhase === "construction" && r.lifecycle !== "construction") return false;
+        if (effectivePhase === "preconstruction" && r.lifecycle !== "preconstruction") return false;
+        if (effectivePhase === "permitting" && r.lifecycle !== "permitting") return false;
+        if (effectivePhase === "disposition" && r.lifecycle !== "disposition") return false;
+        if (effectivePhase === "completed" && r.lifecycle !== "completed") return false;
+        if (effectivePhase === "pipeline" && r.lifecycle !== "pipeline") return false;
       }
       if (!q) return true;
       return (
@@ -125,7 +166,7 @@ export function PortfolioRollupTable({
         r.lifecycle.toLowerCase().includes(q)
       );
     });
-  }, [rows, searchQuery, internalSearch, lifecycleFilter]);
+  }, [rows, searchQuery, internalSearch, activePhase]);
 
   // Aggregate Portfolio Totals
   const portfolioTotals = useMemo(() => {
@@ -324,41 +365,78 @@ export function PortfolioRollupTable({
       {/* Structured Roll-Up Table Container */}
       <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
         {/* Table Controls Header */}
-        <div className="px-5 py-3.5 border-b border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/20">
-          <div className="flex items-center gap-2.5">
-            <h3 className="font-display font-bold text-sm tracking-tight text-foreground">
-              Project Position
-            </h3>
-            <span className="inline-flex items-center gap-1 rounded bg-primary/10 text-primary border border-primary/20 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase">
-              <Layers className="size-3" />
-              Roll-up View
-            </span>
-            <span className="text-xs text-muted-foreground">
-              ({filteredRows.length} {filteredRows.length === 1 ? "project" : "projects"})
-            </span>
+        <div className="px-5 py-3.5 border-b border-border/80 flex flex-col gap-3 bg-muted/20">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h3 className="font-display font-bold text-sm tracking-tight text-foreground">
+                Project Position
+              </h3>
+              <span className="inline-flex items-center gap-1 rounded bg-primary/10 text-primary border border-primary/20 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase">
+                <Layers className="size-3" />
+                Roll-up View
+              </span>
+              <span className="text-xs text-muted-foreground">
+                ({filteredRows.length} {filteredRows.length === 1 ? "project" : "projects"})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!searchQuery && (
+                <div className="relative w-48 sm:w-64">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
+                  <Input
+                    value={internalSearch}
+                    onChange={(e) => setInternalSearch(e.target.value)}
+                    placeholder="Filter projects..."
+                    className="h-8 pl-8 text-xs bg-background"
+                  />
+                </div>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={exportCsv}
+                className="h-8 text-xs gap-1.5 font-mono font-medium"
+              >
+                <Download className="size-3.5" />
+                CSV
+              </Button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {!searchQuery && (
-              <div className="relative w-48 sm:w-64">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-                <Input
-                  value={internalSearch}
-                  onChange={(e) => setInternalSearch(e.target.value)}
-                  placeholder="Filter projects..."
-                  className="h-8 pl-8 text-xs bg-background"
-                />
-              </div>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={exportCsv}
-              className="h-8 text-xs gap-1.5 font-mono font-medium"
-            >
-              <Download className="size-3.5" />
-              CSV
-            </Button>
+          {/* Lifecycle Phase Quick Filter Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-0.5 scrollbar-none">
+            {[
+              { id: "all", label: "All Portfolio", count: phaseCounts.all },
+              { id: "pipeline", label: "Pipeline", count: phaseCounts.pipeline },
+              { id: "preconstruction", label: "Pre-Con", count: phaseCounts.preconstruction },
+              { id: "permitting", label: "Permitting", count: phaseCounts.permitting },
+              { id: "construction", label: "Under Construction", count: phaseCounts.construction },
+              { id: "disposition", label: "Disposition", count: phaseCounts.disposition },
+              { id: "completed", label: "Completed", count: phaseCounts.completed },
+            ].map((p) => {
+              const isSelected = activePhase.toLowerCase().replace(/[-_\s]/g, "") === p.id.replace(/[-_\s]/g, "");
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => setActivePhase(p.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium transition whitespace-nowrap border ${
+                    isSelected
+                      ? "bg-primary text-primary-foreground border-primary shadow-2xs font-semibold"
+                      : "bg-background/80 text-muted-foreground hover:text-foreground border-border/80 hover:bg-muted"
+                  }`}
+                >
+                  <span>{p.label}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                      isSelected ? "bg-white/20 text-primary-foreground" : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {p.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

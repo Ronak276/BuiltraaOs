@@ -138,7 +138,7 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
   if (error) throw error;
   if (!deal) throw new Error("Deal not found");
 
-  const [{ data: acq }, { data: est }, { data: sched }, { data: vendorRows }, { data: funding }] =
+  const [{ data: acq }, { data: estData }, { data: schedData }, { data: vendorRows }, { data: funding }] =
     await Promise.all([
       supabase
         .from("deal_acquisition")
@@ -150,14 +150,14 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
       supabase
         .from("estimates")
         .select("id, name, params")
-        .eq("deal_id", dealId)
+        .or(`deal_id.eq.${dealId}${deal.project_id ? `,project_id.eq.${deal.project_id}` : ""}`)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
       supabase
         .from("schedules")
         .select("id, title, start_date")
-        .eq("deal_id", dealId)
+        .or(`deal_id.eq.${dealId}${deal.project_id ? `,project_id.eq.${deal.project_id}` : ""}`)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
@@ -168,6 +168,9 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
         .eq("deal_id", dealId)
         .maybeSingle(),
     ]);
+
+  const est = estData;
+  const sched = schedData;
 
   // Estimate lines + bills
   let lines: EstimateLine[] = [];
@@ -261,10 +264,23 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
   const preset = STRATEGY_PRESETS.find((p) => p.id === String(deal.strategy ?? "")) ?? STRATEGY_PRESETS[0];
   const envelope = (fd.max_buildable_envelope ?? {}) as Record<string, unknown>;
   const envelopeSf = Number(deal.max_buildable_sf) || Number(envelope.max_buildable_sf) || 0;
-  const arv = Math.round((Number(deal.arv_estimate) || 0) * preset.arvMult);
+  const rawArv =
+    Number(deal.arv_estimate) ||
+    Number((fd.financials as any)?.arv) ||
+    Number((fd.underwriting as any)?.arv) ||
+    Number((fd as any)?.arv) ||
+    0;
+  const arv = Math.round(rawArv * preset.arvMult);
   const alloc = (acq?.settlement_allocations ?? null) as Record<string, number> | null;
   const settlementVerified = !!acq?.settlement_extracted_at && !!alloc;
   const params = (est?.params ?? {}) as Record<string, unknown>;
+  const resolvedLand =
+    Number(acq?.purchase_price) ||
+    Number((fd.financials as any)?.purchase_price) ||
+    Number((fd as any)?.purchase_price) ||
+    Number(overrides.land_cost) ||
+    Number((overrides as any).land) ||
+    0;
 
   const uw = computeUnderwriting({
     envelopeSf,
@@ -272,7 +288,7 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
     estimateHardCost: Math.round(hard),
     presetHardPerSf: preset.hardPerSf,
     presetSoftPct: preset.softPct,
-    landCost: Number(acq?.purchase_price) || 0,
+    landCost: resolvedLand,
     arv,
     scheduleMonths,
     overrides,
@@ -293,6 +309,9 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
     financingActuals: (fd.financing_actuals as FinancingActualsRecord | null | undefined) ?? null,
   });
 
+  const normalizedLifecycle =
+    (deal.lifecycle as string | null) || (deal.project_id ? "construction" : "pipeline");
+
   return {
     deal: {
       id: deal.id as string,
@@ -300,9 +319,9 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
       city: deal.city as string | null,
       state: deal.state as string | null,
       status: deal.status as string | null,
-      lifecycle: deal.lifecycle as string | null,
+      lifecycle: normalizedLifecycle,
       projectId: (deal.project_id as string | null) ?? null,
-      arv: Number(deal.arv_estimate) || null,
+      arv: rawArv > 0 ? rawArv : null,
     },
     uw,
     estimate: est ? { id: est.id as string, name: est.name as string } : null,

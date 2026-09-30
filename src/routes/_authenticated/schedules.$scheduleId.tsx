@@ -4,12 +4,13 @@ import { useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   List as ListIcon, GanttChart, CalendarDays, CalendarRange, FileDown,
   LayoutTemplate, Search, ChevronLeft, ChevronRight, Filter, X,
-  FileSpreadsheet, Mail,
+  FileSpreadsheet, Mail, UploadCloud,
 } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -25,6 +26,7 @@ import { DrawSchedule } from "@/components/draw-schedule";
 import { TaskPanel } from "@/components/schedule/task-panel";
 import { CategoryRail } from "@/components/schedule/category-rail";
 import { TemplateDialog } from "@/components/schedule/template-dialog";
+import { ScheduleUploadDialog } from "@/components/schedule/schedule-upload-dialog";
 import { ListView, GanttView, CalendarView, type Grouped } from "@/components/schedule/views";
 import {
   addDays, cascadeFrom, daysBetween, fmtDate, todayISO, parseISO, toISO,
@@ -76,6 +78,7 @@ function SchedulePage() {
   const [filters, setFilters] = useState<ScheduleFilters>(DEFAULT_FILTERS);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [anchor, setAnchor] = useState<string>(todayISO());
   const [showFilters, setShowFilters] = useState(false);
   const [scheduleEmailOpen, setScheduleEmailOpen] = useState(false);
@@ -453,8 +456,17 @@ function SchedulePage() {
             <button
               onClick={() => setTemplatesOpen(true)}
               className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
+              title="Apply Standard Construction Templates or Clone Previous Schedules"
             >
               <LayoutTemplate className="size-3.5" /> <span className="hidden sm:inline">Templates</span>
+            </button>
+
+            <button
+              onClick={() => setUploadOpen(true)}
+              className="inline-flex items-center gap-1.5 border border-primary/30 bg-primary/5 text-primary rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-primary/10 transition"
+              title="Upload & Recreate Past Schedule Document with Foreman AI"
+            >
+              <UploadCloud className="size-3.5" /> <span className="hidden sm:inline">Upload Schedule</span>
             </button>
 
             <button
@@ -647,15 +659,45 @@ function SchedulePage() {
 
           <div className="flex-1 min-w-0 w-full space-y-5">
             {filtered.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border bg-card/60 p-12 text-center text-sm space-y-2.5">
-                <Search className="size-6 text-muted-foreground mx-auto opacity-40" />
-                <p className="font-display font-medium text-foreground">
-                  {tasks.length === 0
-                    ? "No tasks yet — add one from the category rail, or import a template."
-                    : filters.search
-                    ? `No tasks found matching "${filters.search}"`
-                    : "No tasks match these filters."}
-                </p>
+              <div className="rounded-xl border border-dashed border-border bg-card/60 p-10 text-center text-sm space-y-4">
+                <div className="size-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto">
+                  <LayoutTemplate className="size-6 opacity-80" />
+                </div>
+                <div>
+                  <p className="font-display font-bold text-foreground text-base">
+                    {tasks.length === 0
+                      ? "No tasks yet — build or import your construction schedule."
+                      : filters.search
+                      ? `No tasks found matching "${filters.search}"`
+                      : "No tasks match these filters."}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
+                    {tasks.length === 0
+                      ? "Upload a past schedule document for Foreman AI to recreate, apply an industry template, or add tasks manually."
+                      : "Try adjusting your search terms or filter criteria."}
+                  </p>
+                </div>
+
+                {tasks.length === 0 && (
+                  <div className="flex items-center justify-center gap-3 pt-1 flex-wrap">
+                    <Button
+                      onClick={() => setUploadOpen(true)}
+                      className="brand-gradient text-white text-xs gap-1.5 font-display font-bold"
+                    >
+                      <UploadCloud className="size-3.5" />
+                      Upload Past Schedule (Foreman AI)
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => setTemplatesOpen(true)}
+                      className="text-xs gap-1.5 font-display font-semibold"
+                    >
+                      <LayoutTemplate className="size-3.5" />
+                      Browse Templates
+                    </Button>
+                  </div>
+                )}
+
                 {filters.search ? (
                   <button
                     type="button"
@@ -754,6 +796,17 @@ function SchedulePage() {
         scheduleStart={schedule.start_date}
         tasks={tasks}
         categories={categories}
+        onImported={invalidate}
+      />
+
+      <ScheduleUploadDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        scheduleId={scheduleId}
+        scheduleStart={schedule.start_date}
+        ownerId={schedule.owner_id}
+        categories={categories}
+        existingTaskCount={tasks.length}
         onImported={invalidate}
       />
 

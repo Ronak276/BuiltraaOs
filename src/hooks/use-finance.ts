@@ -32,21 +32,21 @@ export function useDealFinance(dealId: string | null) {
   });
 }
 
-/** All deals loaded for portfolio / company scope. Sequential to stay light. */
+/** All deals loaded for portfolio / company scope. Parallel load with Promise.allSettled for instant rendering. */
 export function useAllDealFinance(enabled: boolean) {
   const deals = useFinanceDeals();
   return useQuery({
     queryKey: ["finance-all", (deals.data ?? []).map((d) => d.id).join(",")],
     enabled: enabled && !!deals.data?.length,
     queryFn: async (): Promise<DealFinance[]> => {
+      const dealList = deals.data ?? [];
+      const results = await Promise.allSettled(dealList.map((d) => loadDealFinance(d.id)));
       const out: DealFinance[] = [];
-      for (const d of deals.data ?? []) {
-        try {
-          out.push(await loadDealFinance(d.id));
-        } catch {
-          /* skip deals the user cannot read */
+      results.forEach((res) => {
+        if (res.status === "fulfilled" && res.value) {
+          out.push(res.value);
         }
-      }
+      });
       return out;
     },
   });
