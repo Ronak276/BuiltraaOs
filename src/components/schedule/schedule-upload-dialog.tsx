@@ -335,6 +335,46 @@ export function ScheduleUploadDialog({
                 </div>
               </div>
 
+              {/* Sample test file & 1-click test options */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/40 border border-border/70 rounded-xl">
+                <div className="text-xs text-muted-foreground">
+                  Need a test file? Use our pre-built construction schedule:
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href="/sample-schedule-single-family.csv"
+                    download="sample-schedule-single-family.csv"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline px-2.5 py-1 rounded-md bg-primary/10 hover:bg-primary/20 transition"
+                  >
+                    <FileSpreadsheet className="size-3.5" />
+                    Download Sample .CSV
+                  </a>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="text-xs h-7 gap-1 bg-card hover:bg-accent"
+                    onClick={async () => {
+                      setAnalyzing(true);
+                      try {
+                        const res = await fetch("/sample-schedule-single-family.csv");
+                        const csvText = await res.text();
+                        const blob = new Blob([csvText], { type: "text/csv" });
+                        const sampleFile = new File([blob], "sample-schedule-single-family.csv", { type: "text/csv" });
+                        setFile(sampleFile);
+                        await analyzeScheduleFile(sampleFile);
+                      } catch (err) {
+                        toast.error("Could not load sample file.");
+                        setAnalyzing(false);
+                      }
+                    }}
+                  >
+                    <Sparkles className="size-3 text-amber-500" />
+                    Load Sample Schedule
+                  </Button>
+                </div>
+              </div>
+
               <div className="space-y-1.5">
                 <Label className="text-xs font-medium text-foreground">
                   Foreman AI Guidance (Optional)
