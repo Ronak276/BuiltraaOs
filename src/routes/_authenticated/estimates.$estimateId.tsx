@@ -36,7 +36,15 @@ import {
   X,
   Upload,
   Pencil,
+  Lock,
+  LockOpen,
+  GitPullRequestArrow,
+  AlertTriangle,
 } from "lucide-react";
+import { ChangeOrderDialog } from "@/components/change-order-dialog";
+import { ChangeOrdersPanel } from "@/components/change-orders-panel";
+import { BudgetSummaryLocked } from "@/components/budget-summary-locked";
+import { useEstimateLock, useLockActions, useChangeOrders, computeBudgetTotals } from "@/hooks/use-change-orders";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import {
   updateEstimateItem,
@@ -906,6 +914,8 @@ function EstimateDetail() {
                 Generate Schedule
               </button>
             )}
+            {/* S2 Lock Budget Button */}
+            <LockBudgetButton estimateId={estimateId} />
             <EstimateAttach
               estimateId={estimateId}
               dealId={(estimate as any).deal_id ?? null}
@@ -1745,6 +1755,9 @@ function EstimateDetail() {
           <ScheduleTrigger estimateId={estimateId} />
         </div>
 
+        {/* S2 Change Orders Section */}
+        <ChangeOrdersSection estimateId={estimateId} lineItems={localItems} />
+
         <EstimateExtras estimateId={estimateId} estimate={estimate as never} />
       </div>
 
@@ -2341,5 +2354,178 @@ function AddItemDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ─── S2: Lock Budget Button ────────────────────────────────────────────────────
+
+function LockBudgetButton({ estimateId }: { estimateId: string }) {
+  const { data: lockState, isLoading } = useEstimateLock(estimateId);
+  const { lock, unlock } = useLockActions(estimateId);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  if (isLoading) return null;
+
+  const isLocked = lockState?.is_locked ?? false;
+
+  if (isLocked) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-primary/10 text-primary border border-primary/30">
+          <Lock className="size-3" />
+          Locked
+          {lockState?.locked_by_name && (
+            <span className="text-muted-foreground font-normal">· {lockState.locked_by_name}</span>
+          )}
+        </span>
+        <button
+          onClick={() => unlock.mutate()}
+          disabled={unlock.isPending}
+          title="Unlock budget (allows direct edits again)"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/60 transition"
+        >
+          <LockOpen className="size-3" /> Unlock
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <button
+        onClick={() => setConfirmOpen(true)}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium border border-amber-400/40 bg-amber-400/10 text-amber-700 dark:text-amber-300 hover:bg-amber-400/20 transition"
+      >
+        <Lock className="size-3" />
+        Lock Budget
+      </button>
+
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="size-5 text-amber-500" />
+              Lock Budget?
+            </DialogTitle>
+            <DialogDescription>
+              This will freeze the baseline. After locking, line items become read-only and all cost changes must go through a Change Order (CO) with approval.
+              <br /><br />
+              <strong>This action can be undone</strong> by clicking "Unlock" in the metadata bar.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmOpen(false)}>Cancel</Button>
+            <Button
+              onClick={() => { lock.mutate(); setConfirmOpen(false); toast.success("Budget locked. All future changes require a Change Order."); }}
+              disabled={lock.isPending}
+              className="gap-2"
+            >
+              <Lock className="size-4" />
+              {lock.isPending ? "Locking…" : "Lock Budget"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// ─── S2: Change Orders Section ─────────────────────────────────────────────────
+
+function ChangeOrdersSection({ estimateId, lineItems }: { estimateId: string; lineItems: any[] }) {
+  const { data: lockState } = useEstimateLock(estimateId);
+  const { data: cos = [] } = useChangeOrders(estimateId);
+  const [activeTab, setActiveTab] = useState<"cos" | "budget">("cos");
+  const [coDialogOpen, setCoDialogOpen] = useState(false);
+
+  const isLocked = lockState?.is_locked ?? false;
+  const pendingCount = cos.filter((c) => c.status === "pending").length;
+  const totals = computeBudgetTotals(lineItems, cos);
+
+  // Only show section if locked or has COs
+  if (!isLocked && cos.length === 0) return null;
+
+  return (
+    <div className="no-print space-y-4">
+      {/* Section header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <div className="size-8 rounded-lg bg-primary/10 flex items-center justify-center">
+              <GitPullRequestArrow className="size-4 text-primary" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-base">Change Orders</h2>
+              <p className="text-[11px] text-muted-foreground font-mono">
+                {cos.length} total · {pendingCount} pending
+                {totals.approvedChangeTotal !== 0 && (
+                  <span className={totals.approvedChangeTotal > 0 ? " · +${totals.approvedChangeTotal.toLocaleString()} approved" : ` · -$${Math.abs(totals.approvedChangeTotal).toLocaleString()} approved`}>
+                    {" "}· {totals.approvedChangeTotal > 0 ? "+" : "-"}$
+                    {Math.abs(totals.approvedChangeTotal).toLocaleString()} approved
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          {pendingCount > 0 && (
+            <span className="inline-flex size-5 items-center justify-center rounded-full bg-amber-500 text-white text-[10px] font-bold">
+              {pendingCount}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Tab switcher */}
+          <div className="flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs font-mono">
+            <button
+              onClick={() => setActiveTab("cos")}
+              className={`px-3 py-1 rounded-md transition ${activeTab === "cos" ? "bg-background shadow-sm font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              CO List
+            </button>
+            <button
+              onClick={() => setActiveTab("budget")}
+              className={`px-3 py-1 rounded-md transition ${activeTab === "budget" ? "bg-background shadow-sm font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              Budget View
+            </button>
+          </div>
+
+          {/* Request CO button */}
+          {isLocked && (
+            <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => setCoDialogOpen(true)}>
+              <GitPullRequestArrow className="size-3.5" />
+              Request CO
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Locked notice */}
+      {isLocked && (
+        <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary/5 border border-primary/20 text-xs font-mono text-primary">
+          <Lock className="size-3.5 shrink-0" />
+          <span>
+            Budget locked{lockState?.locked_by_name ? ` by ${lockState.locked_by_name}` : ""}
+            {lockState?.locked_at ? ` on ${new Date(lockState.locked_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}.
+            Line items are read-only. Use <strong>Request CO</strong> to propose changes.
+          </span>
+        </div>
+      )}
+
+      {/* Content */}
+      {activeTab === "cos" ? (
+        <ChangeOrdersPanel estimateId={estimateId} />
+      ) : (
+        <BudgetSummaryLocked lineItems={lineItems} changeOrders={cos} />
+      )}
+
+      {/* CO Dialog — no specific line item */}
+      <ChangeOrderDialog
+        open={coDialogOpen}
+        onOpenChange={setCoDialogOpen}
+        estimateId={estimateId}
+      />
+    </div>
   );
 }
