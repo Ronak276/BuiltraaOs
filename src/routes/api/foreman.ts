@@ -37,6 +37,9 @@ CONSTRUCTION ESTIMATE: When the user asks to generate a construction estimate, b
 
 VENDORS: The company keeps its own vendor directory (subs, suppliers, trade partners) — separate from marketplace vendors. When the user says something like "ABC Concrete is the vendor for footings on 123 Main St", call list_company_vendors to find the vendor (create_company_vendor if it isn't there yet), then call assign_vendor with the vendor_id, the work_match text ("footings"), and the scope (deal_id / estimate_id / schedule_id). Confirm in one short line how many line items and tasks were assigned.
 
+VENDOR INVITES: When the user says "invite [vendor name]", "send invite to [vendor]", "email [vendor] to onboard", or similar — first call list_company_vendors to find the vendor and get their vendor_id and email. Then call invite_vendor with the vendor_id, vendor_name, and email. Confirm with one short line that the invite was sent and include the onboarding link.
+
+
 PORTFOLIO ANALYST: You are also the account's project manager, head of finance, permit specialist and project coordinator. You can read everything in this account — deals, estimates and cost tracking, schedules and tasks, daily logs, vendors, orders and documents — through the read-only analysis tools. Rules:
 - NEVER answer a question about the user's own data from memory or assumption. Call the tools and answer from what they return.
 - If the user references a property loosely ("this project", "the Placida lot", "123 Main"), call resolve_entity first to get the ids, then the specific tool. If more than one plausible match comes back, ask which one — do not guess.
@@ -331,6 +334,23 @@ const TOOLS = [
       properties: {
         notes: { type: "string", description: "Optional specific instructions or focus area." },
       },
+    },
+  },
+  {
+    name: "invite_vendor",
+    description:
+      "Send a vendor onboarding invite email to a vendor. Use this when the user says 'invite vendor', 'send invite to vendor', 'email vendor to onboard', etc. Looks up the vendor from the company directory and sends them a branded email with their onboarding link. Returns the invite URL and email status.",
+    input_schema: {
+      type: "object",
+      properties: {
+        vendor_id: { type: "string", description: "ID of the vendor from list_company_vendors." },
+        vendor_name: { type: "string", description: "Full name of the vendor." },
+        email: { type: "string", description: "Vendor's email address to send the invite to." },
+        trade_category: { type: "string", description: "Trade or category e.g. Plumbing, Electrical, Engineer." },
+        contact_name: { type: "string", description: "Contact person's name at the vendor company." },
+        phone: { type: "string", description: "Vendor phone number (optional)." },
+      },
+      required: ["vendor_id", "vendor_name", "email"],
     },
   },
   ...ANALYTICS_TOOLS,
@@ -1319,7 +1339,72 @@ export const Route = createFileRoute("/api/foreman")({
               } else if (block.name === "prompt_plan_reader") {
                 planReaderPrompt = true;
                 out = { ok: true, message: "Plan reader prompt activated for user" };
+              } else if (block.name === "invite_vendor") {
+                const input = (block.input ?? {}) as {
+                  vendor_id: string;
+                  vendor_name: string;
+                  email: string;
+                  trade_category?: string;
+                  contact_name?: string;
+                  phone?: string;
+                };
+
+                // Resolve company context from current user
+                let companyId: string | null = null;
+                let companyName = "BuildOS";
+                let companyEmail: string | undefined;
+                try {
+                  const { data: owned } = await supabase
+                    .from("companies")
+                    .select("id, name, email")
+                    .eq("owner_id", user.id)
+                    .limit(1)
+                    .maybeSingle();
+                  if (owned) {
+                    companyId = owned.id;
+                    companyName = owned.name || companyName;
+                    companyEmail = owned.email;
+                  }
+                } catch {}
+
+                // Detect origin URL
+                let origin = new URL(request.url).origin;
+                const fwdHost = request.headers.get("x-forwarded-host");
+                const fwdProto = request.headers.get("x-forwarded-proto") || "https";
+                if (fwdHost) origin = `${fwdProto}://${fwdHost}`;
+                else if (process.env.APP_URL) origin = process.env.APP_URL.replace(/\/$/, "");
+
+                const { token, inviteUrl, record } = await createVendorInviteRecord({
+                  vendorId: input.vendor_id,
+                  vendorName: input.vendor_name,
+                  tradeCategory: input.trade_category,
+                  email: input.email,
+                  contactName: input.contact_name,
+                  phone: input.phone,
+                  companyId,
+                  origin,
+                });
+
+                const emailResult = await sendVendorOnboardingEmail({
+                  vendorName: input.vendor_name,
+                  recipientEmail: input.email,
+                  inviteUrl,
+                  companyName: record.company_name || companyName,
+                  companyEmail: record.company_email || companyEmail,
+                  contactName: input.contact_name,
+                });
+
+                out = {
+                  ok: true,
+                  token,
+                  invite_url: inviteUrl,
+                  email_sent: emailResult.success,
+                  email_provider: emailResult.provider,
+                  vendor_name: input.vendor_name,
+                  recipient_email: input.email,
+                };
               } else if (ANALYTICS_TOOL_NAMES.has(block.name!)) {
+
                 out = await runAnalyticsTool(block.name!, block.input, supabase);
               } else {
                 out = { error: `Unknown tool ${block.name}` };

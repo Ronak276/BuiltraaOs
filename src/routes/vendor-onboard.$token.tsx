@@ -112,7 +112,34 @@ function VendorOnboardingPage() {
   const licenseInputRef = useRef<HTMLInputElement>(null);
 
   // Step 1: Vendor Account Signup Gate
+  // isSessionChecked: true once we've confirmed Supabase session status on mount
   const [isSignUpStep, setIsSignUpStep] = useState(true);
+  const [isSessionChecked, setIsSessionChecked] = useState(false);
+  const [hasActiveSession, setHasActiveSession] = useState(false);
+
+  // Check Supabase session on mount — gate login based on REAL session, not just status
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      const active = !!data.session;
+      setHasActiveSession(active);
+      setIsSessionChecked(true);
+      if (!active) {
+        // No session — always show login gate regardless of onboarding_status
+        setIsSignUpStep(true);
+      }
+    });
+
+    // Listen for auth changes (e.g. signout from another tab)
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const active = !!session;
+      setHasActiveSession(active);
+      if (!active) {
+        setIsSignUpStep(true);
+      }
+    });
+
+    return () => listener.subscription.unsubscribe();
+  }, []);
   const [authMode, setAuthMode] = useState<"signup" | "login" | "reset">("signup");
   const [signupPassword, setSignupPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -126,16 +153,18 @@ function VendorOnboardingPage() {
     setIsLoggingOut(true);
     try {
       await supabase.auth.signOut();
-      setIsSignUpStep(true);
-      setAuthMode("login");
       toast.success("Signed out of vendor portal.");
+      // Reload page so all state is cleared and login gate re-appears cleanly
+      setTimeout(() => {
+        window.location.reload();
+      }, 800);
     } catch (err: any) {
       toast.error(err?.message || "Failed to log out");
-    } finally {
       setIsLoggingOut(false);
       setIsProfileModalOpen(false);
     }
   };
+
 
   // Check URL hash for recovery tokens or expired OTPs
   useEffect(() => {
@@ -159,12 +188,17 @@ function VendorOnboardingPage() {
       if (isAlreadyRegistered) {
         setAuthMode((prev) => (prev === "reset" ? "reset" : "login"));
       }
-      if (recordData.onboarding_status === "approved" || recordData.compliance_status === "approved") {
+      // Only bypass login gate if there IS an active Supabase session
+      // Without session check, approved vendors would skip login after logout
+      if (
+        hasActiveSession &&
+        (recordData.onboarding_status === "approved" || recordData.compliance_status === "approved")
+      ) {
         setSubmittedSuccess(true);
         setIsSignUpStep(false);
       }
     }
-  }, [recordData, isAlreadyRegistered]);
+  }, [recordData, isAlreadyRegistered, hasActiveSession]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,7 +474,7 @@ function VendorOnboardingPage() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || !isSessionChecked) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6">
         <Loader2 className="size-10 text-primary animate-spin mb-4" />
@@ -448,6 +482,7 @@ function VendorOnboardingPage() {
       </div>
     );
   }
+
 
   if (error || !recordData) {
     return (

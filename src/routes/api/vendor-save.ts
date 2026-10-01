@@ -33,12 +33,37 @@ export const Route = createFileRoute("/api/vendor-save")({
             .select("key, value")
             .like("key", "vendor_compliance:%");
 
+          // Also fetch invite records — they carry company_id which compliance records may lack
+          const { data: idata } = await (supabaseAdmin as any)
+            .from("app_settings")
+            .select("key, value")
+            .like("key", "vendor_invite:%");
+
+          // Build invite map keyed by vendor_id → most recent invite with company_id
+          const inviteByVendorId: Record<string, any> = {};
+          if (idata && Array.isArray(idata)) {
+            for (const row of idata) {
+              try {
+                const parsed = JSON.parse(row.value);
+                const vid = parsed.vendor_id;
+                if (vid && parsed.company_id) {
+                  // Keep the most recent (last) invite record that has company_id
+                  inviteByVendorId[vid] = parsed;
+                }
+              } catch {}
+            }
+          }
+
           const complianceMap: Record<string, any> = {};
           if (sdata && Array.isArray(sdata)) {
             for (const row of sdata) {
               try {
                 const parsed = JSON.parse(row.value);
                 const vId = row.key.replace("vendor_compliance:", "");
+                // Merge company_id from invite records if missing
+                if (!parsed.company_id && inviteByVendorId[vId]?.company_id) {
+                  parsed.company_id = inviteByVendorId[vId].company_id;
+                }
                 complianceMap[vId] = parsed;
                 if (parsed.vendor_id) complianceMap[parsed.vendor_id] = parsed;
               } catch {}
@@ -47,9 +72,11 @@ export const Route = createFileRoute("/api/vendor-save")({
 
           const vendors: CompanyVendor[] = (vdata || []).map((v: any) => {
             const comp = complianceMap[v.id] || {};
+            // Also check invite map directly for company_id
+            const companyId = comp.company_id || inviteByVendorId[v.id]?.company_id || null;
             return {
               id: v.id,
-              company_id: comp.company_id || null,
+              company_id: companyId,
               name: comp.name || comp.vendor_name || v.name,
               category: comp.category || comp.trade_category || v.category,
               contact_name: comp.contact_name || null,
@@ -78,6 +105,7 @@ export const Route = createFileRoute("/api/vendor-save")({
               invited_at: comp.invited_at || null,
               documents: comp.documents || [],
             };
+
           });
 
           return Response.json({ success: true, vendors });
