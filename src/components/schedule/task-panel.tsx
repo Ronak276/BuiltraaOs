@@ -582,10 +582,25 @@ export function TaskPanel({
                 </Select>
 
                 {kind === "vendor" ? (
-                  <VendorPicker
-                    value={t.vendor_id ?? null}
-                    onChange={(id) => onPatch(t.id, { vendor_id: id, assignee_kind: "vendor" })}
-                  />
+                  <div className="space-y-2">
+                    <VendorPicker
+                      value={t.vendor_id ?? null}
+                      onChange={(id) => onPatch(t.id, { vendor_id: id, assignee_kind: "vendor" })}
+                    />
+                    <div className="space-y-1 pt-1">
+                      <div className="text-[11px] font-medium text-muted-foreground">Contract / Task Amount ($)</div>
+                      <Input
+                        type="number"
+                        placeholder="e.g. 10000"
+                        value={t.amount ?? ""}
+                        onChange={(e) => onPatch(t.id, { amount: e.target.value ? Number(e.target.value) : null })}
+                        className="h-8 text-xs font-mono"
+                      />
+                      <p className="text-[10px] text-muted-foreground">
+                        Vendor payment terms will forecast deposit and balance cash-flow in Finance reports.
+                      </p>
+                    </div>
+                  </div>
                 ) : kind === "member" ? (
                   <Select value={t.assignee ?? ""} onValueChange={(v) => onPatch(t.id, { assignee: v, assignee_kind: "member" })}>
                     <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Pick a team member" /></SelectTrigger>

@@ -24,11 +24,35 @@ import {
   FileCheck,
   Loader2,
   ArrowRight,
+  KeyRound,
+  Lock,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  LogOut,
+  User,
+  Settings,
+  Shield,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { BrandLogo } from "@/components/brand-logo";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import {
   VendorOnboardingRecord,
@@ -51,11 +75,11 @@ function VendorOnboardingPage() {
 
   // Load record from API / server
   const {
-    data: recordData,
+    data: onboardData,
     isLoading,
     error,
     refetch,
-  } = useQuery<VendorOnboardingRecord>({
+  } = useQuery<{ record: VendorOnboardingRecord; isAlreadyRegistered: boolean }>({
     queryKey: ["vendor-onboard", token],
     queryFn: async () => {
       const res = await fetch(`/api/vendor-onboard?token=${encodeURIComponent(token)}`);
@@ -63,13 +87,21 @@ function VendorOnboardingPage() {
         throw new Error("Unable to load invitation session. The link may have expired.");
       }
       const json = await res.json();
-      return json.record;
+      return {
+        record: json.record,
+        isAlreadyRegistered: Boolean(json.isAlreadyRegistered),
+      };
     },
     retry: 1,
   });
 
+  const recordData = onboardData?.record;
+  const isAlreadyRegistered = onboardData?.isAlreadyRegistered ?? false;
+
   // Form states
   const [formData, setFormData] = useState<Partial<VendorOnboardingRecord>>({});
+  const [password, setPassword] = useState("");
+  const [accountCreated, setAccountCreated] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
@@ -79,15 +111,172 @@ function VendorOnboardingPage() {
   const coiInputRef = useRef<HTMLInputElement>(null);
   const licenseInputRef = useRef<HTMLInputElement>(null);
 
+  // Step 1: Vendor Account Signup Gate
+  const [isSignUpStep, setIsSignUpStep] = useState(true);
+  const [authMode, setAuthMode] = useState<"signup" | "login" | "reset">("signup");
+  const [signupPassword, setSignupPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await supabase.auth.signOut();
+      setIsSignUpStep(true);
+      setAuthMode("login");
+      toast.success("Signed out of vendor portal.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to log out");
+    } finally {
+      setIsLoggingOut(false);
+      setIsProfileModalOpen(false);
+    }
+  };
+
+  // Check URL hash for recovery tokens or expired OTPs
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const hash = window.location.hash || "";
+      if (hash.includes("otp_expired") || hash.includes("access_denied") || hash.includes("error=")) {
+        window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+        setAuthMode("reset");
+        toast.info("Set a new password below to access your vendor portal.");
+      } else if (hash.includes("type=recovery") || hash.includes("access_token=")) {
+        window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+        setAuthMode("reset");
+      }
+    }
+  }, []);
+
   // Initialize form state when record loads
   useEffect(() => {
     if (recordData) {
       setFormData(recordData);
+      if (isAlreadyRegistered) {
+        setAuthMode((prev) => (prev === "reset" ? "reset" : "login"));
+      }
       if (recordData.onboarding_status === "approved" || recordData.compliance_status === "approved") {
         setSubmittedSuccess(true);
+        setIsSignUpStep(false);
       }
     }
-  }, [recordData]);
+  }, [recordData, isAlreadyRegistered]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = formData.email || recordData?.email;
+
+    if (authMode === "reset") {
+      if (signupPassword.length < 6) {
+        toast.error("Password must be at least 6 characters.");
+        return;
+      }
+      if (signupPassword !== confirmPassword) {
+        toast.error("Passwords do not match.");
+        return;
+      }
+
+      setIsAuthLoading(true);
+      try {
+        const res = await fetch("/api/vendor-onboard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "reset-password",
+            token,
+            newPassword: signupPassword,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to update password.");
+
+        if (email) {
+          await supabase.auth.signInWithPassword({
+            email,
+            password: signupPassword,
+          });
+        }
+
+        setPassword(signupPassword);
+        toast.success(`Password updated successfully! Welcome, ${formData.vendor_name || recordData?.vendor_name}`);
+        setIsSignUpStep(false);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Password reset failed");
+      } finally {
+        setIsAuthLoading(false);
+      }
+      return;
+    }
+
+    if (authMode === "signup") {
+      if (signupPassword.length < 6) {
+        toast.error("Password must be at least 6 characters.");
+        return;
+      }
+      if (signupPassword !== confirmPassword) {
+        toast.error("Passwords do not match.");
+        return;
+      }
+
+      setIsAuthLoading(true);
+      try {
+        if (email) {
+          const { error: signErr } = await supabase.auth.signUp({
+            email,
+            password: signupPassword,
+            options: {
+              data: {
+                role: "vendor",
+                vendor_id: formData.vendor_id || recordData?.vendor_id,
+                vendor_name: formData.vendor_name || recordData?.vendor_name,
+              },
+            },
+          });
+          if (signErr) {
+            const msg = signErr.message.toLowerCase();
+            if (msg.includes("already registered") || msg.includes("already exists") || msg.includes("user already")) {
+              setAuthMode("login");
+              toast.info("You are already registered! Please sign in directly with your password.");
+              return;
+            } else {
+              throw signErr;
+            }
+          }
+        }
+        setAccountCreated(true);
+        setPassword(signupPassword);
+        toast.success(`Account created! Welcome, ${formData.vendor_name || recordData?.vendor_name}`);
+        setIsSignUpStep(false);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Account setup notice");
+        setIsSignUpStep(false);
+      } finally {
+        setIsAuthLoading(false);
+      }
+    } else {
+      // Login mode
+      setIsAuthLoading(true);
+      try {
+        if (email) {
+          const { error: loginErr } = await supabase.auth.signInWithPassword({
+            email,
+            password: signupPassword,
+          });
+          if (loginErr) throw loginErr;
+        }
+        toast.success(`Welcome back, ${formData.vendor_name || recordData?.vendor_name}! Signed in.`);
+        setIsSignUpStep(false);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Login failed. Please check your password.");
+      } finally {
+        setIsAuthLoading(false);
+      }
+    }
+  };
 
   // Handle generic file upload to storage or resilient data URI
   const handleUploadFile = async (
@@ -102,19 +291,28 @@ function VendorOnboardingPage() {
     try {
       let fileUrl = "";
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const path = `vendors/${vendorId}/${docType}-${Date.now()}-${safeName}`;
+      let path = `vendors/${vendorId}/${docType}-${Date.now()}-${safeName}`;
 
       try {
-        const { error: upErr } = await supabase.storage
-          .from("deal-files")
-          .upload(path, file, { upsert: true });
+        const uploadData = new FormData();
+        uploadData.append("file", file);
+        uploadData.append("vendorId", vendorId);
+        uploadData.append("docType", docType);
 
-        if (!upErr) {
-          const { data: pub } = supabase.storage.from("deal-files").getPublicUrl(path);
-          if (pub?.publicUrl) fileUrl = pub.publicUrl;
+        const upRes = await fetch("/api/vendor-upload", {
+          method: "POST",
+          body: uploadData,
+        });
+
+        if (upRes.ok) {
+          const upJson = await upRes.json();
+          if (upJson.fileUrl) {
+            fileUrl = upJson.fileUrl;
+            path = upJson.storagePath || path;
+          }
         }
-      } catch (storageErr) {
-        console.warn("Storage upload notice:", storageErr);
+      } catch (uploadApiErr) {
+        console.warn("Server upload fallback:", uploadApiErr);
       }
 
       // Fallback base64 / blob URL for resilient direct preview
@@ -209,6 +407,31 @@ function VendorOnboardingPage() {
       } else {
         toast.info("Credentials submitted! Some mandatory items are still pending verification.");
       }
+
+      // Create permanent Supabase Auth account if password was specified
+      const emailToRegister = formData.email || recordData?.email;
+      if (password && password.length >= 6 && emailToRegister) {
+        try {
+          const { error: signUpError } = await supabase.auth.signUp({
+            email: emailToRegister,
+            password,
+            options: {
+              data: {
+                role: "vendor",
+                vendor_id: formData.vendor_id || recordData?.vendor_id,
+                vendor_name: formData.vendor_name || recordData?.vendor_name,
+              },
+            },
+          });
+          if (!signUpError) {
+            setAccountCreated(true);
+            toast.success("🔐 Vendor account created! You can now log in anytime to maintain your credentials.");
+          }
+        } catch (authErr) {
+          console.warn("[Vendor Auth Setup Notice]:", authErr);
+        }
+      }
+
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Submission failed");
@@ -242,6 +465,262 @@ function VendorOnboardingPage() {
     );
   }
 
+  // Step 1: Vendor Account Signup Gate
+  if (isSignUpStep && !submittedSuccess) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-foreground flex flex-col items-center justify-center p-4 sm:p-6">
+        <div className="max-w-md w-full bg-card border border-border rounded-2xl shadow-xl p-6 sm:p-8 space-y-6">
+          {/* Brand header */}
+          <div className="flex items-center gap-3 pb-4 border-b border-border">
+            <BrandLogo height={38} className="shrink-0" />
+            <div>
+              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-primary">
+                BuildOS Network · Trade Partner Registration
+              </div>
+              <h2 className="text-xs font-semibold text-muted-foreground truncate">
+                Invited by {recordData?.company_name || "General Contractor"}
+              </h2>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold tracking-tight">
+              {authMode === "signup"
+                ? "Create Vendor Account"
+                : authMode === "reset"
+                ? "Reset Your Password"
+                : "Sign In to Vendor Portal"}
+            </h1>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {authMode === "signup"
+                ? `Set up your password for ${recordData.vendor_name} to access your private portal, upload DB16 compliance documents, and view assigned projects.`
+                : authMode === "reset"
+                ? `Set a new password for ${recordData.vendor_name} to sign in directly.`
+                : `Enter your password to sign in and access your vendor portal.`}
+            </p>
+          </div>
+
+          {authMode === "login" && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-primary/10 border border-primary/20 text-xs text-foreground">
+              <KeyRound className="size-4 shrink-0 text-primary mt-0.5" />
+              <div>
+                <p className="font-semibold text-primary">Already Registered Account</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  You are already registered with this email. Please enter your password to sign in directly.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {authMode === "reset" && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-800 dark:text-amber-200">
+              <KeyRound className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <div>
+                <p className="font-semibold">Reset Your Password</p>
+                <p className="text-[11px] opacity-90 mt-0.5">
+                  Enter your new password below. You'll be signed in immediately to manage your documents.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Trade Company</Label>
+              <div className="relative">
+                <Building2 className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  disabled
+                  value={recordData.vendor_name}
+                  className="pl-9 text-xs bg-muted/40 font-medium"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Email Address</Label>
+              <div className="relative">
+                <Mail className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  disabled
+                  value={recordData.email}
+                  className="pl-9 text-xs bg-muted/40 font-medium"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="auth_pass" className="text-xs font-semibold">
+                  {authMode === "signup"
+                    ? "Create Password *"
+                    : authMode === "reset"
+                    ? "New Password *"
+                    : "Password *"}
+                </Label>
+                {authMode === "login" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupPassword("");
+                      setConfirmPassword("");
+                      setAuthMode("reset");
+                    }}
+                    className="text-[11px] text-primary hover:underline font-medium"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  id="auth_pass"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  placeholder="Min 6 characters"
+                  value={signupPassword}
+                  onChange={(e) => setSignupPassword(e.target.value)}
+                  className="pl-9 pr-10 text-xs"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors focus:outline-none"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+            </div>
+
+            {authMode !== "login" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="auth_confirm_pass" className="text-xs font-semibold">
+                  {authMode === "reset" ? "Confirm New Password *" : "Confirm Password *"}
+                </Label>
+                <div className="relative">
+                  <Lock className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="auth_confirm_pass"
+                    type={showConfirmPassword ? "text" : "password"}
+                    required
+                    placeholder="Re-enter password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="pl-9 pr-10 text-xs"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors focus:outline-none"
+                    aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                  >
+                    {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              disabled={isAuthLoading}
+              className="w-full gap-2 font-bold min-h-[44px] shadow-sm mt-2"
+            >
+              {isAuthLoading ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>
+                    {authMode === "reset" ? "Saving new password…" : "Please wait…"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>
+                    {authMode === "signup"
+                      ? "Create Account & Continue"
+                      : authMode === "reset"
+                      ? "Save New Password & Sign In"
+                      : "Sign In & Access Portal"}
+                  </span>
+                  <ArrowRight className="size-4" />
+                </>
+              )}
+            </Button>
+          </form>
+
+          <div className="pt-2 border-t border-border flex flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+            {authMode === "reset" ? (
+              <p>
+                Remember your password?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignupPassword("");
+                    setConfirmPassword("");
+                    setAuthMode("login");
+                  }}
+                  className="text-primary font-semibold hover:underline"
+                >
+                  Back to Sign In
+                </button>
+              </p>
+            ) : authMode === "signup" ? (
+              <p>
+                Already set up an account?{" "}
+                <button
+                  type="button"
+                  onClick={() => setAuthMode("login")}
+                  className="text-primary font-semibold hover:underline"
+                >
+                  Sign In
+                </button>
+              </p>
+            ) : (
+              <p>
+                {!isAlreadyRegistered ? (
+                  <>
+                    Need to create a new account?{" "}
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode("signup")}
+                      className="text-primary font-semibold hover:underline"
+                    >
+                      Sign Up
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupPassword("");
+                      setConfirmPassword("");
+                      setAuthMode("reset");
+                    }}
+                    className="text-primary font-semibold hover:underline"
+                  >
+                    Need to reset your password? Click here
+                  </button>
+                )}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsSignUpStep(false)}
+              className="text-[11px] text-muted-foreground hover:text-foreground underline pt-1"
+            >
+              Skip account creation &amp; continue to documents as guest &rarr;
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-foreground py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-8">
@@ -249,9 +728,7 @@ function VendorOnboardingPage() {
         {/* Top Branding Header */}
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-6 rounded-2xl bg-card border border-border shadow-sm">
           <div className="flex items-center gap-4">
-            <div className="size-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-display font-black text-xl">
-              B
-            </div>
+            <BrandLogo height={42} className="shrink-0" />
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-bold uppercase tracking-wider text-primary">
@@ -263,25 +740,121 @@ function VendorOnboardingPage() {
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                {recordData.company_name || "Apex Construction & Development"}
+                {recordData?.company_name || "General Contractor"}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex items-center gap-2.5 shrink-0">
             {complianceEval.isApproved ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1 px-3">
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap">
                 <CheckCircle2 className="size-3.5" /> Approved Vendor
               </Badge>
             ) : complianceEval.complianceStatus === "action_required" ? (
-              <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1.5 py-1 px-3">
+              <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap">
                 <AlertTriangle className="size-3.5" /> Action Required (COI Expired)
               </Badge>
             ) : (
-              <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5 py-1 px-3">
+              <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap">
                 <Clock className="size-3.5" /> Verification Pending
               </Badge>
             )}
+
+            {/* Profile Dropdown */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="flex items-center gap-2 py-1 pl-1 pr-2.5 rounded-full bg-muted/60 hover:bg-muted border border-border shadow-xs transition-colors text-left focus:outline-none focus:ring-2 focus:ring-primary/20 shrink-0"
+                >
+                  <div className="size-7 rounded-full bg-primary/20 text-primary font-bold text-xs flex items-center justify-center border border-primary/30">
+                    {(formData.vendor_name || recordData.vendor_name || "V")
+                      .split(" ")
+                      .map((n: string) => n[0])
+                      .slice(0, 2)
+                      .join("")
+                      .toUpperCase()}
+                  </div>
+                  <span className="text-xs font-semibold max-w-[120px] truncate hidden sm:inline-block">
+                    {formData.vendor_name || recordData.vendor_name}
+                  </span>
+                  <ChevronDown className="size-3 text-muted-foreground" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64 p-2 shadow-xl border border-border rounded-xl">
+                <div className="p-2 border-b border-border mb-1">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <div className="size-8 rounded-full bg-primary/20 text-primary font-bold text-xs flex items-center justify-center border border-primary/30 shrink-0">
+                      {(formData.vendor_name || recordData.vendor_name || "V")
+                        .split(" ")
+                        .map((n: string) => n[0])
+                        .slice(0, 2)
+                        .join("")
+                        .toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">
+                        {formData.vendor_name || recordData.vendor_name}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        {formData.email || recordData.email}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="secondary" className="text-[10px] py-0 px-2 font-mono">
+                      Trade Partner
+                    </Badge>
+                    <Badge variant="outline" className="text-[10px] py-0 px-2 font-mono text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10">
+                      External Portal
+                    </Badge>
+                  </div>
+                </div>
+
+                <DropdownMenuItem
+                  onClick={() => setIsProfileModalOpen(true)}
+                  className="cursor-pointer gap-2 text-xs py-2 rounded-lg"
+                >
+                  <User className="size-4 text-muted-foreground" />
+                  <span>Trade Partner Profile</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={() => {
+                    setIsSignUpStep(true);
+                    setAuthMode("reset");
+                  }}
+                  className="cursor-pointer gap-2 text-xs py-2 rounded-lg"
+                >
+                  <KeyRound className="size-4 text-muted-foreground" />
+                  <span>Change Password</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator className="my-1" />
+
+                <DropdownMenuItem
+                  onClick={handleLogout}
+                  disabled={isLoggingOut}
+                  className="cursor-pointer gap-2 text-xs py-2 rounded-lg text-destructive focus:text-destructive focus:bg-destructive/10"
+                >
+                  <LogOut className="size-4" />
+                  <span>Log Out</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Quick Logout Icon Button */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleLogout}
+              disabled={isLoggingOut}
+              className="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-full shrink-0"
+              title="Log out of portal"
+            >
+              <LogOut className="size-3.5" />
+            </Button>
           </div>
         </header>
 
@@ -414,6 +987,28 @@ function VendorOnboardingPage() {
                   placeholder="Street address, City, State ZIP"
                 />
               </div>
+
+              {/* Password Setup for Permanent Account (only if guest/not registered yet) */}
+              {!isAlreadyRegistered && !accountCreated && (
+                <div className="space-y-1.5 sm:col-span-2 pt-2 border-t border-border/50">
+                  <Label htmlFor="account_password" className="text-xs font-semibold flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <KeyRound className="size-3.5 text-primary" /> Create Portal Password (Optional)
+                    </span>
+                    <span className="text-[10px] text-muted-foreground font-normal">
+                      Set a password to log back in anytime to update expired insurance &amp; view projects
+                    </span>
+                  </Label>
+                  <Input
+                    id="account_password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Set a password (min 6 characters) to save your permanent account"
+                    autoComplete="new-password"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
@@ -676,7 +1271,7 @@ function VendorOnboardingPage() {
               <div>
                 <h3 className="font-bold text-base">Assigned Project Scopes</h3>
                 <p className="text-xs text-muted-foreground">
-                  Projects and trade work you are currently assigned to with {recordData.company_name}
+                  Projects and trade work you are currently assigned to {recordData?.company_name ? `with ${recordData.company_name}` : ""}
                 </p>
               </div>
             </div>
@@ -712,48 +1307,186 @@ function VendorOnboardingPage() {
           </div>
 
           {/* Section 4: Submission Footer */}
-          <div className="p-6 rounded-2xl bg-card border border-border shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className={`p-6 rounded-2xl border shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4 transition-all ${
+            complianceEval.isApproved
+              ? "bg-emerald-500/5 border-emerald-500/30"
+              : "bg-card border-border"
+          }`}>
             <div className="space-y-1 text-center sm:text-left">
               <div className="flex items-center justify-center sm:justify-start gap-2">
                 <span className="text-xs font-semibold text-muted-foreground">Compliance Evaluation:</span>
                 {complianceEval.isApproved ? (
-                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <CheckCircle2 className="size-3.5" /> All DB16 Criteria Met (Ready for Approval)
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                    <CheckCircle2 className="size-4" /> All DB16 Criteria Met (Active &amp; Approved)
                   </span>
                 ) : (
-                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                    <AlertTriangle className="size-3.5" /> Missing: {complianceEval.missing.concat(complianceEval.expired).join(", ")}
+                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                    <AlertTriangle className="size-4" /> Missing: {complianceEval.missing.concat(complianceEval.expired).join(", ")}
                   </span>
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                Documents are tagged as vendor-supplied and synchronized directly to your company vendor record.
+                {complianceEval.isApproved
+                  ? "Your credentials are confirmed as vendor-supplied and synchronized to the builder's vendor directory."
+                  : "Upload the missing documents above to activate your vendor approval and qualify for purchase orders."}
               </p>
             </div>
 
-            <Button
-              type="submit"
-              size="lg"
-              disabled={isSubmitting}
-              className="gap-2 min-h-[48px] px-8 font-bold shadow-md w-full sm:w-auto"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" />
-                  <span>Verifying Credentials…</span>
-                </>
-              ) : (
-                <>
-                  <span>Save &amp; Complete Verification</span>
-                  <ArrowRight className="size-4" />
-                </>
+            <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+              {complianceEval.isApproved && (
+                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1.5 px-3 text-xs hidden md:flex font-semibold">
+                  <CheckCircle2 className="size-3.5" /> Approved Vendor
+                </Badge>
               )}
-            </Button>
+
+              <Button
+                type="submit"
+                size="lg"
+                disabled={isSubmitting}
+                variant={complianceEval.isApproved ? "outline" : "default"}
+                className={`gap-2 min-h-[48px] px-8 font-bold shadow-md w-full sm:w-auto ${
+                  complianceEval.isApproved ? "border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : ""
+                }`}
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    <span>Synchronizing…</span>
+                  </>
+                ) : complianceEval.isApproved ? (
+                  <>
+                    <Check className="size-4 text-emerald-500" />
+                    <span>Update / Save Changes</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Save &amp; Complete Verification</span>
+                    <ArrowRight className="size-4" />
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
 
         </form>
 
       </div>
+
+      {/* Vendor Profile & Account Dialog */}
+      <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
+        <DialogContent className="max-w-md sm:max-w-lg p-6">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg">
+              <User className="size-5 text-primary" />
+              <span>Vendor Profile &amp; Account</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Your registered trade partner details and active portal credentials.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            <div className="p-4 rounded-xl bg-muted/40 border border-border flex items-center gap-4">
+              <div className="size-12 rounded-xl bg-primary/20 text-primary font-bold text-lg flex items-center justify-center border border-primary/30 shrink-0">
+                {(formData.vendor_name || recordData.vendor_name || "V")
+                  .split(" ")
+                  .map((n: string) => n[0])
+                  .slice(0, 2)
+                  .join("")
+                  .toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-sm truncate">
+                  {formData.vendor_name || recordData.vendor_name}
+                </p>
+                <p className="text-xs text-muted-foreground truncate">
+                  {formData.email || recordData.email}
+                </p>
+                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                  <Badge variant="outline" className="text-[10px] py-0 px-2">
+                    {formData.trade_category || "General Contractor"}
+                  </Badge>
+                  {complianceEval.isApproved ? (
+                    <Badge className="text-[10px] py-0 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30">
+                      Approved DB16
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-[10px] py-0 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30">
+                      Verification Pending
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-lg border border-border bg-card">
+                <p className="text-muted-foreground font-medium text-[11px]">Inviting Builder</p>
+                <p className="font-semibold mt-0.5 truncate">{recordData.company_name || "Apex Construction"}</p>
+              </div>
+              <div className="p-3 rounded-lg border border-border bg-card">
+                <p className="text-muted-foreground font-medium text-[11px]">Contact Person</p>
+                <p className="font-semibold mt-0.5 truncate">{formData.contact_name || recordData.contact_name || "Primary Contact"}</p>
+              </div>
+              <div className="p-3 rounded-lg border border-border bg-card">
+                <p className="text-muted-foreground font-medium text-[11px]">Phone Number</p>
+                <p className="font-semibold mt-0.5 truncate">{formData.phone || recordData.phone || "Not set"}</p>
+              </div>
+              <div className="p-3 rounded-lg border border-border bg-card">
+                <p className="text-muted-foreground font-medium text-[11px]">Contractor License</p>
+                <p className="font-semibold mt-0.5 truncate font-mono">{formData.license_number || "Pending entry"}</p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-border bg-card space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-bold">Portal Password &amp; Security</p>
+                  <p className="text-[11px] text-muted-foreground">Manage your credentials anytime</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setIsProfileModalOpen(false);
+                    setIsSignUpStep(true);
+                    setAuthMode("reset");
+                  }}
+                  className="text-xs gap-1.5 h-8"
+                >
+                  <KeyRound className="size-3.5" />
+                  <span>Change Password</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="pt-2 flex items-center justify-between border-t border-border">
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={handleLogout}
+                disabled={isLoggingOut}
+                className="gap-2 text-xs"
+              >
+                <LogOut className="size-3.5" />
+                <span>Log Out of Portal</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsProfileModalOpen(false)}
+                className="text-xs"
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

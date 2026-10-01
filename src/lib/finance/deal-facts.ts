@@ -224,12 +224,43 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
   let tasks: TaskRow[] = [];
   let scheduleMonths: number | null = null;
   if (sched?.id) {
-    const { data: rawTasks } = await supabase
-      .from("schedule_tasks")
-      .select("id, schedule_id, name, phase, task_type, start_date, end_date, amount, vendor_id, cost_code")
-      .eq("schedule_id", sched.id)
-      .order("start_date");
-    tasks = ((rawTasks ?? []) as unknown as TaskRow[]).map((t) => ({ ...t, amount: t.amount == null ? null : Number(t.amount) }));
+    const [{ data: rawTasks }, { data: assigneesSetting }] = await Promise.all([
+      supabase
+        .from("schedule_tasks")
+        .select("id, schedule_id, name, phase, task_type, start_date, end_date, amount, cost_code")
+        .eq("schedule_id", sched.id)
+        .order("start_date"),
+      supabase
+        .from("app_settings")
+        .select("value")
+        .eq("key", `schedule_task_assignees:${sched.id}`)
+        .maybeSingle(),
+    ]);
+
+    let localMap: Record<string, { vendor_id?: string | null }> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(`schedule-task-assignees:${sched.id}`);
+        if (raw) localMap = JSON.parse(raw);
+      } catch {}
+    }
+    let serverMap: Record<string, { vendor_id?: string | null }> = {};
+    if (assigneesSetting?.value) {
+      if (typeof assigneesSetting.value === "string") {
+        try {
+          serverMap = JSON.parse(assigneesSetting.value);
+        } catch {}
+      } else if (typeof assigneesSetting.value === "object") {
+        serverMap = assigneesSetting.value as Record<string, { vendor_id?: string | null }>;
+      }
+    }
+    const assigneesMap = { ...serverMap, ...localMap };
+
+    tasks = ((rawTasks ?? []) as unknown as TaskRow[]).map((t) => ({
+      ...t,
+      amount: t.amount == null ? null : Number(t.amount),
+      vendor_id: assigneesMap[t.id]?.vendor_id ?? null,
+    }));
     const starts = tasks.map((t) => t.start_date).filter(Boolean).sort() as string[];
     const ends = tasks.map((t) => t.end_date).filter(Boolean).sort() as string[];
     scheduleMonths = monthsBetween(starts[0] ?? (sched.start_date as string | null), ends[ends.length - 1] ?? null);
@@ -312,6 +343,77 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
   const normalizedLifecycle =
     (deal.lifecycle as string | null) || (deal.project_id ? "construction" : "pipeline");
 
+  // Resolve complete vendor records carrying payment terms and deposit policy
+  let resolvedVendors: VendorRow[] = ((vendorRows ?? []) as VendorRow[]).slice();
+  if (resolvedVendors.length === 0) {
+    try {
+      const { data: vTable } = await supabase.from("vendors").select("id, name, category, notes:blurb");
+      if (vTable && vTable.length > 0) {
+        resolvedVendors = vTable.map((v: any) => ({
+          id: v.id,
+          name: v.name,
+          category: v.category || null,
+          notes: v.notes || null,
+          payment_terms: null,
+          deposit_pct: null,
+          net_days: null,
+        }));
+      }
+    } catch {}
+  }
+
+  // Hydrate with app_settings extended records (where terms and deposit policy are stored)
+  try {
+    const { data: sdata } = await (supabase as any)
+      .from("app_settings")
+      .select("key, value")
+      .like("key", "vendor_compliance:%");
+    if (sdata && Array.isArray(sdata)) {
+      const complianceMap: Record<string, any> = {};
+      for (const row of sdata) {
+        try {
+          const parsed = JSON.parse(row.value);
+          const vId = row.key.replace("vendor_compliance:", "");
+          complianceMap[vId] = parsed;
+          if (parsed.vendor_id) complianceMap[parsed.vendor_id] = parsed;
+        } catch {}
+      }
+
+      // Merge existing
+      resolvedVendors = resolvedVendors.map((v) => {
+        const c = complianceMap[v.id];
+        if (!c) return v;
+        return {
+          ...v,
+          name: c.name || c.vendor_name || v.name,
+          category: c.category || c.trade_category || v.category,
+          payment_terms: c.payment_terms !== undefined ? c.payment_terms : v.payment_terms,
+          deposit_pct: c.deposit_pct !== undefined ? c.deposit_pct : v.deposit_pct,
+          net_days: c.net_days !== undefined ? c.net_days : v.net_days,
+        };
+      });
+
+      // Add any compliance entries not already present in resolvedVendors
+      const existingIds = new Set(resolvedVendors.map((v) => v.id));
+      for (const [vId, c] of Object.entries(complianceMap)) {
+        if (!existingIds.has(vId) && c) {
+          resolvedVendors.push({
+            id: vId,
+            name: c.name || c.vendor_name || "Vendor",
+            category: c.category || c.trade_category || null,
+            notes: c.notes || null,
+            payment_terms: c.payment_terms || null,
+            deposit_pct: c.deposit_pct !== undefined ? c.deposit_pct : null,
+            net_days: c.net_days !== undefined ? c.net_days : null,
+          });
+          existingIds.add(vId);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[deal-facts] Vendor terms hydration notice:", err);
+  }
+
   return {
     deal: {
       id: deal.id as string,
@@ -329,7 +431,7 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
     bills,
     schedule: sched ? { id: sched.id as string, title: (sched.title as string | null) ?? null } : null,
     tasks,
-    vendors: Object.fromEntries(((vendorRows ?? []) as VendorRow[]).map((v) => [v.id, v])),
+    vendors: Object.fromEntries(resolvedVendors.map((v) => [v.id, v])),
     funding: (funding as FundingRow | null),
     loans,
     draws,

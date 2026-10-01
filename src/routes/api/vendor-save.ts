@@ -60,9 +60,9 @@ export const Route = createFileRoute("/api/vendor-save")({
               state: comp.state || v.state || null,
               website: comp.website || null,
               license_number: comp.license_number || null,
-              payment_terms: comp.payment_terms || null,
-              deposit_pct: comp.deposit_pct || null,
-              net_days: comp.net_days || null,
+              payment_terms: comp.payment_terms !== undefined && comp.payment_terms !== null ? comp.payment_terms : null,
+              deposit_pct: comp.deposit_pct !== undefined && comp.deposit_pct !== null ? Number(comp.deposit_pct) : null,
+              net_days: comp.net_days !== undefined && comp.net_days !== null ? Number(comp.net_days) : null,
               notes: comp.notes || v.blurb || null,
               is_active: comp.is_active !== undefined ? comp.is_active : (v.is_active ?? true),
               created_at: v.created_at,
@@ -70,6 +70,8 @@ export const Route = createFileRoute("/api/vendor-save")({
               onboarding_status: comp.onboarding_status || "pending",
               compliance_status: comp.compliance_status || "pending_docs",
               coi_expiration_date: comp.coi_expiration_date || null,
+              license_expiration_date: comp.license_expiration_date || null,
+              deposit_policy_note: comp.deposit_policy_note || null,
               w9_url: comp.w9_url || null,
               coi_url: comp.coi_url || null,
               license_url: comp.license_url || null,
@@ -131,12 +133,15 @@ export const Route = createFileRoute("/api/vendor-save")({
               updated_at: new Date().toISOString(),
             };
 
-            await (supabaseAdmin as any).from("app_settings").upsert({
-              key: `vendor_compliance:${insertedId}`,
-              value: JSON.stringify(fullRecord),
-              description: `Extended vendor record for ${name}`,
-              updated_at: new Date().toISOString(),
-            });
+            await (supabaseAdmin as any).from("app_settings").upsert(
+              {
+                key: `vendor_compliance:${insertedId}`,
+                value: JSON.stringify(fullRecord),
+                description: `Extended vendor record for ${name}`,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "key" }
+            );
 
             return Response.json({ success: true, vendor: fullRecord });
           }
@@ -177,19 +182,34 @@ export const Route = createFileRoute("/api/vendor-save")({
               ...patch,
               id,
               vendor_id: id,
-              name: patch?.name !== undefined ? patch.name : (existing.name || "Vendor"),
-              vendor_name: patch?.name !== undefined ? patch.name : (existing.name || "Vendor"),
-              category: patch?.category !== undefined ? patch.category : (existing.category || "general"),
-              trade_category: patch?.category !== undefined ? patch.category : (existing.category || "general"),
+              name: patch?.name !== undefined ? patch.name : (existing.name || (existing as any).vendor_name || "Vendor"),
+              vendor_name: patch?.name !== undefined ? patch.name : ((existing as any).vendor_name || existing.name || "Vendor"),
+              category: patch?.category !== undefined ? patch.category : (existing.category || (existing as any).trade_category || "general"),
+              trade_category: patch?.category !== undefined ? patch.category : ((existing as any).trade_category || existing.category || "general"),
               updated_at: new Date().toISOString(),
             };
 
-            await (supabaseAdmin as any).from("app_settings").upsert({
-              key: `vendor_compliance:${id}`,
-              value: JSON.stringify(merged),
-              description: `Extended vendor record for ${merged.name || id}`,
-              updated_at: new Date().toISOString(),
-            });
+            await (supabaseAdmin as any).from("app_settings").upsert(
+              {
+                key: `vendor_compliance:${id}`,
+                value: JSON.stringify(merged),
+                description: `Extended vendor record for ${merged.name || id}`,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "key" }
+            );
+
+            if ((merged as any).token) {
+              await (supabaseAdmin as any).from("app_settings").upsert(
+                {
+                  key: `vendor_invite:${(merged as any).token}`,
+                  value: JSON.stringify(merged),
+                  description: `Extended vendor invite token for ${merged.name || id}`,
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" }
+              );
+            }
 
             return Response.json({ success: true, vendor: merged });
           }

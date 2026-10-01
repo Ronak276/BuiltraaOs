@@ -21,8 +21,14 @@ import {
   Loader2,
   Eye,
   RefreshCw,
+  DollarSign,
+  SlidersHorizontal,
+  AlertCircle,
+  CalendarDays,
 } from "lucide-react";
+import { getExpiryStatus, evaluateVendorCompliance, type ExpiryStatus } from "@/lib/vendor-onboarding";
 import { TopBar } from "@/components/app-shell";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -98,39 +104,117 @@ function VendorsPanel() {
   const [drafts, setDrafts] = useState<Record<string, Partial<CompanyVendor>>>({});
   const [q, setQ] = useState("");
 
-  // Dialog states for S16 Self-Onboarding
+  // Dialog states for S16 Self-Onboarding & S8 Terms
   const [selectedVendorDocs, setSelectedVendorDocs] = useState<CompanyVendor | null>(null);
   const [inviteModalVendor, setInviteModalVendor] = useState<CompanyVendor | null>(null);
   const [inviteEmailInput, setInviteEmailInput] = useState("");
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
-  const [activeInviteResult, setActiveInviteResult] = useState<{
-    vendorName: string;
-    email: string;
-    inviteUrl: string;
-    provider?: string;
-  } | null>(null);
+
+  // S8: Filter Tabs & Edit Terms Dialog State
+  const [activeTabFilter, setActiveTabFilter] = useState<"all" | "active" | "expiring" | "missing_terms">("all");
+  const [editingTermsVendor, setEditingTermsVendor] = useState<CompanyVendor | null>(null);
+  const [formTermsNetDays, setFormTermsNetDays] = useState<number>(14);
+  const [formTermsDepositPct, setFormTermsDepositPct] = useState<number>(0);
+  const [formTermsDepositNote, setFormTermsDepositNote] = useState<string>("");
+  const [formTermsCoiExpiry, setFormTermsCoiExpiry] = useState<string>("");
+  const [formTermsLicExpiry, setFormTermsLicExpiry] = useState<string>("");
+  const [formTermsLicNumber, setFormTermsLicNumber] = useState<string>("");
+  const [isSavingTerms, setIsSavingTerms] = useState(false);
+
+  const { expiringSoonCount, missingTermsCount, activeCount } = useMemo(() => {
+    let expiring = 0;
+    let missingTerms = 0;
+    let active = 0;
+
+    for (const v of vendors) {
+      if (v.is_active) active++;
+      const c = getExpiryStatus(v.coi_expiration_date);
+      const l = getExpiryStatus(v.license_expiration_date);
+      if (c.isExpiringSoon || c.isExpired || l.isExpiringSoon || l.isExpired) {
+        expiring++;
+      }
+      if (v.deposit_pct == null && v.net_days == null && !v.payment_terms) {
+        missingTerms++;
+      }
+    }
+    return { expiringSoonCount: expiring, missingTermsCount: missingTerms, activeCount: active };
+  }, [vendors]);
 
   const merged = useMemo(
     () =>
       vendors
         .map((v) => ({ ...v, ...drafts[v.id] }))
-        .filter((v) =>
-          q.trim()
-            ? [v.name, v.category, v.contact_name, v.city, v.state, v.email]
-                .filter(Boolean)
-                .join(" ")
-                .toLowerCase()
-                .includes(q.trim().toLowerCase())
-            : true,
-        ),
-    [vendors, drafts, q],
+        .filter((v) => {
+          if (activeTabFilter === "active" && !v.is_active) return false;
+          if (activeTabFilter === "expiring") {
+            const c = getExpiryStatus(v.coi_expiration_date);
+            const l = getExpiryStatus(v.license_expiration_date);
+            if (!c.isExpiringSoon && !c.isExpired && !l.isExpiringSoon && !l.isExpired) return false;
+          }
+          if (activeTabFilter === "missing_terms") {
+            if (v.deposit_pct != null || v.net_days != null || v.payment_terms) return false;
+          }
+          if (q.trim()) {
+            return [v.name, v.category, v.contact_name, v.city, v.state, v.email, v.payment_terms, v.license_number]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase()
+              .includes(q.trim().toLowerCase());
+          }
+          return true;
+        }),
+    [vendors, drafts, q, activeTabFilter],
   );
 
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const setDraft = (id: string, patch: Partial<CompanyVendor>) =>
     setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
+
+  const openEditTerms = (vendor: CompanyVendor) => {
+    setEditingTermsVendor(vendor);
+    const existingDays = vendor.net_days ?? (
+      vendor.payment_terms?.includes("30") ? 30 :
+      vendor.payment_terms?.includes("21") ? 21 :
+      vendor.payment_terms?.includes("0") || vendor.payment_terms?.toLowerCase().includes("receipt") ? 0 : 14
+    );
+    setFormTermsNetDays(existingDays);
+    setFormTermsDepositPct(vendor.deposit_pct ?? 0);
+    setFormTermsDepositNote(vendor.deposit_policy_note || "");
+    setFormTermsCoiExpiry(vendor.coi_expiration_date || "");
+    setFormTermsLicExpiry(vendor.license_expiration_date || "");
+    setFormTermsLicNumber(vendor.license_number || "");
+  };
+
+  const handleSaveTerms = async () => {
+    if (!editingTermsVendor) return;
+    setIsSavingTerms(true);
+    try {
+      const paymentTermsLabel = formTermsNetDays === 0
+        ? "Due on Receipt"
+        : `Net ${formTermsNetDays}`;
+
+      const patch: Partial<CompanyVendor> = {
+        net_days: formTermsNetDays,
+        deposit_pct: formTermsDepositPct,
+        payment_terms: paymentTermsLabel,
+        deposit_policy_note: formTermsDepositNote.trim() || null,
+        coi_expiration_date: formTermsCoiExpiry.trim() || null,
+        license_expiration_date: formTermsLicExpiry.trim() || null,
+        license_number: formTermsLicNumber.trim() || null,
+      };
+
+      await update(editingTermsVendor.id, patch);
+      toast.success(`Terms and compliance updated for ${editingTermsVendor.name}`);
+      setEditingTermsVendor(null);
+      await refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update vendor terms");
+    } finally {
+      setIsSavingTerms(false);
+    }
+  };
 
   const save = async (id: string) => {
     const patch = drafts[id];
@@ -154,7 +238,7 @@ function VendorsPanel() {
   const addVendor = async () => {
     try {
       await create({ name: "New vendor", category: "general" });
-      toast.success("Vendor added. You can now send an onboarding invite.");
+      toast.success("Vendor added. You can now set payment terms or send an invite.");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not add vendor");
     }
@@ -201,15 +285,9 @@ function VendorsPanel() {
       }
 
       const data = await res.json();
-      setActiveInviteResult({
-        vendorName: vendor.name,
-        email: emailToUse.trim(),
-        inviteUrl: data.inviteUrl,
-        provider: data.provider,
-      });
 
       toast.success(
-        `✉️ Onboarding invite created for ${emailToUse.trim()}! Portal link ready.`,
+        `✉️ Onboarding invite email sent directly to ${emailToUse.trim()}!`,
         {
           action: {
             label: "Copy Link",
@@ -240,10 +318,10 @@ function VendorsPanel() {
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
-            <Truck className="size-5 text-amber-500" /> Vendor directory &amp; compliance
+            <Truck className="size-5 text-amber-500" /> Vendor directory &amp; terms
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Your company's subs, suppliers and trade partners. Self-onboard vendors to collect W-9, COI, and licenses.
+            Company-scoped trade partners carrying payment terms, W-9, insurance, and licence expiry. Assigned terms flow into cash-flow.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -262,9 +340,68 @@ function VendorsPanel() {
         </div>
       </header>
 
+      {/* S8: Quick Filter Tabs with Live Status Badges */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+        <button
+          onClick={() => setActiveTabFilter("all")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
+            activeTabFilter === "all"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          <span>All Vendors</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">{vendors.length}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTabFilter("active")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
+            activeTabFilter === "active"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          <span>Active</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">{activeCount}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTabFilter("expiring")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
+            activeTabFilter === "expiring"
+              ? "bg-amber-600 text-white shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          <AlertTriangle className={`size-3.5 ${expiringSoonCount > 0 ? "text-amber-500" : ""}`} />
+          <span>Expiring Soon (Flags)</span>
+          {expiringSoonCount > 0 && (
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/30">
+              {expiringSoonCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveTabFilter("missing_terms")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
+            activeTabFilter === "missing_terms"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          <DollarSign className="size-3.5" />
+          <span>Missing Terms</span>
+          {missingTermsCount > 0 && (
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">{missingTermsCount}</span>
+          )}
+        </button>
+      </div>
+
       <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1280px] text-sm">
+          <table className="w-full min-w-[1360px] text-sm">
             <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>
                 {FIELDS.map((f) => (
@@ -272,9 +409,13 @@ function VendorsPanel() {
                     {f.label}
                   </th>
                 ))}
-                {/* S16: Compliance & Onboarding Column */}
-                <th className="text-left px-4 py-3 font-medium min-w-[200px]">
-                  Compliance &amp; Onboarding (DB16)
+                {/* S8: Payment Terms & Deposit Policy Column */}
+                <th className="text-left px-4 py-3 font-medium min-w-[190px]">
+                  Payment Terms &amp; Deposit (S8)
+                </th>
+                {/* S16 & S8: Compliance & Expiry Column */}
+                <th className="text-left px-4 py-3 font-medium min-w-[340px] whitespace-nowrap">
+                  Compliance &amp; Expiry (S8 / DB16)
                 </th>
                 <th className="text-center px-4 py-3 font-medium">Active</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -284,17 +425,28 @@ function VendorsPanel() {
               {isLoading &&
                 Array.from({ length: 4 }).map((_, i) => (
                   <tr key={i} className="border-t border-border/60">
-                    <td colSpan={FIELDS.length + 3} className="px-4 py-3">
+                    <td colSpan={FIELDS.length + 4} className="px-4 py-3">
                       <Skeleton className="h-6 w-full" />
                     </td>
                   </tr>
                 ))}
               {merged.map((v) => {
-                const docCount = (v.documents?.length || 0) + (v.w9_url ? 1 : 0) + (v.coi_url ? 1 : 0) + (v.license_url ? 1 : 0);
+                const uniqueDocTypes = new Set([
+                  ...(v.documents || []).map((d) => d.doc_type || d.name),
+                  ...(v.w9_url ? ["w9"] : []),
+                  ...(v.coi_url ? ["coi"] : []),
+                  ...(v.license_url ? ["license"] : []),
+                ]);
+                const docCount = uniqueDocTypes.size;
                 const isApproved = v.compliance_status === "approved" || v.onboarding_status === "approved";
-                const isActionReq = v.compliance_status === "action_required";
                 const isDocsSubmitted = v.onboarding_status === "docs_submitted";
                 const isInvited = v.onboarding_status === "invited";
+
+                // S8: Early Expiry Flags Before Lapse
+                const coiStatus = getExpiryStatus(v.coi_expiration_date);
+                const licStatus = getExpiryStatus(v.license_expiration_date);
+
+                const hasTerms = v.deposit_pct != null || v.net_days != null || v.payment_terms;
 
                 return (
                   <tr key={v.id} className="border-t border-border/60 hover:bg-muted/20">
@@ -308,8 +460,8 @@ function VendorsPanel() {
                             setDraft(v.id, {
                               [f.key]: f.numeric
                                 ? e.target.value === ""
-                                  ? null
-                                  : Number(e.target.value)
+                                ? null
+                                : Number(e.target.value)
                                 : e.target.value,
                             } as Partial<CompanyVendor>)
                           }
@@ -324,59 +476,131 @@ function VendorsPanel() {
                       </td>
                     ))}
 
-                    {/* S16 Compliance Badge & Actions Cell */}
+                    {/* S8: Payment Terms & Deposit Policy Cell */}
                     <td className="px-4 py-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {isApproved ? (
-                          <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1 text-[11px] py-0.5 px-2">
-                            <CheckCircle2 className="size-3" /> Approved
-                          </Badge>
-                        ) : isActionReq ? (
-                          <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1 text-[11px] py-0.5 px-2">
-                            <AlertTriangle className="size-3" /> COI Expired
-                          </Badge>
-                        ) : isDocsSubmitted ? (
-                          <Badge className="bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30 gap-1 text-[11px] py-0.5 px-2">
-                            <FileText className="size-3" /> Docs Submitted
-                          </Badge>
-                        ) : isInvited ? (
-                          <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-2">
-                            <Clock className="size-3" /> Invited
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-muted-foreground text-[11px] gap-1 py-0.5 px-2">
-                            <ShieldCheck className="size-3" /> Pending Docs
-                          </Badge>
-                        )}
-
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setSelectedVendorDocs(v)}
-                          className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground hover:bg-muted"
-                          title="View compliance documents"
+                      {hasTerms ? (
+                        <button
+                          type="button"
+                          onClick={() => openEditTerms(v)}
+                          title="Click to edit payment terms & deposit policy"
+                          className="group inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-foreground border border-amber-500/20 text-xs transition-all text-left"
                         >
-                          <FileText className="size-3 text-primary" />
-                          <span>Docs ({docCount})</span>
-                        </Button>
-
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void triggerInvite(v)}
-                          className="h-7 px-2 text-xs gap-1 border-primary/30 text-primary hover:bg-primary/10"
-                          title="Send or resend self-onboarding email invite"
+                          <DollarSign className="size-3.5 text-amber-500 shrink-0" />
+                          <span className="font-semibold text-amber-900 dark:text-amber-200">
+                            {v.deposit_pct != null ? `${v.deposit_pct}% dep` : "0% dep"}
+                          </span>
+                          <span className="text-muted-foreground">·</span>
+                          <span className="font-medium text-amber-700 dark:text-amber-400">
+                            {v.net_days != null ? `Net ${v.net_days}` : (v.payment_terms || "Due on Receipt")}
+                          </span>
+                          <SlidersHorizontal className="size-3 text-muted-foreground opacity-60 group-hover:opacity-100 ml-1 shrink-0" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openEditTerms(v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-dashed border-amber-500/40 transition-colors"
                         >
-                          <Send className="size-3" />
-                          <span>{isInvited ? "Resend" : "Invite"}</span>
-                        </Button>
+                          <Plus className="size-3" /> Set Terms
+                        </button>
+                      )}
+                    </td>
+
+                    {/* S16 & S8 Compliance Badge & Actions Cell */}
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <div className="flex items-center justify-between gap-3">
+                        {/* 1. Status & Expiry Badges */}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {/* COI Expiry Flag */}
+                          {coiStatus.isExpired ? (
+                            <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1 text-[11px] py-0.5 px-1.5 font-medium">
+                              <AlertTriangle className="size-3" /> COI Expired
+                            </Badge>
+                          ) : coiStatus.isExpiringSoon ? (
+                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-1.5 animate-pulse font-medium">
+                              <AlertTriangle className="size-3 text-amber-500" /> COI in {coiStatus.daysRemaining}d
+                            </Badge>
+                          ) : null}
+
+                          {/* License Expiry Flag */}
+                          {licStatus.isExpired ? (
+                            <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1 text-[11px] py-0.5 px-1.5 font-medium">
+                              <AlertTriangle className="size-3" /> Lic Expired
+                            </Badge>
+                          ) : licStatus.isExpiringSoon ? (
+                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-1.5 animate-pulse font-medium">
+                              <AlertTriangle className="size-3 text-amber-500" /> Lic in {licStatus.daysRemaining}d
+                            </Badge>
+                          ) : null}
+
+                          {/* Base Compliance Status Badge */}
+                          {isApproved ? (
+                            <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1 text-[11px] py-0.5 px-2 font-medium">
+                              <CheckCircle2 className="size-3" /> Compliant
+                            </Badge>
+                          ) : isDocsSubmitted ? (
+                            <Badge className="bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30 gap-1 text-[11px] py-0.5 px-2 font-medium">
+                              <FileText className="size-3" /> Docs In
+                            </Badge>
+                          ) : isInvited ? (
+                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-2 font-medium">
+                              <Clock className="size-3" /> Invited
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-muted-foreground text-[11px] gap-1 py-0.5 px-2 font-medium">
+                              <ShieldCheck className="size-3" /> Pending Docs
+                            </Badge>
+                          )}
+                        </div>
+
+                        {/* 2. Action Buttons */}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setSelectedVendorDocs(v)}
+                            className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground hover:bg-muted"
+                            title="View compliance documents & expiry dates"
+                          >
+                            <FileText className="size-3.5 text-primary" />
+                            <span>Docs ({docCount})</span>
+                          </Button>
+
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void triggerInvite(v)}
+                            className={cn(
+                              "h-7 px-2.5 text-xs gap-1 font-medium transition-colors",
+                              isInvited
+                                ? "border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                                : "border-primary/30 text-primary hover:bg-primary/10"
+                            )}
+                            title="Send or resend self-onboarding email invite"
+                          >
+                            <Send className="size-3" />
+                            <span>{isInvited ? "Resend" : "Invite"}</span>
+                          </Button>
+                        </div>
                       </div>
                     </td>
 
                     <td className="px-4 py-2 text-center">
                       <Switch
                         checked={!!v.is_active}
-                        onCheckedChange={(c) => update(v.id, { is_active: c })}
+                        onCheckedChange={async (checked) => {
+                          try {
+                            await update(v.id, { is_active: checked });
+                            toast.success(
+                              checked
+                                ? `✅ ${v.name} marked active`
+                                : `⏸️ ${v.name} deactivated`
+                            );
+                            await refetch();
+                          } catch {
+                            toast.error("Failed to update vendor active status");
+                          }
+                        }}
                       />
                     </td>
                     <td className="px-4 py-2 text-right whitespace-nowrap">
@@ -413,14 +637,20 @@ function VendorsPanel() {
               })}
               {!isLoading && merged.length === 0 && (
                 <tr>
-                  <td colSpan={FIELDS.length + 3} className="px-4 py-14 text-center">
-                    <p className="font-semibold">No vendors yet</p>
+                  <td colSpan={FIELDS.length + 4} className="px-4 py-14 text-center">
+                    <p className="font-semibold">No vendors matched</p>
                     <p className="text-sm text-muted-foreground mt-1">
-                      Add the subs and suppliers you work with — they'll show up when you assign work on an estimate or schedule.
+                      {activeTabFilter === "expiring"
+                        ? "Great news — no vendor certificates or licenses are currently expiring or lapsed."
+                        : activeTabFilter === "missing_terms"
+                        ? "All vendors have payment terms configured."
+                        : "Add the subs and suppliers you work with — they'll show up when you assign work on an estimate or schedule."}
                     </p>
-                    <Button onClick={addVendor} className="mt-4 gap-1.5">
-                      <Plus className="size-4" /> Add your first vendor
-                    </Button>
+                    {activeTabFilter === "all" && (
+                      <Button onClick={addVendor} className="mt-4 gap-1.5">
+                        <Plus className="size-4" /> Add your first vendor
+                      </Button>
+                    )}
                   </td>
                 </tr>
               )}
@@ -563,11 +793,16 @@ function VendorsPanel() {
                     <div>
                       {selectedVendorDocs.coi_url ? (
                         <div className="flex items-center gap-2">
-                          {selectedVendorDocs.coi_expiration_date && new Date(selectedVendorDocs.coi_expiration_date) < new Date() ? (
-                            <Badge className="bg-destructive text-white text-[10px]">Expired</Badge>
-                          ) : (
-                            <Badge className="bg-emerald-500 text-white text-[10px]">Active</Badge>
-                          )}
+                          {(() => {
+                            const st = getExpiryStatus(selectedVendorDocs.coi_expiration_date);
+                            if (st.isExpired) {
+                              return <Badge className="bg-destructive text-white text-[10px]">Expired</Badge>;
+                            }
+                            if (st.isExpiringSoon) {
+                              return <Badge className="bg-amber-500 text-white text-[10px] animate-pulse">⚠️ {st.daysRemaining}d left</Badge>;
+                            }
+                            return <Badge className="bg-emerald-500 text-white text-[10px]">Active</Badge>;
+                          })()}
                           <Button size="sm" variant="outline" asChild className="h-7 text-xs gap-1">
                             <a href={selectedVendorDocs.coi_url} target="_blank" rel="noopener noreferrer">
                               <Eye className="size-3" /> View COI
@@ -605,27 +840,89 @@ function VendorsPanel() {
                           {selectedVendorDocs.license_number
                             ? `License: ${selectedVendorDocs.license_number}`
                             : "License number not provided"}
+                          {selectedVendorDocs.license_expiration_date && ` · Exp: ${selectedVendorDocs.license_expiration_date}`}
                         </p>
                       </div>
                     </div>
 
                     <div>
                       {selectedVendorDocs.license_url ? (
-                        <Button size="sm" variant="outline" asChild className="h-7 text-xs gap-1">
-                          <a href={selectedVendorDocs.license_url} target="_blank" rel="noopener noreferrer">
-                            <Eye className="size-3" /> View License
-                          </a>
-                        </Button>
+                        <div className="flex items-center gap-2">
+                          {(() => {
+                            const st = getExpiryStatus(selectedVendorDocs.license_expiration_date);
+                            if (st.isExpired) {
+                              return <Badge className="bg-destructive text-white text-[10px]">Expired</Badge>;
+                            }
+                            if (st.isExpiringSoon) {
+                              return <Badge className="bg-amber-500 text-white text-[10px] animate-pulse">⚠️ {st.daysRemaining}d left</Badge>;
+                            }
+                            return <Badge className="bg-emerald-500 text-white text-[10px]">Active</Badge>;
+                          })()}
+                          <Button size="sm" variant="outline" asChild className="h-7 text-xs gap-1">
+                            <a href={selectedVendorDocs.license_url} target="_blank" rel="noopener noreferrer">
+                              <Eye className="size-3" /> View License
+                            </a>
+                          </Button>
+                        </div>
                       ) : selectedVendorDocs.license_number ? (
-                        <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px]">
-                          License # Valid
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          {(() => {
+                            const st = getExpiryStatus(selectedVendorDocs.license_expiration_date);
+                            if (st.isExpired) {
+                              return <Badge className="bg-destructive text-white text-[10px]">Expired</Badge>;
+                            }
+                            if (st.isExpiringSoon) {
+                              return <Badge className="bg-amber-500 text-white text-[10px] animate-pulse">⚠️ {st.daysRemaining}d left</Badge>;
+                            }
+                            return (
+                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px]">
+                                License # Valid
+                              </Badge>
+                            );
+                          })()}
+                        </div>
                       ) : (
                         <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px]">
                           Missing
                         </Badge>
                       )}
                     </div>
+                  </div>
+
+                  {/* Item 4: S8 Default Payment Terms & Deposit Policy */}
+                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/5">
+                    <div className="flex items-center gap-3">
+                      <div className="size-8 rounded-lg flex items-center justify-center bg-amber-500/10 text-amber-500">
+                        <DollarSign className="size-4" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm">4. Default Payment Terms &amp; Deposit Policy</span>
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-400 font-bold border border-amber-500/30">
+                            S8 Engine
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {selectedVendorDocs.deposit_pct != null || selectedVendorDocs.net_days != null || selectedVendorDocs.payment_terms
+                            ? `${selectedVendorDocs.deposit_pct != null ? `${selectedVendorDocs.deposit_pct}% Deposit` : "0% Deposit"} · ${selectedVendorDocs.net_days != null ? `Net ${selectedVendorDocs.net_days} days` : (selectedVendorDocs.payment_terms || "Due on Receipt")}`
+                            : "No terms set (defaults to Due on Receipt / needs terms)"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const target = selectedVendorDocs;
+                        setSelectedVendorDocs(null);
+                        openEditTerms(target);
+                      }}
+                      className="h-7 text-xs gap-1 border-amber-500/30 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                    >
+                      <SlidersHorizontal className="size-3" />
+                      <span>Edit Terms</span>
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -671,12 +968,225 @@ function VendorsPanel() {
                 <span>Resend Self-Onboarding Email</span>
               </Button>
 
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const target = selectedVendorDocs;
+                    setSelectedVendorDocs(null);
+                    openEditTerms(target);
+                  }}
+                  className="gap-1 text-xs"
+                >
+                  <DollarSign className="size-3" />
+                  <span>Configure Terms</span>
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => setSelectedVendorDocs(null)}
+                  className="w-full sm:w-auto"
+                >
+                  Done
+                </Button>
+              </div>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* S8: Vendor Payment Terms & Compliance Modal */}
+      {editingTermsVendor && (
+        <Dialog open={!!editingTermsVendor} onOpenChange={(open) => !open && setEditingTermsVendor(null)}>
+          <DialogContent className="max-w-lg p-6 bg-card border border-border rounded-2xl shadow-xl space-y-4">
+            <DialogHeader className="border-b border-border pb-3">
+              <DialogTitle className="text-lg font-bold flex items-center gap-2">
+                <DollarSign className="size-5 text-amber-500" />
+                <span>Payment Terms &amp; Compliance — {editingTermsVendor.name}</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Set default payment terms and deposit policy. These terms drive the cash-flow forecasting calculator when assigned to estimate lines and schedule tasks.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-1 text-xs">
+              {/* Payment Terms (Net Days) */}
+              <div className="space-y-2 p-3 rounded-xl border border-border bg-muted/20">
+                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                  <span>1. Payment Terms (Net Days)</span>
+                  <span className="font-mono text-primary font-semibold">
+                    {formTermsNetDays === 0 ? "Due on Receipt" : `Net ${formTermsNetDays} days`}
+                  </span>
+                </Label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { label: "Due on Receipt", days: 0 },
+                    { label: "Net 14", days: 14 },
+                    { label: "Net 21", days: 21 },
+                    { label: "Net 30", days: 30 },
+                  ].map((p) => (
+                    <button
+                      key={p.days}
+                      type="button"
+                      onClick={() => setFormTermsNetDays(p.days)}
+                      className={`py-1.5 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                        formTermsNetDays === p.days
+                          ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                          : "bg-card text-foreground border-border hover:bg-muted"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">Or custom net days:</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={formTermsNetDays}
+                    onChange={(e) => setFormTermsNetDays(Number(e.target.value) || 0)}
+                    className="h-7 w-20 text-xs text-right font-mono"
+                  />
+                  <span className="text-[11px] text-muted-foreground">days</span>
+                </div>
+              </div>
+
+              {/* Deposit Policy */}
+              <div className="space-y-2 p-3 rounded-xl border border-border bg-muted/20">
+                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                  <span>2. Deposit Policy (% Required Upfront)</span>
+                  <span className="font-mono text-primary font-semibold">{formTermsDepositPct}% Deposit</span>
+                </Label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { label: "0% (None)", pct: 0 },
+                    { label: "10%", pct: 10 },
+                    { label: "25%", pct: 25 },
+                    { label: "50%", pct: 50 },
+                  ].map((p) => (
+                    <button
+                      key={p.pct}
+                      type="button"
+                      onClick={() => setFormTermsDepositPct(p.pct)}
+                      className={`py-1.5 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                        formTermsDepositPct === p.pct
+                          ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+                          : "bg-card text-foreground border-border hover:bg-muted"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">Custom deposit:</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={formTermsDepositPct}
+                    onChange={(e) => setFormTermsDepositPct(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+                    className="h-7 w-20 text-xs text-right font-mono"
+                  />
+                  <span className="text-[11px] text-muted-foreground">%</span>
+                </div>
+                <div className="space-y-1 pt-1">
+                  <span className="text-[11px] text-muted-foreground">Deposit policy notes / triggers:</span>
+                  <Input
+                    placeholder="e.g. Due upon contract signing / task commencement"
+                    value={formTermsDepositNote}
+                    onChange={(e) => setFormTermsDepositNote(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Insurance & License Expirations */}
+              <div className="space-y-3 p-3 rounded-xl border border-border bg-muted/20">
+                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
+                  3. Compliance Expirations (Early Warning Flags)
+                </Label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-foreground">COI Expiration</span>
+                      {formTermsCoiExpiry && (() => {
+                        const st = getExpiryStatus(formTermsCoiExpiry);
+                        return st.isExpired ? (
+                          <Badge className="bg-destructive text-white text-[9px] py-0 px-1">Expired</Badge>
+                        ) : st.isExpiringSoon ? (
+                          <Badge className="bg-amber-500 text-white text-[9px] py-0 px-1 font-bold">⚠️ {st.daysRemaining}d left</Badge>
+                        ) : (
+                          <Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">Valid</Badge>
+                        );
+                      })()}
+                    </div>
+                    <Input
+                      type="date"
+                      value={formTermsCoiExpiry}
+                      onChange={(e) => setFormTermsCoiExpiry(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-foreground">Licence Expiration</span>
+                      {formTermsLicExpiry && (() => {
+                        const st = getExpiryStatus(formTermsLicExpiry);
+                        return st.isExpired ? (
+                          <Badge className="bg-destructive text-white text-[9px] py-0 px-1">Expired</Badge>
+                        ) : st.isExpiringSoon ? (
+                          <Badge className="bg-amber-500 text-white text-[9px] py-0 px-1 font-bold">⚠️ {st.daysRemaining}d left</Badge>
+                        ) : (
+                          <Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">Valid</Badge>
+                        );
+                      })()}
+                    </div>
+                    <Input
+                      type="date"
+                      value={formTermsLicExpiry}
+                      onChange={(e) => setFormTermsLicExpiry(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-1">
+                  <span className="text-[11px] font-semibold text-foreground">Contractor Licence #</span>
+                  <Input
+                    placeholder="e.g. CGC1524332 or CBC1259871"
+                    value={formTermsLicNumber}
+                    onChange={(e) => setFormTermsLicNumber(e.target.value)}
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEditingTermsVendor(null)}
+                disabled={isSavingTerms}
+              >
+                Cancel
+              </Button>
               <Button
                 size="sm"
-                onClick={() => setSelectedVendorDocs(null)}
-                className="w-full sm:w-auto"
+                onClick={handleSaveTerms}
+                disabled={isSavingTerms}
+                className="gap-1.5 bg-primary text-primary-foreground font-semibold"
               >
-                Done
+                {isSavingTerms ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Check className="size-3.5" />
+                )}
+                <span>Save Terms &amp; Compliance</span>
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -730,91 +1240,6 @@ function VendorsPanel() {
                   <Send className="size-4" />
                 )}
                 <span>Send Onboarding Invite</span>
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {/* S16: Invite Sent & Portal Link Modal */}
-      {activeInviteResult && (
-        <Dialog open={!!activeInviteResult} onOpenChange={(open) => !open && setActiveInviteResult(null)}>
-          <DialogContent className="max-w-lg p-6 bg-card border border-border rounded-2xl shadow-xl space-y-4">
-            <DialogHeader>
-              <div className="size-10 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-1">
-                <CheckCircle2 className="size-6" />
-              </div>
-              <DialogTitle className="text-lg font-bold">
-                Onboarding Invite Created!
-              </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Self-onboarding token &amp; document portal are ready for <strong className="text-foreground">{activeInviteResult.vendorName}</strong> ({activeInviteResult.email}).
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-3 py-1">
-              {activeInviteResult.email.toLowerCase() === "guptaronak243@gmail.com" ? (
-                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-700 dark:text-emerald-300">
-                  ✅ <strong>Live Email Sent!</strong> An onboarding email was dispatched to your inbox via Resend.
-                </div>
-              ) : (
-                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-800 dark:text-amber-300 space-y-1">
-                  <p className="font-semibold flex items-center gap-1.5">
-                    <AlertTriangle className="size-3.5 shrink-0" />
-                    Resend Sandbox Notice
-                  </p>
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    In development mode, Resend's free tier only delivers live inbox emails to the account owner (<code className="bg-muted px-1 rounded">guptaronak243@gmail.com</code>). For testing any other email, you can open or copy the direct portal link below!
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">Vendor Self-Onboarding Portal URL</Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    readOnly
-                    value={activeInviteResult.inviteUrl}
-                    className="text-xs font-mono bg-muted/50 select-all"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(activeInviteResult.inviteUrl);
-                      toast.info("Copied portal URL to clipboard!");
-                    }}
-                    className="shrink-0 gap-1 text-xs"
-                  >
-                    <Copy className="size-3.5" />
-                    <span>Copy</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            <DialogFooter className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-border">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setActiveInviteResult(null)}
-                className="w-full sm:w-auto text-xs"
-              >
-                Close
-              </Button>
-              <Button
-                asChild
-                size="sm"
-                className="w-full sm:w-auto gap-1.5 text-xs font-semibold"
-              >
-                <a
-                  href={activeInviteResult.inviteUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <ExternalLink className="size-3.5" />
-                  <span>Open Onboarding Portal</span>
-                </a>
               </Button>
             </DialogFooter>
           </DialogContent>

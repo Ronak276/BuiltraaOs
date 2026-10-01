@@ -18,6 +18,7 @@ import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as VendorOnboardTokenRouteImport } from './routes/vendor-onboard.$token'
 import { Route as SignTokenRouteImport } from './routes/sign.$token'
+import { Route as ApiVendorUploadRouteImport } from './routes/api/vendor-upload'
 import { Route as ApiVendorSaveRouteImport } from './routes/api/vendor-save'
 import { Route as ApiVendorOnboardRouteImport } from './routes/api/vendor-onboard'
 import { Route as ApiVendorInviteRouteImport } from './routes/api/vendor-invite'
@@ -92,6 +93,11 @@ const VendorOnboardTokenRoute = VendorOnboardTokenRouteImport.update({
 const SignTokenRoute = SignTokenRouteImport.update({
   id: '/sign/$token',
   path: '/sign/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVendorUploadRoute = ApiVendorUploadRouteImport.update({
+  id: '/api/vendor-upload',
+  path: '/api/vendor-upload',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiVendorSaveRoute = ApiVendorSaveRouteImport.update({
@@ -286,6 +292,7 @@ export interface FileRoutesByFullPath {
   '/api/vendor-invite': typeof ApiVendorInviteRoute
   '/api/vendor-onboard': typeof ApiVendorOnboardRoute
   '/api/vendor-save': typeof ApiVendorSaveRoute
+  '/api/vendor-upload': typeof ApiVendorUploadRoute
   '/sign/$token': typeof SignTokenRoute
   '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
@@ -327,6 +334,7 @@ export interface FileRoutesByTo {
   '/api/vendor-invite': typeof ApiVendorInviteRoute
   '/api/vendor-onboard': typeof ApiVendorOnboardRoute
   '/api/vendor-save': typeof ApiVendorSaveRoute
+  '/api/vendor-upload': typeof ApiVendorUploadRoute
   '/sign/$token': typeof SignTokenRoute
   '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
@@ -370,6 +378,7 @@ export interface FileRoutesById {
   '/api/vendor-invite': typeof ApiVendorInviteRoute
   '/api/vendor-onboard': typeof ApiVendorOnboardRoute
   '/api/vendor-save': typeof ApiVendorSaveRoute
+  '/api/vendor-upload': typeof ApiVendorUploadRoute
   '/sign/$token': typeof SignTokenRoute
   '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
@@ -413,6 +422,7 @@ export interface FileRouteTypes {
     | '/api/vendor-invite'
     | '/api/vendor-onboard'
     | '/api/vendor-save'
+    | '/api/vendor-upload'
     | '/sign/$token'
     | '/vendor-onboard/$token'
     | '/chat/$threadId'
@@ -454,6 +464,7 @@ export interface FileRouteTypes {
     | '/api/vendor-invite'
     | '/api/vendor-onboard'
     | '/api/vendor-save'
+    | '/api/vendor-upload'
     | '/sign/$token'
     | '/vendor-onboard/$token'
     | '/chat/$threadId'
@@ -496,6 +507,7 @@ export interface FileRouteTypes {
     | '/api/vendor-invite'
     | '/api/vendor-onboard'
     | '/api/vendor-save'
+    | '/api/vendor-upload'
     | '/sign/$token'
     | '/vendor-onboard/$token'
     | '/_authenticated/chat/$threadId'
@@ -531,6 +543,7 @@ export interface RootRouteChildren {
   ApiVendorInviteRoute: typeof ApiVendorInviteRoute
   ApiVendorOnboardRoute: typeof ApiVendorOnboardRoute
   ApiVendorSaveRoute: typeof ApiVendorSaveRoute
+  ApiVendorUploadRoute: typeof ApiVendorUploadRoute
   SignTokenRoute: typeof SignTokenRoute
   VendorOnboardTokenRoute: typeof VendorOnboardTokenRoute
   ApiFeasibilityStreamRoute: typeof ApiFeasibilityStreamRoute
@@ -601,6 +614,13 @@ declare module '@tanstack/react-router' {
       path: '/sign/$token'
       fullPath: '/sign/$token'
       preLoaderRoute: typeof SignTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vendor-upload': {
+      id: '/api/vendor-upload'
+      path: '/api/vendor-upload'
+      fullPath: '/api/vendor-upload'
+      preLoaderRoute: typeof ApiVendorUploadRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/vendor-save': {
@@ -900,6 +920,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVendorInviteRoute: ApiVendorInviteRoute,
   ApiVendorOnboardRoute: ApiVendorOnboardRoute,
   ApiVendorSaveRoute: ApiVendorSaveRoute,
+  ApiVendorUploadRoute: ApiVendorUploadRoute,
   SignTokenRoute: SignTokenRoute,
   VendorOnboardTokenRoute: VendorOnboardTokenRoute,
   ApiFeasibilityStreamRoute: ApiFeasibilityStreamRoute,

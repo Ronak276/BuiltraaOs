@@ -133,7 +133,7 @@ function FinancePage() {
         desc: "Previous two weeks of spend against the next two weeks of committed work.",
         cadence: "Bi-weekly" as const,
         projectOnly: true,
-        needsFunding: true,
+        needsFunding: false,
         run: () => runCashFlow("biweekly"),
       },
       {
@@ -142,7 +142,7 @@ function FinancePage() {
         desc: "Previous four weeks of spend against the next four weeks of committed work.",
         cadence: "Monthly" as const,
         projectOnly: true,
-        needsFunding: true,
+        needsFunding: false,
         run: () => runCashFlow("monthly"),
       },
       {

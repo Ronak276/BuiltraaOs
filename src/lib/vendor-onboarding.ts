@@ -59,6 +59,10 @@ export interface VendorOnboardingRecord {
   license_name?: string | null;
   license_expiration_date?: string | null;
   license_is_vendor_supplied?: boolean;
+  // S8: Payment Terms & Deposit Policy
+  deposit_pct?: number | null;
+  net_days?: number | null;
+  deposit_policy_note?: string | null;
   // All documents list
   documents: VendorDocumentItem[];
   // Assigned projects
@@ -70,22 +74,70 @@ export interface VendorOnboardingRecord {
   }>;
 }
 
+export interface ExpiryStatus {
+  isExpired: boolean;
+  isExpiringSoon: boolean; // Flag before lapse (<= 30 days remaining)
+  daysRemaining: number | null;
+  formatted: string;
+}
+
 /**
- * DB16 Mandatory Compliance Check:
+ * Checks an expiration date and determines if it is already expired,
+ * expiring soon (within 30 days - warning flag), or valid.
+ */
+export function getExpiryStatus(dateStr?: string | null): ExpiryStatus {
+  if (!dateStr) return { isExpired: false, isExpiringSoon: false, daysRemaining: null, formatted: "No date" };
+  const date = new Date(dateStr);
+  if (isNaN(date.getTime())) return { isExpired: false, isExpiringSoon: false, daysRemaining: null, formatted: "Invalid date" };
+  
+  const now = new Date();
+  const d1 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const d2 = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const diffMs = d2.getTime() - d1.getTime();
+  const daysRemaining = Math.round(diffMs / (1000 * 60 * 60 * 24));
+
+  if (daysRemaining < 0) {
+    return {
+      isExpired: true,
+      isExpiringSoon: false,
+      daysRemaining,
+      formatted: `Expired ${Math.abs(daysRemaining)}d ago`,
+    };
+  }
+  if (daysRemaining <= 30) {
+    return {
+      isExpired: false,
+      isExpiringSoon: true,
+      daysRemaining,
+      formatted: `Expires in ${daysRemaining}d`,
+    };
+  }
+  return {
+    isExpired: false,
+    isExpiringSoon: false,
+    daysRemaining,
+    formatted: `Valid (${daysRemaining}d left)`,
+  };
+}
+
+/**
+ * DB16 & S8 Mandatory Compliance Check:
  * A vendor counts as "Approved" if and only if:
  * 1. Valid W-9 is supplied.
  * 2. Certificate of Insurance (COI) is supplied with a future expiration date.
  * 3. Contractor License is supplied (or valid license number).
+ * Expiring insurance or licenses flag before they lapse.
  */
 export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): {
   isApproved: boolean;
   complianceStatus: VendorComplianceStatus;
   missing: string[];
   expired: string[];
+  expiringSoon: string[];
 } {
   const missing: string[] = [];
   const expired: string[] = [];
-  const now = new Date();
+  const expiringSoon: string[] = [];
 
   // 1. W-9
   const hasW9 = !!(rec.w9_url || rec.documents?.some((d) => d.doc_type === "w9" && d.file_url));
@@ -103,17 +155,29 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
   } else if (!coiExp) {
     missing.push("COI Expiration Date");
   } else {
-    const expDate = new Date(coiExp);
-    if (isNaN(expDate.getTime()) || expDate < now) {
+    const status = getExpiryStatus(coiExp);
+    if (status.isExpired) {
       expired.push(`COI Expired on ${coiExp}`);
+    } else if (status.isExpiringSoon) {
+      expiringSoon.push(`COI expires in ${status.daysRemaining}d (${coiExp})`);
     }
   }
 
-  // 3. Contractor License
-  const hasLicenseDoc = !!(rec.license_url || rec.documents?.some((d) => d.doc_type === "license" && d.file_url));
+  // 3. Contractor License + Expiration Check
+  const licDoc = rec.documents?.find((d) => d.doc_type === "license");
+  const hasLicenseDoc = !!(rec.license_url || licDoc?.file_url);
   const hasLicenseNum = !!rec.license_number?.trim();
+  const licExp = rec.license_expiration_date || licDoc?.expiration_date;
+
   if (!hasLicenseDoc && !hasLicenseNum) {
     missing.push("Contractor License / License Number");
+  } else if (licExp) {
+    const status = getExpiryStatus(licExp);
+    if (status.isExpired) {
+      expired.push(`License Expired on ${licExp}`);
+    } else if (status.isExpiringSoon) {
+      expiringSoon.push(`License expires in ${status.daysRemaining}d (${licExp})`);
+    }
   }
 
   if (expired.length > 0) {
@@ -122,6 +186,7 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
       complianceStatus: "action_required",
       missing,
       expired,
+      expiringSoon,
     };
   }
 
@@ -131,6 +196,7 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
       complianceStatus: "approved",
       missing,
       expired,
+      expiringSoon,
     };
   }
 
@@ -140,6 +206,7 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
     complianceStatus: hasAnyDoc ? "docs_submitted" : "pending_docs",
     missing,
     expired,
+    expiringSoon,
   };
 }
 

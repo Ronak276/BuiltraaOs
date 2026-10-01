@@ -29,7 +29,15 @@ export const Route = createFileRoute("/api/vendor-invite")({
             );
           }
 
-          const origin = new URL(request.url).origin;
+          // Dynamically detect live production domain or proxy headers
+          let origin = new URL(request.url).origin;
+          const forwardedHost = request.headers.get("x-forwarded-host");
+          const forwardedProto = request.headers.get("x-forwarded-proto") || "https";
+          if (forwardedHost) {
+            origin = `${forwardedProto}://${forwardedHost}`;
+          } else if (process.env.APP_URL) {
+            origin = process.env.APP_URL.replace(/\/$/, "");
+          }
           const { token, inviteUrl, record } = await createVendorInviteRecord({
             vendorId: body.vendorId,
             vendorName: body.vendorName,

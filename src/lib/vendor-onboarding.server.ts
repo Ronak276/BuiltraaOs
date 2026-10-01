@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { sendEmail } from "@/lib/email.service";
 import {
@@ -6,66 +8,187 @@ import {
   evaluateVendorCompliance,
 } from "./vendor-onboarding";
 
+function getLogoData(): Buffer | null {
+  try {
+    const candidates = [
+      path.resolve(process.cwd(), "public/buildos-logo.png"),
+      path.resolve(process.cwd(), "public/buildos-logo.jpg"),
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) return fs.readFileSync(p);
+    }
+  } catch {}
+  return null;
+}
+
 /**
  * Fetch company branding and assigned projects for a vendor
  */
 export async function getVendorContext(vendorId: string, companyId?: string | null) {
-  let companyName = "Apex Construction & Development";
+  let companyName = "Apex Construction";
   let companyEmail = "support@buildos.app";
-  let companyPhone = "(813) 555-0199";
+  let companyPhone = "";
 
+  // 1. Resolve Company Details Dynamically
   try {
+    let comp: any = null;
     if (companyId) {
-      const { data: comp } = await (supabaseAdmin as any)
+      const { data } = await (supabaseAdmin as any)
         .from("companies")
-        .select("id, name, email, phone")
+        .select("id, name, legal_name, dba_name, email, phone")
         .eq("id", companyId)
         .maybeSingle();
-      if (comp) {
-        if (comp.name) companyName = comp.name;
-        if (comp.email) companyEmail = comp.email;
-        if (comp.phone) companyPhone = comp.phone;
+      comp = data;
+    }
+
+    if (!comp) {
+      const { data: companies } = await (supabaseAdmin as any)
+        .from("companies")
+        .select("id, name, legal_name, dba_name, email, phone")
+        .order("created_at", { ascending: false });
+      if (companies && companies.length > 0) {
+        comp = companies.find((c: any) => c.legal_name || c.dba_name) || companies[0];
       }
     }
-  } catch {}
+
+    if (comp) {
+      companyName = comp.dba_name || comp.legal_name || comp.name || "Apex Construction";
+      if (comp.email) companyEmail = comp.email;
+      if (comp.phone) companyPhone = comp.phone;
+    }
+  } catch (err) {
+    console.warn("[getVendorContext] Error resolving company:", err);
+  }
 
   const assignedProjects: Array<{ id: string; name: string; address?: string; trade_scope?: string }> = [];
-  try {
-    const { data: costItems } = await (supabaseAdmin as any)
-      .from("project_cost_items")
-      .select("project_id, category, description, vendor_name")
-      .eq("vendor_id", vendorId)
-      .limit(10);
 
-    if (costItems && costItems.length > 0) {
-      const pids = Array.from(new Set(costItems.map((ci: any) => ci.project_id).filter(Boolean))) as string[];
+  // 2. Check Dynamic Schedule Task Assignments from app_settings
+  try {
+    const { data: assigneeSettings } = await (supabaseAdmin as any)
+      .from("app_settings")
+      .select("key, value")
+      .like("key", "schedule_task_assignees:%");
+
+    const matchedTaskIdsBySched: Record<string, string[]> = {};
+    if (assigneeSettings && Array.isArray(assigneeSettings)) {
+      for (const row of assigneeSettings) {
+        try {
+          const schedId = row.key.replace("schedule_task_assignees:", "").trim();
+          const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
+          if (parsed && typeof parsed === "object") {
+            for (const [taskId, assignData] of Object.entries(parsed)) {
+              const a = assignData as any;
+              if (a?.vendor_id === vendorId || a?.assignee_member_id === vendorId) {
+                if (!matchedTaskIdsBySched[schedId]) matchedTaskIdsBySched[schedId] = [];
+                matchedTaskIdsBySched[schedId].push(taskId);
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+
+    const schedIds = Object.keys(matchedTaskIdsBySched);
+    if (schedIds.length > 0) {
+      const { data: scheds } = await (supabaseAdmin as any)
+        .from("schedules")
+        .select("id, title, project_id, deal_id")
+        .in("id", schedIds);
+
+      const allTaskIds = Object.values(matchedTaskIdsBySched).flat();
+      const { data: tasks } = await (supabaseAdmin as any)
+        .from("schedule_tasks")
+        .select("id, name, schedule_id, amount, description")
+        .in("id", allTaskIds);
+
+      const pids = Array.from(new Set(scheds?.map((s: any) => s.project_id).filter(Boolean) || [])) as string[];
+      const dids = Array.from(new Set(scheds?.map((s: any) => s.deal_id).filter(Boolean) || [])) as string[];
+
+      let projectsMap: Record<string, any> = {};
       if (pids.length > 0) {
-        const { data: projs } = await (supabaseAdmin as any).from("projects").select("id, name").in("id", pids);
+        const { data: projs } = await (supabaseAdmin as any)
+          .from("projects")
+          .select("id, name, description, deal_id")
+          .in("id", pids);
         if (projs && Array.isArray(projs)) {
           projs.forEach((p: any) => {
-            const match = costItems.find((ci: any) => ci.project_id === p.id);
-            assignedProjects.push({
-              id: p.id,
-              name: p.name || "Active Project",
-              address: "Tampa, FL",
-              trade_scope: match?.category || match?.description || "General Trade Subcontract",
-            });
+            projectsMap[p.id] = p;
+            if (p.deal_id && !dids.includes(p.deal_id)) dids.push(p.deal_id);
           });
         }
       }
-    }
-  } catch {}
 
+      let dealsMap: Record<string, any> = {};
+      if (dids.length > 0) {
+        const { data: deals } = await (supabaseAdmin as any)
+          .from("deals")
+          .select("id, address, city, state")
+          .in("id", dids);
+        if (deals && Array.isArray(deals)) {
+          deals.forEach((d: any) => {
+            dealsMap[d.id] = d;
+          });
+        }
+      }
+
+      for (const sched of (scheds || [])) {
+        const proj = sched.project_id ? projectsMap[sched.project_id] : null;
+        const dealId = sched.deal_id || proj?.deal_id;
+        const deal = dealId ? dealsMap[dealId] : null;
+
+        const assignedTask = (tasks || []).find((t: any) => t.schedule_id === sched.id && matchedTaskIdsBySched[sched.id]?.includes(t.id));
+
+        const projectName = proj?.name || sched.title || (deal ? deal.address : "Active Construction Project");
+        const address = deal
+          ? [deal.address, deal.city, deal.state].filter(Boolean).join(", ")
+          : (proj?.description || undefined);
+
+        let scope = assignedTask?.name || "Contract Trade Scope";
+        if (assignedTask?.amount) {
+          scope += ` ($${Number(assignedTask.amount).toLocaleString()})`;
+        }
+
+        assignedProjects.push({
+          id: proj?.id || sched.id,
+          name: projectName,
+          address: address || undefined,
+          trade_scope: scope,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("[getVendorContext] Error resolving schedule assignments:", err);
+  }
+
+  // 3. Fallback check for project_cost_items (if any exist for vendor)
   if (assignedProjects.length === 0) {
     try {
-      const { data: recentProjs } = await (supabaseAdmin as any).from("projects").select("id, name").order("created_at", { ascending: false }).limit(2);
-      if (recentProjs && recentProjs.length > 0) {
-        assignedProjects.push({
-          id: recentProjs[0].id,
-          name: recentProjs[0].name || "2912 W Giddens Ave",
-          address: "Tampa, FL 33614",
-          trade_scope: "Subcontract Scope & General Trade Partner",
-        });
+      const { data: costItems } = await (supabaseAdmin as any)
+        .from("project_cost_items")
+        .select("id, project_id, description, vendor, spine_category, amount")
+        .or(`vendor_name.ilike.%${vendorId}%,vendor.ilike.%${vendorId}%`)
+        .limit(5);
+
+      if (costItems && Array.isArray(costItems) && costItems.length > 0) {
+        const pids = Array.from(new Set(costItems.map((ci: any) => ci.project_id).filter(Boolean))) as string[];
+        if (pids.length > 0) {
+          const { data: projs } = await (supabaseAdmin as any)
+            .from("projects")
+            .select("id, name, description, deal_id")
+            .in("id", pids);
+
+          if (projs && Array.isArray(projs)) {
+            for (const p of projs) {
+              const match = costItems.find((ci: any) => ci.project_id === p.id);
+              assignedProjects.push({
+                id: p.id,
+                name: p.name || "Active Project",
+                address: p.description || undefined,
+                trade_scope: match?.description || match?.spine_category || "Contract Cost Scope",
+              });
+            }
+          }
+        }
       }
     } catch {}
   }
@@ -108,20 +231,47 @@ export async function createVendorInviteRecord(params: {
     assigned_projects: context.assignedProjects,
   };
 
-  try {
-    await (supabaseAdmin as any).from("app_settings").upsert({
-      key: `vendor_invite:${token}`,
-      value: JSON.stringify(initialRecord),
-      description: `Vendor Self-Onboarding invite for ${params.vendorName} (${params.email})`,
-      updated_at: new Date().toISOString(),
-    });
+  // Inherit existing compliance documents if the vendor already submitted them
+  const existingCompliance = await getVendorComplianceRecord(params.vendorId);
+  if (existingCompliance && (existingCompliance.documents?.length || existingCompliance.w9_url)) {
+    initialRecord.documents = existingCompliance.documents || [];
+    initialRecord.w9_url = existingCompliance.w9_url;
+    initialRecord.w9_name = existingCompliance.w9_name;
+    initialRecord.w9_is_vendor_supplied = true;
+    initialRecord.coi_url = existingCompliance.coi_url;
+    initialRecord.coi_name = existingCompliance.coi_name;
+    initialRecord.coi_expiration_date = existingCompliance.coi_expiration_date;
+    initialRecord.coi_is_vendor_supplied = true;
+    initialRecord.license_url = existingCompliance.license_url;
+    initialRecord.license_name = existingCompliance.license_name;
+    initialRecord.license_number = existingCompliance.license_number;
+    initialRecord.license_is_vendor_supplied = true;
+    initialRecord.compliance_status = existingCompliance.compliance_status || "approved";
+    initialRecord.onboarding_status = existingCompliance.onboarding_status || "approved";
+  }
 
-    await (supabaseAdmin as any).from("app_settings").upsert({
-      key: `vendor_compliance:${params.vendorId}`,
-      value: JSON.stringify(initialRecord),
-      description: `Active compliance status for vendor ${params.vendorId}`,
-      updated_at: new Date().toISOString(),
-    });
+  try {
+    await (supabaseAdmin as any).from("app_settings").upsert(
+      {
+        key: `vendor_invite:${token}`,
+        value: JSON.stringify(initialRecord),
+        description: `Vendor Self-Onboarding invite for ${params.vendorName} (${params.email})`,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
+
+    if (!existingCompliance || !existingCompliance.documents?.length) {
+      await (supabaseAdmin as any).from("app_settings").upsert(
+        {
+          key: `vendor_compliance:${params.vendorId}`,
+          value: JSON.stringify(initialRecord),
+          description: `Active compliance status for vendor ${params.vendorId}`,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+    }
   } catch (err) {
     console.error("[createVendorInviteRecord] Error storing in app_settings:", err);
   }
@@ -143,6 +293,7 @@ export async function sendVendorOnboardingEmail(params: {
   companyEmail?: string;
   contactName?: string;
 }): Promise<{ success: boolean; provider: string; messageId?: string; error?: string }> {
+  const logoData = getLogoData();
   const greeting = params.contactName ? `Hello ${params.contactName},` : `Hello ${params.vendorName} Team,`;
 
   const emailHtml = `
@@ -151,17 +302,21 @@ export async function sendVendorOnboardingEmail(params: {
         <table cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
           <tr>
             <td style="vertical-align: middle;">
-              <table cellpadding="0" cellspacing="0" border="0">
-                <tr>
-                  <td style="background-color: #28306e; border-radius: 8px; width: 40px; height: 40px; text-align: center; vertical-align: middle;">
-                    <span style="color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 22px; font-weight: 800;">B</span>
-                  </td>
-                  <td style="padding-left: 14px; vertical-align: middle;">
-                    <span style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 20px; font-weight: 800; color: #28306e; letter-spacing: -0.02em;">BUILDOS</span>
-                    <span style="display: block; font-size: 11px; color: #6b7280; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Vendor Compliance Network</span>
-                  </td>
-                </tr>
-              </table>
+              ${
+                logoData
+                  ? `<img src="cid:buildos-logo" alt="BuildOS" height="38" style="height: 38px; max-height: 38px; width: auto; display: block; border: 0; outline: none;" />`
+                  : `<table cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td style="background-color: #28306e; border-radius: 8px; width: 40px; height: 40px; text-align: center; vertical-align: middle;">
+                          <span style="color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 22px; font-weight: 800;">B</span>
+                        </td>
+                        <td style="padding-left: 14px; vertical-align: middle;">
+                          <span style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 20px; font-weight: 800; color: #28306e; letter-spacing: -0.02em;">BUILDOS</span>
+                          <span style="display: block; font-size: 11px; color: #6b7280; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Vendor Compliance Network</span>
+                        </td>
+                      </tr>
+                    </table>`
+              }
             </td>
             <td style="text-align: right; vertical-align: middle;">
               <span style="display: inline-block; background-color: #f0f3ff; border: 1px solid #d4ddf7; border-radius: 6px; padding: 5px 12px; font-size: 11px; font-weight: 700; color: #28306e; text-transform: uppercase; letter-spacing: 0.05em;">
@@ -173,7 +328,7 @@ export async function sendVendorOnboardingEmail(params: {
       </div>
 
       <h2 style="font-size: 22px; color: #111827; margin: 0 0 14px; font-weight: 700; letter-spacing: -0.01em;">
-        Vendor Invitation: Become an Approved Trade Partner
+        Vendor Invitation: Create Account &amp; Complete Verification
       </h2>
 
       <p style="font-size: 15px; line-height: 1.6; color: #374151; margin-bottom: 16px;">
@@ -181,7 +336,7 @@ export async function sendVendorOnboardingEmail(params: {
       </p>
 
       <p style="font-size: 15px; line-height: 1.6; color: #374151; margin-bottom: 20px;">
-        <strong>${params.companyName}</strong> has invited <strong>${params.vendorName}</strong> to complete vendor onboarding on BuildOS. Once verified, you will be cleared as an approved vendor for active construction projects and purchase orders.
+        <strong>${params.companyName}</strong> has invited <strong>${params.vendorName}</strong> to create an account and complete vendor onboarding on BuildOS. Once verified, you will be cleared as an approved vendor for active construction projects and purchase orders.
       </p>
 
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 20px; margin-bottom: 26px;">
@@ -197,13 +352,9 @@ export async function sendVendorOnboardingEmail(params: {
 
       <div style="text-align: center; margin: 32px 0 28px;">
         <a href="${params.inviteUrl}" style="display: inline-block; background-color: #28306e; color: #ffffff; font-weight: 700; font-size: 15px; text-decoration: none; padding: 14px 32px; border-radius: 8px; box-shadow: 0 4px 12px rgba(40, 48, 110, 0.25);">
-          Upload Documents &amp; Complete Verification &rarr;
+          Create Vendor Account &amp; Access Portal &rarr;
         </a>
       </div>
-
-      <p style="font-size: 12px; line-height: 1.5; color: #64748b; text-align: center; margin-bottom: 24px;">
-        Direct Link: <a href="${params.inviteUrl}" style="color: #28306e; text-decoration: underline; word-break: break-all;">${params.inviteUrl}</a>
-      </p>
 
       <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; margin-top: 24px; font-size: 12px; color: #9ca3af; text-align: center;">
         <p style="margin: 0 0 4px;">Sent by ${params.companyName} via BuildOS Vendor Management</p>
@@ -217,6 +368,16 @@ export async function sendVendorOnboardingEmail(params: {
       to: params.recipientEmail,
       subject: `Action Required: Vendor Onboarding & Document Verification for ${params.companyName}`,
       html: emailHtml,
+      attachments: logoData
+        ? [
+            {
+              filename: "buildos-logo.png",
+              content: logoData,
+              cid: "buildos-logo",
+              disposition: "inline",
+            },
+          ]
+        : undefined,
     });
     return result;
   } catch (err) {
@@ -241,7 +402,33 @@ export async function getVendorOnboardingByToken(token: string): Promise<VendorO
       .maybeSingle();
 
     if (data?.value) {
-      return JSON.parse(data.value) as VendorOnboardingRecord;
+      const inviteRecord = JSON.parse(data.value) as VendorOnboardingRecord;
+      if (inviteRecord.vendor_id) {
+        const complianceRecord = await getVendorComplianceRecord(inviteRecord.vendor_id);
+        if (complianceRecord && (complianceRecord.documents?.length || complianceRecord.w9_url)) {
+          return {
+            ...complianceRecord,
+            ...inviteRecord,
+            documents: (inviteRecord.documents && inviteRecord.documents.length > 0)
+              ? inviteRecord.documents
+              : (complianceRecord.documents || []),
+            w9_url: inviteRecord.w9_url || complianceRecord.w9_url,
+            w9_name: inviteRecord.w9_name || complianceRecord.w9_name,
+            w9_is_vendor_supplied: true,
+            coi_url: inviteRecord.coi_url || complianceRecord.coi_url,
+            coi_name: inviteRecord.coi_name || complianceRecord.coi_name,
+            coi_expiration_date: inviteRecord.coi_expiration_date || complianceRecord.coi_expiration_date,
+            coi_is_vendor_supplied: true,
+            license_url: inviteRecord.license_url || complianceRecord.license_url,
+            license_name: inviteRecord.license_name || complianceRecord.license_name,
+            license_number: inviteRecord.license_number || complianceRecord.license_number,
+            license_is_vendor_supplied: true,
+            compliance_status: inviteRecord.compliance_status === "approved" ? "approved" : (complianceRecord.compliance_status || inviteRecord.compliance_status),
+            onboarding_status: inviteRecord.onboarding_status === "approved" ? "approved" : (complianceRecord.onboarding_status || inviteRecord.onboarding_status),
+          };
+        }
+      }
+      return inviteRecord;
     }
   } catch (err) {
     console.error("[getVendorOnboardingByToken] Error:", err);
@@ -317,17 +504,23 @@ export async function updateVendorOnboardingSubmission(
   merged.onboarding_status = evalResult.isApproved ? "approved" : "docs_submitted";
 
   try {
-    await (supabaseAdmin as any).from("app_settings").upsert({
-      key: `vendor_invite:${token}`,
-      value: JSON.stringify(merged),
-      updated_at: new Date().toISOString(),
-    });
+    await (supabaseAdmin as any).from("app_settings").upsert(
+      {
+        key: `vendor_invite:${token}`,
+        value: JSON.stringify(merged),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
 
-    await (supabaseAdmin as any).from("app_settings").upsert({
-      key: `vendor_compliance:${merged.vendor_id}`,
-      value: JSON.stringify(merged),
-      updated_at: new Date().toISOString(),
-    });
+    await (supabaseAdmin as any).from("app_settings").upsert(
+      {
+        key: `vendor_compliance:${merged.vendor_id}`,
+        value: JSON.stringify(merged),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
 
     try {
       await (supabaseAdmin as any).from("company_vendors").update({

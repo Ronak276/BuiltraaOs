@@ -26,7 +26,7 @@ export const CADENCE_LABEL: Record<Cadence, string> = {
 const windowDays = (c: Cadence) => (c === "biweekly" ? 14 : 28);
 
 /** Structured vendor terms when present, otherwise flag the gap. */
-function describeVendorTerms(v?: { payment_terms: string | null; deposit_pct: number | null; net_days: number | null }): string {
+function describeVendorTerms(v?: { payment_terms: string | null; deposit_pct: number | null; net_days: number | null } | null): string {
   if (!v) return "Needs payment terms";
   const parts: string[] = [];
   if (v.deposit_pct != null) parts.push(`${Number(v.deposit_pct)}% deposit`);
@@ -149,29 +149,101 @@ export function buildCashFlowReport(
     spendRows.push({ cells: { line: "Funds available now", budget: "", paid: fundsAvailable, variance: "", vendor: "", terms: "", bill: "", payment: "", compliance: "" }, kind: "total" });
   }
 
-  /* ── Upcoming Commitments ─────────────────────────────────────────── */
+  /* ── Upcoming Commitments (S8: Driven by Assigned Vendor Terms & Deposit Policy) ───── */
   const commitmentRows = (start: string, end: string): { rows: ReportRow[]; total: number } => {
     const rows: ReportRow[] = [];
     let total = 0;
     for (const t of f.tasks) {
       if (t.task_type === "inspection") continue;
-      const s = (t.start_date ?? "").slice(0, 10);
-      if (!s || s < start || s > end) continue;
       const amount = Number(t.amount) || 0;
       if (amount <= 0) continue;
-      total += amount;
-      rows.push({
-        cells: {
-          item: t.name,
-          dates: `${shortDate(t.start_date)} – ${shortDate(t.end_date)}${t.phase ? ` · ${t.phase}` : ""}`,
-          vendor: vendorName(t.vendor_id),
-          terms: t.vendor_id ? describeVendorTerms(f.vendors[t.vendor_id]) : "Not available",
-          amount,
-          invoice: "Invoice not available",
-        },
-        href: `/schedules/${t.schedule_id}`,
-        tags: { vendor: vendorName(t.vendor_id), costCode: t.cost_code },
-      });
+      const taskStart = (t.start_date ?? "").slice(0, 10);
+      if (!taskStart) continue;
+
+      const vendor = t.vendor_id ? f.vendors[t.vendor_id] : null;
+      const depositPct = vendor?.deposit_pct != null ? Number(vendor.deposit_pct) : 0;
+      const netDays = vendor?.net_days != null ? Number(vendor.net_days) : (vendor?.deposit_pct != null ? 14 : 0);
+      const termsDesc = t.vendor_id ? describeVendorTerms(vendor) : "Needs vendor";
+
+      if (depositPct > 0) {
+        // 1. Deposit Disbursement (Due at task commencement)
+        const depositAmount = Math.round(amount * (depositPct / 100));
+        const depositDueDate = taskStart;
+        const isPeriod1 = start === p1.start;
+        const depositDueHere = (depositDueDate >= start && depositDueDate <= end) ||
+          (isPeriod1 && depositDueDate < start && t.status !== "Complete");
+        if (depositDueHere) {
+          total += depositAmount;
+          rows.push({
+            cells: {
+              item: `${t.name} (Deposit ${depositPct}%)`,
+              dates: `Due ${shortDate(depositDueDate)} (at start)`,
+              vendor: vendorName(t.vendor_id),
+              terms: termsDesc,
+              amount: depositAmount,
+              invoice: "Deposit required",
+            },
+            href: `/schedules/${t.schedule_id}`,
+            tags: { vendor: vendorName(t.vendor_id), costCode: t.cost_code },
+          });
+        }
+
+        // 2. Final Balance Disbursement (Due at completion + net_days)
+        const balanceAmount = amount - depositAmount;
+        const taskEnd = (t.end_date ?? t.start_date ?? "").slice(0, 10) || taskStart;
+        const balanceDueDate = addDays(taskEnd, netDays);
+        if (balanceAmount > 0 && balanceDueDate >= start && balanceDueDate <= end) {
+          total += balanceAmount;
+          rows.push({
+            cells: {
+              item: `${t.name} (Final Net ${netDays})`,
+              dates: `Due ${shortDate(balanceDueDate)} (+${netDays}d)`,
+              vendor: vendorName(t.vendor_id),
+              terms: termsDesc,
+              amount: balanceAmount,
+              invoice: "Balance on completion",
+            },
+            href: `/schedules/${t.schedule_id}`,
+            tags: { vendor: vendorName(t.vendor_id), costCode: t.cost_code },
+          });
+        }
+      } else if (netDays > 0) {
+        // No deposit, Net X days after task completion
+        const taskEnd = (t.end_date ?? t.start_date ?? "").slice(0, 10) || taskStart;
+        const balanceDueDate = addDays(taskEnd, netDays);
+        if (balanceDueDate >= start && balanceDueDate <= end) {
+          total += amount;
+          rows.push({
+            cells: {
+              item: `${t.name} (Net ${netDays})`,
+              dates: `Due ${shortDate(balanceDueDate)} (+${netDays}d)`,
+              vendor: vendorName(t.vendor_id),
+              terms: termsDesc,
+              amount,
+              invoice: "Invoice on completion",
+            },
+            href: `/schedules/${t.schedule_id}`,
+            tags: { vendor: vendorName(t.vendor_id), costCode: t.cost_code },
+          });
+        }
+      } else {
+        // Due at task start (standard fallback or unassigned vendor)
+        if (taskStart >= start && taskStart <= end) {
+          total += amount;
+          rows.push({
+            cells: {
+              item: t.name,
+              dates: `${shortDate(t.start_date)} – ${shortDate(t.end_date)}${t.phase ? ` · ${t.phase}` : ""}`,
+              vendor: vendorName(t.vendor_id),
+              terms: termsDesc,
+              amount,
+              invoice: "Invoice not available",
+            },
+            href: `/schedules/${t.schedule_id}`,
+            tags: { vendor: vendorName(t.vendor_id), costCode: t.cost_code },
+          });
+        }
+      }
     }
     return { rows, total };
   };

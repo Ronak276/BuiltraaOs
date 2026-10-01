@@ -28,10 +28,12 @@ export type CompanyVendor = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
-  // S16 Self-Onboarding & Compliance Fields
+  // S16 & S8 Self-Onboarding, Terms & Compliance Fields
   onboarding_status?: VendorOnboardingStatus;
   compliance_status?: VendorComplianceStatus;
   coi_expiration_date?: string | null;
+  license_expiration_date?: string | null;
+  deposit_policy_note?: string | null;
   w9_url?: string | null;
   coi_url?: string | null;
   license_url?: string | null;
@@ -147,6 +149,11 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
               onboarding_status: comp.onboarding_status || v.onboarding_status || "pending",
               compliance_status: comp.compliance_status || v.compliance_status || "pending_docs",
               coi_expiration_date: comp.coi_expiration_date || v.coi_expiration_date || null,
+              license_expiration_date: comp.license_expiration_date || (v as any).license_expiration_date || null,
+              deposit_policy_note: comp.deposit_policy_note || (v as any).deposit_policy_note || null,
+              payment_terms: comp.payment_terms !== undefined ? comp.payment_terms : v.payment_terms,
+              deposit_pct: comp.deposit_pct !== undefined ? comp.deposit_pct : v.deposit_pct,
+              net_days: comp.net_days !== undefined ? comp.net_days : v.net_days,
               w9_url: comp.w9_url || v.w9_url || null,
               coi_url: comp.coi_url || v.coi_url || null,
               license_url: comp.license_url || v.license_url || null,

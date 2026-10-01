@@ -59,11 +59,74 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
   const from =
     opts.from ||
     process.env.SMTP_FROM ||
+    (process.env.GMAIL_USER ? `BuildOS <${process.env.GMAIL_USER}>` : undefined) ||
     process.env.MAIL_FROM ||
     "BuildOS <onboarding@resend.dev>";
 
   // -------------------------------------------------------------
-  // Provider 1: Resend API
+  // Provider 1: Nodemailer (SMTP / Gmail App Password)
+  // When configured, SMTP is prioritized for unrestricted live inbox delivery
+  // -------------------------------------------------------------
+  const gmailUser = process.env.GMAIL_USER;
+  const gmailPass = process.env.GMAIL_PASS;
+  const smtpHost = process.env.SMTP_HOST || process.env.MAIL_HOST;
+
+  if ((gmailUser && gmailPass) || (smtpHost && (process.env.SMTP_USER || process.env.MAIL_USER))) {
+    try {
+      let transporter: Transporter;
+      if (gmailUser && gmailPass) {
+        transporter = nodemailer.createTransport({
+          service: "gmail",
+          auth: {
+            user: gmailUser,
+            pass: gmailPass,
+          },
+        });
+        console.log(`[email.service] Using Gmail SMTP via ${gmailUser}`);
+      } else {
+        const port = Number(process.env.SMTP_PORT || process.env.MAIL_PORT || 587);
+        const secure = process.env.SMTP_SECURE === "true" || port === 465;
+        const user = process.env.SMTP_USER || process.env.MAIL_USER;
+        const pass = process.env.SMTP_PASS || process.env.SMTP_PASSWORD || process.env.MAIL_PASSWORD;
+
+        transporter = nodemailer.createTransport({
+          host: smtpHost!,
+          port,
+          secure,
+          auth: user ? { user, pass } : undefined,
+        });
+        console.log(`[email.service] Using configured SMTP server: ${smtpHost}:${port}`);
+      }
+
+      const mailAttachments = (opts.attachments || []).map((att) => ({
+        filename: att.filename,
+        content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
+        contentType: att.contentType,
+        cid: att.cid,
+      }));
+
+      const info = await transporter.sendMail({
+        from: from.includes("<") ? from : `"BuildOS" <${from}>`,
+        to: recipients.join(", "),
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+        attachments: mailAttachments,
+      });
+
+      console.log(`[email.service] Email successfully dispatched via SMTP (ID: ${info.messageId})`);
+      return {
+        success: true,
+        provider: "smtp",
+        messageId: info.messageId,
+      };
+    } catch (smtpErr) {
+      console.warn("[email.service] SMTP dispatch failed. Falling back to alternate providers...", smtpErr);
+    }
+  }
+
+  // -------------------------------------------------------------
+  // Provider 2: Resend API (Fallback if SMTP not configured or failed)
   // -------------------------------------------------------------
   const resendKey = process.env.RESEND_API_KEY;
   if (resendKey) {
@@ -109,38 +172,18 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
         };
       } else {
         const errText = await r.text();
-        console.warn(`[email.service] Resend returned ${r.status}: ${errText}. Falling back to Nodemailer...`);
+        console.warn(`[email.service] Resend returned ${r.status}: ${errText}. Falling back to Ethereal...`);
       }
     } catch (resendErr) {
-      console.warn("[email.service] Resend dispatch failed. Falling back to Nodemailer...", resendErr);
+      console.warn("[email.service] Resend dispatch failed. Falling back to Ethereal...", resendErr);
     }
   }
 
   // -------------------------------------------------------------
-  // Provider 2: Nodemailer (SMTP or Ethereal test inbox)
+  // Provider 3: Ethereal test inbox fallback
   // -------------------------------------------------------------
-  const smtpHost = process.env.SMTP_HOST || process.env.MAIL_HOST;
   try {
-    let transporter: Transporter;
-
-    if (smtpHost) {
-      const port = Number(process.env.SMTP_PORT || process.env.MAIL_PORT || 587);
-      const secure = process.env.SMTP_SECURE === "true" || port === 465;
-      const user = process.env.SMTP_USER || process.env.MAIL_USER;
-      const pass = process.env.SMTP_PASS || process.env.SMTP_PASSWORD || process.env.MAIL_PASSWORD;
-
-      transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port,
-        secure,
-        auth: user ? { user, pass } : undefined,
-      });
-      console.log(`[email.service] Using configured SMTP server: ${smtpHost}:${port}`);
-    } else {
-      console.log("[email.service] No RESEND_API_KEY or SMTP_HOST configured. Using Nodemailer Ethereal fallback...");
-      transporter = await getEtherealTransporter();
-    }
-
+    const transporter = await getEtherealTransporter();
     const mailAttachments = (opts.attachments || []).map((att) => ({
       filename: att.filename,
       content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
@@ -158,16 +201,14 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
     });
 
     const previewUrl = nodemailer.getTestMessageUrl(info) || undefined;
-    const provider = smtpHost ? "smtp" : "nodemailer-ethereal";
-
-    console.log(`[email.service] Email dispatched via ${provider} (ID: ${info.messageId})`);
+    console.log(`[email.service] Dispatched to Ethereal inbox (ID: ${info.messageId})`);
     if (previewUrl) {
-      console.log(`[email.service] Ethereal preview URL: ${previewUrl}`);
+      console.log(`[email.service] Preview URL: ${previewUrl}`);
     }
 
     return {
       success: true,
-      provider,
+      provider: "nodemailer-ethereal",
       messageId: info.messageId,
       previewUrl,
     };

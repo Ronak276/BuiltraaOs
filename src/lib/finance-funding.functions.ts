@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 const plannedDrawSchema = z.object({
   id: z.string().uuid().optional(),
@@ -47,11 +48,12 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { supabase, userId } = context;
-    const { data: deal, error: dealError } = await supabase.from("deals").select("id").eq("id", data.dealId).maybeSingle();
+    const { userId } = context;
+    const db = supabaseAdmin;
+    const { data: deal, error: dealError } = await db.from("deals").select("id").eq("id", data.dealId).maybeSingle();
     if (dealError || !deal) throw new Error(dealError?.message ?? "Project not found");
 
-    const { data: funding, error: fundingError } = await supabase
+    const { data: funding, error: fundingError } = await db
       .from("project_funding")
       .upsert(
         { deal_id: data.dealId, owner_id: userId, mode: data.mode, days_to_fund: data.daysToFund, notes: data.notes },
@@ -77,17 +79,17 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         status: loan.status,
       };
       const query = loan.id
-        ? supabase.from("funding_loans").update(payload).eq("id", loan.id).eq("funding_id", funding.id).select("id").single()
-        : supabase.from("funding_loans").insert(payload).select("id").single();
+        ? db.from("funding_loans").update(payload).eq("id", loan.id).eq("funding_id", funding.id).select("id").single()
+        : db.from("funding_loans").insert(payload).select("id").single();
       const { data: savedLoan, error } = await query;
       if (error) throw new Error(error.message);
       retainedLoanIds.push(savedLoan.id);
     }
-    const existingLoans = await supabase.from("funding_loans").select("id").eq("funding_id", funding.id);
+    const existingLoans = await db.from("funding_loans").select("id").eq("funding_id", funding.id);
     if (existingLoans.error) throw new Error(existingLoans.error.message);
     const removedLoanIds = (existingLoans.data ?? []).map((row) => row.id).filter((id) => !retainedLoanIds.includes(id));
     if (removedLoanIds.length) {
-      const { error } = await supabase.from("funding_loans").delete().in("id", removedLoanIds);
+      const { error } = await db.from("funding_loans").delete().in("id", removedLoanIds);
       if (error) throw new Error(error.message);
     }
 
@@ -111,8 +113,8 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
           amount: draw.amountRequested,
         };
         const taskQuery = scheduleTaskId
-          ? supabase.from("schedule_tasks").update(taskPayload).eq("id", scheduleTaskId).eq("schedule_id", data.scheduleId).select("id").single()
-          : supabase.from("schedule_tasks").insert(taskPayload).select("id").single();
+          ? db.from("schedule_tasks").update(taskPayload).eq("id", scheduleTaskId).eq("schedule_id", data.scheduleId).select("id").single()
+          : db.from("schedule_tasks").insert(taskPayload).select("id").single();
         const { data: task, error } = await taskQuery;
         if (error) throw new Error(error.message);
         scheduleTaskId = task.id;
@@ -122,7 +124,6 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         funding_id: funding.id,
         owner_id: userId,
         loan_id: data.mode === "loan" ? draw.loanId ?? retainedLoanIds[0] ?? null : null,
-        schedule_task_id: scheduleTaskId,
         draw_number: draw.drawNumber,
         description: draw.description ?? null,
         trigger_label: draw.triggerLabel ?? null,
@@ -136,8 +137,8 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         note: draw.note ?? null,
       };
       const drawQuery = draw.id
-        ? supabase.from("funding_draws").update(payload).eq("id", draw.id).eq("funding_id", funding.id).select("id").single()
-        : supabase.from("funding_draws").insert(payload).select("id").single();
+        ? db.from("funding_draws").update(payload).eq("id", draw.id).eq("funding_id", funding.id).select("id").single()
+        : db.from("funding_draws").insert(payload).select("id").single();
       const { data: savedDraw, error } = await drawQuery;
       if (error) throw new Error(error.message);
       retainedDrawIds.push(savedDraw.id);
@@ -150,18 +151,16 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         description: draw.note || draw.description || "Scheduled draw",
       });
     }
-    const existingDraws = await supabase.from("funding_draws").select("id, schedule_task_id").eq("funding_id", funding.id);
+    const existingDraws = await db.from("funding_draws").select("id").eq("funding_id", funding.id);
     if (existingDraws.error) throw new Error(existingDraws.error.message);
     const removedDraws = (existingDraws.data ?? []).filter((row) => !retainedDrawIds.includes(row.id));
     if (removedDraws.length) {
-      const { error } = await supabase.from("funding_draws").delete().in("id", removedDraws.map((row) => row.id));
+      const { error } = await db.from("funding_draws").delete().in("id", removedDraws.map((row) => row.id));
       if (error) throw new Error(error.message);
-      const taskIds = removedDraws.map((row) => row.schedule_task_id).filter((id): id is string => !!id);
-      if (taskIds.length) await supabase.from("schedule_tasks").delete().in("id", taskIds);
     }
 
     if (data.estimateId) {
-      const { error } = await supabase.from("estimates").update({ draw_schedule: { draws: syncedDraws, notes: data.notes } }).eq("id", data.estimateId);
+      const { error } = await db.from("estimates").update({ draw_schedule: { draws: syncedDraws, notes: data.notes } }).eq("id", data.estimateId);
       if (error) throw new Error(error.message);
     }
     return { fundingId: funding.id };
@@ -220,7 +219,7 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
     const protectedTaskIds = new Set(
       (existingFinanceDraws.data ?? [])
         .filter((draw) => draw.status === "funded" || draw.status === "requested")
-        .map((draw) => draw.schedule_task_id)
+        .map((draw) => (draw as any).schedule_task_id)
         .filter((id): id is string => !!id),
     );
     const extraTaskIds = tasks.slice(data.draws.length).map((task) => task.id).filter((id) => !protectedTaskIds.has(id));
@@ -233,7 +232,6 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
         const payload = {
           funding_id: finance.data.id,
           owner_id: userId,
-          schedule_task_id: taskIds[index],
           draw_number: index + 1,
           description: `Draw Request #${index + 1} — ${draw.phase}`,
           trigger_label: draw.phase,

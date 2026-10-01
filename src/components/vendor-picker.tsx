@@ -67,7 +67,20 @@ export function VendorPicker({
         >
           <Truck className="size-3 shrink-0 text-muted-foreground" />
           <span className={cn("flex-1 truncate", (!selected && !fallbackName) && "text-muted-foreground")}>
-            {selected?.name ?? fallbackName ?? placeholder}
+            {selected ? (
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <span className="truncate">{selected.name}</span>
+                {(selected.deposit_pct != null || selected.net_days != null) && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted/90 text-muted-foreground whitespace-nowrap font-medium border border-border/50">
+                    {selected.deposit_pct != null ? `${selected.deposit_pct}% dep` : ""}
+                    {selected.deposit_pct != null && selected.net_days != null ? " · " : ""}
+                    {selected.net_days != null ? `Net ${selected.net_days}` : ""}
+                  </span>
+                )}
+              </span>
+            ) : (
+              fallbackName ?? placeholder
+            )}
           </span>
           {selected ? (
             <span
@@ -87,7 +100,7 @@ export function VendorPicker({
           )}
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-64 p-0" align="start">
+      <PopoverContent className="w-72 p-0" align="start">
         <Command>
           <CommandInput placeholder="Search vendors…" value={search} onValueChange={setSearch} />
           <CommandList>
@@ -107,10 +120,21 @@ export function VendorPicker({
                   className="text-xs"
                 >
                   <Check className={cn("mr-2 size-3", value === v.id ? "opacity-100" : "opacity-0")} />
-                  <span className="flex-1 truncate">{v.name}</span>
-                  {v.category && (
-                    <span className="ml-2 text-[10px] uppercase text-muted-foreground">{v.category}</span>
-                  )}
+                  <div className="flex-1 flex items-center justify-between gap-2 truncate">
+                    <span className="truncate font-medium">{v.name}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {v.category && (
+                        <span className="text-[10px] uppercase text-muted-foreground">{v.category}</span>
+                      )}
+                      {(v.deposit_pct != null || v.net_days != null) && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono font-bold border border-amber-500/20">
+                          {v.deposit_pct != null ? `${v.deposit_pct}% dep` : ""}
+                          {v.deposit_pct != null && v.net_days != null ? " · " : ""}
+                          {v.net_days != null ? `Net ${v.net_days}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </CommandItem>
               ))}
               {term && !exactExists && (
