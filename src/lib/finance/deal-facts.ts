@@ -95,6 +95,7 @@ export type TaskRow = {
   amount: number | null;
   vendor_id: string | null;
   cost_code: string | null;
+  status?: string | null;
 };
 
 export type VendorRow = { id: string; name: string; category: string | null; notes: string | null; payment_terms: string | null; deposit_pct: number | null; net_days: number | null };
@@ -230,7 +231,7 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
         .select("id, schedule_id, name, phase, task_type, start_date, end_date, amount, cost_code")
         .eq("schedule_id", sched.id)
         .order("start_date"),
-      supabase
+      (supabase as any)
         .from("app_settings")
         .select("value")
         .eq("key", `schedule_task_assignees:${sched.id}`)

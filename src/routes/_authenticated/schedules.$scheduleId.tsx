@@ -67,7 +67,7 @@ function saveLocalTaskAssignee(scheduleId: string, taskId: string, patch: LocalT
     const map = getLocalTaskAssignees(scheduleId);
     map[taskId] = { ...(map[taskId] || {}), ...patch };
     localStorage.setItem(`schedule-task-assignees:${scheduleId}`, JSON.stringify(map));
-    void supabase.from("app_settings").upsert({
+    void (supabase as any).from("app_settings").upsert({
       key: `schedule_task_assignees:${scheduleId}`,
       value: map as any,
     }, { onConflict: "key" });

@@ -1357,13 +1357,13 @@ export const Route = createFileRoute("/api/foreman")({
                   const { data: owned } = await supabase
                     .from("companies")
                     .select("id, name, email")
-                    .eq("owner_id", user.id)
+                    .eq("owner_id", userId)
                     .limit(1)
                     .maybeSingle();
                   if (owned) {
                     companyId = owned.id;
                     companyName = owned.name || companyName;
-                    companyEmail = owned.email;
+                    companyEmail = owned.email ?? undefined;
                   }
                 } catch {}
 
