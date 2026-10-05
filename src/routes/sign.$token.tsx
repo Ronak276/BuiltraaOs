@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { formatUSD, formatDateTimeUS } from "@/lib/formatters";
 
 export const Route = createFileRoute("/sign/$token")({
   component: SignPage,
@@ -96,8 +97,8 @@ function SignPage() {
                       </td>
                       <td className="px-4 py-2 text-right tabular-nums">{Number(it.quantity)}</td>
                       <td className="px-4 py-2">{it.unit}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">${Number(it.unit_cost).toLocaleString()}</td>
-                      <td className="px-4 py-2 text-right tabular-nums">${lineTotal(it as never).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{formatUSD(Number(it.unit_cost), { decimals: 2 })}</td>
+                      <td className="px-4 py-2 text-right tabular-nums">{formatUSD(lineTotal(it as never), { decimals: 2 })}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -131,7 +132,7 @@ function SignPage() {
                       <div className="text-xs text-muted-foreground">{d.description}</div>
                     </div>
                     <div className="text-right tabular-nums whitespace-nowrap">
-                      <div className="font-semibold">${Number(d.amount).toLocaleString()}</div>
+                      <div className="font-semibold">{formatUSD(Number(d.amount), { decimals: 0 })}</div>
                       <div className="text-xs text-muted-foreground">{d.percent}%</div>
                     </div>
                   </div>
@@ -156,7 +157,7 @@ function SignPage() {
             </p>
             {request.signed_name && (
               <p className="text-sm text-muted-foreground mt-2">
-                Signed by {request.signed_name} on {new Date(request.signed_at ?? "").toLocaleString()}
+                Signed by {request.signed_name} on {formatDateTimeUS(request.signed_at)}
               </p>
             )}
           </section>
@@ -177,7 +178,7 @@ function Row({ label, value, bold }: { label: string; value: number; bold?: bool
   return (
     <div className={`flex justify-between ${bold ? "font-bold text-lg" : ""}`}>
       <span>{label}</span>
-      <span className="tabular-nums">${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+      <span className="tabular-nums">{formatUSD(value, { decimals: 2 })}</span>
     </div>
   );
 }

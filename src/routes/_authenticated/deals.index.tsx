@@ -228,7 +228,7 @@ function decisionPill(d: Decision): { label: string; cls: string } {
 }
 
 function formatCreated(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 function fmtMoney(n: number | null) {
   if (n == null) return null;

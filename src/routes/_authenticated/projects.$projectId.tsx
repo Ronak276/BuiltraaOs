@@ -31,6 +31,7 @@ import {
   MapPin,
   ShieldAlert,
 } from "lucide-react";
+import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
 import { BuildSheet } from "@/components/projects/BuildSheet";
@@ -93,9 +94,9 @@ const STATUSES = ["Active", "On Hold", "Complete"] as const;
 
 // ---------- utils ----------
 const money = (n: number | null | undefined) =>
-  n == null ? "—" : `$${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+  n == null ? "—" : formatUSD(n, { decimals: 0 });
 const fmtDate = (d: string | null | undefined) =>
-  d ? new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString() : "—";
+  formatDateUS(d, "short");
 
 function statusBadgeClass(status: string | null) {
   switch (status) {
@@ -703,7 +704,7 @@ function SectionA({
 
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <Stat label="Type" value={effectiveType} />
-            <Stat label="Finished SF" value={effectiveLivingSf?.toLocaleString() ?? "—"} />
+            <Stat label="Finished SF" value={effectiveLivingSf ? `${formatNumber(effectiveLivingSf)} SF` : "—"} />
             <Stat
               label="Beds / Baths"
               value={`${effectiveBeds ?? "—"} / ${effectiveBaths ?? "—"}`}

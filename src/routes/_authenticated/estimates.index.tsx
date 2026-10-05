@@ -16,6 +16,7 @@ import { Trash2, Lock, Search, FileText, Layers, ArrowRight } from "lucide-react
 import { confirm } from "@/components/confirm-dialog";
 import { deleteEstimateCascade } from "@/lib/delete-records";
 import { ConstructionEstimateDialog } from "@/components/construction-estimate-dialog";
+import { formatUSD, formatDateUS } from "@/lib/formatters";
 
 
 export const Route = createFileRoute("/_authenticated/estimates/")({
@@ -190,7 +191,7 @@ function EstimatesIndex() {
                     )}
                   </td>
                   <td className="px-6 py-3.5 text-right font-mono font-semibold text-foreground">
-                    {total > 0 ? `$${Math.round(total).toLocaleString()}` : "—"}
+                    {total > 0 ? formatUSD(Math.round(total), { decimals: 0 }) : "—"}
                   </td>
                   <td className="px-6 py-3.5">
                     {isBudgetSection ? (
@@ -204,7 +205,7 @@ function EstimatesIndex() {
                     )}
                   </td>
                   <td className="px-6 py-3.5 text-right font-mono text-muted-foreground text-xs">
-                    {new Date(e.created_at).toLocaleDateString()}
+                    {formatDateUS(e.created_at)}
                   </td>
                   <td className="px-4 py-3.5 text-right">
                     <button
@@ -265,7 +266,7 @@ function EstimatesIndex() {
                 Working Estimates
               </div>
               <div className="text-2xl font-display font-bold text-foreground">
-                ${Math.round(workingTotal).toLocaleString()}
+                {formatUSD(Math.round(workingTotal), { decimals: 0 })}
               </div>
               <div className="text-xs text-muted-foreground font-mono">
                 {workingEstimates.length} active proposals in draft
@@ -305,7 +306,7 @@ function EstimatesIndex() {
                 Approved Budgets
               </div>
               <div className="text-2xl font-display font-bold text-foreground">
-                ${Math.round(budgetsTotal).toLocaleString()}
+                {formatUSD(Math.round(budgetsTotal), { decimals: 0 })}
               </div>
               <div className="text-xs text-muted-foreground font-mono">
                 {approvedBudgets.length} locked baseline budgets
@@ -345,7 +346,7 @@ function EstimatesIndex() {
                 Total Pipeline
               </div>
               <div className="text-2xl font-display font-bold text-foreground">
-                ${Math.round(totalPipeline).toLocaleString()}
+                {formatUSD(Math.round(totalPipeline), { decimals: 0 })}
               </div>
               <div className="text-xs text-muted-foreground font-mono">
                 {estimates.length} total scopes tracked

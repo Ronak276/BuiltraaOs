@@ -92,7 +92,7 @@ type Estimate = {
 };
 
 const num = (v: unknown) => Number(v ?? 0);
-const money = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const lineCost = (i: Item) => num(i.quantity) * num(i.unit_cost);
 const lineTotal = (i: Item) => lineCost(i) * (1 + num(i.markup_pct) / 100);
 
@@ -160,7 +160,7 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
-    `Generated ${new Date().toLocaleDateString()}  ·  ${items.length} line item${items.length === 1 ? "" : "s"}`,
+    `Generated ${new Date().toLocaleDateString("en-US")}  ·  ${items.length} line item${items.length === 1 ? "" : "s"}`,
     rightX,
     margin + 21,
     { align: "right" },
@@ -334,7 +334,7 @@ export function exportEstimateToExcel(estimate: Estimate, items: Item[]) {
   const groups = groupItems(items, isConstruction);
   const rows: (string | number)[][] = [];
   rows.push([estimate.name || "Estimate"]);
-  rows.push([`Generated ${new Date().toLocaleDateString()}`]);
+  rows.push([`Generated ${new Date().toLocaleDateString("en-US")}`]);
   rows.push([]);
   rows.push(["Category", "Description", "Details", "Type", "Qty", "Unit", "Unit Cost", "Cost Total", "Markup %", "Line Total"]);
   for (const [cat, list] of groups) {

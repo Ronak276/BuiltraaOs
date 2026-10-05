@@ -1087,7 +1087,7 @@ function DealDetail() {
             )}
           </div>
           <p className="text-[11px] font-mono text-muted-foreground">
-            Created {new Date(deal.created_at).toLocaleDateString(undefined, { dateStyle: "medium" })} by {ownerProfile?.display_name ?? "—"}
+            Created {new Date(deal.created_at).toLocaleDateString("en-US", { dateStyle: "medium" })} by {ownerProfile?.display_name ?? "—"}
           </p>
         </div>
 
@@ -4505,7 +4505,7 @@ function ActivityTimeline({
                   )}
                 </div>
                 <div className="text-[10px] font-mono text-muted-foreground shrink-0">
-                  {new Date(e.ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                  {new Date(e.ts).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
                 </div>
               </div>
 
@@ -4662,10 +4662,10 @@ function SubjectProgramPanel({
       
       if (fileName) {
         toast.success(
-          `ARV updated to $${result.arv_estimate.toLocaleString()} — report delivered to "${FOREMAN_FOLDER_NAME}".`,
+          `ARV updated to $${result.arv_estimate.toLocaleString("en-US")} — report delivered to "${FOREMAN_FOLDER_NAME}".`,
         );
       } else {
-        toast.success(`ARV updated to $${result.arv_estimate.toLocaleString()}.`);
+        toast.success(`ARV updated to $${result.arv_estimate.toLocaleString("en-US")}.`);
         if (deliveryError) console.warn("ARV report filing info:", deliveryError);
       }
       setIsEditing(false);
@@ -4706,7 +4706,7 @@ function SubjectProgramPanel({
             </div>
             <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
               <span className="text-muted-foreground block text-[10px] uppercase font-mono">Living Area</span>
-              <span className="font-semibold text-foreground">{livingSf ? `${Number(livingSf).toLocaleString()} SF` : "—"}</span>
+              <span className="font-semibold text-foreground">{livingSf ? `${Number(livingSf).toLocaleString("en-US")} SF` : "—"}</span>
             </div>
             <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
               <span className="text-muted-foreground block text-[10px] uppercase font-mono">Bed / Bath</span>
@@ -4918,7 +4918,7 @@ function formatArvValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (Array.isArray(v)) return v.length ? v.join(", ") : "—";
-  if (typeof v === "number") return v.toLocaleString();
+  if (typeof v === "number") return v.toLocaleString("en-US");
   return String(v);
 }
 

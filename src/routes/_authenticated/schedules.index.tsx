@@ -49,7 +49,7 @@ type ScheduleRow = {
 
 
 function fmt(d: string) {
-  return new Date(d + "T00:00:00Z").toLocaleDateString(undefined, {
+  return new Date(d + "T00:00:00Z").toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useChangeOrderActions } from "@/hooks/use-change-orders";
+import { formatUSD } from "@/lib/formatters";
 
 interface ChangeOrderDialogProps {
   open: boolean;
@@ -114,8 +115,8 @@ export function ChangeOrderDialog({
               {impactNum !== 0 && (
                 <span className={`absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1 text-xs font-medium ${impactNum > 0 ? "text-destructive" : "text-emerald-600"}`}>
                   {impactNum > 0
-                    ? <><TrendingUp className="size-3" /> +${impactNum.toLocaleString()}</>
-                    : <><TrendingDown className="size-3" /> -${Math.abs(impactNum).toLocaleString()}</>}
+                    ? <><TrendingUp className="size-3" /> +{formatUSD(impactNum, { decimals: 0 })}</>
+                    : <><TrendingDown className="size-3" /> -{formatUSD(Math.abs(impactNum), { decimals: 0 })}</>}
                 </span>
               )}
             </div>

@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { ChangeOrderDialog } from "@/components/change-order-dialog";
 import { ChangeOrdersPanel } from "@/components/change-orders-panel";
+import { formatUSD, formatDateUS, formatDateTimeUS, formatNumber } from "@/lib/formatters";
 import { BudgetSummaryLocked } from "@/components/budget-summary-locked";
 import { useEstimateLock, useLockActions, useChangeOrders, computeBudgetTotals } from "@/hooks/use-change-orders";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
@@ -906,7 +907,7 @@ function EstimateDetail() {
           body { background: #fff !important; }
         }
       `}</style>
-      <div className="print-shell w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 min-w-0">
+      <div className="print-shell w-full px-4 sm:px-6 lg:px-10 py-6 space-y-6 min-w-0">
         {/* Metadata bar */}
         <div className="print-card bg-card border border-border rounded-xl px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-[11px] font-mono text-muted-foreground">
           <span>
@@ -1006,7 +1007,7 @@ function EstimateDetail() {
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-background/80 border border-border text-foreground font-mono">
-                Locked Baseline: ${Math.round(total).toLocaleString()}
+                Locked Baseline: {formatUSD(Math.round(total), { decimals: 0 })}
               </span>
             </div>
           </div>
@@ -1071,7 +1072,7 @@ function EstimateDetail() {
           <div className="print-card bg-gradient-to-br from-accent-yellow/10 to-transparent border border-accent-yellow/40 rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Grand Total</p>
             <p className="text-2xl sm:text-3xl font-display font-extrabold text-accent-yellow tabular-nums leading-none">
-              ${total.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+              {formatUSD(total, { decimals: 2 })}
             </p>
           </div>
         </div>
@@ -1364,7 +1365,7 @@ function EstimateDetail() {
                     );
                   })()}
                   <span className="text-sm font-mono text-accent-yellow tabular-nums">
-                    Subtotal <span className="text-muted-foreground">·</span> ${subtotalFor(grp.items).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                    Subtotal <span className="text-muted-foreground">·</span> {formatUSD(subtotalFor(grp.items), { decimals: 2 })}
                   </span>
                   <button
                     onClick={() => addItem(grp.code)}
@@ -1601,13 +1602,13 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" disabled={isBudgetOrLocked} onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
                                 )}
                                 {isVisible("cost_total") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap">${lineCost(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap">{formatUSD(lineCost(it), { decimals: 2 })}</td>
                                 )}
                                 {isVisible("markup") && (
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap"><Cell value={String((it as any).markup_pct ?? 0)} type="number" disabled={isBudgetOrLocked} onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
                                 )}
                                 {isVisible("total") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow whitespace-nowrap">${lineTotal(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow whitespace-nowrap">{formatUSD(lineTotal(it), { decimals: 2 })}</td>
                                 )}
                                 {isVisible("bills") && (
                                   <td className="px-2 py-1.5 align-middle text-center">
@@ -2072,9 +2073,7 @@ function SourceDocIcon({ details, dealId }: { details: string; dealId?: string |
 }
 
 function fmtDate(s: string | null | undefined) {
-  if (!s) return "—";
-  const d = new Date(s);
-  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return formatDateTimeUS(s);
 }
 
 function Row({ label, value, bold, muted }: { label: string; value: number; bold?: boolean; muted?: boolean }) {
@@ -2082,7 +2081,7 @@ function Row({ label, value, bold, muted }: { label: string; value: number; bold
     <div className={`flex items-baseline justify-between gap-4 ${bold ? "pt-1" : ""}`}>
       <span className={`${bold ? "font-display font-bold uppercase tracking-widest text-sm" : muted ? "text-muted-foreground text-[13px]" : "text-foreground text-[13px]"}`}>{label}</span>
       <span className={`font-mono tabular-nums ${bold ? "font-display font-extrabold text-accent-yellow text-2xl" : muted ? "text-muted-foreground" : "text-foreground"}`}>
-        ${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+        {formatUSD(value, { decimals: 2 })}
       </span>
     </div>
   );
@@ -2665,9 +2664,8 @@ function ChangeOrdersSection({ estimateId, lineItems }: { estimateId: string; li
               <p className="text-[11px] text-muted-foreground font-mono">
                 {cos.length} total · {pendingCount} pending
                 {totals.approvedChangeTotal !== 0 && (
-                  <span className={totals.approvedChangeTotal > 0 ? " · +${totals.approvedChangeTotal.toLocaleString()} approved" : ` · -$${Math.abs(totals.approvedChangeTotal).toLocaleString()} approved`}>
-                    {" "}· {totals.approvedChangeTotal > 0 ? "+" : "-"}$
-                    {Math.abs(totals.approvedChangeTotal).toLocaleString()} approved
+                  <span className={totals.approvedChangeTotal > 0 ? "text-emerald-500 font-semibold" : "text-destructive font-semibold"}>
+                    {" "}· {totals.approvedChangeTotal > 0 ? "+" : "-"}{formatUSD(Math.abs(totals.approvedChangeTotal), { decimals: 0 })} approved
                   </span>
                 )}
               </p>

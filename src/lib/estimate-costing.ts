@@ -148,19 +148,12 @@ export function rollupCosting(items: CostingItem[], bills?: BillsIndex): Costing
   return base;
 }
 
+import { formatUSD } from "./formatters";
+
 export function money(value: number, opts: { sign?: boolean } = {}) {
-  const abs = Math.abs(value).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  if (value < 0) return `-$${abs}`;
-  return opts.sign && value > 0 ? `+$${abs}` : `$${abs}`;
+  return formatUSD(value, { decimals: 2, sign: opts.sign });
 }
 
 export function moneyShort(value: number) {
-  const abs = Math.abs(value);
-  const sign = value < 0 ? "-" : "";
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1)}K`;
-  return `${sign}$${abs.toFixed(0)}`;
+  return formatUSD(value, { compact: true, decimals: 0 });
 }

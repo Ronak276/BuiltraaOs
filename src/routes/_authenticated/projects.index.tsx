@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { TopBar, PrimaryButton } from "@/components/app-shell";
 import { useState } from "react";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
+import { formatUSD } from "@/lib/formatters";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   head: () => ({ meta: [{ title: "BuildOS — Projects" }] }),
@@ -65,7 +66,7 @@ function ProjectsIndex() {
                   <div className="mt-2 flex justify-between text-[10px] font-mono text-muted-foreground items-center">
                     <span>{p.progress_pct}%</span>
                     <div className="flex items-center gap-3">
-                      <span>${Number(p.budget_allocated).toLocaleString()}</span>
+                      <span>{formatUSD(Number(p.budget_allocated), { decimals: 0 })}</span>
                       <Link
                         to="/projects/$projectId"
                         params={{ projectId: p.id }}

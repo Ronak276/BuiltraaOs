@@ -11,6 +11,7 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { money, type CostingRollup } from "@/lib/estimate-costing";
+import { formatUSD } from "@/lib/formatters";
 import { Link } from "@tanstack/react-router";
 
 /**
@@ -177,20 +178,20 @@ export function EstimateCostSummary({
         <div className="mt-2 flex flex-wrap justify-between items-center gap-1 font-mono text-[11px] text-muted-foreground">
           <span>
             {rollup.estimated > 0
-              ? `${Math.round((rollup.actual / rollup.estimated) * 100)}% of baseline budget spent ($${rollup.actual.toLocaleString(undefined, { maximumFractionDigits: 0 })} of $${rollup.estimated.toLocaleString(undefined, { maximumFractionDigits: 0 })})`
+              ? `${Math.round((rollup.actual / rollup.estimated) * 100)}% of baseline budget spent (${formatUSD(rollup.actual, { decimals: 0 })} of ${formatUSD(rollup.estimated, { decimals: 0 })})`
               : "Baseline budget initialized"}
           </span>
           <div className="flex items-center gap-2">
             <span className={overBudget ? "text-destructive font-semibold" : "text-emerald-500 font-semibold"}>
               {overBudget
-                ? `-$${Math.abs(rollup.variance).toLocaleString(undefined, { maximumFractionDigits: 2 })} over budget`
-                : `+$${rollup.variance.toLocaleString(undefined, { maximumFractionDigits: 2 })} under budget`}
+                ? `-${formatUSD(Math.abs(rollup.variance), { decimals: 2 })} over budget`
+                : `+${formatUSD(rollup.variance, { decimals: 2 })} under budget`}
             </span>
             <span className="text-muted-foreground/60">·</span>
             <span className={projectedOver ? "text-destructive/80" : "text-emerald-600/80"}>
               {projectedOver
-                ? `-$${Math.abs(rollup.projectedRemaining).toLocaleString(undefined, { maximumFractionDigits: 2 })} projected over`
-                : `+$${rollup.projectedRemaining.toLocaleString(undefined, { maximumFractionDigits: 2 })} projected under`}
+                ? `-${formatUSD(Math.abs(rollup.projectedRemaining), { decimals: 2 })} projected over`
+                : `+${formatUSD(rollup.projectedRemaining, { decimals: 2 })} projected under`}
             </span>
           </div>
         </div>
