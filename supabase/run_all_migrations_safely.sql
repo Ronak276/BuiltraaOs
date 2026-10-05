@@ -1065,4 +1065,41 @@ CREATE POLICY "Workspace manages tasks"
   USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
   WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
 
+-- DAILY LOGS: Workspace policy
+ALTER TABLE public.daily_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage their own daily logs" ON public.daily_logs;
+DROP POLICY IF EXISTS "Workspace manages daily logs" ON public.daily_logs;
+CREATE POLICY "Workspace manages daily logs"
+  ON public.daily_logs FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
+-- DAILY LOG ENTRIES: Workspace policy
+ALTER TABLE public.daily_log_entries ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage log entries" ON public.daily_log_entries;
+DROP POLICY IF EXISTS "Workspace manages log entries" ON public.daily_log_entries;
+CREATE POLICY "Workspace manages log entries"
+  ON public.daily_log_entries FOR ALL TO authenticated
+  USING (
+    log_id IN (
+      SELECT id FROM public.daily_logs 
+      WHERE owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid()))
+    )
+  )
+  WITH CHECK (
+    log_id IN (
+      SELECT id FROM public.daily_logs 
+      WHERE owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid()))
+    )
+  );
+
+-- ORDERS: Workspace policy
+ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Owners manage own orders" ON public.orders;
+DROP POLICY IF EXISTS "Workspace manages orders" ON public.orders;
+CREATE POLICY "Workspace manages orders"
+  ON public.orders FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
 

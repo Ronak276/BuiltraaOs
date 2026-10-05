@@ -27,6 +27,17 @@ export function RoleGate() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return null;
 
+      // Check if profile role is already confirmed
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("role_confirmed, user_type")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (profile?.role_confirmed) {
+        return { role_confirmed: true };
+      }
+
       // Active team members inherit their role from their company invitation
       const { data: membership } = await supabase
         .from("company_members")
@@ -53,19 +64,14 @@ export function RoleGate() {
             role_confirmed: true,
             onboarding_completed: true,
             user_role: mappedUserRole,
-            user_type: mappedUserType,
+            user_type: profile?.user_type ?? mappedUserType,
           })
           .eq("id", user.id);
 
         return { role_confirmed: true };
       }
 
-      const { data } = await supabase
-        .from("profiles")
-        .select("role_confirmed")
-        .eq("id", user.id)
-        .maybeSingle();
-      return data;
+      return profile;
     },
     staleTime: 30_000,
   });

@@ -192,6 +192,39 @@ function MyProfile() {
         user_type: userType || null,
       }).eq("id", user.id);
       if (error) throw error;
+
+      // Keep company_members aligned if user is an active team member
+      const industryRole =
+        userType === "builder_gc"
+          ? "gc"
+          : userType === "investor"
+          ? "capital"
+          : userType === "landowner"
+          ? "owner"
+          : userType === "developer"
+          ? "developer"
+          : null;
+
+      if (industryRole) {
+        const { data: member } = await supabase
+          .from("company_members")
+          .select("id, permissions")
+          .eq("user_id", user.id)
+          .maybeSingle();
+
+        if (member) {
+          await supabase
+            .from("company_members")
+            .update({
+              permissions: {
+                ...((member.permissions as Record<string, unknown>) || {}),
+                _industry_role: industryRole,
+              },
+            })
+            .eq("id", member.id);
+        }
+      }
+
       qc.invalidateQueries({ queryKey: ["profile"] });
       qc.invalidateQueries({ queryKey: ["profile-dashboard"] });
       toast.success("Profile saved");
