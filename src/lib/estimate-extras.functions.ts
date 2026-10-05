@@ -458,11 +458,11 @@ export const submitSignature = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: req } = await supabaseAdmin
       .from("estimate_signatures")
-      .select("id, recipient_kind, status")
+      .select("id, estimate_id, recipient_kind, status")
       .eq("token", data.token)
       .maybeSingle();
     if (!req) throw new Error("Signature request not found");
-    const r = req as { id: string; recipient_kind: "client" | "internal"; status: string };
+    const r = req as { id: string; estimate_id: string; recipient_kind: "client" | "internal"; status: string };
     if (r.status === "signed" || r.status === "declined" || r.status === "revoked") {
       throw new Error(`This request is already ${r.status}.`);
     }
@@ -483,6 +483,36 @@ export const submitSignature = createServerFn({ method: "POST" })
       } as never)
       .eq("id", r.id);
     if (error) throw new Error(error.message);
+
+    // S15: If approved/signed, convert estimate to approved budget and lock baseline
+    if (status === "signed" && r.estimate_id) {
+      try {
+        await supabaseAdmin
+          .from("estimates")
+          .update({ status: "approved" })
+          .eq("id", r.estimate_id);
+
+        const lockState = {
+          is_locked: true,
+          is_budget: true,
+          locked_at: new Date().toISOString(),
+          locked_by_name: data.signed_name,
+          approval_source: isInternal ? "internal" : "client",
+        };
+
+        await (supabaseAdmin as any).from("app_settings").upsert(
+          {
+            key: `estimate_lock:${r.estimate_id}`,
+            value: JSON.stringify(lockState),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "key" }
+        );
+      } catch (err) {
+        console.error("Failed to convert estimate to locked budget on signature:", err);
+      }
+    }
+
     return { ok: true, status };
   });
 

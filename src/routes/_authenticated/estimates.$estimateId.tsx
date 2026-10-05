@@ -249,6 +249,8 @@ function EstimateDetail() {
   const { estimateId } = Route.useParams();
   const qc = useQueryClient();
 
+  const { data: lockState } = useEstimateLock(estimateId);
+
   const { data: estimate } = useQuery({
     queryKey: ["estimate", estimateId],
     queryFn: async () => {
@@ -257,6 +259,12 @@ function EstimateDetail() {
       return data;
     },
   });
+
+  const isBudgetOrLocked = Boolean(
+    lockState?.is_locked ||
+    (estimate as any)?.status === "approved" ||
+    (estimate as any)?.status === "budget"
+  );
 
   const { data: items = [] } = useQuery({
     queryKey: ["estimate_items", estimateId],
@@ -596,6 +604,10 @@ function EstimateDetail() {
       vendor_id?: string | null;
     }>
   ) => {
+    if (isBudgetOrLocked) {
+      toast.error("This budget baseline is locked. Changes must be made through a Change Order.");
+      return;
+    }
     if ("vendor_id" in patch) {
       saveLocalItemVendor(estimateId, id, patch.vendor_id ?? null);
     }
@@ -622,6 +634,10 @@ function EstimateDetail() {
   };
 
   const deleteItem = async (id: string) => {
+    if (isBudgetOrLocked) {
+      toast.error("This budget baseline is locked. Line items cannot be deleted directly.");
+      return;
+    }
     try {
       await deleteEstimateItem({ data: { id, estimateId } });
       qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
@@ -656,6 +672,10 @@ function EstimateDetail() {
   const importRef = useRef<HTMLInputElement>(null);
 
   const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isBudgetOrLocked) {
+      toast.error("This budget baseline is locked. Direct import is disabled.");
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -755,6 +775,7 @@ function EstimateDetail() {
   };
 
   const handleDragOver = (e: DragOverEvent) => {
+    if (isBudgetOrLocked) return;
     const { active, over } = e;
     if (!over) return;
     const activeId = String(active.id);
@@ -781,6 +802,7 @@ function EstimateDetail() {
   };
 
   const handleDragEnd = async (e: DragEndEvent) => {
+    if (isBudgetOrLocked) return;
     const { active, over } = e;
     if (!over) return;
     const activeId = String(active.id);
@@ -962,46 +984,89 @@ function EstimateDetail() {
           />
         )}
 
+        {isBudgetOrLocked && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-mono text-xs shadow-2xs">
+            <div className="flex items-center gap-3">
+              <div className="size-8 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0">
+                <Lock className="size-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <div>
+                <p className="font-bold uppercase tracking-wider text-sm flex items-center gap-2">
+                  <span>Approved Budget · Baseline Locked</span>
+                  <span className="text-[10px] font-normal px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40">
+                    Active State
+                  </span>
+                </p>
+                <p className="text-muted-foreground text-xs mt-0.5">
+                  {lockState?.locked_by_name ? `Approved by ${lockState.locked_by_name}` : "Approved"}
+                  {lockState?.locked_at ? ` on ${new Date(lockState.locked_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}.
+                  Direct line editing is locked. All scope or cost updates must go through <strong>Change Orders</strong>.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-background/80 border border-border text-foreground font-mono">
+                Locked Baseline: ${Math.round(total).toLocaleString()}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-          <Field label="Tax %" value={String(estimate.tax_pct)} onChange={(v) => updateEstimate({ tax_pct: Number(v) })} />
+          <Field
+            label="Tax %"
+            value={String(estimate.tax_pct)}
+            disabled={isBudgetOrLocked}
+            onChange={(v) => updateEstimate({ tax_pct: Number(v) })}
+          />
           <div className="print-card bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
             <div className="flex items-center justify-between">
               <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Margin %</p>
               {batchMarginPending && <Loader2 className="size-3 animate-spin text-primary" />}
             </div>
             <div className="flex items-baseline gap-1.5 my-1">
-              <NumericInput
-                value={String(estimate.margin_pct ?? 0)}
-                onCommit={(plain) => {
-                  updateEstimate({ margin_pct: Number(plain) });
-                  setBatchMarginInput(plain);
-                }}
-                className="print-input w-28 bg-transparent text-2xl font-display font-bold tabular-nums focus:outline-none"
-              />
-              <span className="text-sm font-mono text-muted-foreground">%</span>
+              {isBudgetOrLocked ? (
+                <span className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {estimate.margin_pct ?? 0}%
+                </span>
+              ) : (
+                <>
+                  <NumericInput
+                    value={String(estimate.margin_pct ?? 0)}
+                    onCommit={(plain) => {
+                      updateEstimate({ margin_pct: Number(plain) });
+                      setBatchMarginInput(plain);
+                    }}
+                    className="print-input w-28 bg-transparent text-2xl font-display font-bold tabular-nums focus:outline-none"
+                  />
+                  <span className="text-sm font-mono text-muted-foreground">%</span>
+                </>
+              )}
             </div>
-            <div className="no-print pt-2 border-t border-border/50 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono">
-              <button
-                type="button"
-                disabled={batchMarginPending}
-                onClick={() => applyBatchMargin(undefined, Number(estimate.margin_pct || 0))}
-                className="inline-flex items-center gap-1 text-primary hover:underline hover:text-primary/90 font-semibold cursor-pointer disabled:opacity-50"
-                title="Apply this margin % to all line items"
-              >
-                <Percent className="size-3" /> Apply to All Lines
-              </button>
-              {selectedIds.size > 0 && (
+            {!isBudgetOrLocked && (
+              <div className="no-print pt-2 border-t border-border/50 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono">
                 <button
                   type="button"
                   disabled={batchMarginPending}
-                  onClick={() => applyBatchMargin(Array.from(selectedIds), Number(estimate.margin_pct || 0))}
-                  className="inline-flex items-center gap-1 text-accent-yellow hover:underline font-semibold cursor-pointer disabled:opacity-50"
-                  title={`Apply this margin % to ${selectedIds.size} selected line items`}
+                  onClick={() => applyBatchMargin(undefined, Number(estimate.margin_pct || 0))}
+                  className="inline-flex items-center gap-1 text-primary hover:underline hover:text-primary/90 font-semibold cursor-pointer disabled:opacity-50"
+                  title="Apply this margin % to all line items"
                 >
-                  Apply to Selected ({selectedIds.size})
+                  <Percent className="size-3" /> Apply to All Lines
                 </button>
-              )}
-            </div>
+                {selectedIds.size > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchMarginPending}
+                    onClick={() => applyBatchMargin(Array.from(selectedIds), Number(estimate.margin_pct || 0))}
+                    className="inline-flex items-center gap-1 text-accent-yellow hover:underline font-semibold cursor-pointer disabled:opacity-50"
+                    title={`Apply this margin % to ${selectedIds.size} selected line items`}
+                  >
+                    Apply to Selected ({selectedIds.size})
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="print-card bg-gradient-to-br from-accent-yellow/10 to-transparent border border-accent-yellow/40 rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Grand Total</p>
@@ -1199,16 +1264,24 @@ function EstimateDetail() {
               className="hidden"
               onChange={handleImportExcel}
             />
-            <Button size="sm" variant="outline" onClick={() => importRef.current?.click()}>
-              <Upload className="size-3.5 mr-1.5" /> Import Excel
-            </Button>
+            {!isBudgetOrLocked ? (
+              <>
+                <Button size="sm" variant="outline" onClick={() => importRef.current?.click()}>
+                  <Upload className="size-3.5 mr-1.5" /> Import Excel
+                </Button>
+                <AddItemDialog
+                  onAdd={(spine, sub, desc) => addItem(spine, sub, desc)}
+                />
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
+                <Lock className="size-3" /> Baseline Locked
+              </span>
+            )}
             <EstimateUploadBillDialog
               estimateId={estimateId}
               dealId={(estimate as any)?.deal_id ?? null}
               items={items as any}
-            />
-            <AddItemDialog
-              onAdd={(spine, sub, desc) => addItem(spine, sub, desc)}
             />
           </div>
         </div>
@@ -1415,14 +1488,20 @@ function EstimateDetail() {
                                     <div className="flex items-center gap-1.5 min-w-0">
                                       <BenchmarkDot flag={(it as any).benchmark_flag} basis={(it as any).benchmark_basis} />
                                       <div className="flex-1 min-w-0 flex items-center gap-1.5">
-                                        <input
-                                          key={"t" + it.description}
-                                          defaultValue={it.description}
-                                          onBlur={(e) => { if (e.currentTarget.value !== it.description) updateItem(it.id, { description: e.currentTarget.value }); }}
-                                          className="print-input w-full bg-transparent text-foreground font-semibold text-xs focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1 py-0.5 rounded truncate"
-                                          placeholder="Description"
-                                          title={it.description}
-                                        />
+                                        {isBudgetOrLocked ? (
+                                          <span className="w-full text-foreground font-semibold text-xs px-1 py-0.5 rounded truncate select-all block" title={it.description}>
+                                            {it.description}
+                                          </span>
+                                        ) : (
+                                          <input
+                                            key={"t" + it.description}
+                                            defaultValue={it.description}
+                                            onBlur={(e) => { if (e.currentTarget.value !== it.description) updateItem(it.id, { description: e.currentTarget.value }); }}
+                                            className="print-input w-full bg-transparent text-foreground font-semibold text-xs focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1 py-0.5 rounded truncate"
+                                            placeholder="Description"
+                                            title={it.description}
+                                          />
+                                        )}
                                         {itemBills.length > 0 ? (
                                           <button
                                             type="button"
@@ -1449,6 +1528,7 @@ function EstimateDetail() {
                                   <td className="px-1 py-1.5 align-middle">
                                     <CategoryDropdown
                                       currentSpine={resolveItemSpineCategory(it)}
+                                      disabled={isBudgetOrLocked}
                                       onSelect={(newSpine) => {
                                         const def = SPINE_CATEGORIES[newSpine];
                                         const firstSub = def?.subcategories[0]?.name || "General";
@@ -1474,6 +1554,7 @@ function EstimateDetail() {
                                     <SubcategoryDropdown
                                       currentSpine={resolveItemSpineCategory(it)}
                                       currentSub={(it.line_type as string) || ""}
+                                      disabled={isBudgetOrLocked}
                                       onSelect={(newSub) => {
                                         const spine = resolveItemSpineCategory(it);
                                         const newCostCode = findCostCodeForSubcategory(spine, newSub);
@@ -1491,32 +1572,39 @@ function EstimateDetail() {
                                 )}
                                 {isVisible("vendor") && (
                                   <td className="px-1.5 py-1.5 align-middle">
-                                    <VendorPicker
-                                      value={(it as any).vendor_id ?? null}
-                                      fallbackName={itemBills[0]?.vendor_name || (it as any).vendor_name || null}
-                                      onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
-                                    />
+                                    {isBudgetOrLocked ? (
+                                      <span className="text-xs font-mono text-muted-foreground truncate block px-1">
+                                        {itemBills[0]?.vendor_name || (it as any).vendor_name || "Unassigned"}
+                                      </span>
+                                    ) : (
+                                      <VendorPicker
+                                        value={(it as any).vendor_id ?? null}
+                                        fallbackName={itemBills[0]?.vendor_name || (it as any).vendor_name || null}
+                                        onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
+                                      />
+                                    )}
                                   </td>
                                 )}
                                 {isVisible("qty") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.quantity)} type="number" onBlur={(v) => updateItem(it.id, { quantity: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.quantity)} type="number" disabled={isBudgetOrLocked} onBlur={(v) => updateItem(it.id, { quantity: Number(v) })} /></td>
                                 )}
                                 {isVisible("unit") && (
                                   <td className="px-1.5 py-1.5 align-middle">
                                     <UnitPicker
                                       value={it.unit ?? ""}
+                                      disabled={isBudgetOrLocked}
                                       onChange={(v) => updateItem(it.id, { unit: v })}
                                     />
                                   </td>
                                 )}
                                 {isVisible("unit_cost") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono"><Cell value={String(it.unit_cost)} type="number" disabled={isBudgetOrLocked} onBlur={(v) => updateItem(it.id, { unit_cost: Number(v) })} /></td>
                                 )}
                                 {isVisible("cost_total") && (
                                   <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums text-muted-foreground whitespace-nowrap">${lineCost(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
                                 )}
                                 {isVisible("markup") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap"><Cell value={String((it as any).markup_pct ?? 0)} type="number" onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap"><Cell value={String((it as any).markup_pct ?? 0)} type="number" disabled={isBudgetOrLocked} onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
                                 )}
                                 {isVisible("total") && (
                                   <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow whitespace-nowrap">${lineTotal(it).toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
@@ -1705,11 +1793,13 @@ function EstimateDetail() {
                                     {money(costing(it).projectedRemaining)}
                                   </td>
                                 )}
-                                <td className="px-1 py-1.5 align-middle text-center no-print">
-                                  <button onClick={() => deleteItem(it.id)} className="text-muted-foreground/50 hover:text-destructive p-1 rounded">
-                                    <Trash2 className="size-3.5" />
-                                  </button>
-                                </td>
+                                {!isBudgetOrLocked && (
+                                  <td className="px-1 py-1.5 align-middle text-center no-print">
+                                    <button onClick={() => deleteItem(it.id)} className="text-muted-foreground/50 hover:text-destructive p-1 rounded" title="Delete line">
+                                      <Trash2 className="size-3.5" />
+                                    </button>
+                                  </td>
+                                )}
                               </>
                             )}
                           </SortableRow>
@@ -1720,13 +1810,19 @@ function EstimateDetail() {
                             <td colSpan={24} className="px-6 py-6 text-center text-muted-foreground font-mono text-xs">
                               <div className="flex flex-col items-center justify-center gap-2 py-2">
                                 <span>No line items in {grp.def.name} yet.</span>
-                                <button
-                                  type="button"
-                                  onClick={() => addItem(grp.code)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold rounded-md bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition cursor-pointer"
-                                >
-                                  <Plus className="size-3.5" /> Add item to {grp.code}
-                                </button>
+                                {!isBudgetOrLocked ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => addItem(grp.code)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold rounded-md bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition cursor-pointer"
+                                  >
+                                    <Plus className="size-3.5" /> Add item to {grp.code}
+                                  </button>
+                                ) : (
+                                  <span className="text-xs font-mono text-muted-foreground">
+                                    Baseline locked. Use Change Orders below to add scope.
+                                  </span>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1992,21 +2088,47 @@ function Row({ label, value, bold, muted }: { label: string; value: number; bold
   );
 }
 
-function Field({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+function Field({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
   const [v, setV] = useState(value);
+  useEffect(() => { setV(value); }, [value]);
   return (
     <div className="print-card bg-card border border-border rounded-xl p-4 shadow-sm">
       <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">{label}</p>
-      <NumericInput
-        value={v}
-        onCommit={(plain) => { setV(plain); onChange(plain); }}
-        className="print-input w-full bg-transparent text-2xl font-display font-bold tabular-nums focus:outline-none"
-      />
+      {disabled ? (
+        <div className="text-2xl font-display font-bold tabular-nums text-foreground">{value || "0"}%</div>
+      ) : (
+        <NumericInput
+          value={v}
+          onCommit={(plain) => { setV(plain); onChange(plain); }}
+          className="print-input w-full bg-transparent text-2xl font-display font-bold tabular-nums focus:outline-none"
+        />
+      )}
     </div>
   );
 }
 
-function Cell({ value, type = "text", onBlur, multiline, placeholder }: { value: string; type?: string; onBlur: (v: string) => void; multiline?: boolean; placeholder?: string }) {
+function Cell({
+  value,
+  type = "text",
+  onBlur,
+  multiline,
+  placeholder,
+  disabled,
+}: {
+  value: string;
+  type?: string;
+  onBlur: (v: string) => void;
+  multiline?: boolean;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
+  if (disabled) {
+    return (
+      <span className={`w-full min-w-0 inline-block px-1.5 py-0.5 text-xs text-foreground ${type === "number" ? "text-right tabular-nums font-mono" : ""}`}>
+        {value || "—"}
+      </span>
+    );
+  }
   const baseCls = "w-full min-w-0 bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1.5 py-0.5 text-xs rounded cursor-text print-input";
   const numericCls = type === "number" ? " text-right tabular-nums font-mono" : "";
   if (multiline) {
@@ -2064,9 +2186,11 @@ const COMMON_UNITS = [
 function UnitPicker({
   value,
   onChange,
+  disabled,
 }: {
   value: string;
   onChange: (val: string) => void;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(value || "");
@@ -2081,6 +2205,14 @@ function UnitPicker({
   };
 
   const displayVal = value ? value.toUpperCase() : "—";
+
+  if (disabled) {
+    return (
+      <span className="w-full text-left font-mono font-semibold text-xs px-1.5 py-0.5 truncate block text-foreground">
+        {displayVal}
+      </span>
+    );
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -2151,11 +2283,24 @@ function UnitPicker({
 function CategoryDropdown({
   currentSpine,
   onSelect,
+  disabled,
 }: {
   currentSpine: SpineCategory;
   onSelect: (newSpine: SpineCategory) => void;
+  disabled?: boolean;
 }) {
   const currentDef = SPINE_CATEGORIES[currentSpine] || SPINE_CATEGORIES.CON;
+
+  if (disabled) {
+    return (
+      <div className="flex items-center gap-1 min-w-0 px-1.5 py-0.5">
+        <span className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold shrink-0 ${currentDef.badgeClass}`}>
+          {currentSpine}
+        </span>
+        <span className="truncate font-semibold text-foreground text-xs">{currentDef.shortName}</span>
+      </div>
+    );
+  }
 
   return (
     <Select value={currentSpine} onValueChange={(v) => onSelect(v as SpineCategory)}>
@@ -2188,13 +2333,23 @@ function SubcategoryDropdown({
   currentSpine,
   currentSub,
   onSelect,
+  disabled,
 }: {
   currentSpine: SpineCategory;
   currentSub: string;
   onSelect: (newSub: string) => void;
+  disabled?: boolean;
 }) {
   const spineDef = SPINE_CATEGORIES[currentSpine] || SPINE_CATEGORIES.CON;
   const canonicalSubs = spineDef.subcategories || [];
+
+  if (disabled) {
+    return (
+      <span className="truncate text-foreground text-xs font-medium px-1.5 py-0.5 block">
+        {currentSub || "—"}
+      </span>
+    );
+  }
 
   const allOptions = [
     ...canonicalSubs.map((s) => ({
@@ -2360,9 +2515,11 @@ function AddItemDialog({
 // ─── S2: Lock Budget Button ────────────────────────────────────────────────────
 
 function LockBudgetButton({ estimateId }: { estimateId: string }) {
+  const qc = useQueryClient();
   const { data: lockState, isLoading } = useEstimateLock(estimateId);
   const { lock, unlock } = useLockActions(estimateId);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [unlockConfirmOpen, setUnlockConfirmOpen] = useState(false);
 
   if (isLoading) return null;
 
@@ -2370,23 +2527,59 @@ function LockBudgetButton({ estimateId }: { estimateId: string }) {
 
   if (isLocked) {
     return (
-      <div className="flex items-center gap-1.5">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-primary/10 text-primary border border-primary/30">
-          <Lock className="size-3" />
-          Locked
-          {lockState?.locked_by_name && (
-            <span className="text-muted-foreground font-normal">· {lockState.locked_by_name}</span>
-          )}
-        </span>
-        <button
-          onClick={() => unlock.mutate()}
-          disabled={unlock.isPending}
-          title="Unlock budget (allows direct edits again)"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/60 transition"
-        >
-          <LockOpen className="size-3" /> Unlock
-        </button>
-      </div>
+      <>
+        <div className="flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shadow-2xs">
+            <Lock className="size-3.5" />
+            Approved Budget
+            {lockState?.locked_by_name && (
+              <span className="text-muted-foreground font-normal">· {lockState.locked_by_name}</span>
+            )}
+          </span>
+          <button
+            onClick={() => setUnlockConfirmOpen(true)}
+            disabled={unlock.isPending}
+            title="DB15 Reopen: Revert budget back to a working estimate"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-border/60 transition"
+          >
+            <LockOpen className="size-3" /> Reopen
+          </button>
+        </div>
+
+        <Dialog open={unlockConfirmOpen} onOpenChange={setUnlockConfirmOpen}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-sm">
+                <AlertTriangle className="size-4 text-amber-500" />
+                Reopen Budget to Estimate? (DB15)
+              </DialogTitle>
+              <DialogDescription className="text-xs leading-relaxed pt-1">
+                This will unlock the budget and return it to the <strong>Working Estimates</strong> section. Direct editing of line items, quantities, and pricing will be re-enabled.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-0 mt-2">
+              <Button variant="outline" size="sm" onClick={() => setUnlockConfirmOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => {
+                  unlock.mutate(undefined, {
+                    onSuccess: () => {
+                      qc.invalidateQueries({ queryKey: ["estimates"] });
+                      qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
+                      toast.success("Budget reopened to Working Estimate.");
+                    },
+                  });
+                  setUnlockConfirmOpen(false);
+                }}
+                disabled={unlock.isPending}
+              >
+                {unlock.isPending ? "Reopening…" : "Reopen to Estimate"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
     );
   }
 
@@ -2394,34 +2587,47 @@ function LockBudgetButton({ estimateId }: { estimateId: string }) {
     <>
       <button
         onClick={() => setConfirmOpen(true)}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-medium border border-amber-400/40 bg-amber-400/10 text-amber-700 dark:text-amber-300 hover:bg-amber-400/20 transition"
+        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-semibold border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition shadow-2xs cursor-pointer"
       >
-        <Lock className="size-3" />
-        Lock Budget
+        <CheckCircle2 className="size-3.5 text-emerald-500" />
+        Approve & Convert to Budget
       </button>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-amber-500" />
-              Lock Budget?
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <CheckCircle2 className="size-5 text-emerald-500" />
+              Approve & Convert to Budget
             </DialogTitle>
-            <DialogDescription>
-              This will freeze the baseline. After locking, line items become read-only and all cost changes must go through a Change Order (CO) with approval.
-              <br /><br />
-              <strong>This action can be undone</strong> by clicking "Unlock" in the metadata bar.
+            <DialogDescription className="space-y-2 text-xs leading-relaxed pt-2">
+              <p>
+                An approved estimate converts into the official project budget and moves from the <strong>Working Estimates</strong> section to the <strong>Approved Budgets</strong> section.
+              </p>
+              <p>
+                The baseline is locked at the moment of approval. Direct line editing will be disabled, and all subsequent cost or scope adjustments must go through a <strong>Change Order</strong>.
+              </p>
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <DialogFooter className="gap-2 sm:gap-0 mt-2">
+            <Button variant="outline" size="sm" onClick={() => setConfirmOpen(false)}>Cancel</Button>
             <Button
-              onClick={() => { lock.mutate(); setConfirmOpen(false); toast.success("Budget locked. All future changes require a Change Order."); }}
+              size="sm"
+              onClick={() => {
+                lock.mutate(undefined, {
+                  onSuccess: () => {
+                    qc.invalidateQueries({ queryKey: ["estimates"] });
+                    qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
+                    toast.success("Estimate approved and converted to locked Budget baseline.");
+                  },
+                });
+                setConfirmOpen(false);
+              }}
               disabled={lock.isPending}
-              className="gap-2"
+              className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
             >
-              <Lock className="size-4" />
-              {lock.isPending ? "Locking…" : "Lock Budget"}
+              <Lock className="size-3.5" />
+              {lock.isPending ? "Approving…" : "Approve & Convert"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -32,9 +32,11 @@ export interface ChangeOrder {
 
 export interface EstimateLockState {
   is_locked: boolean;
+  is_budget?: boolean;
   locked_at?: string | null;
   locked_by?: string | null;
   locked_by_name?: string | null;
+  approval_source?: "internal" | "client";
 }
 
 // ─── Storage helpers (app_settings as KV store) ───────────────────────────────
@@ -102,11 +104,20 @@ export const lockEstimate = createServerFn({ method: "POST" })
     } catch {}
     const state: EstimateLockState = {
       is_locked: true,
+      is_budget: true,
       locked_at: new Date().toISOString(),
       locked_by: userId,
       locked_by_name: userName,
+      approval_source: "internal",
     };
     await writeLock(data.estimateId, state);
+    // Mark estimate as approved in Supabase
+    try {
+      await (supabaseAdmin as any)
+        .from("estimates")
+        .update({ status: "approved" })
+        .eq("id", data.estimateId);
+    } catch {}
     return { success: true, lock: state };
   });
 
@@ -114,8 +125,14 @@ export const unlockEstimate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { estimateId: string }) => data)
   .handler(async ({ data }) => {
-    const state: EstimateLockState = { is_locked: false };
+    const state: EstimateLockState = { is_locked: false, is_budget: false };
     await writeLock(data.estimateId, state);
+    try {
+      await (supabaseAdmin as any)
+        .from("estimates")
+        .update({ status: "draft" })
+        .eq("id", data.estimateId);
+    } catch {}
     return { success: true };
   });
 
