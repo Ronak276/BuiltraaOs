@@ -55,8 +55,14 @@ export type ReportRow = {
   status?: CostStatus | DrawStatus | null;
   /** Drill-through: where this figure lives in the product. */
   href?: string | null;
-  /** Extra classification used by filters (category / vendor / cost code). */
-  tags?: { category?: string | null; vendor?: string | null; costCode?: string | null };
+  /** Extra classification used by filters (category / vendor / cost code / project / date). */
+  tags?: {
+    category?: string | null;
+    vendor?: string | null;
+    costCode?: string | null;
+    project?: string | null;
+    date?: string | null;
+  };
 };
 
 export type ReportSection = {
@@ -83,6 +89,10 @@ export type FinanceReport = {
   sections: ReportSection[];
   /** Empty-state message shown instead of the body when there is nothing yet. */
   emptyMessage?: string;
+  /** Optional date range metadata */
+  dateRange?: { start: string; end: string };
+  /** Optional project id if project-scoped */
+  projectId?: string | null;
 };
 
 export const usd = (n: number | null | undefined) => {

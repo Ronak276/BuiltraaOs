@@ -17,7 +17,7 @@ import {
 } from "@/hooks/use-finance";
 import { usePermissions } from "@/hooks/use-permissions";
 import { SCOPE_LABEL, usd, type FinanceReport, type FinanceScope } from "@/lib/finance/types";
-import { buildCashFlowReport, CADENCE_LABEL, type Cadence } from "@/lib/finance/cash-flow";
+import { buildCashFlowReport, buildPortfolioCashFlowReport, CADENCE_LABEL, type Cadence } from "@/lib/finance/cash-flow";
 import { buildCostStatement, buildRolledStatement } from "@/lib/finance/cost-statement";
 import { buildCustomReport, type ReportParams } from "@/lib/finance/custom-report";
 import { ReportView } from "@/components/finance/report-view";
@@ -81,9 +81,33 @@ function FinancePage() {
     setLastTemplate({ template, params });
   };
 
-  const runCashFlow = (cadence: Cadence) => {
-    if (!f) return;
-    run(buildCashFlowReport(f, { cadence, companyName }), "cash-flow", { cadence });
+  const runCashFlow = (cadence: Cadence = "monthly", dateRange?: { start?: string; end?: string }) => {
+    if (scope === "project") {
+      if (!f) return toast.error("Pick a project to run cash flow");
+      run(
+        buildCashFlowReport(f, {
+          cadence,
+          startDate: dateRange?.start,
+          endDate: dateRange?.end,
+          companyName,
+        }),
+        "cash-flow",
+        { cadence, ...dateRange },
+      );
+      return;
+    }
+    const list = allFinance.data ?? [];
+    if (!list.length) return toast.error("No project data to report on yet");
+    run(
+      buildPortfolioCashFlowReport(list, {
+        cadence,
+        startDate: dateRange?.start,
+        endDate: dateRange?.end,
+        companyName,
+      }),
+      "cash-flow",
+      { cadence, ...dateRange },
+    );
   };
 
   const runCostStatement = () => {
@@ -118,7 +142,8 @@ function FinancePage() {
         setProject(r.deal_id);
         return toast.message("Loading that project — tap Run again once it's ready.");
       }
-      return runCashFlow(((r.params.cadence as Cadence) ?? "biweekly") as Cadence);
+      const range = r.params.start && r.params.end ? { start: String(r.params.start), end: String(r.params.end) } : undefined;
+      return runCashFlow(((r.params.cadence as Cadence) ?? "biweekly") as Cadence, range);
     }
     return runCostStatement();
   };
@@ -129,25 +154,34 @@ function FinancePage() {
     () => [
       {
         key: "cash-flow-biweekly",
-        name: "Cash Flow Report — Bi-weekly",
+        name: scope === "project" ? "Cash Flow Report — Bi-weekly" : "Portfolio Cash Flow — Bi-weekly",
         desc: "Previous two weeks of spend against the next two weeks of committed work.",
         cadence: "Bi-weekly" as const,
-        projectOnly: true,
+        projectOnly: false,
         needsFunding: false,
         run: () => runCashFlow("biweekly"),
       },
       {
         key: "cash-flow-monthly",
-        name: "Cash Flow Report — Monthly",
+        name: scope === "project" ? "Cash Flow Report — Monthly" : "Portfolio Cash Flow — Monthly",
         desc: "Previous four weeks of spend against the next four weeks of committed work.",
         cadence: "Monthly" as const,
-        projectOnly: true,
+        projectOnly: false,
         needsFunding: false,
         run: () => runCashFlow("monthly"),
       },
       {
+        key: "cash-flow-quarterly",
+        name: scope === "project" ? "Cash Flow Report — 90-Day Outlook" : "Portfolio Cash Flow — 90-Day Outlook",
+        desc: "90-day forward projection of loan draws and scheduled vendor commitments.",
+        cadence: "90-Day Outlook" as const,
+        projectOnly: false,
+        needsFunding: false,
+        run: () => runCashFlow("quarterly"),
+      },
+      {
         key: "cost-statement",
-        name: "Project Cost Statement",
+        name: scope === "project" ? "Project Cost Statement" : scope === "company" ? "Company Cost Statement" : "Portfolio Cost Statement",
         desc: "Baseline budget against cost to date, cost to complete and projected final, by category.",
         cadence: "Monthly" as const,
         projectOnly: false,
@@ -216,6 +250,12 @@ function FinancePage() {
           report={report}
           branding={branding.data ?? null}
           onBack={() => setReport(null)}
+          onDateRangeChange={(range) => {
+            if (lastTemplate.template === "cash-flow") {
+              const cadence = (lastTemplate.params.cadence as Cadence) ?? "monthly";
+              runCashFlow(cadence, range);
+            }
+          }}
           onSave={(name) =>
             saveReport.mutate(
               {

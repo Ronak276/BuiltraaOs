@@ -1355,35 +1355,35 @@ function DealDetail() {
           {/* RIGHT TABS */}
           <main className="min-w-0 flex-1">
             <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="w-full min-w-0">
-              <TabsList className="flex flex-wrap justify-start bg-card border border-border rounded-xl p-1 h-auto">
-                <TabsTrigger value="roadmap" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+              <TabsList className="flex flex-wrap justify-start bg-card border border-border rounded-xl p-1 h-auto gap-1">
+                <TabsTrigger value="roadmap" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ListChecks className="size-3.5" /> Roadmap
                 </TabsTrigger>
-                <TabsTrigger value="estimate" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="estimate" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <Calculator className="size-3.5" /> Estimate
                 </TabsTrigger>
-                <TabsTrigger value="schedule" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="schedule" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <CalendarRange className="size-3.5" /> Project Schedule
                 </TabsTrigger>
-                <TabsTrigger value="underwriting" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="underwriting" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <TrendingUp className="size-3.5" /> Underwriting
                 </TabsTrigger>
-                <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="financials" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <BarChart3 className="size-3.5" /> Project P&amp;L
                 </TabsTrigger>
-                <TabsTrigger value="finance" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="finance" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <CircleDollarSign className="size-3.5" /> Finance
                 </TabsTrigger>
-                <TabsTrigger value="services" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="services" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ShoppingBag className="size-3.5" /> Services & Orders
                 </TabsTrigger>
-                <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <FolderOpen className="size-3.5" /> Documents
                 </TabsTrigger>
-                <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ActivityIcon className="size-3.5" /> Activity
                 </TabsTrigger>
-                <TabsTrigger value="daily-logs" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="daily-logs" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ClipboardList className="size-3.5" /> Daily Logs
                 </TabsTrigger>
               </TabsList>
@@ -1690,14 +1690,14 @@ function DealDetail() {
         {isHomeowner && (
           <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
             <Tabs defaultValue="documents" className="w-full">
-              <TabsList className="bg-background border border-border rounded-xl p-1 h-auto">
-                <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+              <TabsList className="bg-background border border-border rounded-xl p-1 h-auto gap-1">
+                <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <FolderOpen className="size-3.5" /> Documents
                 </TabsTrigger>
-                <TabsTrigger value="orders" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="orders" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ShoppingBag className="size-3.5" /> Orders
                 </TabsTrigger>
-                <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-4 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5">
+                <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ActivityIcon className="size-3.5" /> Activity
                 </TabsTrigger>
               </TabsList>

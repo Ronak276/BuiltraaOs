@@ -47,15 +47,7 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
     if (owned?.id) return owned;
   }
 
-  const { data: ownedList } = await (supabaseAdmin as any)
-    .from("companies")
-    .select("id, name, owner_id")
-    .eq("owner_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(1);
-
-  if (ownedList?.[0]?.id) return ownedList[0];
-
+  // 1. Check active company memberships for current user (team member takes priority)
   const { data: memberRows } = await (supabaseAdmin as any)
     .from("company_members")
     .select("company_id")
@@ -71,6 +63,16 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
       .maybeSingle();
     if (memberComp?.id) return memberComp;
   }
+
+  // 2. Check companies owned by current user
+  const { data: ownedList } = await (supabaseAdmin as any)
+    .from("companies")
+    .select("id, name, owner_id")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  if (ownedList?.[0]?.id) return ownedList[0];
 
   // 3. Auto-initialize user's own company so they never see or leak another company's data
   const { data: userProfile } = await (supabaseAdmin as any)

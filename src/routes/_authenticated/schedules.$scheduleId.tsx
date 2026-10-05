@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import {
   List as ListIcon, GanttChart, CalendarDays, CalendarRange, FileDown,
   LayoutTemplate, Search, ChevronLeft, ChevronRight, Filter, X,
-  FileSpreadsheet, Mail, UploadCloud,
+  FileSpreadsheet, Mail, UploadCloud, Pencil,
 } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -139,21 +139,77 @@ function SchedulePage() {
 
   // Property/deal context so Foreman knows which schedule is on screen.
   const { data: contextLabel } = useQuery({
-    queryKey: ["schedule_context", scheduleId, schedule?.deal_id, schedule?.project_id],
+    queryKey: ["schedule_context", scheduleId, schedule?.deal_id, schedule?.project_id, schedule?.estimate_id],
     enabled: !!schedule,
     queryFn: async () => {
-      if (schedule?.deal_id) {
+      let dealId = schedule?.deal_id;
+      let projectId = schedule?.project_id;
+      if (!dealId && !projectId && schedule?.estimate_id) {
+        const { data: est } = await supabase
+          .from("estimates")
+          .select("deal_id, project_id, name")
+          .eq("id", schedule.estimate_id)
+          .maybeSingle();
+        if (est) {
+          dealId = est.deal_id;
+          projectId = est.project_id;
+          if (!dealId && !projectId && est.name) return est.name;
+        }
+      }
+      if (dealId) {
         const { data } = await supabase
-          .from("deals").select("address, city, state").eq("id", schedule.deal_id).maybeSingle();
+          .from("deals").select("address, city, state").eq("id", dealId).maybeSingle();
         if (data) return [data.address, data.city, data.state].filter(Boolean).join(", ");
       }
-      if (schedule?.project_id) {
-        const { data } = await supabase.from("projects").select("name").eq("id", schedule.project_id).maybeSingle();
+      if (projectId) {
+        const { data } = await supabase.from("projects").select("name").eq("id", projectId).maybeSingle();
         if (data?.name) return data.name;
       }
-      return schedule?.title ?? "";
+      return "";
     },
   });
+
+  // ---------- Editable schedule title ----------
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  const displayTitle = useMemo(() => {
+    const raw = schedule?.title?.trim();
+    if (raw && raw !== "Construction Schedule" && raw !== "Schedule") {
+      return raw;
+    }
+    return contextLabel || raw || "Construction Schedule";
+  }, [schedule?.title, contextLabel]);
+
+  const startEditingTitle = () => {
+    setTitleDraft(displayTitle);
+    setEditingTitle(true);
+    setTimeout(() => {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    }, 50);
+  };
+
+  const commitTitle = async () => {
+    const trimmed = titleDraft.trim();
+    if (trimmed && trimmed !== schedule?.title) {
+      const { error } = await supabase
+        .from("schedules")
+        .update({ title: trimmed })
+        .eq("id", scheduleId);
+      if (!error) {
+        toast.success("Schedule renamed");
+        qc.invalidateQueries({ queryKey: ["schedule", scheduleId] });
+        qc.invalidateQueries({ queryKey: ["schedules-index"] });
+        qc.invalidateQueries({ queryKey: ["schedule_by_estimate"] });
+        qc.invalidateQueries({ queryKey: ["attached-schedules"] });
+      } else {
+        toast.error("Failed to rename schedule");
+      }
+    }
+    setEditingTitle(false);
+  };
 
   // Model context for Rule 4 (Model scope mismatch)
   const { data: modelContext } = useQuery<ProjectModelContext | null>({
@@ -236,8 +292,8 @@ function SchedulePage() {
 
   useProvidePageContext(
     schedule
-      ? `The user is viewing the build schedule "${schedule.title}"${
-          contextLabel ? ` for the property ${contextLabel}` : ""
+      ? `The user is viewing the build schedule "${displayTitle}"${
+          contextLabel && contextLabel !== displayTitle ? ` for the property ${contextLabel}` : ""
         } (schedule_id=${scheduleId}${schedule.deal_id ? `, deal_id=${schedule.deal_id}` : ""}). ` +
         `It has ${tasks.length} tasks. Assume any schedule or task question refers to this schedule — do not ask which property.`
       : null,
@@ -418,13 +474,39 @@ function SchedulePage() {
 
   return (
     <>
-      <TopBar title={schedule.title} />
+      <TopBar
+        title={
+          editingTitle ? (
+            <input
+              ref={titleInputRef}
+              type="text"
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => void commitTitle()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void commitTitle();
+                if (e.key === "Escape") setEditingTitle(false);
+              }}
+              className="bg-transparent border-b border-primary text-foreground font-display font-bold text-base sm:text-lg focus:outline-none w-full max-w-lg"
+            />
+          ) : (
+            <span
+              className="inline-flex items-center gap-2 group cursor-pointer"
+              onClick={startEditingTitle}
+              title="Click to rename schedule"
+            >
+              <span>{displayTitle}</span>
+              <Pencil className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+            </span>
+          )
+        }
+      />
       <div className="p-4 sm:p-8 max-w-[1700px] space-y-5">
         {/* header row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs font-mono uppercase text-muted-foreground">
             Start {fmtDate(schedule.start_date)} · {tasks.length} tasks
-            {contextLabel ? ` · ${contextLabel}` : ""}
+            {contextLabel && contextLabel !== displayTitle ? ` · ${contextLabel}` : ""}
             {schedule.estimate_id && (
               <>
                 {" · "}
@@ -477,7 +559,11 @@ function SchedulePage() {
               type="button"
               onClick={async (e) => {
                 e.preventDefault();
-                await exportScheduleToPdf({ schedule, tasks: filtered, address: contextLabel || schedule.title });
+                await exportScheduleToPdf({
+                  schedule: { ...schedule, title: displayTitle },
+                  tasks: filtered,
+                  address: contextLabel || displayTitle,
+                });
                 toast.success("Schedule PDF exported");
               }}
               className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
@@ -490,7 +576,11 @@ function SchedulePage() {
               type="button"
               onClick={(e) => {
                 e.preventDefault();
-                exportScheduleToExcel({ schedule, tasks: filtered, address: contextLabel || schedule.title });
+                exportScheduleToExcel({
+                  schedule: { ...schedule, title: displayTitle },
+                  tasks: filtered,
+                  address: contextLabel || displayTitle,
+                });
                 toast.success("Schedule Excel exported");
               }}
               className="inline-flex items-center gap-1.5 border border-border rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-muted/20"
@@ -817,14 +907,14 @@ function SchedulePage() {
       <EmailReportDialog
         open={scheduleEmailOpen}
         onOpenChange={setScheduleEmailOpen}
-        reportTitle={`Master Schedule — ${contextLabel || schedule.title || "Project"}`}
+        reportTitle={`Master Schedule — ${displayTitle || "Project"}`}
         companyName="BuildOS"
         onGenerateAttachments={async (formats) => {
           const atts: ReportAttachment[] = [];
           const opts = {
-            schedule,
+            schedule: { ...schedule, title: displayTitle },
             tasks: filtered,
-            address: contextLabel || schedule.title,
+            address: contextLabel || displayTitle,
           };
           if (formats.includes("pdf")) {
             const { base64, filename } = await generateSchedulePdf(opts);

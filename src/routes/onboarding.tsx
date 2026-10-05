@@ -54,7 +54,22 @@ function OnboardingPage() {
     (async () => {
       const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
       if (!data) return;
-      if (data.onboarding_completed) {
+
+      // Active team members bypass onboarding wizard automatically
+      const { data: member } = await supabase
+        .from("company_members")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .maybeSingle();
+
+      if (data.onboarding_completed || member) {
+        if (!data.onboarding_completed) {
+          await supabase
+            .from("profiles")
+            .update({ onboarding_completed: true, role_confirmed: true })
+            .eq("id", user.id);
+        }
         navigate({ to: "/dashboard" });
         return;
       }

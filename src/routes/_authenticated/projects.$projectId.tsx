@@ -125,9 +125,9 @@ function ComingSoon({ title, blurb }: { title: string; blurb?: string }) {
 
 function SectionHeader({ title, right }: { title: string; right?: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between border-b border-border pb-3 mb-4">
-      <h3 className="font-display font-bold text-sm uppercase tracking-widest">{title}</h3>
-      {right}
+    <div className="flex items-center justify-between border-b border-border pb-3 mb-4 min-h-[36px]">
+      <h3 className="font-display font-bold text-sm uppercase tracking-wider leading-none text-foreground">{title}</h3>
+      {right && <div className="inline-flex items-center leading-none">{right}</div>}
     </div>
   );
 }
@@ -169,9 +169,9 @@ function ProjectDailyLogs({ projectId, projectName }: { projectId: string; proje
 
 function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div>
-      <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">{label}</div>
-      <div className="text-sm font-medium mt-0.5">{value}</div>
+    <div className="space-y-1">
+      <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground leading-none">{label}</div>
+      <div className="text-sm font-medium leading-tight text-foreground">{value}</div>
     </div>
   );
 }
@@ -696,7 +696,7 @@ function SectionA({
                   ))}
                 </SelectContent>
               </Select>
-              <Badge variant="outline" className={`uppercase tracking-widest text-[10px] ${statusBadgeClass(project.status)}`}>
+              <Badge variant="outline" className={`uppercase tracking-widest text-[10px] h-8 px-2.5 inline-flex items-center leading-none font-semibold ${statusBadgeClass(project.status)}`}>
                 {project.status ?? "Active"}
               </Badge>
             </div>

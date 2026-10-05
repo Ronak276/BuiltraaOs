@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { USDateInput } from "@/components/ui/us-date-input";
 import type { DealFinance, DrawRow, LoanRow } from "@/lib/finance/deal-facts";
 import { DRAW_STATUS_LABEL, shortDate, usd } from "@/lib/finance/types";
 
@@ -372,11 +373,19 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
             </div>
             <div className="space-y-1.5">
               <Label>Date expected</Label>
-              <Input type="date" value={(d.date_expected ?? "").slice(0, 10)} onChange={(e) => setDraws(draws.map((x, j) => (j === i ? { ...x, date_expected: e.target.value } : x)))} />
+              <USDateInput
+                value={d.date_expected}
+                onChange={(val) => setDraws(draws.map((x, j) => (j === i ? { ...x, date_expected: val } : x)))}
+                placeholder="MM/DD/YYYY"
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Date funded</Label>
-              <Input type="date" value={(d.date_funded ?? "").slice(0, 10)} onChange={(e) => setDraws(draws.map((x, j) => (j === i ? { ...x, date_funded: e.target.value } : x)))} />
+              <USDateInput
+                value={d.date_funded}
+                onChange={(val) => setDraws(draws.map((x, j) => (j === i ? { ...x, date_funded: val } : x)))}
+                placeholder="MM/DD/YYYY"
+              />
             </div>
             <div className="sm:col-span-4 flex items-center justify-between">
               <span className="text-xs text-muted-foreground">

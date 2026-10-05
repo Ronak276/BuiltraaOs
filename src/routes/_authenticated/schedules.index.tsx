@@ -221,7 +221,9 @@ function SchedulesIndex() {
                   >
                     <div className="flex items-start justify-between gap-3 mb-3 pr-8">
                       <h3 className="font-display font-bold text-base leading-tight truncate">
-                        {s.title}
+                        {s.title && s.title !== "Construction Schedule" && s.title !== "Schedule"
+                          ? s.title
+                          : (s.project?.name || s.title || "Construction Schedule")}
                       </h3>
                       <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded border border-primary/20 bg-primary/10 text-primary whitespace-nowrap">
                         {isConstruction ? (

@@ -282,6 +282,19 @@ export const generateConstructionSchedule = createServerFn({ method: "POST" })
       .eq("id", data.estimateId)
       .single();
     if (estErr || !estimate) throw new Error(estErr?.message ?? "Estimate not found");
+
+    let dealAddress: string | null = null;
+    if (estimate.deal_id) {
+      const { data: deal } = await supabase
+        .from("deals")
+        .select("address, city, state")
+        .eq("id", estimate.deal_id)
+        .maybeSingle();
+      if (deal?.address) {
+        dealAddress = [deal.address, deal.city, deal.state].filter(Boolean).join(", ");
+      }
+    }
+
     const params = (estimate.params ?? {}) as Record<string, unknown>;
     const totalSf = params.total_sf ?? params.totalSf ?? "unknown";
     const region = params.region ?? "unknown";
@@ -373,7 +386,7 @@ Emit the full phased schedule now via emit_schedule. Keep task names short (<= 6
       .from("schedules")
       .insert({
         owner_id: userId,
-        title: data.title ?? `${estimate.name} — Construction Schedule`,
+        title: data.title?.trim() || dealAddress || (estimate.name ? `${estimate.name} — Construction Schedule` : "Construction Schedule"),
         estimate_id: data.estimateId,
         deal_id: estimate.deal_id ?? null,
         project_id: estimate.project_id ?? null,
@@ -790,7 +803,8 @@ Requirements:
     const scheduled = computeTaskDates(tasks, data.startDate);
     const title =
       data.title?.trim() ||
-      (data.address ? `${data.address} — Construction Schedule` : "Construction Schedule");
+      data.address?.trim() ||
+      "Construction Schedule";
 
     const scheduleId = await persistSchedule(
       supabase as unknown as AnySupabase,

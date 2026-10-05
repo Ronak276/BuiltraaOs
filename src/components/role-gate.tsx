@@ -26,6 +26,40 @@ export function RoleGate() {
     queryFn: async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return null;
+
+      // Active team members inherit their role from their company invitation
+      const { data: membership } = await supabase
+        .from("company_members")
+        .select("id, role, permissions")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .maybeSingle();
+
+      if (membership) {
+        const rawRole = ((membership.permissions as any)?._industry_role || membership.role || "member").toLowerCase();
+        const mappedUserRole: UserRole = rawRole === "owner" ? "homeowner" : "pro";
+        const mappedUserType =
+          rawRole === "gc"
+            ? "builder_gc"
+            : rawRole === "capital"
+            ? "investor"
+            : rawRole === "owner"
+            ? "landowner"
+            : "developer";
+
+        await supabase
+          .from("profiles")
+          .update({
+            role_confirmed: true,
+            onboarding_completed: true,
+            user_role: mappedUserRole,
+            user_type: mappedUserType,
+          })
+          .eq("id", user.id);
+
+        return { role_confirmed: true };
+      }
+
       const { data } = await supabase
         .from("profiles")
         .select("role_confirmed")

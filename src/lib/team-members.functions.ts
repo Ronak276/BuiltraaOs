@@ -50,17 +50,7 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
     }
   }
 
-  // 1. Check companies owned by current user
-  const { data: ownedList } = await (supabaseAdmin as any)
-    .from("companies")
-    .select("id, name, owner_id")
-    .eq("owner_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(1);
-
-  if (ownedList?.[0]?.id) return ownedList[0];
-
-  // 2. Check active company memberships for current user
+  // 1. Check active company memberships for current user (team member takes priority)
   const { data: memberRows } = await (supabaseAdmin as any)
     .from("company_members")
     .select("company_id")
@@ -76,6 +66,16 @@ async function resolveCompanyForUser(userId: string, requestedCompanyId?: string
       .maybeSingle();
     if (memberComp?.id) return memberComp;
   }
+
+  // 2. Check companies owned by current user
+  const { data: ownedList } = await (supabaseAdmin as any)
+    .from("companies")
+    .select("id, name, owner_id")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  if (ownedList?.[0]?.id) return ownedList[0];
 
   // 3. Auto-initialize user's own company so they NEVER see or leak another company's data
   const { data: userProfile } = await (supabaseAdmin as any)
@@ -832,13 +832,28 @@ export const acceptTeamInvite = createServerFn({ method: "POST" })
     const { error: uErr } = await uQuery;
     if (uErr) throw new Error(uErr.message);
 
-    // Update profile onboarding status
+    // Derive platform user role & type from the invited role so RoleGate is completely bypassed
+    const effectiveIndustryRole = (curMember?.permissions?._industry_role || details.role || "member").toLowerCase();
+    const mappedUserRole = effectiveIndustryRole === "owner" ? "homeowner" : "pro";
+    const mappedUserType =
+      effectiveIndustryRole === "gc"
+        ? "builder_gc"
+        : effectiveIndustryRole === "capital"
+        ? "investor"
+        : effectiveIndustryRole === "owner"
+        ? "landowner"
+        : "developer";
+
+    // Update profile onboarding status and mark role confirmed
     try {
       await (supabaseAdmin as any)
         .from("profiles")
         .update({
           company: details.companyName,
           onboarding_completed: true,
+          role_confirmed: true,
+          user_role: mappedUserRole,
+          user_type: mappedUserType,
           full_name: data.fullName || undefined,
           display_name: data.fullName || undefined,
         })

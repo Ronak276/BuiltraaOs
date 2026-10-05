@@ -232,7 +232,7 @@ export function TaskPanel({
           <div className="flex items-center gap-2 mb-2">
             <span
               className={cn(
-                "text-[10px] font-mono uppercase border rounded px-1.5 py-0.5",
+                "text-[10px] font-mono uppercase border rounded px-2 py-0.5 inline-flex items-center leading-none font-semibold",
                 TASK_TYPE_META[t.task_type]?.chipClass,
               )}
             >
@@ -241,7 +241,7 @@ export function TaskPanel({
             {variance != null && (
               <span
                 className={cn(
-                  "text-[10px] font-mono uppercase border rounded px-1.5 py-0.5",
+                  "text-[10px] font-mono uppercase border rounded px-2 py-0.5 inline-flex items-center leading-none font-semibold",
                   variance > 0
                     ? "border-red-500/40 bg-red-500/10 text-red-500"
                     : variance < 0
@@ -253,24 +253,24 @@ export function TaskPanel({
               </span>
             )}
             {activeIssues.length > 0 && (
-              <span className="text-[10px] font-mono uppercase border rounded px-1.5 py-0.5 border-amber-500/40 bg-amber-500/10 text-amber-500 flex items-center gap-1">
+              <span className="text-[10px] font-mono uppercase border rounded px-2 py-0.5 border-amber-500/40 bg-amber-500/10 text-amber-500 inline-flex items-center gap-1 leading-none font-semibold">
                 <AlertTriangle className="size-3" />
                 {activeIssues.length} rule {activeIssues.length === 1 ? "flag" : "flags"}
               </span>
             )}
             <button
               onClick={() => { onDelete(t.id); onClose(); }}
-              className="ml-auto text-muted-foreground hover:text-destructive"
+              className="ml-auto text-muted-foreground hover:text-destructive transition-colors p-1"
               aria-label="Delete task"
             >
               <Trash2 className="size-4" />
             </button>
           </div>
-          <Input
+          <input
             key={`name-${t.id}`}
             defaultValue={t.name}
             onBlur={(e) => e.currentTarget.value !== t.name && onPatch(t.id, { name: e.currentTarget.value })}
-            className="h-10 text-base font-display font-bold border-transparent hover:border-border focus:border-border px-0 focus:px-3"
+            className="w-full text-base font-display font-bold text-foreground bg-transparent border-b border-transparent hover:border-border focus:border-primary focus:outline-none py-1.5 transition-colors"
           />
         </div>
 

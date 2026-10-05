@@ -797,6 +797,7 @@ CREATE TABLE IF NOT EXISTS public.funding_draws (
   owner_id uuid NOT NULL DEFAULT auth.uid(),
   funding_id uuid NOT NULL REFERENCES public.project_funding(id) ON DELETE CASCADE,
   loan_id uuid REFERENCES public.funding_loans(id) ON DELETE SET NULL,
+  schedule_task_id uuid REFERENCES public.schedule_tasks(id) ON DELETE SET NULL,
   draw_number integer NOT NULL DEFAULT 1,
   description text,
   trigger_label text,
@@ -898,6 +899,10 @@ CREATE INDEX IF NOT EXISTS funding_loans_funding_idx ON public.funding_loans (fu
 CREATE INDEX IF NOT EXISTS funding_draws_funding_idx ON public.funding_draws (funding_id);
 CREATE INDEX IF NOT EXISTS finance_saved_reports_owner_idx ON public.finance_saved_reports (owner_id);
 
+ALTER TABLE public.funding_draws
+  ADD COLUMN IF NOT EXISTS schedule_task_id uuid REFERENCES public.schedule_tasks(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS funding_draws_schedule_task_idx ON public.funding_draws (schedule_task_id);
+
 
 -- ---------------------------------------------------------------------
 -- COMPANY CONTACTS TABLE
@@ -961,10 +966,103 @@ DROP POLICY IF EXISTS "Owner manages deal checklist" ON public.deal_checklist_it
 DROP POLICY IF EXISTS "Owners manage deal checklist" ON public.deal_checklist_items;
 DROP POLICY IF EXISTS "Users manage deal checklist" ON public.deal_checklist_items;
 DROP POLICY IF EXISTS "Authenticated users manage deal checklist" ON public.deal_checklist_items;
-CREATE POLICY "Authenticated users manage deal checklist"
+DROP POLICY IF EXISTS "Company users manage deal checklist" ON public.deal_checklist_items;
+DROP POLICY IF EXISTS "Workspace manages deal checklist" ON public.deal_checklist_items;
+CREATE POLICY "Workspace manages deal checklist"
   ON public.deal_checklist_items
   FOR ALL
   TO authenticated
   USING (true)
   WITH CHECK (true);
+
+-- ---------------------------------------------------------------------
+-- SHARED COMPANY WORKSPACE POLICIES (Deals, Projects, Estimates, Schedules, Tasks)
+-- ---------------------------------------------------------------------
+ALTER TABLE public.deals ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own deals" ON public.deals;
+DROP POLICY IF EXISTS "Owners manage deals" ON public.deals;
+DROP POLICY IF EXISTS "Company users manage deals" ON public.deals;
+DROP POLICY IF EXISTS "Workspace manages deals" ON public.deals;
+CREATE POLICY "Workspace manages deals"
+  ON public.deals FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
+ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own projects" ON public.projects;
+DROP POLICY IF EXISTS "Owners manage projects" ON public.projects;
+DROP POLICY IF EXISTS "Company users manage projects" ON public.projects;
+DROP POLICY IF EXISTS "Workspace manages projects" ON public.projects;
+CREATE POLICY "Workspace manages projects"
+  ON public.projects FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
+ALTER TABLE public.estimates ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own estimates" ON public.estimates;
+DROP POLICY IF EXISTS "Owners manage estimates" ON public.estimates;
+DROP POLICY IF EXISTS "Company users manage estimates" ON public.estimates;
+DROP POLICY IF EXISTS "Workspace manages estimates" ON public.estimates;
+CREATE POLICY "Workspace manages estimates"
+  ON public.estimates FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
+ALTER TABLE public.estimate_items ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own estimate items" ON public.estimate_items;
+DROP POLICY IF EXISTS "Company users manage estimate items" ON public.estimate_items;
+DROP POLICY IF EXISTS "Workspace manages estimate items" ON public.estimate_items;
+CREATE POLICY "Workspace manages estimate items"
+  ON public.estimate_items FOR ALL TO authenticated
+  USING (
+    estimate_id IN (
+      SELECT id FROM public.estimates 
+      WHERE owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid()))
+    )
+  )
+  WITH CHECK (
+    estimate_id IN (
+      SELECT id FROM public.estimates 
+      WHERE owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid()))
+    )
+  );
+
+ALTER TABLE public.schedules ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own schedules" ON public.schedules;
+DROP POLICY IF EXISTS "Owners manage schedules" ON public.schedules;
+DROP POLICY IF EXISTS "Company users manage schedules" ON public.schedules;
+DROP POLICY IF EXISTS "Workspace manages schedules" ON public.schedules;
+CREATE POLICY "Workspace manages schedules"
+  ON public.schedules FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
+ALTER TABLE public.schedule_tasks ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own schedule tasks" ON public.schedule_tasks;
+DROP POLICY IF EXISTS "Company users manage schedule tasks" ON public.schedule_tasks;
+DROP POLICY IF EXISTS "Workspace manages schedule tasks" ON public.schedule_tasks;
+CREATE POLICY "Workspace manages schedule tasks"
+  ON public.schedule_tasks FOR ALL TO authenticated
+  USING (
+    schedule_id IN (
+      SELECT id FROM public.schedules 
+      WHERE owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid()))
+    )
+  )
+  WITH CHECK (
+    schedule_id IN (
+      SELECT id FROM public.schedules 
+      WHERE owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid()))
+    )
+  );
+
+ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own tasks" ON public.tasks;
+DROP POLICY IF EXISTS "Company users manage tasks" ON public.tasks;
+DROP POLICY IF EXISTS "Workspace manages tasks" ON public.tasks;
+CREATE POLICY "Workspace manages tasks"
+  ON public.tasks FOR ALL TO authenticated
+  USING (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())))
+  WITH CHECK (owner_id = auth.uid() OR owner_id IN (SELECT public.workspace_user_ids(auth.uid())));
+
 

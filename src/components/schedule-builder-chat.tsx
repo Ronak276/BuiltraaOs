@@ -397,7 +397,7 @@ export function ScheduleBuilderChat({
             dataBase64,
           })),
           existingDocumentIds: existingDocIds,
-          title: address ? `${address} — Construction Schedule` : undefined,
+          title: address ? address.trim() : undefined,
         },
       });
       setNewScheduleId(res.scheduleId);

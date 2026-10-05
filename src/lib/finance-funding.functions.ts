@@ -124,6 +124,7 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         funding_id: funding.id,
         owner_id: userId,
         loan_id: data.mode === "loan" ? draw.loanId ?? retainedLoanIds[0] ?? null : null,
+        schedule_task_id: scheduleTaskId,
         draw_number: draw.drawNumber,
         description: draw.description ?? null,
         trigger_label: draw.triggerLabel ?? null,
@@ -151,12 +152,16 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         description: draw.note || draw.description || "Scheduled draw",
       });
     }
-    const existingDraws = await db.from("funding_draws").select("id").eq("funding_id", funding.id);
+    const existingDraws = await db.from("funding_draws").select("id, schedule_task_id").eq("funding_id", funding.id);
     if (existingDraws.error) throw new Error(existingDraws.error.message);
     const removedDraws = (existingDraws.data ?? []).filter((row) => !retainedDrawIds.includes(row.id));
     if (removedDraws.length) {
       const { error } = await db.from("funding_draws").delete().in("id", removedDraws.map((row) => row.id));
       if (error) throw new Error(error.message);
+      const taskIds = removedDraws.map((row: any) => row.schedule_task_id).filter((id): id is string => !!id);
+      if (taskIds.length && data.scheduleId) {
+        await db.from("schedule_tasks").delete().in("id", taskIds);
+      }
     }
 
     if (data.estimateId) {
@@ -232,6 +237,7 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
         const payload = {
           funding_id: finance.data.id,
           owner_id: userId,
+          schedule_task_id: taskIds[index] ?? null,
           draw_number: index + 1,
           description: `Draw Request #${index + 1} — ${draw.phase}`,
           trigger_label: draw.phase,
