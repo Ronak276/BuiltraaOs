@@ -98,9 +98,16 @@ interface BuildSheetProps {
     budget_by_category?: Record<string, number> | null;
   };
   projectId: string;
+  canViewVendorPricing?: boolean;
+  canViewMargins?: boolean;
 }
 
-export function BuildSheet({ project, projectId }: BuildSheetProps) {
+export function BuildSheet({
+  project,
+  projectId,
+  canViewVendorPricing = true,
+  canViewMargins = true,
+}: BuildSheetProps) {
   const qc = useQueryClient();
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({
     CON: true,
@@ -644,10 +651,21 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
         {/* Gross Margin */}
         <div className="bg-muted/20 border border-border rounded-2xl p-4 flex flex-col justify-between">
           <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Gross Margin</span>
-          <div className={`text-xl font-bold font-mono mt-1 ${grossMarginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>
-            {fmtMoney(grossMargin)} <span className="text-xs">({fmtPct(grossMarginPct)})</span>
-          </div>
-          <span className="text-[10px] text-muted-foreground mt-1">Target: 18–25%</span>
+          {canViewMargins ? (
+            <>
+              <div className={`text-xl font-bold font-mono mt-1 ${grossMarginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>
+                {fmtMoney(grossMargin)} <span className="text-xs">({fmtPct(grossMarginPct)})</span>
+              </div>
+              <span className="text-[10px] text-muted-foreground mt-1">Target: 18–25%</span>
+            </>
+          ) : (
+            <>
+              <div className="text-sm font-bold font-mono mt-1 text-muted-foreground italic">
+                Masked (Owner View)
+              </div>
+              <span className="text-[10px] text-muted-foreground mt-1">Contractor margin hidden</span>
+            </>
+          )}
         </div>
 
         {/* Cost per SF */}
@@ -820,7 +838,10 @@ export function BuildSheet({ project, projectId }: BuildSheetProps) {
                                           )}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
-                                          {item.quantity} {item.unit} {item.unit_cost ? `@ $${item.unit_cost}` : ""}
+                                          {item.quantity} {item.unit}{" "}
+                                          {canViewVendorPricing
+                                            ? item.unit_cost ? `@ $${item.unit_cost}` : ""
+                                            : <span className="text-[10px] italic text-muted-foreground/60">[Rate Masked]</span>}
                                         </td>
                                         <td className="py-2.5 px-3 text-right font-mono font-bold text-foreground whitespace-nowrap">
                                           {fmtMoneyExact(item.amount)}

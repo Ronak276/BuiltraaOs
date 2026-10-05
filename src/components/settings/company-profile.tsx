@@ -19,7 +19,13 @@ import {
   Calendar,
   DollarSign,
   ChevronDown,
+  Layers,
+  ArrowUp,
+  ArrowDown,
+  Plus,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useCompanyConfiguration, useUpdateCompanyConfiguration } from "@/hooks/use-company-configuration";
 import { PaneHeader, SectionCard, Field } from "./shared";
 import {
   getCompanyProfile,
@@ -841,7 +847,8 @@ export function CompanyProfilePane() {
                 />
               </div>
 
-              {/* Quick bid limit preset pills */}
+              {/* Quick bid limit preset pills (Commented out per user request) */}
+              {/*
               <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                 <span className="text-[10px] font-mono text-muted-foreground uppercase mr-1">Quick:</span>
                 {BID_LIMIT_PRESETS.map((preset) => (
@@ -862,6 +869,7 @@ export function CompanyProfilePane() {
                   </button>
                 ))}
               </div>
+              */}
             </div>
           </Field>
 
@@ -948,7 +956,256 @@ export function CompanyProfilePane() {
           </div>
         </div>
       </SectionCard>
+
+      {/* Task X1: Multi-Tenant Platform Configuration — Construction Phases & Financial Terms */}
+      {company?.id && (
+        <CompanyTaxonomyAndTermsCard companyId={company.id} />
+      )}
     </div>
+  );
+}
+
+function CompanyTaxonomyAndTermsCard({ companyId }: { companyId: string }) {
+  const { config } = useCompanyConfiguration(companyId);
+  const updateConfig = useUpdateCompanyConfiguration();
+  const [newPhaseInput, setNewPhaseInput] = useState("");
+  const [phases, setPhases] = useState<string[]>([]);
+  const [vendorTerms, setVendorTerms] = useState<number>(15);
+  const [drawLag, setDrawLag] = useState<number>(7);
+  const [coLimit, setCoLimit] = useState<number>(5000);
+
+  useEffect(() => {
+    if (config) {
+      setPhases(config.phase_taxonomy || ["Pre-Construction", "Horizontal", "Vertical", "Closeout"]);
+      setVendorTerms(config.vendor_net_terms_days ?? 15);
+      setDrawLag(config.draw_funding_lag_days ?? 7);
+      setCoLimit(config.approval_thresholds?.co_limit ?? 5000);
+    }
+  }, [config]);
+
+  const handleAddPhase = () => {
+    const trimmed = newPhaseInput.trim();
+    if (!trimmed) return;
+    if (phases.includes(trimmed)) {
+      toast.error(`Phase "${trimmed}" already exists.`);
+      return;
+    }
+    const updated = [...phases, trimmed];
+    setPhases(updated);
+    setNewPhaseInput("");
+    updateConfig.mutate({
+      companyId,
+      config: { phase_taxonomy: updated },
+    });
+    toast.success(`Added phase "${trimmed}"`);
+  };
+
+  const handleRemovePhase = (phaseName: string) => {
+    if (phases.length <= 1) {
+      toast.error("At least one project phase is required.");
+      return;
+    }
+    const updated = phases.filter((p) => p !== phaseName);
+    setPhases(updated);
+    updateConfig.mutate({
+      companyId,
+      config: { phase_taxonomy: updated },
+    });
+    toast.success(`Removed phase "${phaseName}"`);
+  };
+
+  const handleMovePhase = (index: number, direction: "up" | "down") => {
+    const targetIdx = direction === "up" ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= phases.length) return;
+    const copy = [...phases];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(targetIdx, 0, moved);
+    setPhases(copy);
+    updateConfig.mutate({
+      companyId,
+      config: { phase_taxonomy: copy },
+    });
+  };
+
+  const handleResetPhases = () => {
+    const standard = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"];
+    setPhases(standard);
+    updateConfig.mutate({
+      companyId,
+      config: { phase_taxonomy: standard },
+    });
+    toast.success("Reset phases to platform standard");
+  };
+
+  const handleSaveTerms = () => {
+    updateConfig.mutate({
+      companyId,
+      config: {
+        vendor_net_terms_days: vendorTerms,
+        draw_funding_lag_days: drawLag,
+        approval_thresholds: {
+          co_limit: coLimit,
+        },
+      },
+    });
+    toast.success("Company financial terms & thresholds updated");
+  };
+
+  return (
+    <>
+      <SectionCard
+        icon={Layers}
+        title="Construction Phases & Taxonomy"
+        description="Define the standard sequential phases your company uses to build and track projects."
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-muted-foreground font-mono">
+              {phases.length} Active Phase{phases.length !== 1 ? "s" : ""}
+            </span>
+            <button
+              type="button"
+              onClick={handleResetPhases}
+              className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1 font-mono transition"
+            >
+              <RotateCcw className="size-3" /> Reset Standard
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {phases.map((p, idx) => (
+              <div
+                key={p}
+                className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-border/80 bg-background hover:border-primary/40 transition"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="size-5 rounded-full bg-primary/10 text-primary font-mono text-[11px] font-bold flex items-center justify-center">
+                    {idx + 1}
+                  </span>
+                  <span className="text-sm font-medium text-foreground">{p}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => handleMovePhase(idx, "up")}
+                    className="p-1 rounded text-muted-foreground hover:text-foreground disabled:opacity-30 transition cursor-pointer"
+                    title="Move up"
+                  >
+                    <ArrowUp className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === phases.length - 1}
+                    onClick={() => handleMovePhase(idx, "down")}
+                    className="p-1 rounded text-muted-foreground hover:text-foreground disabled:opacity-30 transition cursor-pointer"
+                    title="Move down"
+                  >
+                    <ArrowDown className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemovePhase(p)}
+                    className="p-1 rounded text-muted-foreground hover:text-destructive transition ml-1 cursor-pointer"
+                    title="Remove phase"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Add new phase input */}
+          <div className="flex items-center gap-2 pt-1">
+            <Input
+              value={newPhaseInput}
+              onChange={(e) => setNewPhaseInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddPhase();
+                }
+              }}
+              placeholder="Add custom phase (e.g. Interior Finishes & Drywall)"
+              className="h-9 text-xs"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleAddPhase}
+              disabled={!newPhaseInput.trim()}
+              className="gap-1.5 h-9 shrink-0 cursor-pointer"
+            >
+              <Plus className="size-3.5" /> Add Phase
+            </Button>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        icon={DollarSign}
+        title="Payment Terms & Approval Thresholds"
+        description="Default vendor terms, draw funding cycles, and approval limits for this company."
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Field label="Vendor Payment Terms" hint="Standard AP payment window">
+            <div className="space-y-1.5">
+              <select
+                value={vendorTerms}
+                onChange={(e) => setVendorTerms(Number(e.target.value))}
+                className="w-full appearance-none bg-background border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary transition"
+              >
+                <option value={7}>Net 7 Days</option>
+                <option value={10}>Net 10 Days</option>
+                <option value={15}>Net 15 Days (Standard)</option>
+                <option value={30}>Net 30 Days</option>
+                <option value={45}>Net 45 Days</option>
+                <option value={60}>Net 60 Days</option>
+              </select>
+            </div>
+          </Field>
+
+          <Field label="Draw Funding Lag" hint="Days between draw submittal and bank wire">
+            <div className="relative">
+              <Input
+                type="number"
+                value={drawLag}
+                onChange={(e) => setDrawLag(Number(e.target.value))}
+                className="pr-12 font-mono text-sm"
+              />
+              <span className="absolute right-3 top-2 text-xs font-mono text-muted-foreground pointer-events-none">days</span>
+            </div>
+          </Field>
+
+          <Field label="CO Auto-Approve Limit ($)" hint="Changes above this need executive review">
+            <div className="relative">
+              <span className="absolute left-3 top-2 text-sm font-semibold text-muted-foreground pointer-events-none">$</span>
+              <Input
+                type="number"
+                value={coLimit}
+                onChange={(e) => setCoLimit(Number(e.target.value))}
+                className="pl-7 font-mono text-sm"
+              />
+            </div>
+          </Field>
+        </div>
+
+        <div className="pt-2 flex justify-end">
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleSaveTerms}
+            disabled={updateConfig.isPending}
+            className="gap-1.5 font-display text-xs uppercase tracking-wider cursor-pointer"
+          >
+            {updateConfig.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+            Save Financial Terms
+          </Button>
+        </div>
+      </SectionCard>
+    </>
   );
 }
 

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import {
   Users, UserPlus, Crown, Shield, ShieldCheck, User as UserIcon, X, Mail, Clock,
   ChevronDown, ChevronRight, ArrowLeft, Info, Check, Copy, Send, Trash2,
-  RefreshCw, CheckCircle2, Sparkles, AlertCircle, ExternalLink, Loader2
+  RefreshCw, CheckCircle2, Sparkles, AlertCircle, ExternalLink, Loader2, Building2, Plus, FolderKanban
 } from "lucide-react";
 import { confirm } from "@/components/confirm-dialog";
 import { PaneHeader, EmptyState } from "./shared";
@@ -22,6 +22,11 @@ import {
   updateMemberStatus,
   removeTeamMember,
 } from "@/lib/team-members.functions";
+import {
+  useCompanyEntities,
+  useCreateCompanyEntity,
+  type CompanyEntity,
+} from "@/hooks/use-entity-scoping";
 
 type Status = "pending" | "active" | "disabled";
 
@@ -33,12 +38,16 @@ type Member = {
   display_name: string | null;
   role: CompanyRole;
   status: Status;
-  permissions: (PermissionMap & { _invite_token?: string }) | null;
+  permissions: (PermissionMap & { _invite_token?: string; _allowed_entities?: string[] }) | null;
   invited_at: string;
   joined_at: string | null;
 };
 
 const ROLE_ICON: Record<CompanyRole, React.ComponentType<{ className?: string }>> = {
+  developer: Crown,
+  gc: ShieldCheck,
+  capital: Shield,
+  owner: UserIcon,
   super_admin: Crown,
   admin: Shield,
   member: UserIcon,
@@ -311,6 +320,9 @@ export function TeamMembersPane() {
         />
       )}
 
+      {/* Task X2: Operating Entities & Portfolio Partitioning */}
+      {company?.id && <CompanyEntitiesCard companyId={company.id} />}
+
       {/* Roles & Permissions Reference Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
         {(["super_admin", ...ASSIGNABLE_ROLES] as CompanyRole[]).map((r) => {
@@ -413,10 +425,21 @@ function MemberEditor({
 
   useEffect(() => { setPerms(resolvePermissions(role, null)); }, [role]);
 
+  const currentEntities = member.permissions?._allowed_entities || ["*"];
+  const isCurrentlyAll = currentEntities.includes("*");
+  const [allEntities, setAllEntities] = useState<boolean>(isCurrentlyAll);
+  const [selectedEntities, setSelectedEntities] = useState<string[]>(
+    isCurrentlyAll ? [] : currentEntities,
+  );
+
+  const { entities = [] } = useCompanyEntities(member.company_id);
+
   const dirty =
     role !== member.role ||
     (member.display_name ?? "") !== name ||
-    JSON.stringify(perms) !== JSON.stringify(resolvePermissions(member.role, member.permissions));
+    JSON.stringify(perms) !== JSON.stringify(resolvePermissions(member.role, member.permissions)) ||
+    allEntities !== isCurrentlyAll ||
+    (!allEntities && JSON.stringify(selectedEntities.slice().sort()) !== JSON.stringify(currentEntities.slice().sort()));
 
   const save = async () => {
     setBusy(true);
@@ -427,12 +450,15 @@ function MemberEditor({
         if (perms[k] !== base[k]) overrides[k] = perms[k];
       });
 
+      const allowedEntities = allEntities ? ["*"] : selectedEntities;
+
       await updateMemberFn({
         data: {
           memberId: member.id,
           role,
           displayName: name.trim() || undefined,
           permissions: overrides as Record<string, boolean>,
+          allowedEntities,
         },
       });
 
@@ -514,6 +540,96 @@ function MemberEditor({
             </select>
             <span className="mt-1.5 block text-xs text-muted-foreground">{ROLE_DESC[role]}</span>
           </label>
+        </div>
+      </div>
+
+      {/* Task X2: Per-Entity Data Scoping */}
+      <div className="bg-card border border-border rounded-2xl shadow-sm p-5 space-y-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <FolderKanban className="size-4 text-primary" />
+            <h3 className="font-display font-bold text-sm">Entity Portfolio Scope</h3>
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">
+            Restrict this user to specific funds, personal assets, or operating entities. Out-of-scope projects are strictly blocked server-side.
+          </p>
+        </div>
+
+        <div className="space-y-3">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="radio"
+              name="scopeType"
+              checked={allEntities}
+              onChange={() => setAllEntities(true)}
+              className="text-primary focus:ring-primary size-4"
+            />
+            <div>
+              <span className="text-xs font-semibold block">All Entities (Company-wide)</span>
+              <span className="text-[11px] text-muted-foreground block">Can access all projects across every fund, JV, and personal entity.</span>
+            </div>
+          </label>
+
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="radio"
+              name="scopeType"
+              checked={!allEntities}
+              onChange={() => setAllEntities(false)}
+              className="text-primary focus:ring-primary size-4"
+            />
+            <div>
+              <span className="text-xs font-semibold block">Scoped Entities Only</span>
+              <span className="text-[11px] text-muted-foreground block">Only granted access to projects explicitly tagged with the selected entities.</span>
+            </div>
+          </label>
+
+          {!allEntities && (
+            <div className="mt-3 pl-6 pt-2 border-t border-border/60 space-y-2">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block">
+                Assign Allowed Entities:
+              </span>
+              {entities.length === 0 ? (
+                <div className="text-xs text-muted-foreground italic py-1">
+                  No separate entities created yet. Go to Settings → Team → Entities to create your fund / portfolio entities.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {entities.map((ent) => {
+                    const isChecked = selectedEntities.includes(ent.id);
+                    return (
+                      <label
+                        key={ent.id}
+                        className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition ${
+                          isChecked
+                            ? "border-primary bg-primary/5 text-foreground font-medium"
+                            : "border-border bg-card text-muted-foreground hover:bg-muted/30"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Building2 className="size-3.5 text-muted-foreground shrink-0" />
+                          <span className="truncate">{ent.name}</span>
+                          <span className="text-[10px] font-mono text-muted-foreground">({ent.code})</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedEntities([...selectedEntities, ent.id]);
+                            } else {
+                              setSelectedEntities(selectedEntities.filter((x) => x !== ent.id));
+                            }
+                          }}
+                          className="rounded border-border text-primary size-4 ml-2 shrink-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -627,12 +743,15 @@ function InviteModal({
   companyId, companyName, onClose, onCreated,
 }: { companyId: string; companyName: string; onClose: () => void; onCreated: () => void }) {
   const inviteFn = useServerFn(inviteTeamMember);
+  const { entities = [] } = useCompanyEntities(companyId);
 
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [role, setRole] = useState<CompanyRole>("member");
+  const [role, setRole] = useState<CompanyRole>("gc");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [scopeAll, setScopeAll] = useState(true);
+  const [selectedEntities, setSelectedEntities] = useState<string[]>([]);
   const [sentResult, setSentResult] = useState<{ inviteLink: string; email: string; emailSent?: boolean } | null>(null);
 
   const submit = async (e: React.FormEvent) => {
@@ -644,14 +763,16 @@ function InviteModal({
 
     setBusy(true);
     try {
+      const allowedEntities = scopeAll ? ["*"] : selectedEntities;
       const res = await inviteFn({
         data: {
           companyId,
           email: trimmed,
-          role: role as "admin" | "member" | "limited",
+          role: role as any,
           displayName: name.trim() || undefined,
           message: message.trim() || undefined,
           origin: window.location.origin,
+          allowedEntities,
         },
       });
 
@@ -788,7 +909,7 @@ function InviteModal({
                 <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block mb-1.5">
                   Select Role
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {ASSIGNABLE_ROLES.map((r) => {
                     const Icon = ROLE_ICON[r];
                     const selected = role === r;
@@ -814,6 +935,72 @@ function InviteModal({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Task X2: Entity Portfolio Scope */}
+              <div className="bg-muted/30 border border-border/80 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center gap-1.5">
+                  <FolderKanban className="size-3.5 text-primary" />
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground font-semibold">
+                    Entity Portfolio Scope
+                  </span>
+                </div>
+                <div className="flex items-center gap-4 text-xs">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="inviteScope"
+                      checked={scopeAll}
+                      onChange={() => setScopeAll(true)}
+                      className="text-primary size-3.5"
+                    />
+                    <span>All Entities (Company-wide)</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="inviteScope"
+                      checked={!scopeAll}
+                      onChange={() => setScopeAll(false)}
+                      className="text-primary size-3.5"
+                    />
+                    <span>Specific Entity Only</span>
+                  </label>
+                </div>
+                {!scopeAll && (
+                  <div className="pt-2 border-t border-border/60">
+                    {entities.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground italic">
+                        No secondary entities defined yet. Add entities below in Settings → Team.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto">
+                        {entities.map((ent) => {
+                          const checked = selectedEntities.includes(ent.id);
+                          return (
+                            <label
+                              key={ent.id}
+                              className={`flex items-center justify-between p-2 rounded-lg border text-xs cursor-pointer ${
+                                checked ? "border-primary bg-primary/5 font-medium" : "border-border bg-background"
+                              }`}
+                            >
+                              <span className="truncate">{ent.name}</span>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) setSelectedEntities([...selectedEntities, ent.id]);
+                                  else setSelectedEntities(selectedEntities.filter((x) => x !== ent.id));
+                                }}
+                                className="rounded border-border text-primary size-3.5 ml-2"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <label className="block">
@@ -856,6 +1043,154 @@ function InviteModal({
           </form>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Task X2: Operating Entities & Portfolio Partitioning Card
+ * Enforces segregation between funds and personal portfolios.
+ */
+function CompanyEntitiesCard({ companyId }: { companyId: string }) {
+  const { entities = [], isLoading, refetch } = useCompanyEntities(companyId);
+  const createEntityMutation = useCreateCompanyEntity();
+  const [showAdd, setShowAdd] = useState(false);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [type, setType] = useState<"personal" | "fund" | "joint_venture" | "operations">("fund");
+  const [saving, setSaving] = useState(false);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !code.trim()) {
+      return toast.error("Please provide both entity name and code");
+    }
+    setSaving(true);
+    try {
+      await createEntityMutation.mutateAsync({
+        companyId,
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        entityType: type,
+      });
+      toast.success(`Entity "${name}" created successfully`);
+      setName("");
+      setCode("");
+      setShowAdd(false);
+      refetch();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to create entity");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="bg-card border border-border rounded-2xl shadow-sm p-5 space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <Building2 className="size-4 text-primary" />
+            <h3 className="font-display font-bold text-base">Operating Entities &amp; Funds</h3>
+          </div>
+          <p className="text-xs text-muted-foreground mt-1 max-w-2xl leading-relaxed">
+            Per-entity data scoping enforces strict isolation between fund investments and personal holdings.
+            Projects and financial roll-ups are partitioned server-side so capital partners and lenders never see unassociated entities.
+          </p>
+        </div>
+        <button
+          onClick={() => setShowAdd(!showAdd)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold shrink-0 transition"
+        >
+          <Plus className="size-3.5" /> {showAdd ? "Cancel" : "Add Entity"}
+        </button>
+      </div>
+
+      {showAdd && (
+        <form onSubmit={handleCreate} className="bg-muted/30 border border-border/80 rounded-xl p-4 space-y-3 animate-in fade-in">
+          <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground block font-semibold">
+            New Operating Entity / Fund
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="text-xs text-muted-foreground">Entity Name</span>
+              <input
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Horizon Opportunity Fund I, LP"
+                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-muted-foreground">Entity Code</span>
+              <input
+                required
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="e.g. FUND-1"
+                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono uppercase"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs text-muted-foreground">Entity Type</span>
+              <select
+                value={type}
+                onChange={(e) => setType(e.target.value as any)}
+                className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs"
+              >
+                <option value="fund">Opportunity / Investment Fund</option>
+                <option value="personal">Personal Portfolio / Family Office</option>
+                <option value="joint_venture">Joint Venture (JV)</option>
+                <option value="operations">General Operations / GC</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="px-3 py-1.5 rounded-lg border border-border text-xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-bold font-display uppercase tracking-wider disabled:opacity-40"
+            >
+              {saving ? "Creating…" : "Save Entity"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {isLoading ? (
+        <div className="text-xs text-muted-foreground py-2">Loading entities…</div>
+      ) : entities.length === 0 ? (
+        <div className="text-xs text-muted-foreground italic py-2">
+          No secondary entities created yet. Operating on primary company scope.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {entities.map((ent) => (
+            <div key={ent.id} className="border border-border/80 bg-background/60 rounded-xl p-3.5 space-y-1.5 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-display font-bold text-xs truncate">{ent.name}</span>
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary uppercase">
+                  {ent.code}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="capitalize">{ent.entity_type?.replace("_", " ") || "Entity"}</span>
+                <span className="text-[10px] font-mono">
+                  {ent.created_at ? new Date(ent.created_at).toLocaleDateString() : ""}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

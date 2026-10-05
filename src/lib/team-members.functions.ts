@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import fs from "fs";
+import path from "path";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
@@ -10,6 +12,15 @@ import {
   ROLE_PRESET,
 } from "@/lib/permissions";
 import { sendEmail } from "@/lib/email.service";
+
+// Helper to map 8 platform industry roles to standard Postgres company_role enum
+export function toDbRole(role: CompanyRole): "super_admin" | "admin" | "member" | "limited" {
+  if (role === "developer" || role === "admin") return "admin";
+  if (role === "gc" || role === "member") return "member";
+  if (role === "capital" || role === "owner" || role === "limited") return "limited";
+  if (role === "super_admin") return "super_admin";
+  return "member";
+}
 
 // Helper to resolve company for user securely
 async function resolveCompanyForUser(userId: string, requestedCompanyId?: string) {
@@ -129,6 +140,7 @@ export const getTeamContext = createServerFn({ method: "POST" })
 
     const memberList = (members ?? []).map((m: any) => ({
       ...m,
+      role: (m.permissions?._industry_role || m.role) as CompanyRole,
       display_name: m.permissions?.display_name || m.display_name || m.email.split("@")[0],
     }));
 
@@ -157,10 +169,20 @@ export const getTeamContext = createServerFn({ method: "POST" })
 const InviteMemberInput = z.object({
   companyId: z.string().uuid(),
   email: z.string().email(),
-  role: z.enum(["admin", "member", "limited"] as const),
+  role: z.enum([
+    "developer",
+    "gc",
+    "capital",
+    "owner",
+    "super_admin",
+    "admin",
+    "member",
+    "limited",
+  ] as const),
   displayName: z.string().optional(),
   message: z.string().optional(),
   origin: z.string().optional(),
+  allowedEntities: z.array(z.string()).optional(),
 });
 
 export const inviteTeamMember = createServerFn({ method: "POST" })
@@ -205,20 +227,23 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
     const token = `${crypto.randomUUID()}-${crypto.randomUUID()}`.replace(/-/g, "");
     const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(); // 14 days
 
-    // Store custom display_name and token in permissions JSON
+    // Store custom display_name, token, exact industry role, and entity scope in permissions JSON
     const permissionsPayload = {
       ...(ROLE_PRESET[data.role] || {}),
       display_name: data.displayName?.trim() || null,
       _invite_token: token,
+      _allowed_entities: data.allowedEntities && data.allowedEntities.length > 0 ? data.allowedEntities : ["*"],
+      _industry_role: data.role,
     };
 
+    const dbRole = toDbRole(data.role);
     let memberId = existingActive?.id;
 
     if (memberId) {
       const { error: uErr } = await (supabaseAdmin as any)
         .from("company_members")
         .update({
-          role: data.role,
+          role: dbRole,
           status: "pending",
           invited_by: userId,
           invited_at: new Date().toISOString(),
@@ -232,7 +257,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
         .insert({
           company_id: company.id,
           email,
-          role: data.role,
+          role: dbRole,
           status: "pending",
           invited_by: userId,
           permissions: permissionsPayload,
@@ -282,6 +307,24 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
 
     // 1. Send branded email via Resend or Nodemailer fallback
     try {
+      const logoAttachments: any[] = [];
+      let hasLogo = false;
+      try {
+        const logoPath = path.join(process.cwd(), "public", "buildos-logo.png");
+        if (fs.existsSync(logoPath)) {
+          logoAttachments.push({
+            filename: "buildos-logo.png",
+            content: fs.readFileSync(logoPath),
+            contentType: "image/png",
+            cid: "buildos-brand-logo",
+            disposition: "inline",
+          });
+          hasLogo = true;
+        }
+      } catch (err) {
+        console.warn("[inviteTeamMember] Could not read buildos-logo.png:", err);
+      }
+
       const emailHtml = `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 32px 24px; color: #181a22; background-color: #ffffff; border: 1px solid #e1e3eb; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.04);">
             <!-- Brand Header -->
@@ -289,19 +332,23 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
               <table cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
                 <tr>
                   <td style="vertical-align: middle;">
-                    <table cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        <td style="background-color: #28306e; border-radius: 8px; width: 38px; height: 38px; text-align: center; vertical-align: middle;">
-                          <span style="color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 20px; font-weight: 800;">B</span>
-                        </td>
-                        <td style="padding-left: 12px; vertical-align: middle;">
-                          <span style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 22px; font-weight: 800; color: #28306e; letter-spacing: -0.02em;">BUILDOS</span>
-                        </td>
-                      </tr>
-                    </table>
+                    ${
+                      hasLogo
+                        ? `<img src="cid:buildos-brand-logo" alt="BuildOS" height="34" style="height: 34px; max-height: 34px; width: auto; display: block; border: 0;" />`
+                        : `<table cellpadding="0" cellspacing="0" border="0">
+                            <tr>
+                              <td style="background-color: #28306e; border-radius: 8px; width: 38px; height: 38px; text-align: center; vertical-align: middle;">
+                                <span style="color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 20px; font-weight: 800;">B</span>
+                              </td>
+                              <td style="padding-left: 12px; vertical-align: middle;">
+                                <span style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 22px; font-weight: 800; color: #28306e; letter-spacing: -0.02em;">BUILDOS</span>
+                              </td>
+                            </tr>
+                          </table>`
+                    }
                   </td>
                   <td style="text-align: right; vertical-align: middle;">
-                    <span style="display: inline-block; background-color: #f0f3ff; border: 1px solid #d4ddf7; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 700; color: #28306e; text-transform: uppercase; letter-spacing: 0.05em;">
+                    <span style="display: inline-block; background-color: #f0f3ff; border: 1px solid #d4ddf7; border-radius: 6px; padding: 5px 12px; font-size: 11px; font-weight: 700; color: #28306e; text-transform: uppercase; letter-spacing: 0.05em;">
                       Team Invitation
                     </span>
                   </td>
@@ -327,15 +374,12 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
             }
 
             <!-- Role Summary Box -->
-            <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px 18px; margin-bottom: 28px;">
-              <div style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px;">
+            <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px 18px; margin-bottom: 28px;">
+              <div style="font-size: 11px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 2px;">
                 Assigned Role
               </div>
-              <div style="font-size: 15px; font-weight: 600; color: #111827; margin-bottom: 4px;">
+              <div style="font-size: 16px; font-weight: 700; color: #111827;">
                 ${ROLE_LABEL[data.role]}
-              </div>
-              <div style="font-size: 13px; color: #6b7280; line-height: 1.4;">
-                ${ROLE_DESC[data.role]}
               </div>
             </div>
 
@@ -363,6 +407,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
         to: email,
         subject: `${inviterName} invited you to join ${company.name} on BuildOS`,
         html: emailHtml,
+        attachments: logoAttachments.length > 0 ? logoAttachments : undefined,
       });
 
       if (mailRes.success) {
@@ -484,9 +529,19 @@ export const revokeTeamInvite = createServerFn({ method: "POST" })
 // 5. Update Member Role & Permissions
 const UpdateRoleInput = z.object({
   memberId: z.string().uuid(),
-  role: z.enum(["super_admin", "admin", "member", "limited"] as const),
+  role: z.enum([
+    "developer",
+    "gc",
+    "capital",
+    "owner",
+    "super_admin",
+    "admin",
+    "member",
+    "limited",
+  ] as const),
   displayName: z.string().optional(),
   permissions: z.record(z.boolean()).optional(),
+  allowedEntities: z.array(z.string()).optional(),
 });
 
 export const updateTeamMember = createServerFn({ method: "POST" })
@@ -506,14 +561,17 @@ export const updateTeamMember = createServerFn({ method: "POST" })
     const company = await resolveCompanyForUser(userId, member.company_id);
     if (!company?.id) throw new Error("Permission denied.");
 
+    const dbRole = toDbRole(data.role);
     const updatedPermissions = {
       ...(member.permissions || {}),
       ...(data.permissions || {}),
       ...(data.displayName !== undefined ? { display_name: data.displayName.trim() || null } : {}),
+      ...(data.allowedEntities !== undefined ? { _allowed_entities: data.allowedEntities } : {}),
+      _industry_role: data.role,
     };
 
     const payload: any = {
-      role: data.role,
+      role: dbRole,
       permissions: updatedPermissions,
       updated_at: new Date().toISOString(),
     };

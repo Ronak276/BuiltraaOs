@@ -29,11 +29,14 @@ import {
   ArrowLeft,
   Plus,
   MapPin,
+  ShieldAlert,
 } from "lucide-react";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
 import { BuildSheet } from "@/components/projects/BuildSheet";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
+import { useCompanyConfiguration } from "@/hooks/use-company-configuration";
+import { useProjectAccessGuard } from "@/hooks/use-entity-scoping";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -85,7 +88,7 @@ type ScheduleTask = {
   end_date: string | null;
 };
 
-const PHASES = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"] as const;
+export const DEFAULT_PHASES = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"];
 const STATUSES = ["Active", "On Hold", "Complete"] as const;
 
 // ---------- utils ----------
@@ -175,6 +178,10 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
 function ProjectDetail() {
   const { projectId } = Route.useParams();
   const qc = useQueryClient();
+  const { config: companyConfig } = useCompanyConfiguration();
+  const phases = companyConfig?.phase_taxonomy && companyConfig.phase_taxonomy.length > 0
+    ? companyConfig.phase_taxonomy
+    : DEFAULT_PHASES;
 
   const { data: project, isLoading, isError, error } = useQuery({
     queryKey: ["project", projectId],
@@ -374,11 +381,39 @@ function ProjectDetail() {
     },
   });
 
-  if (isLoading) {
+  // Task X2: Server-side Project Entity Access Verification Guard
+  const { data: accessGuard, isLoading: isLoadingAccess } = useProjectAccessGuard(projectId);
+
+  if (isLoading || isLoadingAccess) {
     return (
       <>
         <TopBar title="Project" />
-        <div className="p-8 text-sm text-muted-foreground">Loading project data…</div>
+        <div className="p-8 text-sm text-muted-foreground">Verifying entity clearance & loading project data…</div>
+      </>
+    );
+  }
+
+  // Task X2: Direct URL Refusal Wall (403 Out-of-Scope)
+  if (accessGuard && !accessGuard.allowed) {
+    return (
+      <>
+        <TopBar title="Access Refused" />
+        <div className="p-8 max-w-xl mx-auto space-y-4">
+          <div className="bg-destructive/10 border border-destructive/30 rounded-2xl p-6 text-center space-y-3">
+            <ShieldAlert className="size-10 text-destructive mx-auto" />
+            <h3 className="text-lg font-bold font-display text-foreground">Access Refused (403 — Out of Scope)</h3>
+            <p className="text-xs text-muted-foreground">
+              {accessGuard.reason || "Your role and entity scope do not grant access to this project."}
+            </p>
+            <div className="pt-2">
+              <Link to="/projects">
+                <Button size="sm" variant="outline" className="font-display font-semibold">
+                  <ArrowLeft className="size-4 mr-2" /> Return to My Scoped Projects
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
       </>
     );
   }
@@ -445,9 +480,10 @@ function ProjectDetail() {
           qc={qc}
           deal={linkedDeal ?? null}
           estimate={linkedEstimate ?? null}
+          phases={phases}
         />
         {schedule ? (
-          <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} />
+          <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} phases={phases} />
         ) : (
           <section className="bg-card border border-border p-6 rounded-2xl">
             <SectionHeader title="Schedule Snapshot" />
@@ -461,8 +497,14 @@ function ProjectDetail() {
           estimate={linkedEstimate}
           buildCost={estimatedBuildCost}
           actuals={actualIncurredCost}
+          canViewMargins={accessGuard?.capabilities.can_view_margins ?? true}
         />
-        <BuildSheet project={project} projectId={projectId} />
+        <BuildSheet
+          project={project}
+          projectId={projectId}
+          canViewVendorPricing={accessGuard?.capabilities.can_view_vendor_pricing ?? true}
+          canViewMargins={accessGuard?.capabilities.can_view_margins ?? true}
+        />
         <SectionD deal={linkedDeal ?? null} />
         <SectionE schedule={schedule} tasks={scheduleTasks} />
         <SectionF project={project} qc={qc} />
@@ -491,6 +533,7 @@ function SectionA({
   qc,
   deal,
   estimate,
+  phases = DEFAULT_PHASES,
 }: {
   project: ProjectRow;
   qc: ReturnType<typeof useQueryClient>;
@@ -504,6 +547,7 @@ function SectionA({
     feasibility_data?: unknown;
   } | null;
   estimate?: any;
+  phases?: string[];
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -631,12 +675,12 @@ function SectionA({
               <p className="text-sm text-muted-foreground truncate">{effectiveAddress}</p>
             </div>
             <div className="flex items-center gap-2">
-              <Select value={project.current_phase ?? "Pre-Construction"} onValueChange={(v) => update({ current_phase: v })}>
+              <Select value={project.current_phase ?? phases[0]} onValueChange={(v) => update({ current_phase: v })}>
                 <SelectTrigger className="w-[180px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {PHASES.map((p) => (
+                  {phases.map((p) => (
                     <SelectItem key={p} value={p}>{p}</SelectItem>
                   ))}
                 </SelectContent>
@@ -681,26 +725,31 @@ function SectionB({
   project,
   scheduleId,
   tasks,
+  phases = DEFAULT_PHASES,
 }: {
   project: ProjectRow;
   scheduleId: string;
   tasks: ScheduleTask[];
+  phases?: string[];
 }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
   const phaseStats = useMemo(() => {
     const map = new Map<string, { total: number; done: number }>();
-    for (const p of PHASES) map.set(p, { total: 0, done: 0 });
+    for (const p of phases) map.set(p, { total: 0, done: 0 });
     for (const t of tasks) {
-      const phaseKey = normalizePhase(t.phase);
-      if (!phaseKey) continue;
-      const s = map.get(phaseKey)!;
-      s.total += 1;
-      if ((t.status ?? "").toLowerCase() === "done" || (t.status ?? "").toLowerCase() === "complete") s.done += 1;
+      const rawPhase = t.phase?.trim() || "";
+      if (!rawPhase) continue;
+      const matched = phases.find((p) => p.toLowerCase() === rawPhase.toLowerCase());
+      if (matched) {
+        const s = map.get(matched)!;
+        s.total += 1;
+        if ((t.status ?? "").toLowerCase() === "done" || (t.status ?? "").toLowerCase() === "complete") s.done += 1;
+      }
     }
     return map;
-  }, [tasks]);
+  }, [tasks, phases]);
 
   const upcoming = useMemo(() => {
     return tasks
@@ -731,11 +780,11 @@ function SectionB({
           </Link>
         }
       />
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-        {PHASES.map((p) => {
-          const s = phaseStats.get(p)!;
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        {phases.map((p) => {
+          const s = phaseStats.get(p) || { total: 0, done: 0 };
           const pct = s.total === 0 ? 0 : Math.round((s.done / s.total) * 100);
-          const isCurrent = (project.current_phase ?? "Pre-Construction") === p;
+          const isCurrent = (project.current_phase ?? phases[0]) === p;
           return (
             <div key={p} className={`border p-3 ${isCurrent ? "border-accent-yellow/60 bg-accent-yellow/5" : "border-border"}`}>
               <div className="text-[10px] font-mono uppercase text-muted-foreground">{p}</div>
@@ -795,7 +844,7 @@ function SectionB({
   );
 }
 
-function normalizePhase(raw: string | null): typeof PHASES[number] | null {
+function normalizePhase(raw: string | null): typeof DEFAULT_PHASES[number] | null {
   if (!raw) return null;
   const r = raw.toLowerCase();
   if (r.includes("pre")) return "Pre-Construction";
@@ -813,11 +862,13 @@ function SectionC({
   estimate,
   buildCost,
   actuals = 0,
+  canViewMargins = true,
 }: {
   project: ProjectRow;
   estimate: unknown;
   buildCost?: number | null;
   actuals?: number;
+  canViewMargins?: boolean;
 }) {
   const params = (estimate as { params?: Record<string, unknown> } | null | undefined)?.params ?? {};
   const effectiveBuildCost =
@@ -856,7 +907,9 @@ function SectionC({
         <Stat
           label="Projected Margin"
           value={
-            marginPct == null ? (
+            !canViewMargins ? (
+              <span className="font-mono text-xs text-muted-foreground italic">Masked (Owner View)</span>
+            ) : marginPct == null ? (
               "—"
             ) : (
               <span className={`font-mono font-bold ${marginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>

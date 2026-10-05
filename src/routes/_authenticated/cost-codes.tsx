@@ -10,6 +10,7 @@ import {
   saveCustomCostCode,
   deleteCustomCostCode,
 } from "@/lib/cost-categories";
+import { useCompanyConfiguration, useUpdateCompanyConfiguration } from "@/hooks/use-company-configuration";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -86,11 +87,21 @@ function parseCSVText(text: string): string[][] {
 const VALID_SPINE_CATEGORIES = new Set(["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"]);
 
 export function CostCodesPage() {
+  const { config, companyId } = useCompanyConfiguration();
+  const updateConfig = useUpdateCompanyConfiguration();
+
   const [activeCategory, setActiveCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [customCodes, setCustomCodes] = useState<SubcategoryDef[]>(() => getCustomCostCodes());
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCode, setEditingCode] = useState<SubcategoryDef | null>(null);
+
+  // Sync custom cost codes from company config in Supabase (with fallback to local storage)
+  const customCodes: SubcategoryDef[] = useMemo(() => {
+    if (config?.cost_codes && Array.isArray(config.cost_codes)) {
+      return config.cost_codes;
+    }
+    return getCustomCostCodes();
+  }, [config?.cost_codes]);
 
   // Modal Form State
   const [formCategory, setFormCategory] = useState<SpineCategory>("CON");
@@ -174,16 +185,34 @@ export function CostCodesPage() {
       isExcluded: formIsExcluded,
     };
 
-    const updated = saveCustomCostCode(itemToSave);
-    setCustomCodes(updated);
+    const current = customCodes.filter((c) => c.id !== itemToSave.id);
+    const updated = [...current, itemToSave];
+
+    // Persist to company config in Supabase
+    if (companyId) {
+      updateConfig.mutate({
+        companyId,
+        config: { cost_codes: updated },
+      });
+    }
+    // Also save in local storage as backup
+    saveCustomCostCode(itemToSave);
+
     setModalOpen(false);
     toast.success(editingCode ? `Updated cost code [${itemToSave.defaultCostCode}]` : `Added cost code [${itemToSave.defaultCostCode}]!`);
   };
 
   const handleDelete = (id: string, code: string) => {
     if (!window.confirm(`Are you sure you want to delete custom cost code [${code}]?`)) return;
-    const updated = deleteCustomCostCode(id);
-    setCustomCodes(updated);
+    const updated = customCodes.filter((c) => c.id !== id);
+
+    if (companyId) {
+      updateConfig.mutate({
+        companyId,
+        config: { cost_codes: updated },
+      });
+    }
+    deleteCustomCostCode(id);
     toast.success(`Removed custom cost code [${code}]`);
   };
 
@@ -269,7 +298,13 @@ export function CostCodesPage() {
         imported++;
       }
 
-      setCustomCodes(getCustomCostCodes());
+      if (companyId) {
+        updateConfig.mutate({
+          companyId,
+          config: { cost_codes: getCustomCostCodes() },
+        });
+      }
+
       toast.success(`Imported ${imported} cost code${imported !== 1 ? "s" : ""}${skipped ? ` (${skipped} empty rows skipped)` : ""}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to parse the file.");

@@ -7,7 +7,17 @@
  * "edit the budget", which only creates dead ends.
  */
 
-export type CompanyRole = "super_admin" | "admin" | "member" | "limited";
+export type CompanyRole =
+  | "developer"
+  | "gc"
+  | "capital"
+  | "owner"
+  | "super_admin"
+  | "admin"
+  | "member"
+  | "limited";
+
+export const INDUSTRY_ROLES: CompanyRole[] = ["developer", "gc", "capital", "owner"];
 
 export type PermissionKey =
   | "edit"
@@ -25,20 +35,33 @@ export type PermissionKey =
 export type PermissionMap = Partial<Record<PermissionKey, boolean>>;
 
 export const ROLE_LABEL: Record<CompanyRole, string> = {
-  super_admin: "Owner",
+  developer: "Developer (Sponsor)",
+  gc: "General Contractor (GC)",
+  capital: "Capital Partner / Lender",
+  owner: "Property Owner",
+  super_admin: "Owner (Platform)",
   admin: "Admin",
   member: "Project team",
   limited: "Limited",
 };
 
 export const ROLE_DESC: Record<CompanyRole, string> = {
+  developer: "Full access across all projects, underwriting, deals, equity returns and company settings.",
+  gc: "Construction management, schedules, daily logs, subcontractor invoices and draw logs.",
+  capital: "Financial roll-ups, capital calls, draw logs, and budget verification.",
+  owner: "Milestone progress, site inspection photos, and change order approvals.",
   super_admin: "Everything, including the subscription and payment methods.",
   admin: "Everything except the subscription and payment methods.",
   member: "The day-to-day build. No deal financials, portfolio numbers or company settings.",
   limited: "Can look at the same work, but can't change anything.",
 };
 
-export const ASSIGNABLE_ROLES: CompanyRole[] = ["admin", "member", "limited"];
+export const ASSIGNABLE_ROLES: CompanyRole[] = [
+  "developer",
+  "gc",
+  "capital",
+  "owner",
+];
 
 const ALL: PermissionKey[] = [
   "edit",
@@ -59,11 +82,68 @@ function preset(keys: PermissionKey[]): Record<PermissionKey, boolean> {
 }
 
 export const ROLE_PRESET: Record<CompanyRole, Record<PermissionKey, boolean>> = {
+  developer: preset(ALL),
   super_admin: preset(ALL),
   admin: preset(ALL.filter((k) => k !== "billing")),
+  gc: preset(["edit", "vendors_manage", "documents_send", "time_management"]),
+  capital: preset(["portfolio_reporting", "deal_financials"]),
+  owner: preset([]),
   member: preset(["edit", "deals_create", "documents_send", "vendors_manage"]),
   limited: preset([]),
 };
+
+export interface RoleCapabilities {
+  can_view_all_entities: boolean;
+  can_view_vendor_pricing: boolean; // false for "capital" and "owner"
+  can_view_margins: boolean;        // false for "owner"
+  can_view_fund_financials: boolean;// true for "developer" and "capital"
+  can_manage_team: boolean;         // true for "developer" and "super_admin"
+  can_edit_schedule: boolean;       // true for "developer" and "gc"
+}
+
+export function getRoleCapabilities(role?: CompanyRole | string | null): RoleCapabilities {
+  switch (role) {
+    case "capital":
+      return {
+        can_view_all_entities: false,
+        can_view_vendor_pricing: false,
+        can_view_margins: true,
+        can_view_fund_financials: true,
+        can_manage_team: false,
+        can_edit_schedule: false,
+      };
+    case "owner":
+      return {
+        can_view_all_entities: false,
+        can_view_vendor_pricing: false,
+        can_view_margins: false,
+        can_view_fund_financials: false,
+        can_manage_team: false,
+        can_edit_schedule: false,
+      };
+    case "gc":
+      return {
+        can_view_all_entities: false,
+        can_view_vendor_pricing: true,
+        can_view_margins: true,
+        can_view_fund_financials: false,
+        can_manage_team: false,
+        can_edit_schedule: true,
+      };
+    case "developer":
+    case "super_admin":
+    case "admin":
+    default:
+      return {
+        can_view_all_entities: true,
+        can_view_vendor_pricing: true,
+        can_view_margins: true,
+        can_view_fund_financials: true,
+        can_manage_team: true,
+        can_edit_schedule: true,
+      };
+  }
+}
 
 export type PermissionDef = { key: PermissionKey; label: string; help: string };
 export type PermissionGroup = { label: string; help: string; items: PermissionDef[] };

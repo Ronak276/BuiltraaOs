@@ -388,3 +388,119 @@ export const updateCompanyLogo = createServerFn({ method: "POST" })
 
     return { ok: true, column, path };
   });
+
+// ─── Company Configuration Spine (Task X1 Multi-Tenant Platform) ───────────────
+
+export interface CompanyConfiguration {
+  company_id: string;
+  phase_taxonomy: string[];
+  cost_codes: any[];
+  vendor_net_terms_days: number;
+  draw_funding_lag_days: number;
+  material_lead_days: number;
+  contingency_pct: number;
+  soft_cost_pct: number;
+  hard_cost_per_sf: number;
+  developer_fee_pct: number;
+  default_deposit_pct: number;
+  material_split_first: number;
+  material_split_second: number;
+  approval_thresholds: {
+    co_limit?: number;
+    invoice_limit?: number;
+  };
+}
+
+export const DEFAULT_COMPANY_CONFIG: Omit<CompanyConfiguration, "company_id"> = {
+  phase_taxonomy: ["Pre-Construction", "Horizontal", "Vertical", "Closeout"],
+  cost_codes: [],
+  vendor_net_terms_days: 15,
+  draw_funding_lag_days: 7,
+  material_lead_days: 5,
+  contingency_pct: 10,
+  soft_cost_pct: 12,
+  hard_cost_per_sf: 90,
+  developer_fee_pct: 5,
+  default_deposit_pct: 30,
+  material_split_first: 50,
+  material_split_second: 50,
+  approval_thresholds: {
+    co_limit: 5000,
+    invoice_limit: 10000,
+  },
+};
+
+export const getCompanyConfig = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { companyId: string }) => data)
+  .handler(async ({ data }) => {
+    const configKey = `company_config:${data.companyId}`;
+    const { data: stored } = await (supabaseAdmin as any)
+      .from("app_settings")
+      .select("value")
+      .eq("key", configKey)
+      .maybeSingle();
+
+    if (!stored?.value) {
+      return { config: { company_id: data.companyId, ...DEFAULT_COMPANY_CONFIG } };
+    }
+
+    try {
+      const parsed = JSON.parse(stored.value);
+      return {
+        config: {
+          company_id: data.companyId,
+          ...DEFAULT_COMPANY_CONFIG,
+          ...parsed,
+          approval_thresholds: {
+            ...DEFAULT_COMPANY_CONFIG.approval_thresholds,
+            ...(parsed.approval_thresholds || {}),
+          },
+        },
+      };
+    } catch {
+      return { config: { company_id: data.companyId, ...DEFAULT_COMPANY_CONFIG } };
+    }
+  });
+
+export const saveCompanyConfig = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { companyId: string; config: Partial<CompanyConfiguration> }) => data)
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    const configKey = `company_config:${data.companyId}`;
+
+    const { data: existing } = await (supabaseAdmin as any)
+      .from("app_settings")
+      .select("value")
+      .eq("key", configKey)
+      .maybeSingle();
+
+    let prev = DEFAULT_COMPANY_CONFIG;
+    if (existing?.value) {
+      try { prev = { ...DEFAULT_COMPANY_CONFIG, ...JSON.parse(existing.value) }; } catch {}
+    }
+
+    const merged = {
+      ...prev,
+      ...data.config,
+      company_id: data.companyId,
+      updated_at: new Date().toISOString(),
+    };
+
+    await (supabaseAdmin as any)
+      .from("app_settings")
+      .upsert(
+        {
+          key: configKey,
+          value: JSON.stringify(merged),
+          description: `Company configuration spine for ${data.companyId}`,
+          updated_by: userId,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+
+    return { ok: true, config: merged };
+  });
+

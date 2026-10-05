@@ -8,7 +8,7 @@ import { BrandLogo } from "@/components/brand-logo";
 import { getInviteDetails, acceptTeamInvite } from "@/lib/team-members.functions";
 import {
   Users, CheckCircle2, ShieldCheck, ArrowRight, Loader2,
-  AlertCircle, Lock, Mail, User as UserIcon, Building2
+  AlertCircle, Lock, Mail, User as UserIcon, Building2, Eye, EyeOff
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +40,7 @@ function AcceptInvitePage() {
   const [mode, setMode] = useState<"signup" | "signin">("signup");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -362,15 +363,24 @@ function AcceptInvitePage() {
                 )}
               </div>
               <div className="relative">
-                <Lock className="size-4 text-muted-foreground absolute left-3 top-3" />
+                <Lock className="size-4 text-muted-foreground absolute left-3 top-3 pointer-events-none" />
                 <Input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={mode === "signup" ? "At least 6 characters" : "Enter password"}
-                  className="pl-9 h-10"
+                  className="pl-9 pr-10 h-10"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  title={showPassword ? "Hide password" : "Show password"}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
               </div>
             </div>
 
