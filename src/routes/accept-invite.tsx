@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { BrandLogo } from "@/components/brand-logo";
-import { getInviteDetails, acceptTeamInvite } from "@/lib/team-members.functions";
+import { getInviteDetails, acceptTeamInvite, setupInviteAccount } from "@/lib/team-members.functions";
 import {
   Users, CheckCircle2, ShieldCheck, ArrowRight, Loader2,
   AlertCircle, Lock, Mail, User as UserIcon, Building2, Eye, EyeOff
@@ -32,6 +32,7 @@ function AcceptInvitePage() {
 
   const fetchInviteFn = useServerFn(getInviteDetails);
   const acceptInviteFn = useServerFn(acceptTeamInvite);
+  const setupAccountFn = useServerFn(setupInviteAccount);
 
   const [currentUser, setCurrentUser] = useState<{ id: string; email?: string } | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -55,6 +56,13 @@ function AcceptInvitePage() {
     enabled: !!token,
     queryFn: () => fetchInviteFn({ data: { token } }),
   });
+
+  // If invited email already has an account in the system, automatically default to Sign In
+  useEffect(() => {
+    if (invite?.valid && (invite as any).userExists) {
+      setMode("signin");
+    }
+  }, [invite]);
 
   const handleAcceptLoggedIn = async () => {
     if (!currentUser || !invite?.valid) return;
@@ -91,15 +99,25 @@ function AcceptInvitePage() {
       let activeUserId = "";
 
       if (mode === "signup") {
-        const { data: signData, error: signErr } = await supabase.auth.signUp({
-          email: invite.email,
-          password,
-          options: {
-            data: { full_name: fullName.trim() },
+        const setupRes = await setupAccountFn({
+          data: {
+            token,
+            password,
+            fullName: fullName.trim(),
           },
         });
+
+        if (setupRes.needSignIn) {
+          setMode("signin");
+          throw new Error("An account already exists for this email. Please enter your existing password to join the team.");
+        }
+
+        const { data: signData, error: signErr } = await supabase.auth.signInWithPassword({
+          email: invite.email,
+          password,
+        });
         if (signErr) throw signErr;
-        activeUserId = signData.user?.id || "";
+        activeUserId = signData.user?.id || setupRes.userId || "";
       } else {
         const { data: signData, error: signErr } = await supabase.auth.signInWithPassword({
           email: invite.email,
@@ -317,6 +335,13 @@ function AcceptInvitePage() {
                 Sign In
               </button>
             </div>
+
+            {(invite as any)?.userExists && mode === "signin" && (
+              <div className="bg-primary/10 border border-primary/20 rounded-lg p-2.5 text-xs text-foreground mb-2 flex items-center gap-2">
+                <CheckCircle2 className="size-4 text-primary shrink-0" />
+                <span>You already have an account with this email. Enter your password to join this team.</span>
+              </div>
+            )}
 
             {mode === "signup" && (
               <div className="space-y-1.5">

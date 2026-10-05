@@ -420,20 +420,6 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
       console.warn("[inviteTeamMember] Email error:", emailError);
     }
 
-    // 2. Also call Supabase Auth admin invite if user does not exist yet
-    try {
-      await (supabaseAdmin as any).auth.admin.inviteUserByEmail(email, {
-        redirectTo: inviteUrl,
-        data: {
-          company_id: company.id,
-          role: data.role,
-        },
-      });
-      emailSent = true;
-    } catch {
-      // User might already be in auth, which is standard
-    }
-
     return {
       success: true,
       memberId,
@@ -744,6 +730,15 @@ export const getInviteDetails = createServerFn({ method: "POST" })
       };
     }
 
+    let userExists = false;
+    try {
+      const { data: userList } = await (supabaseAdmin as any).auth.admin.listUsers();
+      const existingUser = userList?.users?.find(
+        (u: any) => u.email?.toLowerCase() === inviteData.email?.toLowerCase()
+      );
+      userExists = !!(existingUser && (existingUser.email_confirmed_at || existingUser.confirmed_at));
+    } catch {}
+
     return {
       valid: true,
       token,
@@ -755,6 +750,7 @@ export const getInviteDetails = createServerFn({ method: "POST" })
       roleLabel: inviteData.roleLabel || ROLE_LABEL[inviteData.role as CompanyRole] || inviteData.role,
       inviterName: inviteData.inviterName || "A team member",
       message: inviteData.message || "",
+      userExists,
     };
   });
 
@@ -878,4 +874,64 @@ export const acceptTeamInvite = createServerFn({ method: "POST" })
       companyName: details.companyName,
       role: details.role,
     };
+  });
+
+// 10. Setup Invite Account (Create or Update password for invited member)
+const SetupInviteAccountInput = z.object({
+  token: z.string().min(1),
+  password: z.string().min(6),
+  fullName: z.string().optional(),
+});
+
+export const setupInviteAccount = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => SetupInviteAccountInput.parse(input))
+  .handler(async ({ data }) => {
+    const details = await (getInviteDetails as any)({ data: { token: data.token } });
+    if (!details.valid) {
+      throw new Error(details.error || "Invalid invitation token.");
+    }
+
+    const email = details.email.toLowerCase();
+
+    // Check if user already exists in auth.users
+    const { data: userList } = await (supabaseAdmin as any).auth.admin.listUsers();
+    const existingUser = userList?.users?.find((u: any) => u.email?.toLowerCase() === email);
+
+    let userId: string;
+
+    if (existingUser) {
+      // If user exists and is already confirmed, prompt them to sign in
+      if (existingUser.email_confirmed_at || existingUser.confirmed_at) {
+        return { needSignIn: true, email };
+      }
+
+      // If user exists but is an unconfirmed/invite stub, set their password and confirm them directly
+      const { data: updated, error: updateErr } = await (supabaseAdmin as any).auth.admin.updateUserById(
+        existingUser.id,
+        {
+          password: data.password,
+          email_confirm: true,
+          user_metadata: {
+            ...(existingUser.user_metadata || {}),
+            full_name: data.fullName || existingUser.user_metadata?.full_name,
+          },
+        }
+      );
+      if (updateErr) throw new Error(updateErr.message);
+      userId = updated.user.id;
+    } else {
+      // User does not exist at all in auth.users -> create them confirmed
+      const { data: created, error: createErr } = await (supabaseAdmin as any).auth.admin.createUser({
+        email,
+        password: data.password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: data.fullName,
+        },
+      });
+      if (createErr) throw new Error(createErr.message);
+      userId = created.user.id;
+    }
+
+    return { success: true, userId, email };
   });
