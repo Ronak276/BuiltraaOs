@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { openForeman } from "@/components/floating-chat";
@@ -28,7 +28,7 @@ import {
   Layers,
 } from "lucide-react";
 import { DeleteDealDialog, type DeletableDeal } from "@/components/delete-deal-dialog";
-import { setDealLifecycle } from "@/lib/convert-deal";
+import { setDealLifecycle, type DealLifecycle } from "@/lib/convert-deal";
 import { PortfolioRollupTable } from "@/components/portfolio-rollup-table";
 
 import { Skeleton } from "@/components/ui/skeleton";
@@ -134,6 +134,7 @@ function resolveArvEstimate(deal: Deal, dealsList?: Deal[]): number | null {
 
 /** Top-level portfolio phases. Each is a single stage — no sub-stages. */
 type Lifecycle =
+  | "all"
   | "pipeline"
   | "preconstruction"
   | "permitting"
@@ -147,6 +148,16 @@ type PipelineView = "active" | "hold" | "pass" | "deleted";
 const ACTIVE_PHASES: Lifecycle[] = ["preconstruction", "permitting", "construction", "disposition", "completed"];
 
 const LIFECYCLE_TABS: { id: Lifecycle; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "pipeline", label: "Pipeline" },
+  { id: "preconstruction", label: "Pre-Construction" },
+  { id: "permitting", label: "Permitting" },
+  { id: "construction", label: "Under Construction" },
+  { id: "disposition", label: "Disposition" },
+  { id: "completed", label: "Completed" },
+];
+
+const MOVEABLE_PHASES: { id: Exclude<Lifecycle, "all">; label: string }[] = [
   { id: "pipeline", label: "Pipeline" },
   { id: "preconstruction", label: "Pre-Construction" },
   { id: "permitting", label: "Permitting" },
@@ -156,6 +167,7 @@ const LIFECYCLE_TABS: { id: Lifecycle; label: string }[] = [
 ];
 
 const PHASE_LABEL: Record<Lifecycle, string> = {
+  all: "All",
   pipeline: "Pipeline",
   preconstruction: "Pre-Construction",
   permitting: "Permitting",
@@ -172,6 +184,7 @@ const PIPELINE_TABS: { id: PipelineView; label: string }[] = [
 ];
 
 const LIFECYCLE_BLURB: Record<Lifecycle, string> = {
+  all: "Complete portfolio view across all pipeline deals and active projects.",
   pipeline: "Properties you're still evaluating, from first look to go/pass.",
   preconstruction: "Active projects getting design, budget and team locked in before permits.",
   permitting: "Active projects working through municipal review and approvals.",
@@ -293,8 +306,45 @@ function DeveloperDealsPage() {
     },
   });
 
+  const matchesSearch = useCallback(
+    (d: Deal) => {
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+
+      const effectiveZoning = resolveZoningCode(d, deals)?.toLowerCase() ?? "";
+      const rawZoning = (d.zoning_code ?? "").toLowerCase();
+      const strategyKey = (d.strategy ?? "").toLowerCase();
+      const strategyLabel = formatStrategy(d.strategy).toLowerCase();
+      const stageName = (d.status ?? "").toLowerCase();
+      const decisionName = (d.decision ?? "").toLowerCase();
+      const phaseName = PHASE_LABEL[lifecycleOf(d)]?.toLowerCase() ?? "";
+      const address = (d.address ?? "").toLowerCase();
+      const city = (d.city ?? "").toLowerCase();
+      const state = (d.state ?? "").toLowerCase();
+      const arv = String(d.arv_estimate ?? "");
+      const formattedArv = (fmtMoney(resolveArvEstimate(d, deals)) ?? "").toLowerCase();
+
+      return (
+        address.includes(q) ||
+        city.includes(q) ||
+        state.includes(q) ||
+        effectiveZoning.includes(q) ||
+        rawZoning.includes(q) ||
+        strategyKey.includes(q) ||
+        strategyLabel.includes(q) ||
+        stageName.includes(q) ||
+        decisionName.includes(q) ||
+        phaseName.includes(q) ||
+        arv.includes(q) ||
+        formattedArv.includes(q)
+      );
+    },
+    [search, deals],
+  );
+
   const lifecycleCounts = useMemo(() => {
     const c: Record<string, number> = {
+      all: 0,
       pipeline: 0,
       preconstruction: 0,
       permitting: 0,
@@ -302,63 +352,61 @@ function DeveloperDealsPage() {
       disposition: 0,
       completed: 0,
     };
-    for (const d of deals) c[lifecycleOf(d)] += 1;
+    for (const d of deals) {
+      if (search.trim() && !matchesSearch(d)) continue;
+      const lc = lifecycleOf(d);
+      c[lc] = (c[lc] || 0) + 1;
+      c.all += 1;
+    }
     return c;
-  }, [deals]);
+  }, [deals, search, matchesSearch]);
 
   const pipelineCounts = useMemo(() => {
     const c: Record<string, number> = { active: 0, hold: 0, pass: 0 };
     for (const d of deals) {
       if (lifecycleOf(d) !== "pipeline") continue;
+      if (search.trim() && !matchesSearch(d)) continue;
       c[pipelineViewOf(d)] += 1;
     }
     return c;
-  }, [deals]);
-
-  const matchesSearch = (d: {
-    address?: string | null;
-    city?: string | null;
-    state?: string | null;
-    zoning_code?: string | null;
-    strategy?: string | null;
-  }) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      (d.address ?? "").toLowerCase().includes(q) ||
-      (d.city ?? "").toLowerCase().includes(q) ||
-      (d.state ?? "").toLowerCase().includes(q) ||
-      (d.zoning_code ?? "").toLowerCase().includes(q) ||
-      (d.strategy ?? "").toLowerCase().includes(q)
-    );
-  };
+  }, [deals, search, matchesSearch]);
 
   const filtered = useMemo(() => {
     return deals.filter((d) => {
-      if (lifecycleOf(d) !== lifecycle) return false;
+      if (lifecycle !== "all" && lifecycleOf(d) !== lifecycle) return false;
       if (isPipeline && pipelineViewOf(d) !== pipelineView) return false;
-      if (isPipeline && stageFilter !== "All" && d.status !== stageFilter) return false;
-      if (isPipeline && decisionFilter !== "All") {
+      if ((isPipeline || lifecycle === "all") && stageFilter !== "All" && d.status !== stageFilter) return false;
+      if ((isPipeline || lifecycle === "all") && decisionFilter !== "All") {
         if (decisionFilter === "Open" && d.decision) return false;
         if (decisionFilter !== "Open" && d.decision !== decisionFilter) return false;
       }
       return matchesSearch(d);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deals, search, lifecycle, pipelineView, isPipeline, stageFilter, decisionFilter]);
-
+  }, [deals, search, lifecycle, pipelineView, isPipeline, stageFilter, decisionFilter, matchesSearch]);
 
   const filteredDeleted = useMemo(
-    () => deletedDeals.filter((d) => matchesSearch(d)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () =>
+      deletedDeals.filter((d) => {
+        const q = search.trim().toLowerCase();
+        if (!q) return true;
+        return (
+          (d.address ?? "").toLowerCase().includes(q) ||
+          (d.city ?? "").toLowerCase().includes(q) ||
+          (d.state ?? "").toLowerCase().includes(q) ||
+          (d.zoning_code ?? "").toLowerCase().includes(q) ||
+          (d.strategy ?? "").toLowerCase().includes(q) ||
+          formatStrategy(d.strategy).toLowerCase().includes(q)
+        );
+      }),
     [deletedDeals, search],
   );
 
   /** Activate a property as a project, or move it between active phases. */
   const movePhase = async (deal: Deal, phase: Lifecycle) => {
+    if (phase === "all") return;
     setConvertingId(deal.id);
     try {
-      const projectId = await setDealLifecycle(deal.id, phase);
+      const projectId = await setDealLifecycle(deal.id, phase as DealLifecycle);
       await qc.invalidateQueries({ queryKey: ["deals"] });
       await qc.invalidateQueries({ queryKey: ["projects"] });
       setLifecycle(phase);
@@ -396,12 +444,12 @@ function DeveloperDealsPage() {
 
   const create = () => openForeman();
 
-  // The stage board only makes sense in the evaluation pipeline. Active phases
-  // are a single stage each, so they default to list unless rollup is chosen.
+  // The stage board makes sense in the evaluation pipeline and the full "All" overview.
+  // Specific active phases (Pre-Construction, etc.) are a single phase, so they default to list.
   const effectiveView: PortfolioView =
     view === "rollup"
       ? "rollup"
-      : isPipeline && pipelineView === "active"
+      : (lifecycle === "all" || (isPipeline && pipelineView === "active"))
       ? view
       : "list";
 
@@ -427,7 +475,7 @@ function DeveloperDealsPage() {
               <ViewToggle
                 view={effectiveView}
                 setView={setView}
-                allowBoard={isPipeline && pipelineView === "active"}
+                allowBoard={lifecycle === "all" || (isPipeline && pipelineView === "active")}
               />
             )}
             {isPipeline && (
@@ -520,7 +568,7 @@ function DeveloperDealsPage() {
             )}
           </div>
 
-          {isPipeline && !showingDeleted && (
+          {(isPipeline || lifecycle === "all") && !showingDeleted && (
             <>
               <ChipGroup
                 label="Stage"
@@ -528,25 +576,42 @@ function DeveloperDealsPage() {
                 options={["All", ...uniqueStageNames]}
                 onChange={(v) => setStageFilter(v as Stage | "All")}
               />
-              {pipelineView === "active" && (
-                <ChipGroup
-                  label="Decision"
-                  value={decisionFilter}
-                  options={["All", "Open", "Go", "Hold", "Pass"] as const}
-                  onChange={(v) => setDecisionFilter(v as typeof decisionFilter)}
-                />
-              )}
+              <ChipGroup
+                label="Decision"
+                value={decisionFilter}
+                options={["All", "Open", "Go", "Hold", "Pass"] as const}
+                onChange={(v) => setDecisionFilter(v as typeof decisionFilter)}
+              />
             </>
           )}
         </div>
       </div>
+
+      {/* Cross-phase search notice */}
+      {search.trim() && filtered.length === 0 && lifecycleCounts.all > 0 && (
+        <div className="mx-4 sm:mx-6 lg:mx-8 mb-5 p-3.5 rounded-xl border border-primary/20 bg-primary/5 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-foreground">
+            <Search className="size-4 text-primary shrink-0" />
+            <span>
+              No matches found in <strong>{PHASE_LABEL[lifecycle]}</strong>, but found{" "}
+              <strong>{lifecycleCounts.all}</strong> matching propert{lifecycleCounts.all > 1 ? "ies" : "y"} in other phases.
+            </span>
+          </div>
+          <button
+            onClick={() => setLifecycle("all")}
+            className="shrink-0 px-3 py-1.5 bg-primary text-primary-foreground font-display font-bold rounded-lg text-xs hover:opacity-90 transition shadow-sm"
+          >
+            Show all ({lifecycleCounts.all})
+          </button>
+        </div>
+      )}
 
       {showingDeleted ? (
         <DeletedArchiveView rows={filteredDeleted} isLoading={deletedLoading} />
       ) : effectiveView === "rollup" ? (
         <PortfolioRollupTable
           searchQuery={search}
-          lifecycleFilter={lifecycle === "pipeline" && pipelineView !== "active" ? "all" : lifecycle}
+          lifecycleFilter={lifecycle === "all" ? "all" : lifecycle === "pipeline" && pipelineView !== "active" ? "all" : lifecycle}
         />
       ) : isLoading && deals.length === 0 ? (
         effectiveView === "board" ? <BoardSkeleton /> : <ListSkeleton />
@@ -811,6 +876,11 @@ function BoardCard({
           return (
             <>
               <div className="flex flex-wrap gap-1.5 mt-2.5">
+                {lifecycleOf(deal) !== "pipeline" && (
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                    {PHASE_LABEL[lifecycleOf(deal)]}
+                  </span>
+                )}
                 {effectiveZoning && (
                   <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-primary/8 text-primary border border-primary/20">
                     {effectiveZoning}
@@ -978,7 +1048,7 @@ function ListView({
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">{formattedStrategy}</td>
                     <td className="px-3 py-3">
-                      {isPipeline ? (
+                      {lifecycle === "pipeline" ? (
                         <span className="inline-flex items-center gap-1.5 text-xs">
                           <span className={`size-1.5 rounded-full ${STAGE_ACCENT[d.status]}`} />
                           {d.status}
@@ -991,7 +1061,7 @@ function ListView({
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      {isPipeline ? (
+                      {lifecycleOf(d) === "pipeline" ? (
                         <div className="flex items-center gap-2">
                           <span className={`text-[10px] font-display font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${pill.cls}`}>
                             {pill.label}
@@ -1023,7 +1093,7 @@ function ListView({
                           className="bg-card border border-border rounded-md px-2 py-1 text-xs focus:outline-none focus:border-primary/50 disabled:opacity-50"
                           aria-label="Move phase"
                         >
-                          {LIFECYCLE_TABS.map((t) => (
+                          {MOVEABLE_PHASES.map((t) => (
                             <option key={t.id} value={t.id}>
                               {t.label}
                             </option>
