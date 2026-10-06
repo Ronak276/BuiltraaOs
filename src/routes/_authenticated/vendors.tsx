@@ -998,27 +998,27 @@ function VendorsPanel() {
       {/* S8: Vendor Payment Terms & Compliance Modal */}
       {editingTermsVendor && (
         <Dialog open={!!editingTermsVendor} onOpenChange={(open) => !open && setEditingTermsVendor(null)}>
-          <DialogContent className="max-w-lg p-6 bg-card border border-border rounded-2xl shadow-xl space-y-4">
-            <DialogHeader className="border-b border-border pb-3">
-              <DialogTitle className="text-lg font-bold flex items-center gap-2">
-                <DollarSign className="size-5 text-amber-500" />
-                <span>Payment Terms &amp; Compliance — {editingTermsVendor.name}</span>
+          <DialogContent className="max-w-lg w-[calc(100vw-2rem)] max-h-[85vh] flex flex-col p-0 gap-0 bg-card border border-border rounded-2xl shadow-2xl overflow-hidden">
+            <DialogHeader className="p-4 sm:p-5 pb-3 border-b border-border bg-card shrink-0 pr-12 text-left">
+              <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2 text-foreground">
+                <DollarSign className="size-5 text-amber-500 shrink-0" />
+                <span className="truncate">Payment Terms &amp; Compliance — {editingTermsVendor.name}</span>
               </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
+              <DialogDescription className="text-xs text-muted-foreground mt-1">
                 Set default payment terms and deposit policy. These terms drive the cash-flow forecasting calculator when assigned to estimate lines and schedule tasks.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4 py-1 text-xs">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
               {/* Payment Terms (Net Days) */}
-              <div className="space-y-2 p-3 rounded-xl border border-border bg-muted/20">
+              <div className="space-y-2 p-3.5 rounded-xl border border-border bg-muted/20">
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
                   <span>1. Payment Terms (Net Days)</span>
                   <span className="font-mono text-primary font-semibold">
                     {formTermsNetDays === 0 ? "Due on Receipt" : `Net ${formTermsNetDays} days`}
                   </span>
                 </Label>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {[
                     { label: "Due on Receipt", days: 0 },
                     { label: "Net 14", days: 14 },
@@ -1029,7 +1029,7 @@ function VendorsPanel() {
                       key={p.days}
                       type="button"
                       onClick={() => setFormTermsNetDays(p.days)}
-                      className={`py-1.5 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                      className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
                         formTermsNetDays === p.days
                           ? "bg-primary text-primary-foreground border-primary shadow-sm"
                           : "bg-card text-foreground border-border hover:bg-muted"
@@ -1047,19 +1047,19 @@ function VendorsPanel() {
                     max={180}
                     value={formTermsNetDays}
                     onChange={(e) => setFormTermsNetDays(Number(e.target.value) || 0)}
-                    className="h-7 w-20 text-xs text-right font-mono"
+                    className="h-8 w-20 text-xs text-right font-mono"
                   />
                   <span className="text-[11px] text-muted-foreground">days</span>
                 </div>
               </div>
 
               {/* Deposit Policy */}
-              <div className="space-y-2 p-3 rounded-xl border border-border bg-muted/20">
+              <div className="space-y-2 p-3.5 rounded-xl border border-border bg-muted/20">
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
                   <span>2. Deposit Policy (% Required Upfront)</span>
                   <span className="font-mono text-primary font-semibold">{formTermsDepositPct}% Deposit</span>
                 </Label>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {[
                     { label: "0% (None)", pct: 0 },
                     { label: "10%", pct: 10 },
@@ -1070,7 +1070,7 @@ function VendorsPanel() {
                       key={p.pct}
                       type="button"
                       onClick={() => setFormTermsDepositPct(p.pct)}
-                      className={`py-1.5 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                      className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
                         formTermsDepositPct === p.pct
                           ? "bg-amber-600 text-white border-amber-600 shadow-sm"
                           : "bg-card text-foreground border-border hover:bg-muted"
@@ -1088,7 +1088,7 @@ function VendorsPanel() {
                     max={100}
                     value={formTermsDepositPct}
                     onChange={(e) => setFormTermsDepositPct(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
-                    className="h-7 w-20 text-xs text-right font-mono"
+                    className="h-8 w-20 text-xs text-right font-mono"
                   />
                   <span className="text-[11px] text-muted-foreground">%</span>
                 </div>
@@ -1098,13 +1098,13 @@ function VendorsPanel() {
                     placeholder="e.g. Due upon contract signing / task commencement"
                     value={formTermsDepositNote}
                     onChange={(e) => setFormTermsDepositNote(e.target.value)}
-                    className="h-8 text-xs"
+                    className="h-9 text-xs"
                   />
                 </div>
               </div>
 
               {/* Insurance & License Expirations */}
-              <div className="space-y-3 p-3 rounded-xl border border-border bg-muted/20">
+              <div className="space-y-3 p-3.5 rounded-xl border border-border bg-muted/20">
                 <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
                   3. Compliance Expirations (Early Warning Flags)
                 </Label>
@@ -1127,7 +1127,7 @@ function VendorsPanel() {
                       type="date"
                       value={formTermsCoiExpiry}
                       onChange={(e) => setFormTermsCoiExpiry(e.target.value)}
-                      className="h-8 text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
 
@@ -1149,7 +1149,7 @@ function VendorsPanel() {
                       type="date"
                       value={formTermsLicExpiry}
                       onChange={(e) => setFormTermsLicExpiry(e.target.value)}
-                      className="h-8 text-xs"
+                      className="h-9 text-xs"
                     />
                   </div>
                 </div>
@@ -1160,18 +1160,19 @@ function VendorsPanel() {
                     placeholder="e.g. CGC1524332 or CBC1259871"
                     value={formTermsLicNumber}
                     onChange={(e) => setFormTermsLicNumber(e.target.value)}
-                    className="h-8 text-xs font-mono"
+                    className="h-9 text-xs font-mono"
                   />
                 </div>
               </div>
             </div>
 
-            <DialogFooter className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+            <DialogFooter className="p-3.5 sm:p-4 px-5 border-t border-border bg-muted/20 shrink-0 flex items-center justify-end gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setEditingTermsVendor(null)}
                 disabled={isSavingTerms}
+                className="h-9 px-4 text-xs"
               >
                 Cancel
               </Button>
@@ -1179,7 +1180,7 @@ function VendorsPanel() {
                 size="sm"
                 onClick={handleSaveTerms}
                 disabled={isSavingTerms}
-                className="gap-1.5 bg-primary text-primary-foreground font-semibold"
+                className="h-9 px-4 gap-1.5 brand-gradient text-white text-xs font-semibold shadow-sm hover:opacity-95"
               >
                 {isSavingTerms ? (
                   <Loader2 className="size-3.5 animate-spin" />
@@ -1196,7 +1197,7 @@ function VendorsPanel() {
       {/* S16: Send Invite Modal (if vendor email was missing) */}
       {inviteModalVendor && (
         <Dialog open={!!inviteModalVendor} onOpenChange={(open) => !open && setInviteModalVendor(null)}>
-          <DialogContent className="max-w-md p-6 bg-card border border-border rounded-2xl shadow-xl space-y-4">
+          <DialogContent className="max-w-md w-[calc(100vw-2rem)] max-h-[85vh] overflow-y-auto p-6 bg-card border border-border rounded-2xl shadow-xl space-y-4">
             <DialogHeader>
               <DialogTitle className="text-lg font-bold flex items-center gap-2">
                 <Send className="size-5 text-primary" />
