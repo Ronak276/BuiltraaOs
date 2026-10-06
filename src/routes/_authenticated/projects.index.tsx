@@ -5,6 +5,7 @@ import { TopBar, PrimaryButton } from "@/components/app-shell";
 import { useState } from "react";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { formatUSD } from "@/lib/formatters";
+import { Layers } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
   head: () => ({ meta: [{ title: "BuildOS — Projects" }] }),
@@ -43,10 +44,20 @@ function ProjectsIndex() {
                     </Link>
                     <span className="text-[10px] font-mono uppercase text-accent-yellow">{p.status}</span>
                   </div>
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-3 flex-wrap">
                     <span className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
                       {p.phase ?? "Pre-Construction"}
                     </span>
+                    {(p as any).is_parent && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-semibold">
+                        <Layers className="size-3" /> Master Subdivision
+                      </span>
+                    )}
+                    {(p as any).parent_project_id && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                        {(p as any).lot_number || "Lot Child"}
+                      </span>
+                    )}
                     {dealId && (
                       <Link
                         to="/deals/$dealId"

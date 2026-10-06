@@ -172,11 +172,31 @@ export const verifyProjectAccess = createServerFn({ method: "POST" })
     const userId = context.userId;
 
     // 1. Fetch project and its owner/company
-    const { data: project } = await (supabaseAdmin as any)
+    let { data: project } = await (supabaseAdmin as any)
       .from("projects")
-      .select("id, name, entity_id, owner_id")
+      .select("id, name, owner_id")
       .eq("id", data.projectId)
       .maybeSingle();
+
+    if (!project) {
+      // Also check if data.projectId was passed as a deal_id
+      const { data: deal } = await (supabaseAdmin as any)
+        .from("deals")
+        .select("id, project_id, owner_id")
+        .eq("id", data.projectId)
+        .maybeSingle();
+
+      if (deal?.project_id) {
+        const { data: linkedProj } = await (supabaseAdmin as any)
+          .from("projects")
+          .select("id, name, owner_id")
+          .eq("id", deal.project_id)
+          .maybeSingle();
+        if (linkedProj) {
+          project = linkedProj;
+        }
+      }
+    }
 
     if (!project) {
       return { allowed: false, reason: "Project not found", status: 404 };
@@ -196,6 +216,16 @@ export const verifyProjectAccess = createServerFn({ method: "POST" })
 
     const matchingMember = memberRows?.[0] || null;
     if (!matchingMember) {
+      // Check if user is company owner in companies table
+      const { data: ownedCompanies } = await (supabaseAdmin as any)
+        .from("companies")
+        .select("id")
+        .eq("owner_id", userId);
+
+      if (ownedCompanies && ownedCompanies.length > 0) {
+        return { allowed: true, role: "developer" as CompanyRole, capabilities: getRoleCapabilities("developer") };
+      }
+
       return { allowed: false, reason: "Access denied: You do not have permissions for this project.", status: 403 };
     }
 
@@ -204,7 +234,13 @@ export const verifyProjectAccess = createServerFn({ method: "POST" })
     const allowedEntities: string[] = permissions._allowed_entities || ["*"];
 
     // Check entity scope
-    const projectEntityId = project.entity_id || `entity_main_${matchingMember.company_id}`;
+    const { data: entitySetting } = await (supabaseAdmin as any)
+      .from("app_settings")
+      .select("value")
+      .eq("key", `project_entity:${project.id}`)
+      .maybeSingle();
+
+    const projectEntityId = entitySetting?.value || `entity_main_${matchingMember.company_id}`;
     if (!allowedEntities.includes("*") && !allowedEntities.includes(projectEntityId)) {
       return {
         allowed: false,

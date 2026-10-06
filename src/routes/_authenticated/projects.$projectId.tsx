@@ -30,6 +30,8 @@ import {
   Plus,
   MapPin,
   ShieldAlert,
+  Building2,
+  FolderKanban,
 } from "lucide-react";
 import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
@@ -38,6 +40,8 @@ import { BuildSheet } from "@/components/projects/BuildSheet";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
 import { useCompanyConfiguration } from "@/hooks/use-company-configuration";
 import { useProjectAccessGuard } from "@/hooks/use-entity-scoping";
+import { SubdivisionManager } from "@/components/projects/subdivision-manager";
+import { useSubdivisionRollup } from "@/hooks/use-project-lots";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -99,13 +103,16 @@ const fmtDate = (d: string | null | undefined) =>
   formatDateUS(d, "short");
 
 function statusBadgeClass(status: string | null) {
-  switch (status) {
-    case "Complete":
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
-    case "On Hold":
-      return "bg-amber-500/15 text-amber-300 border-amber-500/40";
+  const s = (status || "").toLowerCase();
+  switch (s) {
+    case "complete":
+    case "completed":
+      return "bg-emerald-500/15 text-emerald-400 border-emerald-500/40";
+    case "on hold":
+    case "on_hold":
+      return "bg-amber-500/15 text-amber-400 border-amber-500/40";
     default:
-      return "bg-sky-500/15 text-sky-300 border-sky-500/40";
+      return "bg-sky-500/15 text-sky-400 border-sky-500/40";
   }
 }
 
@@ -192,6 +199,8 @@ function ProjectDetail() {
       return data as unknown as ProjectRow | null;
     },
   });
+
+  const { data: subdivisionRollup } = useSubdivisionRollup(projectId);
 
   // Linked schedule (via schedules.project_id)
   const { data: schedule } = useQuery({
@@ -443,20 +452,78 @@ function ProjectDetail() {
     );
   }
 
+  const isChildLot = Boolean(
+    subdivisionRollup &&
+      !subdivisionRollup.isParent &&
+      subdivisionRollup.parentProjectId &&
+      subdivisionRollup.parentProjectId !== projectId
+  );
+
+  const currentLotChild = isChildLot
+    ? subdivisionRollup?.lots.find((l) => l.id === projectId)
+    : null;
+
   return (
     <>
       <TopBar
         title={
-          project.name && project.name !== "New project"
-            ? project.name
-            : linkedDeal?.address ?? (project as any).description ?? "Project"
+          <div className="flex items-center gap-2 min-w-0 text-sm">
+            <Link
+              to="/projects"
+              className="text-muted-foreground hover:text-foreground transition font-medium flex items-center gap-1.5 shrink-0"
+            >
+              <FolderKanban className="size-4 text-primary/80" />
+              <span className="hidden sm:inline">Projects</span>
+            </Link>
+            <span className="text-muted-foreground/30 font-normal">/</span>
+            {isChildLot && subdivisionRollup?.parentProjectId && (
+              <>
+                <Link
+                  to="/projects/$projectId"
+                  params={{ projectId: subdivisionRollup.parentProjectId }}
+                  className="text-muted-foreground hover:text-foreground transition font-medium truncate max-w-[150px] hidden sm:inline"
+                >
+                  {subdivisionRollup.parentName}
+                </Link>
+                <span className="text-muted-foreground/30 font-normal hidden sm:inline">/</span>
+              </>
+            )}
+            <span className="text-foreground font-bold font-display truncate">
+              {project.name && project.name !== "New project"
+                ? project.name
+                : linkedDeal?.address ?? (project as any).description ?? "Project"}
+            </span>
+            {project.current_phase && (
+              <Badge
+                variant="outline"
+                className="bg-primary/5 text-primary border-primary/20 text-[10px] font-mono uppercase tracking-wider hidden md:inline-flex"
+              >
+                {project.current_phase}
+              </Badge>
+            )}
+            {project.status && (
+              <Badge
+                variant="outline"
+                className={`uppercase tracking-wider text-[9px] font-mono font-semibold hidden lg:inline-flex ${statusBadgeClass(project.status)}`}
+              >
+                {project.status}
+              </Badge>
+            )}
+          </div>
         }
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            {isChildLot && subdivisionRollup?.parentProjectId && (
+              <Link to="/projects/$projectId" params={{ projectId: subdivisionRollup.parentProjectId }}>
+                <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5 shadow-2xs">
+                  <Building2 className="size-3.5" /> ← Parent Subdivision
+                </Button>
+              </Link>
+            )}
             {dealId && (
               <Link to="/deals/$dealId" params={{ dealId }}>
-                <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5">
-                  <MapPin className="size-3.5" /> Acquisition & Deal Hub →
+                <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5 shadow-2xs">
+                  <MapPin className="size-3.5" /> Deal Hub →
                 </Button>
               </Link>
             )}
@@ -469,13 +536,48 @@ function ProjectDetail() {
             )}
             <Link to="/projects">
               <Button variant="outline" size="sm" className="h-8 text-xs font-mono gap-1.5">
-                <ArrowLeft className="size-3.5" /> Back to Projects
+                <ArrowLeft className="size-3.5" /> All Projects
               </Button>
             </Link>
           </div>
         }
       />
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
+        {/* S11 Child Lot Breadcrumb Banner */}
+        {isChildLot && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-primary/5 border border-primary/20 text-xs font-mono shadow-2xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="size-2 rounded-full bg-primary animate-pulse" />
+              <span className="text-muted-foreground">Subdivision Lot Child:</span>
+              <strong className="text-foreground font-semibold">
+                {(project as any)?.lot_number || currentLotChild?.lot_number || "Lot"}
+              </strong>
+              {((project as any)?.model_name || currentLotChild?.model_name) && (
+                <Badge variant="outline" className="text-[10px] font-normal">
+                  {(project as any)?.model_name || currentLotChild?.model_name}
+                </Badge>
+              )}
+              {subdivisionRollup?.parentName && (
+                <span className="text-muted-foreground">· Part of {subdivisionRollup.parentName}</span>
+              )}
+            </div>
+            {subdivisionRollup?.parentProjectId && (
+              <Link
+                to="/projects/$projectId"
+                params={{ projectId: subdivisionRollup.parentProjectId }}
+                className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-primary hover:underline"
+              >
+                View Parent Development →
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* S11 Subdivision Manager (Strictly for Parent Project, NEVER on Child Lot) */}
+        {subdivisionRollup?.isParent && subdivisionRollup.parentProjectId === projectId && (
+          <SubdivisionManager projectId={projectId} projectName={project.name || "Development"} />
+        )}
+
         <SectionA
           project={project}
           qc={qc}
@@ -634,7 +736,7 @@ function SectionA({
   };
 
   return (
-    <section className="sticky top-0 z-20 bg-background/95 backdrop-blur border border-border">
+    <section className="bg-card border border-border rounded-2xl shadow-xs">
       <div className="p-6 flex flex-col lg:flex-row gap-6">
         {/* Photo */}
         <div className="shrink-0">
@@ -686,19 +788,32 @@ function SectionA({
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={project.status ?? "Active"} onValueChange={(v) => update({ status: v })}>
-                <SelectTrigger className="w-[130px] text-xs">
-                  <SelectValue />
+              <Select
+                value={STATUSES.find((s) => s.toLowerCase() === (project.status || "").toLowerCase()) || "Active"}
+                onValueChange={(v) => update({ status: v.toLowerCase() })}
+              >
+                <SelectTrigger className="w-[125px] text-xs font-semibold">
+                  <SelectValue placeholder="Status" />
                 </SelectTrigger>
                 <SelectContent>
                   {STATUSES.map((s) => (
-                    <SelectItem key={s} value={s}>{s}</SelectItem>
+                    <SelectItem key={s} value={s}>
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className={`size-1.5 rounded-full ${
+                            s === "Complete"
+                              ? "bg-emerald-500"
+                              : s === "On Hold"
+                              ? "bg-amber-500"
+                              : "bg-sky-500"
+                          }`}
+                        />
+                        {s}
+                      </span>
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <Badge variant="outline" className={`uppercase tracking-widest text-[10px] h-8 px-2.5 inline-flex items-center leading-none font-semibold ${statusBadgeClass(project.status)}`}>
-                {project.status ?? "Active"}
-              </Badge>
             </div>
           </div>
 

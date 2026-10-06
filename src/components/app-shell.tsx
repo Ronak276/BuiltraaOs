@@ -275,8 +275,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 export function TopBar({ title, action }: { title: ReactNode; action?: ReactNode }) {
   return (
-    <header className="h-14 sm:h-16 border-b border-border flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 backdrop-blur-md bg-background/80 sticky top-0 z-10">
-      <h1 className="font-display font-bold text-base sm:text-lg truncate min-w-0 flex items-center leading-none">{title}</h1>
+    <header className="h-14 sm:h-16 border-b border-border flex items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 bg-background/95 backdrop-blur-md sticky top-0 z-20 shadow-2xs">
+      <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
+        <h1 className="font-display font-bold text-base sm:text-lg truncate block text-foreground leading-snug">
+          {title}
+        </h1>
+      </div>
       <div className="flex items-center gap-2 shrink-0">{action}</div>
     </header>
   );

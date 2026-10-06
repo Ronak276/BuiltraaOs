@@ -22,7 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Building2, Plus, Loader2 } from "lucide-react";
+import { Building2, Plus, Loader2, Layers, Home } from "lucide-react";
+import { createParentWithLots, type AllocationBasis } from "@/lib/project-lots.functions";
 
 export interface CreateProjectDialogProps {
   open: boolean;
@@ -40,16 +41,22 @@ export function CreateProjectDialog({
   const navigate = useNavigate();
   const qc = useQueryClient();
 
+  const [projectKind, setProjectKind] = useState<"single" | "multi_lot">("single");
   const [name, setName] = useState("");
   const [phase, setPhase] = useState<string>("Pre-Construction");
   const [description, setDescription] = useState("");
+  const [lotCount, setLotCount] = useState<number>(3);
+  const [allocationBasis, setAllocationBasis] = useState<AllocationBasis>("even");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) {
+      setProjectKind("single");
       setName("");
       setPhase("Pre-Construction");
       setDescription("");
+      setLotCount(3);
+      setAllocationBasis("even");
     }
   }, [open]);
 
@@ -62,6 +69,32 @@ export function CreateProjectDialog({
 
     setSubmitting(true);
     try {
+      if (projectKind === "multi_lot") {
+        // Create Parent with Lot Children
+        const res = await createParentWithLots({
+          data: {
+            name: name.trim(),
+            description: description.trim() || undefined,
+            lotCount,
+            allocationBasis,
+          },
+        });
+
+        qc.invalidateQueries({ queryKey: ["projects"] });
+        toast.success(`Created ${name} with ${lotCount} lot children and shared allocation.`);
+        onOpenChange(false);
+
+        if (res.parentProjectId) {
+          if (onCreated) {
+            onCreated(res.parentProjectId);
+          } else {
+            navigate({ to: "/projects/$projectId", params: { projectId: res.parentProjectId } });
+          }
+        }
+        return;
+      }
+
+      // Single Home Build
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("You must be signed in to create a project");
 
@@ -112,14 +145,57 @@ export function CreateProjectDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+          {/* Structure Selector */}
+          <div className="space-y-1.5">
+            <Label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+              Project Structure
+            </Label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setProjectKind("single")}
+                className={`flex items-center gap-2 p-2.5 rounded-xl border text-left text-xs transition cursor-pointer ${
+                  projectKind === "single"
+                    ? "border-primary bg-primary/10 text-primary font-semibold shadow-xs"
+                    : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                }`}
+              >
+                <Home className="size-4 shrink-0" />
+                <div>
+                  <p className="font-semibold text-foreground">Single Home</p>
+                  <p className="text-[10px] text-muted-foreground font-normal">Standalone build</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setProjectKind("multi_lot")}
+                className={`flex items-center gap-2 p-2.5 rounded-xl border text-left text-xs transition cursor-pointer ${
+                  projectKind === "multi_lot"
+                    ? "border-primary bg-primary/10 text-primary font-semibold shadow-xs"
+                    : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40"
+                }`}
+              >
+                <Layers className="size-4 shrink-0 text-amber-500" />
+                <div>
+                  <p className="font-semibold text-foreground flex items-center gap-1">
+                    Multi-Lot Community
+                    <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-600 font-mono">S11</span>
+                  </p>
+                  <p className="text-[10px] text-muted-foreground font-normal">Subdivision (Kent 9/14)</p>
+                </div>
+              </button>
+            </div>
+          </div>
+
           {/* Project Name */}
           <div className="space-y-1.5">
             <Label htmlFor="project-name" className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-              Project Name <span className="text-destructive">*</span>
+              {projectKind === "multi_lot" ? "Development / Parent Name" : "Project Name"} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="project-name"
-              placeholder="e.g. 742 Evergreen Terrace or Modern Farmhouse"
+              placeholder={projectKind === "multi_lot" ? "e.g. Kent 9 Subdivision or Oak Ridge Estates" : "e.g. 742 Evergreen Terrace or Modern Farmhouse"}
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={submitting}
@@ -128,24 +204,61 @@ export function CreateProjectDialog({
             />
           </div>
 
-          {/* Current Phase */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-              Current Phase
-            </Label>
-            <Select value={phase} onValueChange={setPhase} disabled={submitting}>
-              <SelectTrigger className="w-full bg-background">
-                <SelectValue placeholder="Select phase" />
-              </SelectTrigger>
-              <SelectContent>
-                {PHASES.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {p}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {projectKind === "multi_lot" ? (
+            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-primary/5 border border-primary/20">
+              <div className="space-y-1">
+                <Label htmlFor="lot-count" className="text-[10px] font-mono uppercase text-muted-foreground">
+                  Number of Lots
+                </Label>
+                <Input
+                  id="lot-count"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={lotCount}
+                  onChange={(e) => setLotCount(Math.max(1, parseInt(e.target.value) || 1))}
+                  className="bg-background font-mono text-sm"
+                />
+                <p className="text-[10px] text-muted-foreground font-mono">Will initialize Lot 1..{lotCount}</p>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                  Cost Allocation Basis
+                </Label>
+                <Select value={allocationBasis} onValueChange={(v) => setAllocationBasis(v as AllocationBasis)}>
+                  <SelectTrigger className="bg-background text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="even" className="text-xs">Even Split (1/N per lot)</SelectItem>
+                    <SelectItem value="sf_pro_rata" className="text-xs">SF Pro-Rata (by house size)</SelectItem>
+                    <SelectItem value="manual" className="text-xs">Manual Custom %</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[10px] text-muted-foreground font-mono">Printed on every cost line</p>
+              </div>
+            </div>
+          ) : (
+            /* Current Phase for single build */
+            <div className="space-y-1.5">
+              <Label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                Current Phase
+              </Label>
+              <Select value={phase} onValueChange={setPhase} disabled={submitting}>
+                <SelectTrigger className="w-full bg-background">
+                  <SelectValue placeholder="Select phase" />
+                </SelectTrigger>
+                <SelectContent>
+                  {PHASES.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {p}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           {/* Description */}
           <div className="space-y-1.5">

@@ -972,12 +972,15 @@ function DealDetail() {
       return;
 
     try {
-      await setDealLifecycle(dealId, "preconstruction");
+      const newProjectId = await setDealLifecycle(dealId, "preconstruction");
       toast.success("Now an active project", { description: "Phase set to Pre-Construction." });
       qc.invalidateQueries({ queryKey: ["project", "by-deal", dealId] });
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["deals"] });
       qc.invalidateQueries({ queryKey: ["deal", dealId] });
+      if (newProjectId) {
+        navigate({ to: "/projects/$projectId", params: { projectId: newProjectId } });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't activate this property");
     }
