@@ -33,12 +33,20 @@ import {
   User,
   Settings,
   Shield,
+  Briefcase,
+  DollarSign,
+  Receipt,
+  CreditCard,
+  Edit3,
+  Save,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/brand-logo";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,6 +66,7 @@ import {
   VendorOnboardingRecord,
   evaluateVendorCompliance,
   VendorDocumentItem,
+  getExpiryStatus,
 } from "@/lib/vendor-onboarding";
 
 export const Route = createFileRoute("/vendor-onboard/$token")({
@@ -148,6 +157,96 @@ function VendorOnboardingPage() {
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  // Profile Edit States & Handlers
+  const [activeProfileTab, setActiveProfileTab] = useState<string>("contact");
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileDraft, setProfileDraft] = useState({
+    vendor_name: "",
+    trade_category: "",
+    contact_name: "",
+    email: "",
+    phone: "",
+    address: "",
+    city: "",
+    state: "",
+    zip: "",
+    license_number: "",
+  });
+
+  const openProfileModal = (editMode = false) => {
+    setProfileDraft({
+      vendor_name: formData.vendor_name || recordData?.vendor_name || "",
+      trade_category: formData.trade_category || recordData?.trade_category || "",
+      contact_name: formData.contact_name || recordData?.contact_name || "",
+      email: formData.email || recordData?.email || "",
+      phone: formData.phone || recordData?.phone || "",
+      address: formData.address || recordData?.address || "",
+      city: formData.city || recordData?.city || "",
+      state: formData.state || recordData?.state || "",
+      zip: (formData as any).zip || (recordData as any)?.zip || "",
+      license_number: formData.license_number || recordData?.license_number || "",
+    });
+    setActiveProfileTab("contact");
+    setIsEditingProfile(editMode);
+    setIsProfileModalOpen(true);
+  };
+
+  const handleSaveProfile = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!profileDraft.vendor_name?.trim()) {
+      toast.error("Business name is required.");
+      return;
+    }
+    if (!profileDraft.email?.trim()) {
+      toast.error("Official email is required.");
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const res = await fetch("/api/vendor-onboard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_profile",
+          token,
+          updates: {
+            ...profileDraft,
+            vendor_name: profileDraft.vendor_name.trim(),
+            trade_category: profileDraft.trade_category.trim(),
+            contact_name: profileDraft.contact_name.trim(),
+            email: profileDraft.email.trim(),
+            phone: profileDraft.phone.trim(),
+            address: profileDraft.address.trim(),
+            city: profileDraft.city.trim(),
+            state: profileDraft.state.trim(),
+            zip: profileDraft.zip.trim(),
+            license_number: profileDraft.license_number.trim(),
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json();
+        throw new Error(errJson.error || "Failed to update vendor profile");
+      }
+
+      const json = await res.json();
+      setFormData((prev) => ({
+        ...prev,
+        ...json.record,
+      }));
+      setIsEditingProfile(false);
+      toast.success("Profile updated and synchronized with vendor directory!");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update profile");
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -749,53 +848,50 @@ function VendorOnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-foreground py-10 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-4xl mx-auto space-y-8">
-        
-        {/* Top Branding Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-6 rounded-2xl bg-card border border-border shadow-sm">
-          <div className="flex items-center gap-4">
-            <BrandLogo height={42} className="shrink-0" />
-            <div>
+    <div className="min-h-screen bg-slate-50/80 dark:bg-slate-950 text-foreground flex flex-col">
+      {/* 1. Full-Width Sticky Top Navigation Bar */}
+      <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 shadow-xs">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <BrandLogo height={36} className="shrink-0" />
+            <div className="h-5 w-px bg-border/80 hidden sm:block" />
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-primary">
-                  BuildOS Network
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-primary">
+                  Trade Partner Portal
                 </span>
-                <span className="text-xs text-muted-foreground">·</span>
-                <span className="text-xs font-semibold text-muted-foreground">
-                  Vendor Self-Onboarding
+                <span className="text-muted-foreground/60 hidden sm:inline">•</span>
+                <span className="text-xs font-semibold text-foreground truncate hidden sm:inline">
+                  {recordData?.company_name || "General Contractor"}
                 </span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                {recordData?.company_name || "General Contractor"}
-              </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             {complianceEval.isApproved ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap">
-                <CheckCircle2 className="size-3.5" /> Approved Vendor
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap shadow-xs">
+                <CheckCircle2 className="size-3.5 text-emerald-500" /> Approved DB16
               </Badge>
             ) : complianceEval.complianceStatus === "action_required" ? (
-              <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap">
+              <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap shadow-xs">
                 <AlertTriangle className="size-3.5" /> Action Required (COI Expired)
               </Badge>
             ) : (
-              <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap">
-                <Clock className="size-3.5" /> Verification Pending
+              <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap shadow-xs">
+                <Clock className="size-3.5 text-amber-500" /> Verification Pending
               </Badge>
             )}
 
-            {/* Profile Dropdown */}
+            {/* Profile Menu Trigger */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex items-center gap-2 py-1 pl-1 pr-2.5 rounded-full bg-muted/60 hover:bg-muted border border-border shadow-xs transition-colors text-left focus:outline-none focus:ring-2 focus:ring-primary/20 shrink-0"
+                  className="flex items-center gap-2 py-1 pl-1.5 pr-2.5 rounded-full bg-muted/70 hover:bg-muted border border-border/80 shadow-xs transition-colors text-left focus:outline-none focus:ring-2 focus:ring-primary/20 shrink-0 cursor-pointer"
                 >
                   <div className="size-7 rounded-full bg-primary/20 text-primary font-bold text-xs flex items-center justify-center border border-primary/30">
-                    {(formData.vendor_name || recordData.vendor_name || "V")
+                    {(formData.vendor_name || recordData?.vendor_name || "V")
                       .split(" ")
                       .map((n: string) => n[0])
                       .slice(0, 2)
@@ -803,7 +899,7 @@ function VendorOnboardingPage() {
                       .toUpperCase()}
                   </div>
                   <span className="text-xs font-semibold max-w-[120px] truncate hidden sm:inline-block">
-                    {formData.vendor_name || recordData.vendor_name}
+                    {formData.vendor_name || recordData?.vendor_name}
                   </span>
                   <ChevronDown className="size-3 text-muted-foreground" />
                 </button>
@@ -812,7 +908,7 @@ function VendorOnboardingPage() {
                 <div className="p-2 border-b border-border mb-1">
                   <div className="flex items-center gap-2.5 mb-1.5">
                     <div className="size-8 rounded-full bg-primary/20 text-primary font-bold text-xs flex items-center justify-center border border-primary/30 shrink-0">
-                      {(formData.vendor_name || recordData.vendor_name || "V")
+                      {(formData.vendor_name || recordData?.vendor_name || "V")
                         .split(" ")
                         .map((n: string) => n[0])
                         .slice(0, 2)
@@ -821,10 +917,10 @@ function VendorOnboardingPage() {
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs font-bold truncate">
-                        {formData.vendor_name || recordData.vendor_name}
+                        {formData.vendor_name || recordData?.vendor_name}
                       </p>
                       <p className="text-[10px] text-muted-foreground truncate">
-                        {formData.email || recordData.email}
+                        {formData.email || recordData?.email}
                       </p>
                     </div>
                   </div>
@@ -865,12 +961,12 @@ function VendorOnboardingPage() {
                   className="cursor-pointer gap-2 text-xs py-2 rounded-lg text-destructive focus:text-destructive focus:bg-destructive/10"
                 >
                   <LogOut className="size-4" />
-                  <span>Log Out</span>
+                  <span>Log Out of Portal</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {/* Quick Logout Icon Button */}
+            {/* Quick Logout Button */}
             <Button
               type="button"
               variant="ghost"
@@ -883,539 +979,841 @@ function VendorOnboardingPage() {
               <LogOut className="size-3.5" />
             </Button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        {/* Welcome Banner */}
-        <div className="p-6 rounded-2xl bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border border-primary/20 space-y-2">
-          <div className="flex items-center gap-2 text-primary font-semibold text-sm">
-            <Sparkles className="size-4" />
-            <span>Approved Trade Partner Registration (S16 &amp; DB16)</span>
+      {/* 2. Main Portal Body Container */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full flex-1 space-y-6">
+        
+        {/* Hero Welcome & Onboarding Stepper Banner */}
+        <div className="p-6 sm:p-7 rounded-2xl bg-gradient-to-br from-card via-card to-primary/5 border border-border shadow-sm space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline" className="text-[11px] font-mono tracking-wider text-primary border-primary/30 bg-primary/10 gap-1.5 py-0.5">
+                  <Sparkles className="size-3 text-primary" /> Vendor Onboarding Portal
+                </Badge>
+                <span className="text-xs text-muted-foreground font-mono">
+                  S16 &amp; DB16 Standard
+                </span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-foreground">
+                Welcome, {formData.vendor_name || recordData?.vendor_name}!
+              </h1>
+              <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl leading-relaxed">
+                Complete your company verification for <strong className="text-foreground">{recordData?.company_name || "Apex Construction"}</strong>. Your submitted credentials automatically synchronize to project work orders and cash-flow schedules.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsProfileModalOpen(true)}
+                className="gap-2 text-xs h-9 bg-background/80 hover:bg-background border-border shadow-2xs cursor-pointer"
+              >
+                <User className="size-3.5 text-primary" />
+                <span>View Full Profile</span>
+              </Button>
+            </div>
           </div>
-          <h2 className="text-xl font-bold">
-            Welcome, {formData.vendor_name || recordData.vendor_name}!
-          </h2>
-          <p className="text-sm text-muted-foreground max-w-2xl leading-relaxed">
-            Please confirm your trade credentials and upload your required compliance documents below. Once submitted, your credentials will automatically flow into our vendor directory as <strong className="text-foreground">vendor-supplied</strong> records and authorize you for project work orders.
-          </p>
+
+          {/* Visual 4-Stage Stepper */}
+          <div className="pt-4 border-t border-border/80">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-2.5">
+                <div className="size-6 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                  <Check className="size-3" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block font-semibold">Step 1</span>
+                  <span className="text-xs font-bold text-foreground truncate block">Account Verified</span>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl border border-primary/30 bg-primary/10 flex items-center gap-2.5">
+                <div className="size-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold shrink-0">
+                  2
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-primary block font-semibold">Step 2</span>
+                  <span className="text-xs font-bold text-foreground truncate block">Company Details</span>
+                </div>
+              </div>
+
+              <div className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
+                complianceEval.isApproved
+                  ? "border-emerald-500/30 bg-emerald-500/10"
+                  : "border-border bg-card"
+              }`}>
+                <div className={`size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                  complianceEval.isApproved
+                    ? "bg-emerald-500 text-white"
+                    : "bg-muted text-muted-foreground"
+                }`}>
+                  {complianceEval.isApproved ? <Check className="size-3" /> : "3"}
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block font-semibold">Step 3</span>
+                  <span className="text-xs font-bold text-foreground truncate block">
+                    Docs ({3 - complianceEval.missing.length}/3)
+                  </span>
+                </div>
+              </div>
+
+              <div className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
+                complianceEval.isApproved
+                  ? "border-emerald-500/30 bg-emerald-500/10"
+                  : "border-border bg-card"
+              }`}>
+                <div className={`size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                  complianceEval.isApproved
+                    ? "bg-emerald-500 text-white"
+                    : "bg-muted text-muted-foreground"
+                }`}>
+                  {complianceEval.isApproved ? <Check className="size-3" /> : "4"}
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block font-semibold">Step 4</span>
+                  <span className="text-xs font-bold text-foreground truncate block">
+                    {complianceEval.isApproved ? "Work Ready" : "Awaiting Review"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Success Modal/Banner if already approved */}
+        {/* Success Banner if already fully approved */}
         {submittedSuccess && complianceEval.isApproved && (
-          <div className="p-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-950 dark:text-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-950 dark:text-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xs">
             <div className="flex items-center gap-4">
-              <div className="size-12 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <ShieldCheck className="size-7" />
+              <div className="size-11 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="size-6" />
               </div>
               <div>
-                <h3 className="font-bold text-base text-emerald-800 dark:text-emerald-300">
-                  You are an Approved Trade Partner!
+                <h3 className="font-bold text-sm sm:text-base text-emerald-800 dark:text-emerald-300">
+                  Approved Trade Partner Status Active
                 </h3>
                 <p className="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">
-                  All mandatory compliance items (W-9, active COI, and license) are verified. Your vendor account is active.
+                  All mandatory compliance items (W-9, active COI, and contractor license) are verified. Your vendor record is approved for dispatch.
                 </p>
               </div>
             </div>
-            <Badge className="bg-emerald-600 text-white shrink-0">
+            <Badge className="bg-emerald-600 text-white shrink-0 py-1 px-3 text-xs">
               Status: Verified
             </Badge>
           </div>
         )}
 
-        {/* Main Onboarding Form */}
-        <form onSubmit={handleSubmitOnboarding} className="space-y-8">
+        {/* 3. Responsive 2-Column Portal Dashboard Form */}
+        <form onSubmit={handleSubmitOnboarding} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           
-          {/* Section 1: Trade & Contact Details */}
-          <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-6">
-            <div className="flex items-center gap-3 pb-3 border-b border-border">
-              <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
-                1
+          {/* LEFT COLUMN: Main Form Workflow (lg:col-span-8) */}
+          <div className="lg:col-span-8 space-y-6">
+            
+            {/* Section 1: Trade & Company Identity */}
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-border">
+                <div className="flex items-center gap-3">
+                  <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
+                    1
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-foreground">Trade Partner &amp; Company Details</h3>
+                    <p className="text-xs text-muted-foreground">Confirm your company identity and legal registration details</p>
+                  </div>
+                </div>
+                <Badge variant="secondary" className="text-[10px] font-mono">
+                  Identity &amp; License
+                </Badge>
               </div>
-              <div>
-                <h3 className="font-bold text-base">Trade &amp; Contact Details</h3>
-                <p className="text-xs text-muted-foreground">Confirm your company details and contractor license number</p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="vendor_name" className="text-xs font-semibold">Legal Company Name *</Label>
+                  <Input
+                    id="vendor_name"
+                    value={formData.vendor_name || ""}
+                    onChange={(e) => setFormData({ ...formData, vendor_name: e.target.value })}
+                    placeholder="e.g. Apex Electrical Services LLC"
+                    required
+                    className="h-9.5 text-xs bg-background"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="trade_category" className="text-xs font-semibold">Primary Trade / Specialty *</Label>
+                  <Input
+                    id="trade_category"
+                    value={formData.trade_category || ""}
+                    onChange={(e) => setFormData({ ...formData, trade_category: e.target.value })}
+                    placeholder="e.g. Electrical, Plumbing, Drywall"
+                    required
+                    className="h-9.5 text-xs bg-background"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="contact_name" className="text-xs font-semibold">Primary Contact Person</Label>
+                  <Input
+                    id="contact_name"
+                    value={formData.contact_name || ""}
+                    onChange={(e) => setFormData({ ...formData, contact_name: e.target.value })}
+                    placeholder="e.g. John Doe"
+                    className="h-9.5 text-xs bg-background"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="email" className="text-xs font-semibold">Official Business Email *</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    value={formData.email || ""}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="vendor@company.com"
+                    required
+                    className="h-9.5 text-xs bg-background"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="phone" className="text-xs font-semibold">Direct Phone Number</Label>
+                  <Input
+                    id="phone"
+                    value={formData.phone || ""}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    placeholder="(555) 123-4567"
+                    className="h-9.5 text-xs bg-background"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="license_number" className="text-xs font-semibold flex items-center justify-between">
+                    <span>Contractor License # *</span>
+                    <span className="text-[10px] text-primary font-mono font-normal">DB16 Requirement</span>
+                  </Label>
+                  <Input
+                    id="license_number"
+                    value={formData.license_number || ""}
+                    onChange={(e) => setFormData({ ...formData, license_number: e.target.value })}
+                    placeholder="e.g. CGC-1528491"
+                    required
+                    className="h-9.5 text-xs bg-background font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="address" className="text-xs font-semibold">Business Physical Address</Label>
+                  <Input
+                    id="address"
+                    value={formData.address || ""}
+                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    placeholder="Street address, City, State ZIP"
+                    className="h-9.5 text-xs bg-background"
+                  />
+                </div>
+
+                {/* Password Setup for Permanent Account (if guest/not registered yet) */}
+                {!isAlreadyRegistered && !accountCreated && (
+                  <div className="space-y-1.5 sm:col-span-2 pt-2 border-t border-border/50">
+                    <Label htmlFor="account_password" className="text-xs font-semibold flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <KeyRound className="size-3.5 text-primary" /> Create Portal Password (Optional)
+                      </span>
+                      <span className="text-[10px] text-muted-foreground font-normal">
+                        Save password to log back in anytime to update expired insurance
+                      </span>
+                    </Label>
+                    <Input
+                      id="account_password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Set a password (min 6 characters) to save your permanent account"
+                      autoComplete="new-password"
+                      className="h-9.5 text-xs bg-background"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="vendor_name" className="text-xs font-semibold">Legal Company Name *</Label>
-                <Input
-                  id="vendor_name"
-                  value={formData.vendor_name || ""}
-                  onChange={(e) => setFormData({ ...formData, vendor_name: e.target.value })}
-                  placeholder="e.g. Signature Drywall LLC"
-                  required
-                />
+            {/* Section 2: Mandatory Compliance Documents (DB16) */}
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-6">
+              <div className="flex items-center justify-between pb-3 border-b border-border">
+                <div className="flex items-center gap-3">
+                  <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
+                    2
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base flex items-center gap-2">
+                      Required Compliance Documents
+                      <Badge variant="outline" className="text-[10px] uppercase font-mono border-primary/30 text-primary">
+                        DB16 Mandatory
+                      </Badge>
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Upload your current W-9, COI with valid expiration dates, and contractor license
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right text-xs">
+                  <span className="text-muted-foreground">Progress: </span>
+                  <strong className={complianceEval.missing.length === 0 ? "text-emerald-500 font-bold" : "text-amber-500 font-bold"}>
+                    {3 - complianceEval.missing.length} / 3 Uploaded
+                  </strong>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="trade_category" className="text-xs font-semibold">Primary Trade / Category *</Label>
-                <Input
-                  id="trade_category"
-                  value={formData.trade_category || ""}
-                  onChange={(e) => setFormData({ ...formData, trade_category: e.target.value })}
-                  placeholder="e.g. Drywall, Electrical, Plumbing"
-                  required
-                />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                
+                {/* Document Card 1: W-9 Form */}
+                <div className={`p-4 rounded-xl border transition-all ${
+                  formData.w9_url ? "border-emerald-500/40 bg-emerald-500/5" : "border-border hover:border-primary/40 bg-muted/20"
+                } flex flex-col justify-between space-y-3`}>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-bold text-sm">
+                        <FileText className="size-4 text-primary" />
+                        <span>1. W-9 Form</span>
+                      </div>
+                      {formData.w9_url ? (
+                        <Badge className="bg-emerald-500 text-white text-[10px] gap-1 px-1.5 py-0.5">
+                          <Check className="size-2.5" /> Uploaded
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5">
+                          Mandatory
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Signed IRS W-9 form for tax classification and 1099 reporting.
+                    </p>
+                    {formData.w9_name && (
+                      <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
+                        <span className="truncate">{formData.w9_name}</span>
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-purple-500/10 text-purple-600 font-bold shrink-0 ml-1">
+                          vendor-supplied
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <input
+                      ref={w9InputRef}
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) {
+                          void handleUploadFile(e.target.files[0], "w9");
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant={formData.w9_url ? "outline" : "default"}
+                      size="sm"
+                      className="w-full gap-1.5 text-xs h-8 cursor-pointer"
+                      disabled={uploadingDocType === "w9"}
+                      onClick={() => w9InputRef.current?.click()}
+                    >
+                      {uploadingDocType === "w9" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Upload className="size-3" />
+                      )}
+                      <span>{formData.w9_url ? "Replace W-9" : "Upload W-9 (PDF)"}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Document Card 2: COI */}
+                <div className={`p-4 rounded-xl border transition-all ${
+                  formData.coi_url && !complianceEval.expired.length ? "border-emerald-500/40 bg-emerald-500/5" : "border-border hover:border-primary/40 bg-muted/20"
+                } flex flex-col justify-between space-y-3`}>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-bold text-sm">
+                        <ShieldCheck className="size-4 text-primary" />
+                        <span>2. COI Insurance</span>
+                      </div>
+                      {formData.coi_url ? (
+                        formData.coi_expiration_date && new Date(formData.coi_expiration_date) >= new Date() ? (
+                          <Badge className="bg-emerald-500 text-white text-[10px] gap-1 px-1.5 py-0.5">
+                            <Check className="size-2.5" /> Valid
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-destructive text-white text-[10px] gap-1 px-1.5 py-0.5">
+                            <AlertTriangle className="size-2.5" /> Expired
+                          </Badge>
+                        )
+                      ) : (
+                        <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5">
+                          Mandatory
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      General Liability certificate with verified expiration date.
+                    </p>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="coi_exp" className="text-[11px] font-semibold text-foreground flex items-center justify-between">
+                        <span>Expiration Date *</span>
+                        {formData.coi_expiration_date && (
+                          <span className={`text-[9px] font-mono ${
+                            new Date(formData.coi_expiration_date) >= new Date() ? "text-emerald-500 font-bold" : "text-destructive font-bold"
+                          }`}>
+                            {new Date(formData.coi_expiration_date) >= new Date() ? "Active" : "Expired!"}
+                          </span>
+                        )}
+                      </Label>
+                      <Input
+                        id="coi_exp"
+                        type="date"
+                        value={formData.coi_expiration_date || ""}
+                        onChange={(e) => setFormData({ ...formData, coi_expiration_date: e.target.value })}
+                        className="h-8 text-xs bg-background"
+                        required
+                      />
+                    </div>
+
+                    {formData.coi_name && (
+                      <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
+                        <span className="truncate">{formData.coi_name}</span>
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-purple-500/10 text-purple-600 font-bold shrink-0 ml-1">
+                          vendor-supplied
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <input
+                      ref={coiInputRef}
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) {
+                          void handleUploadFile(e.target.files[0], "coi", formData.coi_expiration_date || undefined);
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant={formData.coi_url ? "outline" : "default"}
+                      size="sm"
+                      className="w-full gap-1.5 text-xs h-8 cursor-pointer"
+                      disabled={uploadingDocType === "coi"}
+                      onClick={() => coiInputRef.current?.click()}
+                    >
+                      {uploadingDocType === "coi" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Upload className="size-3" />
+                      )}
+                      <span>{formData.coi_url ? "Replace COI" : "Upload COI (PDF)"}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Document Card 3: License */}
+                <div className={`p-4 rounded-xl border transition-all ${
+                  formData.license_url || formData.license_number ? "border-emerald-500/40 bg-emerald-500/5" : "border-border hover:border-primary/40 bg-muted/20"
+                } flex flex-col justify-between space-y-3`}>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-bold text-sm">
+                        <HardHat className="size-4 text-primary" />
+                        <span>3. Trade License</span>
+                      </div>
+                      {formData.license_url || formData.license_number ? (
+                        <Badge className="bg-emerald-500 text-white text-[10px] gap-1 px-1.5 py-0.5">
+                          <Check className="size-2.5" /> Supplied
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5">
+                          Mandatory
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      State trade license or official verification document.
+                    </p>
+                    {formData.license_name && (
+                      <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
+                        <span className="truncate">{formData.license_name}</span>
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-purple-500/10 text-purple-600 font-bold shrink-0 ml-1">
+                          vendor-supplied
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <input
+                      ref={licenseInputRef}
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) {
+                          void handleUploadFile(e.target.files[0], "license");
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant={formData.license_url ? "outline" : "default"}
+                      size="sm"
+                      className="w-full gap-1.5 text-xs h-8 cursor-pointer"
+                      disabled={uploadingDocType === "license"}
+                      onClick={() => licenseInputRef.current?.click()}
+                    >
+                      {uploadingDocType === "license" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Upload className="size-3" />
+                      )}
+                      <span>{formData.license_url ? "Replace License" : "Upload License"}</span>
+                    </Button>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            {/* Section 3: Assigned Project Scopes */}
+            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+              <div className="flex items-center gap-3 pb-3 border-b border-border">
+                <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
+                  3
+                </div>
+                <div>
+                  <h3 className="font-bold text-base">Assigned Project Scopes</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Active construction jobs you are associated with {recordData?.company_name ? `at ${recordData.company_name}` : ""}
+                  </p>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="contact_name" className="text-xs font-semibold">Primary Contact Name</Label>
-                <Input
-                  id="contact_name"
-                  value={formData.contact_name || ""}
-                  onChange={(e) => setFormData({ ...formData, contact_name: e.target.value })}
-                  placeholder="e.g. John Doe"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-xs font-semibold">Email Address *</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  value={formData.email || ""}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="vendor@company.com"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="phone" className="text-xs font-semibold">Phone Number</Label>
-                <Input
-                  id="phone"
-                  value={formData.phone || ""}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  placeholder="(555) 123-4567"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="license_number" className="text-xs font-semibold flex items-center justify-between">
-                  <span>Contractor License # *</span>
-                  <span className="text-[10px] text-primary font-mono font-normal">DB16 Requirement</span>
-                </Label>
-                <Input
-                  id="license_number"
-                  value={formData.license_number || ""}
-                  onChange={(e) => setFormData({ ...formData, license_number: e.target.value })}
-                  placeholder="e.g. CGC-1528491"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="address" className="text-xs font-semibold">Business Address</Label>
-                <Input
-                  id="address"
-                  value={formData.address || ""}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  placeholder="Street address, City, State ZIP"
-                />
-              </div>
-
-              {/* Password Setup for Permanent Account (only if guest/not registered yet) */}
-              {!isAlreadyRegistered && !accountCreated && (
-                <div className="space-y-1.5 sm:col-span-2 pt-2 border-t border-border/50">
-                  <Label htmlFor="account_password" className="text-xs font-semibold flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <KeyRound className="size-3.5 text-primary" /> Create Portal Password (Optional)
-                    </span>
-                    <span className="text-[10px] text-muted-foreground font-normal">
-                      Set a password to log back in anytime to update expired insurance &amp; view projects
-                    </span>
-                  </Label>
-                  <Input
-                    id="account_password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Set a password (min 6 characters) to save your permanent account"
-                    autoComplete="new-password"
-                  />
+              {formData.assigned_projects && formData.assigned_projects.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {formData.assigned_projects.map((proj) => (
+                    <div key={proj.id} className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-sm flex items-center gap-1.5">
+                          <FolderGit2 className="size-3.5 text-primary" /> {proj.name}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] font-mono">
+                          Active Scope
+                        </Badge>
+                      </div>
+                      {proj.address && (
+                        <p className="text-xs text-muted-foreground flex items-center gap-1">
+                          <MapPin className="size-3" /> {proj.address}
+                        </p>
+                      )}
+                      <p className="text-xs text-primary font-medium mt-1">
+                        Scope: {proj.trade_scope || "Subcontract Agreement"}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-6 rounded-xl border border-dashed border-border text-center text-xs text-muted-foreground">
+                  No specific projects assigned yet. Your company will be eligible for bid packages and purchase orders upon verification.
                 </div>
               )}
             </div>
-          </div>
 
-          {/* Section 2: Mandatory Compliance Documents (DB16) */}
-          <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-6">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-3">
-                <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
-                  2
-                </div>
-                <div>
-                  <h3 className="font-bold text-base flex items-center gap-2">
-                    Required Compliance Credentials
-                    <Badge variant="outline" className="text-[10px] uppercase font-mono border-primary/30 text-primary">
-                      DB16 Mandatory
-                    </Badge>
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Upload your current W-9, COI with active dates, and contractor license
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-right text-xs">
-                <span className="text-muted-foreground">Mandatory progress: </span>
-                <strong className={complianceEval.missing.length === 0 ? "text-emerald-500" : "text-amber-500"}>
-                  {3 - complianceEval.missing.length} / 3 Completed
-                </strong>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              
-              {/* Card 1: W-9 Form */}
-              <div className={`p-4 rounded-xl border transition-all ${
-                formData.w9_url ? "border-emerald-500/40 bg-emerald-500/5" : "border-border hover:border-primary/40 bg-muted/20"
-              } flex flex-col justify-between space-y-3`}>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-sm">
-                      <FileText className="size-4 text-primary" />
-                      <span>1. W-9 Form</span>
-                    </div>
-                    {formData.w9_url ? (
-                      <Badge className="bg-emerald-500 text-white text-[10px] gap-1 px-1.5 py-0.5">
-                        <Check className="size-2.5" /> Uploaded
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5">
-                        Mandatory
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    Signed IRS W-9 form for tax classification and 1099 reporting.
-                  </p>
-                  {formData.w9_name && (
-                    <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
-                      <span className="truncate">{formData.w9_name}</span>
-                      <span className="text-[9px] px-1 py-0.5 rounded bg-purple-500/10 text-purple-600 font-bold shrink-0 ml-1">
-                        vendor-supplied
-                      </span>
-                    </div>
+            {/* Section 4: Main Submit Bar */}
+            <div className={`p-6 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 transition-all ${
+              complianceEval.isApproved
+                ? "bg-emerald-500/5 border-emerald-500/30"
+                : "bg-card border-border"
+            }`}>
+              <div className="space-y-1 text-center sm:text-left">
+                <div className="flex items-center justify-center sm:justify-start gap-2">
+                  <span className="text-xs font-semibold text-muted-foreground">Compliance Evaluation:</span>
+                  {complianceEval.isApproved ? (
+                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                      <CheckCircle2 className="size-4" /> All DB16 Criteria Met (Active &amp; Approved)
+                    </span>
+                  ) : (
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                      <AlertTriangle className="size-4" /> Missing: {complianceEval.missing.concat(complianceEval.expired).join(", ")}
+                    </span>
                   )}
                 </div>
-
-                <div>
-                  <input
-                    ref={w9InputRef}
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        void handleUploadFile(e.target.files[0], "w9");
-                      }
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant={formData.w9_url ? "outline" : "default"}
-                    size="sm"
-                    className="w-full gap-1.5 text-xs h-8"
-                    disabled={uploadingDocType === "w9"}
-                    onClick={() => w9InputRef.current?.click()}
-                  >
-                    {uploadingDocType === "w9" ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <Upload className="size-3" />
-                    )}
-                    <span>{formData.w9_url ? "Replace W-9" : "Upload W-9 (PDF)"}</span>
-                  </Button>
-                </div>
-              </div>
-
-              {/* Card 2: Certificate of Insurance (COI) */}
-              <div className={`p-4 rounded-xl border transition-all ${
-                formData.coi_url && !complianceEval.expired.length ? "border-emerald-500/40 bg-emerald-500/5" : "border-border hover:border-primary/40 bg-muted/20"
-              } flex flex-col justify-between space-y-3`}>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-sm">
-                      <ShieldCheck className="size-4 text-primary" />
-                      <span>2. COI Insurance</span>
-                    </div>
-                    {formData.coi_url ? (
-                      formData.coi_expiration_date && new Date(formData.coi_expiration_date) >= new Date() ? (
-                        <Badge className="bg-emerald-500 text-white text-[10px] gap-1 px-1.5 py-0.5">
-                          <Check className="size-2.5" /> Valid
-                        </Badge>
-                      ) : (
-                        <Badge className="bg-destructive text-white text-[10px] gap-1 px-1.5 py-0.5">
-                          <AlertTriangle className="size-2.5" /> Expired
-                        </Badge>
-                      )
-                    ) : (
-                      <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5">
-                        Mandatory
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    General Liability insurance certificate with active coverage dates.
-                  </p>
-
-                  <div className="space-y-1">
-                    <Label htmlFor="coi_exp" className="text-[11px] font-semibold text-foreground flex items-center justify-between">
-                      <span>COI Expiration Date *</span>
-                      {formData.coi_expiration_date && (
-                        <span className={`text-[9px] font-mono ${
-                          new Date(formData.coi_expiration_date) >= new Date() ? "text-emerald-500" : "text-destructive font-bold"
-                        }`}>
-                          {new Date(formData.coi_expiration_date) >= new Date() ? "Coverage Active" : "Date in Past!"}
-                        </span>
-                      )}
-                    </Label>
-                    <Input
-                      id="coi_exp"
-                      type="date"
-                      value={formData.coi_expiration_date || ""}
-                      onChange={(e) => setFormData({ ...formData, coi_expiration_date: e.target.value })}
-                      className="h-8 text-xs bg-background"
-                      required
-                    />
-                  </div>
-
-                  {formData.coi_name && (
-                    <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
-                      <span className="truncate">{formData.coi_name}</span>
-                      <span className="text-[9px] px-1 py-0.5 rounded bg-purple-500/10 text-purple-600 font-bold shrink-0 ml-1">
-                        vendor-supplied
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <input
-                    ref={coiInputRef}
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg"
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        void handleUploadFile(e.target.files[0], "coi", formData.coi_expiration_date || undefined);
-                      }
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant={formData.coi_url ? "outline" : "default"}
-                    size="sm"
-                    className="w-full gap-1.5 text-xs h-8"
-                    disabled={uploadingDocType === "coi"}
-                    onClick={() => coiInputRef.current?.click()}
-                  >
-                    {uploadingDocType === "coi" ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <Upload className="size-3" />
-                    )}
-                    <span>{formData.coi_url ? "Replace COI" : "Upload COI (PDF)"}</span>
-                  </Button>
-                </div>
-              </div>
-
-              {/* Card 3: Contractor License */}
-              <div className={`p-4 rounded-xl border transition-all ${
-                formData.license_url || formData.license_number ? "border-emerald-500/40 bg-emerald-500/5" : "border-border hover:border-primary/40 bg-muted/20"
-              } flex flex-col justify-between space-y-3`}>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-sm">
-                      <HardHat className="size-4 text-primary" />
-                      <span>3. Trade License</span>
-                    </div>
-                    {formData.license_url || formData.license_number ? (
-                      <Badge className="bg-emerald-500 text-white text-[10px] gap-1 px-1.5 py-0.5">
-                        <Check className="size-2.5" /> Supplied
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5">
-                        Mandatory
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    State trade license or workers comp exemption verification.
-                  </p>
-                  {formData.license_name && (
-                    <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
-                      <span className="truncate">{formData.license_name}</span>
-                      <span className="text-[9px] px-1 py-0.5 rounded bg-purple-500/10 text-purple-600 font-bold shrink-0 ml-1">
-                        vendor-supplied
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <input
-                    ref={licenseInputRef}
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg"
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        void handleUploadFile(e.target.files[0], "license");
-                      }
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant={formData.license_url ? "outline" : "default"}
-                    size="sm"
-                    className="w-full gap-1.5 text-xs h-8"
-                    disabled={uploadingDocType === "license"}
-                    onClick={() => licenseInputRef.current?.click()}
-                  >
-                    {uploadingDocType === "license" ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <Upload className="size-3" />
-                    )}
-                    <span>{formData.license_url ? "Replace License" : "Upload License Document"}</span>
-                  </Button>
-                </div>
-              </div>
-
-            </div>
-          </div>
-
-          {/* Section 3: Assigned Projects View */}
-          <div className="p-6 rounded-2xl bg-card border border-border shadow-sm space-y-4">
-            <div className="flex items-center gap-3 pb-3 border-b border-border">
-              <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
-                3
-              </div>
-              <div>
-                <h3 className="font-bold text-base">Assigned Project Scopes</h3>
                 <p className="text-xs text-muted-foreground">
-                  Projects and trade work you are currently assigned to {recordData?.company_name ? `with ${recordData.company_name}` : ""}
+                  {complianceEval.isApproved
+                    ? "Credentials verified and synchronized with builder's vendor directory."
+                    : "Upload all required documents to finalize vendor approval and enable automated payments."}
                 </p>
               </div>
+
+              <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                <Button
+                  type="submit"
+                  size="lg"
+                  disabled={isSubmitting}
+                  variant={complianceEval.isApproved ? "outline" : "default"}
+                  className={`gap-2 min-h-[46px] px-8 font-bold shadow-sm w-full sm:w-auto cursor-pointer ${
+                    complianceEval.isApproved ? "border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : ""
+                  }`}
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      <span>Synchronizing…</span>
+                    </>
+                  ) : complianceEval.isApproved ? (
+                    <>
+                      <Check className="size-4 text-emerald-500" />
+                      <span>Update / Save Changes</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Save &amp; Complete Verification</span>
+                      <ArrowRight className="size-4" />
+                    </>
+                  )}
+                </Button>
+              </div>
             </div>
 
-            {formData.assigned_projects && formData.assigned_projects.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {formData.assigned_projects.map((proj) => (
-                  <div key={proj.id} className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-sm flex items-center gap-1.5">
-                        <FolderGit2 className="size-3.5 text-primary" /> {proj.name}
-                      </span>
-                      <Badge variant="outline" className="text-[10px] font-mono">
-                        Active Scope
-                      </Badge>
-                    </div>
-                    {proj.address && (
-                      <p className="text-xs text-muted-foreground flex items-center gap-1">
-                        <MapPin className="size-3" /> {proj.address}
-                      </p>
-                    )}
-                    <p className="text-xs text-primary font-medium mt-1">
-                      Scope: {proj.trade_scope || "Subcontract Agreement"}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="p-6 rounded-xl border border-dashed border-border text-center text-xs text-muted-foreground">
-                No specific projects assigned yet. Your company will be eligible for bid packages and purchase orders upon approval.
-              </div>
-            )}
           </div>
 
-          {/* Section 4: Submission Footer */}
-          <div className={`p-6 rounded-2xl border shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4 transition-all ${
-            complianceEval.isApproved
-              ? "bg-emerald-500/5 border-emerald-500/30"
-              : "bg-card border-border"
-          }`}>
-            <div className="space-y-1 text-center sm:text-left">
-              <div className="flex items-center justify-center sm:justify-start gap-2">
-                <span className="text-xs font-semibold text-muted-foreground">Compliance Evaluation:</span>
-                {complianceEval.isApproved ? (
-                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                    <CheckCircle2 className="size-4" /> All DB16 Criteria Met (Active &amp; Approved)
-                  </span>
-                ) : (
-                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
-                    <AlertTriangle className="size-4" /> Missing: {complianceEval.missing.concat(complianceEval.expired).join(", ")}
-                  </span>
-                )}
+          {/* RIGHT COLUMN: Persistent Portal Dashboard Sidebar (lg:col-span-4) */}
+          <aside className="lg:col-span-4 space-y-6">
+            
+            {/* Widget 1: Live Compliance Checklist */}
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-border/80">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="size-4.5 text-primary" />
+                  <h4 className="font-bold text-sm text-foreground">Compliance Checklist</h4>
+                </div>
+                <Badge variant="outline" className="text-[10px] font-mono">
+                  {3 - complianceEval.missing.length}/3 Done
+                </Badge>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {complianceEval.isApproved
-                  ? "Your credentials are confirmed as vendor-supplied and synchronized to the builder's vendor directory."
-                  : "Upload the missing documents above to activate your vendor approval and qualify for purchase orders."}
+
+              <div className="space-y-2.5 text-xs">
+                {/* W9 Item */}
+                <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
+                      formData.w9_url ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground"
+                    }`}>
+                      {formData.w9_url ? <Check className="size-3" /> : "1"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">W-9 Tax Form</p>
+                      <p className="text-[11px] text-muted-foreground">Tax ID &amp; 1099 verification</p>
+                    </div>
+                  </div>
+                  {formData.w9_url ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 text-[10px] py-0 px-1.5 shrink-0">
+                      On File
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-amber-600 border-amber-500/30 text-[10px] py-0 px-1.5 shrink-0">
+                      Pending
+                    </Badge>
+                  )}
+                </div>
+
+                {/* COI Item */}
+                <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
+                      formData.coi_url && !complianceEval.expired.length ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground"
+                    }`}>
+                      {formData.coi_url && !complianceEval.expired.length ? <Check className="size-3" /> : "2"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">Insurance (COI)</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {formData.coi_expiration_date ? `Exp: ${formData.coi_expiration_date}` : "Requires active dates"}
+                      </p>
+                    </div>
+                  </div>
+                  {formData.coi_url && !complianceEval.expired.length ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 text-[10px] py-0 px-1.5 shrink-0">
+                      Active
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-amber-600 border-amber-500/30 text-[10px] py-0 px-1.5 shrink-0">
+                      Pending
+                    </Badge>
+                  )}
+                </div>
+
+                {/* License Item */}
+                <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
+                      formData.license_number || formData.license_url ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground"
+                    }`}>
+                      {formData.license_number || formData.license_url ? <Check className="size-3" /> : "3"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">Trade License</p>
+                      <p className="text-[11px] text-muted-foreground font-mono">
+                        {formData.license_number ? `#${formData.license_number}` : "Required"}
+                      </p>
+                    </div>
+                  </div>
+                  {formData.license_number || formData.license_url ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 text-[10px] py-0 px-1.5 shrink-0">
+                      Verified
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="text-amber-600 border-amber-500/30 text-[10px] py-0 px-1.5 shrink-0">
+                      Pending
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Widget 2: Trade Partner Profile Snapshot */}
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+              <div className="flex items-center justify-between pb-2 border-b border-border/80">
+                <span className="font-bold text-sm text-foreground flex items-center gap-2">
+                  <User className="size-4 text-primary" /> Vendor Profile
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openProfileModal(true)}
+                  className="text-xs text-primary font-semibold hover:underline cursor-pointer"
+                >
+                  Edit Profile
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">Operating Trade</span>
+                  <span className="font-semibold text-foreground">{formData.trade_category || recordData?.trade_category || "General Trade Partner"}</span>
+                </div>
+                <div className="pt-2 border-t border-border/60">
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">Contact Representative</span>
+                  <span className="font-semibold text-foreground">{formData.contact_name || recordData?.contact_name || "Primary Contact"}</span>
+                </div>
+                <div className="pt-2 border-t border-border/60">
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">Direct Phone</span>
+                  <span className="font-semibold text-foreground">{formData.phone || recordData?.phone || "Not set"}</span>
+                </div>
+                <div className="pt-2 border-t border-border/60">
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">Official Email</span>
+                  <span className="font-semibold text-foreground truncate block">{formData.email || recordData?.email}</span>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openProfileModal(false)}
+                className="w-full text-xs h-8.5 gap-1.5 cursor-pointer mt-2"
+              >
+                <Eye className="size-3.5" /> View All Profile Credentials
+              </Button>
+            </div>
+
+            {/* Widget 3: Agreed Financial Terms (S8) */}
+            <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-3 text-xs">
+              <div className="flex items-center gap-2 pb-2 border-b border-border/80 text-foreground font-bold text-sm">
+                <DollarSign className="size-4 text-primary" />
+                <span>Payment Terms &amp; Draws (S8)</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-xl border border-border bg-muted/20">
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">Invoicing Terms</span>
+                  <p className="font-bold text-foreground text-sm mt-0.5">
+                    {recordData?.net_days != null
+                      ? recordData.net_days === 0
+                        ? "Due on Receipt"
+                        : `Net ${recordData.net_days} Days`
+                      : recordData?.payment_terms || "Net 14 Days"}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl border border-border bg-muted/20">
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">Deposit Policy</span>
+                  <p className="font-bold text-foreground text-sm mt-0.5">
+                    {recordData?.deposit_pct != null
+                      ? `${recordData.deposit_pct}% Deposit`
+                      : "0% (Draw Schedule)"}
+                  </p>
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed pt-1">
+                {recordData?.deposit_policy_note || "Agreed terms automatically govern estimate payments and project draw disbursement cycles."}
               </p>
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-              {complianceEval.isApproved && (
-                <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1.5 px-3 text-xs hidden md:flex font-semibold">
-                  <CheckCircle2 className="size-3.5" /> Approved Vendor
-                </Badge>
-              )}
-
-              <Button
-                type="submit"
-                size="lg"
-                disabled={isSubmitting}
-                variant={complianceEval.isApproved ? "outline" : "default"}
-                className={`gap-2 min-h-[48px] px-8 font-bold shadow-md w-full sm:w-auto ${
-                  complianceEval.isApproved ? "border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : ""
-                }`}
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>Synchronizing…</span>
-                  </>
-                ) : complianceEval.isApproved ? (
-                  <>
-                    <Check className="size-4 text-emerald-500" />
-                    <span>Update / Save Changes</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Save &amp; Complete Verification</span>
-                    <ArrowRight className="size-4" />
-                  </>
+            {/* Widget 4: Inviting General Contractor Support */}
+            <div className="p-5 rounded-2xl bg-primary/5 border border-primary/20 shadow-xs space-y-3 text-xs">
+              <div className="flex items-center gap-2 text-foreground font-bold text-sm">
+                <Building2 className="size-4 text-primary" />
+                <span>Contractor Office &amp; Support</span>
+              </div>
+              <p className="font-semibold text-foreground text-sm">
+                {recordData?.company_name || "Apex Construction"}
+              </p>
+              <div className="space-y-1.5 text-[11px] text-muted-foreground">
+                <p className="flex items-center gap-2">
+                  <Mail className="size-3.5 text-primary shrink-0" />
+                  <span className="truncate">{recordData?.company_email || "office@builder.com"}</span>
+                </p>
+                {recordData?.company_phone && (
+                  <p className="flex items-center gap-2">
+                    <Phone className="size-3.5 text-primary shrink-0" />
+                    <span>{recordData.company_phone}</span>
+                  </p>
                 )}
-              </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground pt-1 border-t border-primary/10">
+                Questions about insurance coverage, trade scopes, or job site access? Contact your superintendent or PM.
+              </p>
             </div>
-          </div>
 
+          </aside>
         </form>
 
-      </div>
+      </main>
 
       {/* Vendor Profile & Account Dialog */}
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
-        <DialogContent className="max-w-md sm:max-w-lg p-6">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg">
-              <User className="size-5 text-primary" />
-              <span>Vendor Profile &amp; Account</span>
-            </DialogTitle>
+        <DialogContent className="max-w-xl sm:max-w-2xl max-h-[90vh] overflow-y-auto p-6">
+          <DialogHeader className="pb-2 border-b border-border/80">
+            <div className="flex items-center justify-between">
+              <DialogTitle className="flex items-center gap-2 text-lg">
+                <User className="size-5 text-primary" />
+                <span>Trade Partner Profile &amp; Account</span>
+              </DialogTitle>
+            </div>
             <DialogDescription className="text-xs">
-              Your registered trade partner details and active portal credentials.
+              Complete company credentials, compliance status, agreed financial terms, and project assignments.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 pt-2">
-            <div className="p-4 rounded-xl bg-muted/40 border border-border flex items-center gap-4">
-              <div className="size-12 rounded-xl bg-primary/20 text-primary font-bold text-lg flex items-center justify-center border border-primary/30 shrink-0">
-                {(formData.vendor_name || recordData.vendor_name || "V")
+            {/* Top Identity Card */}
+            <div className="p-4 rounded-xl bg-muted/40 border border-border flex items-start gap-4">
+              <div className="size-14 rounded-xl bg-primary/20 text-primary font-bold text-xl flex items-center justify-center border border-primary/30 shrink-0 shadow-xs">
+                {(formData.vendor_name || recordData?.vendor_name || "V")
                   .split(" ")
                   .map((n: string) => n[0])
                   .slice(0, 2)
@@ -1423,93 +1821,665 @@ function VendorOnboardingPage() {
                   .toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="font-bold text-sm truncate">
-                  {formData.vendor_name || recordData.vendor_name}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="font-bold text-base text-foreground truncate">
+                    {formData.vendor_name || recordData?.vendor_name || "Trade Partner"}
+                  </h3>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {complianceEval.isApproved ? (
+                      <Badge className="text-[11px] py-0.5 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1">
+                        <CheckCircle2 className="size-3" /> Approved DB16
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[11px] py-0.5 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30 gap-1">
+                        <AlertTriangle className="size-3" /> Verification Pending
+                      </Badge>
+                    )}
+                    <Badge variant="secondary" className="text-[11px] py-0.5 px-2 font-mono">
+                      {formData.trade_category || recordData?.trade_category || "General Trade"}
+                    </Badge>
+                  </div>
+                </div>
+
+                <p className="text-xs text-muted-foreground flex items-center gap-2 mt-1">
+                  <Mail className="size-3 text-muted-foreground/80 shrink-0" />
+                  <span className="truncate">{formData.email || recordData?.email}</span>
+                  {formData.phone || recordData?.phone ? (
+                    <>
+                      <span>•</span>
+                      <Phone className="size-3 text-muted-foreground/80 shrink-0" />
+                      <span>{formData.phone || recordData?.phone}</span>
+                    </>
+                  ) : null}
                 </p>
-                <p className="text-xs text-muted-foreground truncate">
-                  {formData.email || recordData.email}
+
+                <p className="text-[11px] text-muted-foreground/90 mt-1 flex items-center gap-1.5">
+                  <Building2 className="size-3 text-primary shrink-0" />
+                  <span>Inviting General Contractor: <strong className="text-foreground">{recordData?.company_name || "Apex Construction"}</strong></span>
                 </p>
-                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                  <Badge variant="outline" className="text-[10px] py-0 px-2">
-                    {formData.trade_category || "General Contractor"}
+              </div>
+            </div>
+
+            {/* Profile Detail Tabs */}
+            <Tabs
+              value={activeProfileTab}
+              onValueChange={(val) => {
+                setActiveProfileTab(val);
+                if (val !== "contact") {
+                  setIsEditingProfile(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <TabsList className="grid grid-cols-4 w-full h-9">
+                <TabsTrigger value="contact" className="text-xs gap-1.5">
+                  <Briefcase className="size-3.5" /> Contact
+                </TabsTrigger>
+                <TabsTrigger value="compliance" className="text-xs gap-1.5">
+                  <ShieldCheck className="size-3.5" /> Compliance
+                </TabsTrigger>
+                <TabsTrigger value="terms" className="text-xs gap-1.5">
+                  <DollarSign className="size-3.5" /> Terms &amp; Jobs
+                </TabsTrigger>
+                <TabsTrigger value="security" className="text-xs gap-1.5">
+                  <KeyRound className="size-3.5" /> Security
+                </TabsTrigger>
+              </TabsList>
+
+              {/* Tab 1: Contact Details & Interactive Edit Mode */}
+              <TabsContent value="contact" className="space-y-3 pt-1">
+                {isEditingProfile ? (
+                  <form id="vendor-profile-form" onSubmit={handleSaveProfile} className="space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-border">
+                      <div>
+                        <h4 className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                          <Edit3 className="size-3.5 text-primary" /> Edit Trade Partner Profile
+                        </h4>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Updates will immediately synchronize with your general contractor's Vendor Directory.
+                        </p>
+                      </div>
+                      <Badge variant="outline" className="text-[10px] text-primary border-primary/30">
+                        Editing Mode
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      {/* Business Name */}
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Legal Business / Trade Name *
+                        </Label>
+                        <Input
+                          required
+                          value={profileDraft.vendor_name}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, vendor_name: e.target.value }))}
+                          placeholder="e.g. Apex Electrical Services LLC"
+                          className="text-xs h-9 bg-background"
+                        />
+                      </div>
+
+                      {/* Operating Trade */}
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Operating Trade / Category
+                        </Label>
+                        <Input
+                          list="standard-trades-list"
+                          value={profileDraft.trade_category}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, trade_category: e.target.value }))}
+                          placeholder="e.g. Electrician, Plumbing, HVAC..."
+                          className="text-xs h-9 bg-background font-medium"
+                        />
+                        <datalist id="standard-trades-list">
+                          <option value="Electrician" />
+                          <option value="Plumbing & Piping" />
+                          <option value="HVAC & Mechanical" />
+                          <option value="Framing & Carpentry" />
+                          <option value="Roofing & Siding" />
+                          <option value="Concrete & Foundation" />
+                          <option value="Drywall & Plaster" />
+                          <option value="Painting & Finishing" />
+                          <option value="Flooring & Tiling" />
+                          <option value="Landscaping & Earthwork" />
+                          <option value="Masonry & Stone" />
+                          <option value="Glass & Glazing" />
+                          <option value="Demolition & Excavation" />
+                          <option value="Fire Protection" />
+                          <option value="General Trade Partner" />
+                        </datalist>
+                      </div>
+
+                      {/* Contact Person */}
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Primary Contact Representative
+                        </Label>
+                        <Input
+                          value={profileDraft.contact_name}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, contact_name: e.target.value }))}
+                          placeholder="e.g. Rohan Maheshwari"
+                          className="text-xs h-9 bg-background"
+                        />
+                      </div>
+
+                      {/* Direct Phone */}
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Direct Phone Number
+                        </Label>
+                        <Input
+                          type="tel"
+                          value={profileDraft.phone}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, phone: e.target.value }))}
+                          placeholder="e.g. (555) 234-5678"
+                          className="text-xs h-9 bg-background"
+                        />
+                      </div>
+
+                      {/* Official Email */}
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Official Notification Email *
+                        </Label>
+                        <Input
+                          type="email"
+                          required
+                          value={profileDraft.email}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, email: e.target.value }))}
+                          placeholder="e.g. office@vendor.com"
+                          className="text-xs h-9 bg-background"
+                        />
+                      </div>
+
+                      {/* License Number */}
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Contractor License Number
+                        </Label>
+                        <Input
+                          value={profileDraft.license_number}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, license_number: e.target.value }))}
+                          placeholder="e.g. EC-12345678"
+                          className="text-xs h-9 bg-background"
+                        />
+                      </div>
+
+                      {/* Street Address */}
+                      <div className="space-y-1 sm:col-span-2">
+                        <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Business Street Address
+                        </Label>
+                        <Input
+                          value={profileDraft.address}
+                          onChange={(e) => setProfileDraft((p) => ({ ...p, address: e.target.value }))}
+                          placeholder="e.g. 104 Construction Blvd, Suite 200"
+                          className="text-xs h-9 bg-background"
+                        />
+                      </div>
+
+                      {/* City & State */}
+                      <div className="space-y-1 sm:col-span-2 grid grid-cols-2 gap-2">
+                        <div>
+                          <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                            City
+                          </Label>
+                          <Input
+                            value={profileDraft.city}
+                            onChange={(e) => setProfileDraft((p) => ({ ...p, city: e.target.value }))}
+                            placeholder="e.g. Austin"
+                            className="text-xs h-9 bg-background"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[10px] font-mono uppercase text-muted-foreground">
+                            State / Province
+                          </Label>
+                          <Input
+                            value={profileDraft.state}
+                            onChange={(e) => setProfileDraft((p) => ({ ...p, state: e.target.value }))}
+                            placeholder="e.g. TX"
+                            className="text-xs h-9 bg-background"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between pb-1">
+                      <span className="text-xs font-bold text-foreground">
+                        Verified Contact &amp; Identity Credentials
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openProfileModal(true)}
+                        className="h-7 text-xs gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
+                      >
+                        <Edit3 className="size-3" /> Edit Profile Details
+                      </Button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Legal Business Name
+                        </span>
+                        <p className="font-semibold text-foreground text-sm truncate">
+                          {formData.vendor_name || recordData?.vendor_name || "Not set"}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Operating Trade / Specialty
+                        </span>
+                        <p className="font-semibold text-foreground text-sm truncate text-primary">
+                          {formData.trade_category || recordData?.trade_category || "General Trade Partner"}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Primary Contact Representative
+                        </span>
+                        <p className="font-semibold text-foreground text-sm truncate">
+                          {formData.contact_name || recordData?.contact_name || "Primary Contact"}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Email Address
+                        </span>
+                        <p className="font-semibold text-foreground text-sm truncate">
+                          {formData.email || recordData?.email || "Not set"}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Phone Number
+                        </span>
+                        <p className="font-semibold text-foreground text-sm truncate">
+                          {formData.phone || recordData?.phone || "Not set"}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Contractor License #
+                        </span>
+                        <p className="font-semibold text-foreground text-sm truncate">
+                          {formData.license_number || recordData?.license_number || "Pending entry"}
+                        </p>
+                      </div>
+
+                      <div className="p-3 rounded-lg border border-border bg-card space-y-1 sm:col-span-2">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                          Business Street Address
+                        </span>
+                        <p className="font-semibold text-foreground text-sm">
+                          {formData.address || recordData?.address || "Street address pending entry"}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {[formData.city || recordData?.city, formData.state || recordData?.state].filter(Boolean).join(", ") || "City, State pending entry"}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Inviting GC Card */}
+                    <div className="p-3.5 rounded-xl border border-primary/20 bg-primary/5 space-y-1.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="size-4 text-primary" />
+                        <span className="font-bold text-foreground">Inviting General Contractor Information</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                        <div>
+                          <span className="text-muted-foreground block">Company:</span>
+                          <span className="font-semibold">{recordData?.company_name || "Apex Construction"}</span>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground block">Contact Email:</span>
+                          <span className="font-semibold truncate block">{recordData?.company_email || "office@builder.com"}</span>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground block">Direct Phone:</span>
+                          <span className="font-semibold">{recordData?.company_phone || "Not provided"}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </TabsContent>
+
+              {/* Tab 2: Compliance & Documents */}
+              <TabsContent value="compliance" className="space-y-3 pt-1">
+                <div className="space-y-2.5">
+                  {/* W-9 */}
+                  <div className="p-3 rounded-xl border border-border bg-card flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3">
+                      <div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        formData.w9_url ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground"
+                      }`}>
+                        <FileText className="size-4" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-foreground">W-9 Form (Tax Identification)</span>
+                          {formData.w9_url ? (
+                            <Badge className="text-[10px] py-0 px-1.5 bg-emerald-500/15 text-emerald-600 border-emerald-500/30">
+                              Verified on File
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-amber-600 border-amber-500/30">
+                              Pending
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {formData.w9_url ? "W-9 tax document is active and on file." : "Required for taxable contractor reporting."}
+                        </p>
+                      </div>
+                    </div>
+                    {formData.w9_url && (
+                      <a
+                        href={formData.w9_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-primary hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Eye className="size-3" /> View W-9
+                      </a>
+                    )}
+                  </div>
+
+                  {/* COI */}
+                  <div className="p-3 rounded-xl border border-border bg-card flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3">
+                      <div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        formData.coi_url ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground"
+                      }`}>
+                        <ShieldCheck className="size-4" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-foreground">Certificate of Insurance (COI)</span>
+                          {formData.coi_url ? (
+                            (() => {
+                              const exp = getExpiryStatus(formData.coi_expiration_date);
+                              if (exp.isExpired) {
+                                return (
+                                  <Badge variant="destructive" className="text-[10px] py-0 px-1.5">
+                                    Expired ({exp.formatted})
+                                  </Badge>
+                                );
+                              }
+                              if (exp.isExpiringSoon) {
+                                return (
+                                  <Badge className="text-[10px] py-0 px-1.5 bg-amber-500/15 text-amber-600 border-amber-500/30">
+                                    Expiring in {exp.daysRemaining}d
+                                  </Badge>
+                                );
+                              }
+                              return (
+                                <Badge className="text-[10px] py-0 px-1.5 bg-emerald-500/15 text-emerald-600 border-emerald-500/30">
+                                  Valid Policy
+                                </Badge>
+                              );
+                            })()
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-amber-600 border-amber-500/30">
+                              Missing COI
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Expiration: <strong className="text-foreground">{formData.coi_expiration_date ? new Date(formData.coi_expiration_date).toLocaleDateString() : "Pending entry"}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    {formData.coi_url && (
+                      <a
+                        href={formData.coi_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-primary hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Eye className="size-3" /> View COI
+                      </a>
+                    )}
+                  </div>
+
+                  {/* License */}
+                  <div className="p-3 rounded-xl border border-border bg-card flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3">
+                      <div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        formData.license_number ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground"
+                      }`}>
+                        <HardHat className="size-4" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-foreground">Trade Contractor License</span>
+                          {formData.license_number ? (
+                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 font-mono text-primary border-primary/30">
+                              #{formData.license_number}
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-muted-foreground">
+                              Pending
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Expiration: <strong className="text-foreground">{formData.license_expiration_date ? new Date(formData.license_expiration_date).toLocaleDateString() : "Not set"}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    {formData.license_url && (
+                      <a
+                        href={formData.license_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-primary hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Eye className="size-3" /> View License
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </TabsContent>
+
+              {/* Tab 3: Payment Terms & Jobs */}
+              <TabsContent value="terms" className="space-y-3 pt-1">
+                <div className="flex items-center justify-between pb-1">
+                  <span className="text-xs font-bold text-foreground">
+                    Commercial Agreement &amp; Assigned Scope
+                  </span>
+                  <Badge variant="secondary" className="text-[10px] font-mono text-muted-foreground border-border">
+                    Managed by Builder (S8) · Read Only
                   </Badge>
-                  {complianceEval.isApproved ? (
-                    <Badge className="text-[10px] py-0 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30">
-                      Approved DB16
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <Clock className="size-3.5 text-primary" />
+                      <span className="text-[10px] font-mono uppercase tracking-wider">Payment Terms</span>
+                    </div>
+                    <p className="font-bold text-foreground text-sm">
+                      {recordData?.net_days != null
+                        ? recordData.net_days === 0
+                          ? "Due on Receipt"
+                          : `Net ${recordData.net_days} Days`
+                        : recordData?.payment_terms || "Net 14 Days (Standard)"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">Standard AP window after invoice submission.</p>
+                  </div>
+
+                  <div className="p-3 rounded-lg border border-border bg-card space-y-1">
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <Receipt className="size-3.5 text-primary" />
+                      <span className="text-[10px] font-mono uppercase tracking-wider">Deposit Requirement</span>
+                    </div>
+                    <p className="font-bold text-foreground text-sm">
+                      {recordData?.deposit_pct != null
+                        ? `${recordData.deposit_pct}% Upfront Deposit`
+                        : "0% Deposit (Progress Draws)"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {recordData?.deposit_policy_note || "Standard progress draw schedule based on milestone completion."}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Assigned Projects Section */}
+                <div className="p-3.5 rounded-xl border border-border bg-card space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <FolderGit2 className="size-4 text-primary" />
+                      <span className="text-xs font-bold text-foreground">Assigned Projects &amp; Job Sites</span>
+                    </div>
+                    <Badge variant="secondary" className="text-[10px] font-mono py-0 px-2">
+                      {recordData?.assigned_projects?.length || 0} Assigned
                     </Badge>
+                  </div>
+
+                  {recordData?.assigned_projects && recordData.assigned_projects.length > 0 ? (
+                    <div className="space-y-2 pt-1">
+                      {recordData.assigned_projects.map((proj) => (
+                        <div
+                          key={proj.id}
+                          className="p-2.5 rounded-lg border border-border/80 bg-muted/20 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div>
+                            <p className="font-bold text-foreground">{proj.name}</p>
+                            {proj.address && <p className="text-[11px] text-muted-foreground">{proj.address}</p>}
+                          </div>
+                          {proj.trade_scope && (
+                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 font-mono shrink-0">
+                              {proj.trade_scope}
+                            </Badge>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   ) : (
-                    <Badge variant="outline" className="text-[10px] py-0 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30">
-                      Verification Pending
-                    </Badge>
+                    <div className="p-4 rounded-lg bg-muted/30 border border-dashed border-border text-center text-xs text-muted-foreground">
+                      No active project assignments yet. Your builder will assign you to estimates and schedule tasks.
+                    </div>
                   )}
                 </div>
-              </div>
-            </div>
+              </TabsContent>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-lg border border-border bg-card">
-                <p className="text-muted-foreground font-medium text-[11px]">Inviting Builder</p>
-                <p className="font-semibold mt-0.5 truncate">{recordData.company_name || "Apex Construction"}</p>
-              </div>
-              <div className="p-3 rounded-lg border border-border bg-card">
-                <p className="text-muted-foreground font-medium text-[11px]">Contact Person</p>
-                <p className="font-semibold mt-0.5 truncate">{formData.contact_name || recordData.contact_name || "Primary Contact"}</p>
-              </div>
-              <div className="p-3 rounded-lg border border-border bg-card">
-                <p className="text-muted-foreground font-medium text-[11px]">Phone Number</p>
-                <p className="font-semibold mt-0.5 truncate">{formData.phone || recordData.phone || "Not set"}</p>
-              </div>
-              <div className="p-3 rounded-lg border border-border bg-card">
-                <p className="text-muted-foreground font-medium text-[11px]">Contractor License</p>
-                <p className="font-semibold mt-0.5 truncate font-mono">{formData.license_number || "Pending entry"}</p>
-              </div>
-            </div>
+              {/* Tab 4: Security & Credentials */}
+              <TabsContent value="security" className="space-y-3 pt-1">
+                <div className="p-3.5 rounded-xl border border-border bg-card space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-bold text-foreground">Portal Account Access</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Registered email: <strong className="text-foreground">{formData.email || recordData?.email}</strong>
+                      </p>
+                    </div>
+                    <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 text-[10px] py-0.5 px-2">
+                      Active Credentials
+                    </Badge>
+                  </div>
 
-            <div className="p-3.5 rounded-xl border border-border bg-card space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-bold">Portal Password &amp; Security</p>
-                  <p className="text-[11px] text-muted-foreground">Manage your credentials anytime</p>
+                  <div className="pt-2 border-t border-border flex items-center justify-between">
+                    <div>
+                      <p className="font-semibold text-foreground">Portal Password</p>
+                      <p className="text-[11px] text-muted-foreground">Update your secure sign-in password anytime</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setIsProfileModalOpen(false);
+                        setIsSignUpStep(true);
+                        setAuthMode("reset");
+                      }}
+                      className="text-xs gap-1.5 h-8"
+                    >
+                      <KeyRound className="size-3.5" />
+                      <span>Change Password</span>
+                    </Button>
+                  </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setIsProfileModalOpen(false);
-                    setIsSignUpStep(true);
-                    setAuthMode("reset");
-                  }}
-                  className="text-xs gap-1.5 h-8"
-                >
-                  <KeyRound className="size-3.5" />
-                  <span>Change Password</span>
-                </Button>
-              </div>
-            </div>
+              </TabsContent>
+            </Tabs>
 
-            <div className="pt-2 flex items-center justify-between border-t border-border">
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={handleLogout}
-                disabled={isLoggingOut}
-                className="gap-2 text-xs"
-              >
-                <LogOut className="size-3.5" />
-                <span>Log Out of Portal</span>
-              </Button>
+            {/* Bottom Actions */}
+            <div className="pt-3.5 flex items-center justify-between border-t border-border">
+              {activeProfileTab === "contact" && isEditingProfile ? (
+                <>
+                  <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-primary animate-pulse" />
+                    <span className="font-medium">Unsaved profile edits</span>
+                  </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setIsProfileModalOpen(false)}
-                className="text-xs"
-              >
-                Close
-              </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setIsEditingProfile(false)}
+                      disabled={isSavingProfile}
+                      className="text-xs h-8 px-3 text-muted-foreground hover:text-foreground"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      form="vendor-profile-form"
+                      size="sm"
+                      disabled={isSavingProfile}
+                      className="text-xs h-8 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-xs cursor-pointer"
+                    >
+                      {isSavingProfile ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          <span>Saving Changes...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="size-3.5" />
+                          <span>Save Profile &amp; Sync Directory</span>
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleLogout}
+                    disabled={isLoggingOut}
+                    className="gap-1.5 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 h-8"
+                  >
+                    <LogOut className="size-3.5" />
+                    <span>Log Out of Portal</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsProfileModalOpen(false)}
+                    className="text-xs h-8 px-4 font-medium"
+                  >
+                    Close
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </DialogContent>

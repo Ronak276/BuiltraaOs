@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   getVendorOnboardingByToken,
   updateVendorOnboardingSubmission,
+  updateVendorProfile,
   getVendorContext,
 } from "@/lib/vendor-onboarding.server";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
@@ -121,6 +122,17 @@ export const Route = createFileRoute("/api/vendor-onboard")({
             }
 
             return Response.json({ success: true, message: "Password updated successfully" });
+          }
+
+          if (body.action === "update_profile") {
+            if (!body.token || !body.updates) {
+              return Response.json(
+                { error: "token and updates payload are required for profile update." },
+                { status: 400 }
+              );
+            }
+            const result = await updateVendorProfile(body.token, body.updates);
+            return Response.json(result);
           }
 
           if (!body.token || !body.updates) {

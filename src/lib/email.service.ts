@@ -98,12 +98,30 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
         console.log(`[email.service] Using configured SMTP server: ${smtpHost}:${port}`);
       }
 
-      const mailAttachments = (opts.attachments || []).map((att) => ({
-        filename: att.filename,
-        content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
-        contentType: att.contentType,
-        cid: att.cid,
-      }));
+      const mailAttachments = (opts.attachments || []).map((att) => {
+        const ext = att.filename.split(".").pop()?.toLowerCase();
+        const contentType =
+          att.contentType ||
+          (ext === "png"
+            ? "image/png"
+            : ext === "jpg" || ext === "jpeg"
+            ? "image/jpeg"
+            : ext === "gif"
+            ? "image/gif"
+            : ext === "svg"
+            ? "image/svg+xml"
+            : ext === "pdf"
+            ? "application/pdf"
+            : "application/octet-stream");
+
+        return {
+          filename: att.filename,
+          content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
+          contentType,
+          cid: att.cid,
+          contentDisposition: (att.disposition || (att.cid ? "inline" : "attachment")) as "inline" | "attachment",
+        };
+      });
 
       const info = await transporter.sendMail({
         from: from.includes("<") ? from : `"BuildOS" <${from}>`,
@@ -184,12 +202,30 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
   // -------------------------------------------------------------
   try {
     const transporter = await getEtherealTransporter();
-    const mailAttachments = (opts.attachments || []).map((att) => ({
-      filename: att.filename,
-      content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
-      contentType: att.contentType,
-      cid: att.cid,
-    }));
+    const mailAttachments = (opts.attachments || []).map((att) => {
+      const ext = att.filename.split(".").pop()?.toLowerCase();
+      const contentType =
+        att.contentType ||
+        (ext === "png"
+          ? "image/png"
+          : ext === "jpg" || ext === "jpeg"
+          ? "image/jpeg"
+          : ext === "gif"
+          ? "image/gif"
+          : ext === "svg"
+          ? "image/svg+xml"
+          : ext === "pdf"
+          ? "application/pdf"
+          : "application/octet-stream");
+
+      return {
+        filename: att.filename,
+        content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
+        contentType,
+        cid: att.cid,
+        contentDisposition: (att.disposition || (att.cid ? "inline" : "attachment")) as "inline" | "attachment",
+      };
+    });
 
     const info = await transporter.sendMail({
       from: from.includes("<") ? from : `"BuildOS" <${from}>`,

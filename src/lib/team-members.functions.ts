@@ -325,6 +325,8 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
         console.warn("[inviteTeamMember] Could not read buildos-logo.png:", err);
       }
 
+      const publicLogoUrl = "https://iili.io/nE42oZv.png";
+
       const emailHtml = `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 32px 24px; color: #181a22; background-color: #ffffff; border: 1px solid #e1e3eb; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.04);">
             <!-- Brand Header -->
@@ -332,20 +334,13 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
               <table cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
                 <tr>
                   <td style="vertical-align: middle;">
-                    ${
-                      hasLogo
-                        ? `<img src="cid:buildos-brand-logo" alt="BuildOS" height="34" style="height: 34px; max-height: 34px; width: auto; display: block; border: 0;" />`
-                        : `<table cellpadding="0" cellspacing="0" border="0">
-                            <tr>
-                              <td style="background-color: #28306e; border-radius: 8px; width: 38px; height: 38px; text-align: center; vertical-align: middle;">
-                                <span style="color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 20px; font-weight: 800;">B</span>
-                              </td>
-                              <td style="padding-left: 12px; vertical-align: middle;">
-                                <span style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 22px; font-weight: 800; color: #28306e; letter-spacing: -0.02em;">BUILDOS</span>
-                              </td>
-                            </tr>
-                          </table>`
-                    }
+                    <img
+                      src="${publicLogoUrl}"
+                      alt="BuildOS"
+                      width="155"
+                      height="45"
+                      style="display: block; width: 155px; max-width: 155px; height: 45px; border: 0; outline: none; text-decoration: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; color: #28306e; line-height: 45px;"
+                    />
                   </td>
                   <td style="text-align: right; vertical-align: middle;">
                     <span style="display: inline-block; background-color: #f0f3ff; border: 1px solid #d4ddf7; border-radius: 6px; padding: 5px 12px; font-size: 11px; font-weight: 700; color: #28306e; text-transform: uppercase; letter-spacing: 0.05em;">

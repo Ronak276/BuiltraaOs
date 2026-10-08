@@ -8,6 +8,8 @@ import {
   evaluateVendorCompliance,
 } from "./vendor-onboarding";
 
+export const PUBLIC_BUILDOS_LOGO_URL = "https://iili.io/nE42oZv.png";
+
 function getLogoData(): Buffer | null {
   try {
     const candidates = [
@@ -294,7 +296,10 @@ export async function sendVendorOnboardingEmail(params: {
   contactName?: string;
 }): Promise<{ success: boolean; provider: string; messageId?: string; error?: string }> {
   const logoData = getLogoData();
-  const greeting = params.contactName ? `Hello ${params.contactName},` : `Hello ${params.vendorName} Team,`;
+  const cleanContactName = params.contactName && !/^\+?\d[\d\s-]{4,}$/.test(params.contactName.trim())
+    ? params.contactName.trim()
+    : null;
+  const greeting = cleanContactName ? `Hello ${cleanContactName},` : `Hello ${params.vendorName || "Partner"} Team,`;
 
   const emailHtml = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; color: #181a22; background-color: #ffffff; border: 1px solid #e1e3eb; border-radius: 14px; box-shadow: 0 4px 20px rgba(0,0,0,0.05);">
@@ -302,21 +307,14 @@ export async function sendVendorOnboardingEmail(params: {
         <table cellpadding="0" cellspacing="0" border="0" style="width: 100%;">
           <tr>
             <td style="vertical-align: middle;">
-              ${
-                logoData
-                  ? `<img src="cid:buildos-logo" alt="BuildOS" height="38" style="height: 38px; max-height: 38px; width: auto; display: block; border: 0; outline: none;" />`
-                  : `<table cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        <td style="background-color: #28306e; border-radius: 8px; width: 40px; height: 40px; text-align: center; vertical-align: middle;">
-                          <span style="color: #ffffff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 22px; font-weight: 800;">B</span>
-                        </td>
-                        <td style="padding-left: 14px; vertical-align: middle;">
-                          <span style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 20px; font-weight: 800; color: #28306e; letter-spacing: -0.02em;">BUILDOS</span>
-                          <span style="display: block; font-size: 11px; color: #6b7280; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Vendor Compliance Network</span>
-                        </td>
-                      </tr>
-                    </table>`
-              }
+              <img
+                src="${PUBLIC_BUILDOS_LOGO_URL}"
+                alt="BuildOS"
+                width="155"
+                height="45"
+                border="0"
+                style="display: block; width: 155px; max-width: 155px; height: 45px; border: 0; outline: none; text-decoration: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; color: #28306e; line-height: 45px;"
+              />
             </td>
             <td style="text-align: right; vertical-align: middle;">
               <span style="display: inline-block; background-color: #f0f3ff; border: 1px solid #d4ddf7; border-radius: 6px; padding: 5px 12px; font-size: 11px; font-weight: 700; color: #28306e; text-transform: uppercase; letter-spacing: 0.05em;">
@@ -364,20 +362,23 @@ export async function sendVendorOnboardingEmail(params: {
   `;
 
   try {
+    const attachments = logoData
+      ? [
+          {
+            filename: "buildos-logo.png",
+            content: logoData,
+            contentType: "image/png",
+            cid: "buildos-logo",
+            disposition: "inline" as const,
+          },
+        ]
+      : undefined;
+
     const result = await sendEmail({
       to: params.recipientEmail,
       subject: `Action Required: Vendor Onboarding & Document Verification for ${params.companyName}`,
       html: emailHtml,
-      attachments: logoData
-        ? [
-            {
-              filename: "buildos-logo.png",
-              content: logoData,
-              cid: "buildos-logo",
-              disposition: "inline",
-            },
-          ]
-        : undefined,
+      attachments,
     });
     return result;
   } catch (err) {
@@ -524,18 +525,30 @@ export async function updateVendorOnboardingSubmission(
 
     try {
       await (supabaseAdmin as any).from("company_vendors").update({
+        name: merged.vendor_name || undefined,
+        category: merged.trade_category || undefined,
+        contact_name: merged.contact_name || undefined,
+        email: merged.email || undefined,
         license_number: merged.license_number || undefined,
         phone: merged.phone || undefined,
         address: merged.address || undefined,
         city: merged.city || undefined,
         state: merged.state || undefined,
+        updated_at: new Date().toISOString(),
       }).eq("id", merged.vendor_id);
     } catch {}
 
     try {
+      const allowedCategories = ["survey", "surveyor", "geotech", "environmental", "general"];
+      const lowerCat = merged.trade_category ? merged.trade_category.toLowerCase().trim() : "general";
+      const safeCat = allowedCategories.includes(lowerCat) ? lowerCat : "general";
+
       await (supabaseAdmin as any).from("vendors").update({
+        name: merged.vendor_name || undefined,
+        category: safeCat,
         city: merged.city || undefined,
         state: merged.state || undefined,
+        updated_at: new Date().toISOString(),
       }).eq("id", merged.vendor_id);
     } catch {}
   } catch (err) {
@@ -543,6 +556,112 @@ export async function updateVendorOnboardingSubmission(
   }
 
   return { success: true, record: merged, isApproved: evalResult.isApproved };
+}
+
+/**
+ * Updates vendor profile details and synchronizes with Vendor Directory (S8)
+ */
+export async function updateVendorProfile(
+  token: string,
+  updates: Partial<VendorOnboardingRecord>
+): Promise<{ success: boolean; record: VendorOnboardingRecord }> {
+  const current = await getVendorOnboardingByToken(token);
+  if (!current) {
+    throw new Error("Invalid or expired vendor onboarding session.");
+  }
+
+  const vendorName = updates.vendor_name || updates.name || current.vendor_name;
+  const tradeCategory = updates.trade_category || updates.category || current.trade_category;
+  const contactName = updates.contact_name !== undefined ? updates.contact_name : current.contact_name;
+  const email = updates.email || current.email;
+  const phone = updates.phone !== undefined ? updates.phone : current.phone;
+  const address = updates.address !== undefined ? updates.address : current.address;
+  const city = updates.city !== undefined ? updates.city : current.city;
+  const state = updates.state !== undefined ? updates.state : current.state;
+  const zip = updates.zip !== undefined ? updates.zip : current.zip;
+  const licenseNumber = updates.license_number !== undefined ? updates.license_number : current.license_number;
+
+  const merged: VendorOnboardingRecord = {
+    ...current,
+    ...updates,
+    vendor_name: vendorName,
+    name: vendorName,
+    trade_category: tradeCategory,
+    category: tradeCategory,
+    contact_name: contactName,
+    email,
+    phone,
+    address,
+    city,
+    state,
+    zip,
+    license_number: licenseNumber,
+    updated_at: new Date().toISOString(),
+  };
+
+  try {
+    // 1. Update invite record in app_settings
+    await (supabaseAdmin as any).from("app_settings").upsert(
+      {
+        key: `vendor_invite:${token}`,
+        value: JSON.stringify(merged),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
+
+    // 2. Update compliance master record in app_settings
+    if (merged.vendor_id) {
+      await (supabaseAdmin as any).from("app_settings").upsert(
+        {
+          key: `vendor_compliance:${merged.vendor_id}`,
+          value: JSON.stringify(merged),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" }
+      );
+
+      // 3. Update Supabase vendors table (Vendor Directory)
+      try {
+        const allowedCategories = ["survey", "surveyor", "geotech", "environmental", "general"];
+        const lowerCat = tradeCategory ? tradeCategory.toLowerCase().trim() : "general";
+        const safeDbCategory = allowedCategories.includes(lowerCat) ? lowerCat : "general";
+
+        await (supabaseAdmin as any).from("vendors").update({
+          name: vendorName,
+          category: safeDbCategory,
+          city: city || undefined,
+          state: state || undefined,
+          updated_at: new Date().toISOString(),
+        }).eq("id", merged.vendor_id);
+      } catch (err) {
+        console.warn("[updateVendorProfile] vendors table update notice:", err);
+      }
+
+      // 4. Update Supabase company_vendors table
+      try {
+        await (supabaseAdmin as any).from("company_vendors").update({
+          name: vendorName,
+          category: tradeCategory,
+          contact_name: contactName || undefined,
+          email: email || undefined,
+          phone: phone || undefined,
+          address: address || undefined,
+          city: city || undefined,
+          state: state || undefined,
+          license_number: licenseNumber || undefined,
+          updated_at: new Date().toISOString(),
+        }).eq("id", merged.vendor_id);
+      } catch (err) {
+        console.warn("[updateVendorProfile] company_vendors update notice:", err);
+      }
+    }
+  } catch (err) {
+    console.error("[updateVendorProfile] Error updating profile:", err);
+    throw new Error(err instanceof Error ? err.message : "Failed to update vendor profile");
+  }
+
+  return { success: true, record: merged };
 }
 
 /**
