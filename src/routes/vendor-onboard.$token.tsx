@@ -742,14 +742,6 @@ function VendorOnboardingPage() {
                 )}
               </p>
             )}
-
-            <button
-              type="button"
-              onClick={() => setIsSignUpStep(false)}
-              className="text-[11px] text-muted-foreground hover:text-foreground underline pt-1"
-            >
-              Skip account creation &amp; continue to documents as guest &rarr;
-            </button>
           </div>
         </div>
       </div>
