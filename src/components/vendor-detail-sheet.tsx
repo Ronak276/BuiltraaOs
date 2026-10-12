@@ -6,6 +6,7 @@ import {
   SheetHeader,
   SheetTitle,
   SheetDescription,
+  SheetClose,
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,7 @@ import {
   Receipt,
   Eye,
   AlertCircle,
+  X,
 } from "lucide-react";
 import { getExpiryStatus, evaluateVendorCompliance, type VendorDocumentItem } from "@/lib/vendor-onboarding";
 import { useCompanyVendors, useVendorActions, type CompanyVendor } from "@/hooks/use-company-vendors";
@@ -366,7 +368,7 @@ export function VendorDetailSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="w-full sm:max-w-2xl md:max-w-3xl lg:max-w-4xl p-0 overflow-hidden flex flex-col h-full bg-background border-l border-border shadow-2xl"
+        className="w-full sm:max-w-2xl md:max-w-3xl lg:max-w-4xl p-0 overflow-hidden flex flex-col h-full bg-background border-l border-border shadow-2xl [&>button.absolute]:hidden"
       >
         <SheetHeader className="sr-only">
           <SheetTitle>{vendor?.name || "Vendor Details"}</SheetTitle>
@@ -463,6 +465,17 @@ export function VendorDetailSheet({
                     )}
                     <span>{vendor.onboarding_status === "invited" ? "Resend" : "Send Invite"}</span>
                   </Button>
+
+                  <SheetClose asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
+                      aria-label="Close drawer"
+                    >
+                      <X className="size-4" />
+                    </Button>
+                  </SheetClose>
                 </div>
               </div>
 
@@ -1753,7 +1766,17 @@ export function VendorDetailSheet({
             </Tabs>
           </div>
         ) : (
-          <div className="p-8 text-center text-xs text-muted-foreground">
+          <div className="relative p-8 text-center text-xs text-muted-foreground">
+            <SheetClose asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="absolute right-4 top-4 size-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+                aria-label="Close drawer"
+              >
+                <X className="size-4" />
+              </Button>
+            </SheetClose>
             No vendor selected.
           </div>
         )}
