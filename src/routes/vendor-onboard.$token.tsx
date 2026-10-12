@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -68,6 +68,7 @@ import {
   VendorDocumentItem,
   getExpiryStatus,
 } from "@/lib/vendor-onboarding";
+import { useVendorAssignments } from "@/hooks/use-vendor-detail";
 
 export const Route = createFileRoute("/vendor-onboard/$token")({
   head: () => ({
@@ -114,6 +115,64 @@ function VendorOnboardingPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
+
+  // Live vendor assignments (queries database + synchronized task scopes)
+  const { data: assignments } = useVendorAssignments(
+    recordData?.vendor_id,
+    recordData?.vendor_name || (recordData as any)?.name
+  );
+
+  const displayedProjects = useMemo(() => {
+    const list: Array<{ id: string; name: string; address?: string; trade_scope?: string }> = [];
+    const seenIds = new Set<string>();
+
+    // 1. Directly from recordData / formData (server invite & DB liveContext)
+    const rawList = formData.assigned_projects || recordData?.assigned_projects || [];
+    for (const p of rawList) {
+      if (p && !seenIds.has(p.id)) {
+        seenIds.add(p.id);
+        list.push(p);
+      }
+    }
+
+    // 2. Schedule tasks from useVendorAssignments (live DB + local storage sync)
+    if (assignments?.scheduleTasks && assignments.scheduleTasks.length > 0) {
+      for (const t of assignments.scheduleTasks) {
+        if (!seenIds.has(t.id)) {
+          seenIds.add(t.id);
+          const taskScope = t.amount
+            ? `${t.name} ($${t.amount.toLocaleString()})`
+            : t.name;
+          list.push({
+            id: t.id,
+            name: t.deal_address || t.schedule_title || "Assigned Project",
+            address: t.deal_address || undefined,
+            trade_scope: taskScope,
+          });
+        }
+      }
+    }
+
+    // 3. Estimate items from useVendorAssignments
+    if (assignments?.estimateItems && assignments.estimateItems.length > 0) {
+      for (const it of assignments.estimateItems) {
+        if (!seenIds.has(it.id)) {
+          seenIds.add(it.id);
+          const itemScope = it.total_amount
+            ? `${it.description} ($${it.total_amount.toLocaleString()})`
+            : it.description;
+          list.push({
+            id: it.id,
+            name: it.deal_address || it.estimate_name || "Assigned Project",
+            address: it.deal_address || undefined,
+            trade_scope: itemScope,
+          });
+        }
+      }
+    }
+
+    return list;
+  }, [formData.assigned_projects, recordData?.assigned_projects, assignments]);
 
   // File input refs
   const w9InputRef = useRef<HTMLInputElement>(null);
@@ -1505,9 +1564,9 @@ function VendorOnboardingPage() {
                 </div>
               </div>
 
-              {formData.assigned_projects && formData.assigned_projects.length > 0 ? (
+              {displayedProjects && displayedProjects.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {formData.assigned_projects.map((proj) => (
+                  {displayedProjects.map((proj) => (
                     <div key={proj.id} className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-sm flex items-center gap-1.5">

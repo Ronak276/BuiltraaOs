@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -227,6 +227,7 @@ export function TaskPanel({
     <Sheet open={!!t} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-xl p-0 overflow-y-auto">
         <SheetTitle className="sr-only">{t?.name ?? "Task details"}</SheetTitle>
+        <SheetDescription className="sr-only">Task details, assignments, and checklist</SheetDescription>
         {/* Header */}
         <div className="px-5 pt-5 pb-4 border-b border-border sticky top-0 bg-background z-10">
           <div className="flex items-center gap-2 mb-2">

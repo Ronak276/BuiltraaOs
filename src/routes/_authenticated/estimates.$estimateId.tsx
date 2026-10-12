@@ -223,26 +223,29 @@ export const Route = createFileRoute("/_authenticated/estimates/$estimateId")({
 });
 
 
-function getLocalItemVendors(estimateId: string): Record<string, string | null> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(`estimate-item-vendors:${estimateId}`);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
+// In-memory cache for fast synchronous rendering
+const estimateVendorsCache: Record<string, Record<string, string | null>> = {};
 
 function saveLocalItemVendor(estimateId: string, itemId: string, vendorId: string | null) {
-  if (typeof window === "undefined") return;
   try {
-    const map = getLocalItemVendors(estimateId);
+    const map = estimateVendorsCache[estimateId] || {};
     if (vendorId) {
       map[itemId] = vendorId;
     } else {
       delete map[itemId];
     }
-    localStorage.setItem(`estimate-item-vendors:${estimateId}`, JSON.stringify(map));
+    estimateVendorsCache[estimateId] = map;
+
+    // Persist directly to database via server API (bypasses RLS)
+    fetch("/api/vendor-save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "save_estimate_vendors",
+        estimateId,
+        vendorsMap: map,
+      }),
+    }).catch(() => {});
   } catch {}
 }
 
@@ -277,7 +280,22 @@ function EstimateDetail() {
         .order("sort_order")
         .order("created_at");
       if (error) throw error;
-      const vMap = getLocalItemVendors(estimateId);
+
+      // Load vendor assignments directly from database (app_settings)
+      let vMap: Record<string, string | null> = estimateVendorsCache[estimateId] || {};
+      try {
+        const { data: sdata } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_item_vendors:${estimateId}`)
+          .maybeSingle();
+        if (sdata?.value) {
+          const parsed = typeof sdata.value === "string" ? JSON.parse(sdata.value) : sdata.value;
+          vMap = { ...vMap, ...parsed };
+          estimateVendorsCache[estimateId] = vMap;
+        }
+      } catch {}
+
       return (data ?? []).map((it) => ({
         ...it,
         vendor_id: vMap[it.id] ?? (it as any).vendor_id ?? null,

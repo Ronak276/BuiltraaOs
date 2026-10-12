@@ -105,11 +105,31 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
         // Supabase table may not exist yet
       }
 
-      // Merge with localStorage
+      // Merge with database app_settings
       let localBills: EstimateBill[] = [];
       try {
-        const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
-        if (raw) localBills = JSON.parse(raw);
+        const { data: bData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills:${estimateId}`)
+          .maybeSingle();
+        if (bData?.value) {
+          localBills = typeof bData.value === "string" ? JSON.parse(bData.value) : bData.value;
+        } else if (typeof window !== "undefined") {
+          const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
+          if (raw) {
+            localBills = JSON.parse(raw);
+            fetch("/api/vendor-save", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "save_estimate_bills",
+                estimateId,
+                bills: localBills,
+              }),
+            }).catch(() => {});
+          }
+        }
       } catch {/* noop */}
 
       const byId = new Map<string, EstimateBill>();
@@ -267,6 +287,20 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
   return { ...query, bills, index, byItem };
 }
 
+async function persistBillsToDb(estimateId: string, bills: EstimateBill[]) {
+  try {
+    await fetch("/api/vendor-save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "save_estimate_bills",
+        estimateId,
+        bills,
+      }),
+    });
+  } catch {}
+}
+
 export function useBillActions(estimateId: string, dealId?: string | null) {
   const qc = useQueryClient();
   const refresh = () => {
@@ -318,12 +352,15 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         storage_path: input.storagePath ?? null,
       };
 
-      // Always save to localStorage for instant responsiveness & offline/unmigrated table support
+      // Persist directly to database and mirror locally
       try {
-        const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
+        const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
         const list: EstimateBill[] = raw ? JSON.parse(raw) : [];
         list.unshift(newBill);
-        localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
+        if (typeof window !== "undefined") {
+          localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
+        }
+        await persistBillsToDb(estimateId, list);
       } catch {/* noop */}
 
       if (user) {
@@ -342,7 +379,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
             notes: packedNotes,
           });
         } catch {
-          // Table may not be active in Supabase yet; local persistence ensures it succeeds
+          // Table may not be active in Supabase yet; database app_settings ensures it persists
         }
       }
 
@@ -352,13 +389,16 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
 
     async update(id: string, patch: Partial<Omit<EstimateBill, "id" | "estimate_id" | "item_id">>) {
       try {
-        const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
+        const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
         if (raw) {
           const list: EstimateBill[] = JSON.parse(raw);
           const idx = list.findIndex((b) => b.id === id);
           if (idx >= 0) {
             list[idx] = { ...list[idx], ...patch };
-            localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
+            if (typeof window !== "undefined") {
+              localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
+            }
+            await persistBillsToDb(estimateId, list);
           }
         }
       } catch {/* noop */}
@@ -373,11 +413,14 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
 
     async remove(id: string) {
       try {
-        const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
+        const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
         if (raw) {
           const list: EstimateBill[] = JSON.parse(raw);
           const filtered = list.filter((b) => b.id !== id);
-          localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(filtered));
+          if (typeof window !== "undefined") {
+            localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(filtered));
+          }
+          await persistBillsToDb(estimateId, filtered);
         }
       } catch {/* noop */}
 

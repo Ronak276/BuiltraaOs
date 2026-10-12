@@ -26,7 +26,7 @@ function getLogoData(): Buffer | null {
 /**
  * Fetch company branding and assigned projects for a vendor
  */
-export async function getVendorContext(vendorId: string, companyId?: string | null) {
+export async function getVendorContext(vendorId: string, companyId?: string | null, vendorName?: string | null) {
   let companyName = "Apex Construction";
   let companyEmail = "support@buildos.app";
   let companyPhone = "";
@@ -63,6 +63,7 @@ export async function getVendorContext(vendorId: string, companyId?: string | nu
   }
 
   const assignedProjects: Array<{ id: string; name: string; address?: string; trade_scope?: string }> = [];
+  const normalizedVendorName = vendorName?.toLowerCase().trim();
 
   // 2. Check Dynamic Schedule Task Assignments from app_settings
   try {
@@ -72,6 +73,29 @@ export async function getVendorContext(vendorId: string, companyId?: string | nu
       .like("key", "schedule_task_assignees:%");
 
     const matchedTaskIdsBySched: Record<string, string[]> = {};
+
+    // 2a. Query schedule_tasks table directly by assignee_member_id (Postgres native column)
+    if (vendorId) {
+      try {
+        const { data: directTasks } = await (supabaseAdmin as any)
+          .from("schedule_tasks")
+          .select("id, name, schedule_id, amount, description, assignee_kind, assignee_member_id")
+          .eq("assignee_member_id", vendorId);
+
+        if (directTasks && Array.isArray(directTasks)) {
+          for (const t of directTasks) {
+            if (!matchedTaskIdsBySched[t.schedule_id]) matchedTaskIdsBySched[t.schedule_id] = [];
+            if (!matchedTaskIdsBySched[t.schedule_id].includes(t.id)) {
+              matchedTaskIdsBySched[t.schedule_id].push(t.id);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[getVendorContext] direct schedule_tasks query warning:", err);
+      }
+    }
+
+    // 2b. Also check database app_settings for schedule_task_assignees
     if (assigneeSettings && Array.isArray(assigneeSettings)) {
       for (const row of assigneeSettings) {
         try {
@@ -80,9 +104,16 @@ export async function getVendorContext(vendorId: string, companyId?: string | nu
           if (parsed && typeof parsed === "object") {
             for (const [taskId, assignData] of Object.entries(parsed)) {
               const a = assignData as any;
-              if (a?.vendor_id === vendorId || a?.assignee_member_id === vendorId) {
+              const isIdMatch = vendorId && (a?.vendor_id === vendorId || a?.assignee_member_id === vendorId);
+              const isNameMatch = normalizedVendorName && (
+                (typeof a?.assignee === "string" && a.assignee.toLowerCase().includes(normalizedVendorName)) ||
+                (typeof a === "string" && a.toLowerCase().includes(normalizedVendorName))
+              );
+              if (isIdMatch || isNameMatch) {
                 if (!matchedTaskIdsBySched[schedId]) matchedTaskIdsBySched[schedId] = [];
-                matchedTaskIdsBySched[schedId].push(taskId);
+                if (!matchedTaskIdsBySched[schedId].includes(taskId)) {
+                  matchedTaskIdsBySched[schedId].push(taskId);
+                }
               }
             }
           }
@@ -138,24 +169,35 @@ export async function getVendorContext(vendorId: string, companyId?: string | nu
         const dealId = sched.deal_id || proj?.deal_id;
         const deal = dealId ? dealsMap[dealId] : null;
 
-        const assignedTask = (tasks || []).find((t: any) => t.schedule_id === sched.id && matchedTaskIdsBySched[sched.id]?.includes(t.id));
+        const assignedTasksForSched = (tasks || []).filter((t: any) => t.schedule_id === sched.id && matchedTaskIdsBySched[sched.id]?.includes(t.id));
 
         const projectName = proj?.name || sched.title || (deal ? deal.address : "Active Construction Project");
         const address = deal
           ? [deal.address, deal.city, deal.state].filter(Boolean).join(", ")
           : (proj?.description || undefined);
 
-        let scope = assignedTask?.name || "Contract Trade Scope";
-        if (assignedTask?.amount) {
-          scope += ` ($${Number(assignedTask.amount).toLocaleString()})`;
-        }
+        if (assignedTasksForSched.length > 0) {
+          for (const assignedTask of assignedTasksForSched) {
+            let scope = assignedTask?.name || "Contract Trade Scope";
+            if (assignedTask?.amount) {
+              scope += ` ($${Number(assignedTask.amount).toLocaleString()})`;
+            }
 
-        assignedProjects.push({
-          id: proj?.id || sched.id,
-          name: projectName,
-          address: address || undefined,
-          trade_scope: scope,
-        });
+            assignedProjects.push({
+              id: assignedTask.id,
+              name: projectName,
+              address: address || undefined,
+              trade_scope: scope,
+            });
+          }
+        } else {
+          assignedProjects.push({
+            id: proj?.id || sched.id,
+            name: projectName,
+            address: address || undefined,
+            trade_scope: "Contract Trade Scope",
+          });
+        }
       }
     }
   } catch (err) {

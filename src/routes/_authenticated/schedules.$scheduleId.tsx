@@ -45,35 +45,6 @@ export const Route = createFileRoute("/_authenticated/schedules/$scheduleId")({
   component: SchedulePage,
 });
 
-type LocalTaskAssignee = {
-  vendor_id?: string | null;
-  assignee?: string | null;
-  assignee_kind?: string | null;
-};
-
-function getLocalTaskAssignees(scheduleId: string): Record<string, LocalTaskAssignee> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(`schedule-task-assignees:${scheduleId}`);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalTaskAssignee(scheduleId: string, taskId: string, patch: LocalTaskAssignee) {
-  if (typeof window === "undefined") return;
-  try {
-    const map = getLocalTaskAssignees(scheduleId);
-    map[taskId] = { ...(map[taskId] || {}), ...patch };
-    localStorage.setItem(`schedule-task-assignees:${scheduleId}`, JSON.stringify(map));
-    void (supabase as any).from("app_settings").upsert({
-      key: `schedule_task_assignees:${scheduleId}`,
-      value: map as any,
-    }, { onConflict: "key" });
-  } catch {}
-}
-
 function SchedulePage() {
   const { scheduleId } = Route.useParams();
   const qc = useQueryClient();
@@ -102,16 +73,12 @@ function SchedulePage() {
       const { data, error } = await supabase
         .from("schedule_tasks").select("*").eq("schedule_id", scheduleId).order("sort_order");
       if (error) throw error;
-      const assignees = getLocalTaskAssignees(scheduleId);
-      return (data ?? []).map((t) => {
-        const local = assignees[t.id];
-        return {
-          ...t,
-          vendor_id: local?.vendor_id ?? (t as any).vendor_id ?? null,
-          assignee: local?.assignee ?? (t as any).assignee ?? null,
-          assignee_kind: local?.assignee_kind ?? (t as any).assignee_kind ?? (local?.vendor_id ? "vendor" : (local?.assignee ? "member" : "unassigned")),
-        };
-      }) as ScheduleTask[];
+      return (data ?? []).map((t) => ({
+        ...t,
+        vendor_id: t.assignee_kind === "vendor" ? t.assignee_member_id : null,
+        assignee: t.assignee_kind === "member" ? t.assignee_member_id : null,
+        assignee_kind: t.assignee_kind ?? (t.assignee_member_id ? "vendor" : "unassigned"),
+      })) as ScheduleTask[];
     },
   });
 
@@ -308,24 +275,32 @@ function SchedulePage() {
   /* ---------------- mutations ---------------- */
 
   const patchTask = async (id: string, patch: Partial<ScheduleTask>) => {
-    if ("vendor_id" in patch || "assignee" in patch || "assignee_kind" in patch) {
-      saveLocalTaskAssignee(scheduleId, id, {
-        vendor_id: patch.vendor_id,
-        assignee: patch.assignee,
-        assignee_kind: patch.assignee_kind,
-      });
+    const dbPatch: any = { ...patch };
+
+    // Map vendor_id / assignee to native database columns assignee_member_id & assignee_kind
+    if ("vendor_id" in patch) {
+      dbPatch.assignee_member_id = patch.vendor_id || null;
+      dbPatch.assignee_kind = patch.vendor_id ? "vendor" : null;
+      delete dbPatch.vendor_id;
+    }
+    if ("assignee" in patch) {
+      if (patch.assignee && !("assignee_member_id" in dbPatch)) {
+        dbPatch.assignee_member_id = patch.assignee;
+        dbPatch.assignee_kind = "member";
+      }
+      delete dbPatch.assignee;
     }
 
-    const { vendor_id: _v, assignee: _a, assignee_kind: _ak, ...dbPatch } = patch as any;
-    if (Object.keys(dbPatch).length > 0) {
-      try {
-        const { error } = await supabase.from("schedule_tasks").update(dbPatch as never).eq("id", id);
-        if (error) console.warn("Supabase schedule_tasks update notice:", error.message);
-      } catch (e) {
-        console.warn("Supabase schedule_tasks update warning:", e);
+    try {
+      const { error } = await supabase.from("schedule_tasks").update(dbPatch as never).eq("id", id);
+      if (error) {
+        console.warn("Supabase schedule_tasks update warning:", error);
       }
+    } catch (e) {
+      console.warn("Supabase schedule_tasks update error:", e);
     }
     invalidate();
+    qc.invalidateQueries({ queryKey: ["vendor-assignments"] });
   };
 
   /** Moves a task and cascades every linked downstream task. */

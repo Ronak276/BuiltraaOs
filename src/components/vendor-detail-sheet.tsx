@@ -1,0 +1,1763 @@
+import React, { useState, useEffect } from "react";
+import { toast } from "sonner";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import {
+  ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  Clock,
+  Send,
+  FileText,
+  ExternalLink,
+  Check,
+  Calendar,
+  DollarSign,
+  Briefcase,
+  User,
+  Phone,
+  Mail,
+  MapPin,
+  Globe,
+  Loader2,
+  Edit3,
+  SlidersHorizontal,
+  ChevronRight,
+  ArrowUpRight,
+  Building2,
+  History,
+  FileCheck2,
+  Receipt,
+  Eye,
+  AlertCircle,
+} from "lucide-react";
+import { getExpiryStatus, evaluateVendorCompliance, type VendorDocumentItem } from "@/lib/vendor-onboarding";
+import { useCompanyVendors, useVendorActions, type CompanyVendor } from "@/hooks/use-company-vendors";
+import { useVendorAssignments, useVendorBills, type VendorBillItem } from "@/hooks/use-vendor-detail";
+import { supabase } from "@/integrations/supabase/client";
+
+interface VendorDetailSheetProps {
+  vendorId: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onVendorUpdated?: () => void;
+  onOpenInviteModal?: (vendor: CompanyVendor) => void;
+}
+
+export function VendorDetailSheet({
+  vendorId,
+  open,
+  onOpenChange,
+  onVendorUpdated,
+  onOpenInviteModal,
+}: VendorDetailSheetProps) {
+  const { data: vendors = [], refetch: refetchVendors } = useCompanyVendors();
+  const { update } = useVendorActions();
+
+  // Find the active vendor
+  const vendor = vendors.find((v) => v.id === vendorId) || null;
+
+  // Live queries
+  const {
+    data: assignments,
+    isLoading: isLoadingAssignments,
+    refetch: refetchAssignments,
+  } = useVendorAssignments(vendor?.id, vendor?.name);
+
+  const {
+    data: billsData,
+    isLoading: isLoadingBills,
+    refetch: refetchBills,
+  } = useVendorBills(vendor?.id, vendor?.name);
+
+  // Local tab state
+  const [activeTab, setActiveTab] = useState<string>("overview");
+
+  // Quick edit mode in Overview tab
+  const [isEditingContact, setIsEditingContact] = useState(false);
+  const [contactForm, setContactForm] = useState({
+    name: "",
+    category: "",
+    contact_name: "",
+    email: "",
+    phone: "",
+    address: "",
+    city: "",
+    state: "",
+    website: "",
+    notes: "",
+  });
+  const [isSavingContact, setIsSavingContact] = useState(false);
+
+  // Terms form state
+  const [formNetDays, setFormNetDays] = useState<number>(14);
+  const [formDepositPct, setFormDepositPct] = useState<number>(0);
+  const [formDepositNote, setFormDepositNote] = useState<string>("");
+  const [isSavingTerms, setIsSavingTerms] = useState(false);
+
+  // Compliance edit state
+  const [isEditingCompliance, setIsEditingCompliance] = useState(false);
+  const [formCoiExpiry, setFormCoiExpiry] = useState<string>("");
+  const [formLicExpiry, setFormLicExpiry] = useState<string>("");
+  const [formLicNumber, setFormLicNumber] = useState<string>("");
+  const [isSavingCompliance, setIsSavingCompliance] = useState(false);
+
+  // Action states
+  const [isSendingInvite, setIsSendingInvite] = useState(false);
+
+  // Sync state when vendor changes
+  useEffect(() => {
+    if (vendor) {
+      setContactForm({
+        name: vendor.name || "",
+        category: vendor.category || "",
+        contact_name: vendor.contact_name || "",
+        email: vendor.email || "",
+        phone: vendor.phone || "",
+        address: vendor.address || "",
+        city: vendor.city || "",
+        state: vendor.state || "",
+        website: vendor.website || "",
+        notes: vendor.notes || "",
+      });
+
+      const existingDays =
+        vendor.net_days ??
+        (vendor.payment_terms?.includes("30")
+          ? 30
+          : vendor.payment_terms?.includes("21")
+          ? 21
+          : vendor.payment_terms?.includes("0") ||
+            vendor.payment_terms?.toLowerCase().includes("receipt")
+          ? 0
+          : 14);
+
+      setFormNetDays(existingDays);
+      setFormDepositPct(vendor.deposit_pct ?? 0);
+      setFormDepositNote(vendor.deposit_policy_note || "");
+
+      setFormCoiExpiry(vendor.coi_expiration_date || "");
+      setFormLicExpiry(vendor.license_expiration_date || "");
+      setFormLicNumber(vendor.license_number || "");
+    }
+  }, [vendor]);
+
+  if (!vendor && !open) return null;
+
+  // Compliance calculations
+  const compliance = vendor
+    ? evaluateVendorCompliance({
+        name: vendor.name,
+        trade_category: vendor.category || "general",
+        email: vendor.email || "",
+        w9_url: vendor.w9_url,
+        coi_url: vendor.coi_url,
+        coi_expiration_date: vendor.coi_expiration_date,
+        license_url: vendor.license_url,
+        license_number: vendor.license_number || undefined,
+        license_expiration_date: vendor.license_expiration_date,
+        documents: vendor.documents || [],
+      })
+    : null;
+
+  const coiStatus = getExpiryStatus(vendor?.coi_expiration_date);
+  const licStatus = getExpiryStatus(vendor?.license_expiration_date);
+
+  const isApproved =
+    vendor?.compliance_status === "approved" ||
+    vendor?.onboarding_status === "approved" ||
+    compliance?.isApproved;
+
+  const isActionRequired =
+    vendor?.compliance_status === "action_required" ||
+    coiStatus.isExpired ||
+    licStatus.isExpired;
+
+  const isExpiringSoon =
+    !isActionRequired && (coiStatus.isExpiringSoon || licStatus.isExpiringSoon);
+
+  // Avatar initials
+  const initials = vendor?.name
+    ? vendor.name
+        .split(" ")
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase())
+        .join("")
+    : "VP";
+
+  // Handlers
+  const handleToggleActive = async (checked: boolean) => {
+    if (!vendor) return;
+    try {
+      await update(vendor.id, { is_active: checked });
+      toast.success(
+        checked
+          ? `✅ ${vendor.name} marked active`
+          : `⏸️ ${vendor.name} deactivated`
+      );
+      refetchVendors();
+      onVendorUpdated?.();
+    } catch {
+      toast.error("Failed to update vendor active status");
+    }
+  };
+
+  const handleSaveContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vendor) return;
+    setIsSavingContact(true);
+    try {
+      await update(vendor.id, {
+        name: contactForm.name.trim() || vendor.name,
+        category: contactForm.category.trim() || null,
+        contact_name: contactForm.contact_name.trim() || null,
+        email: contactForm.email.trim() || null,
+        phone: contactForm.phone.trim() || null,
+        address: contactForm.address.trim() || null,
+        city: contactForm.city.trim() || null,
+        state: contactForm.state.trim() || null,
+        website: contactForm.website.trim() || null,
+        notes: contactForm.notes.trim() || null,
+      });
+      toast.success("Vendor contact details updated");
+      setIsEditingContact(false);
+      refetchVendors();
+      onVendorUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update vendor");
+    } finally {
+      setIsSavingContact(false);
+    }
+  };
+
+  const handleSaveTerms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vendor) return;
+    setIsSavingTerms(true);
+    try {
+      const paymentTermsLabel =
+        formNetDays === 0 ? "Due on Receipt" : `Net ${formNetDays}`;
+
+      await update(vendor.id, {
+        net_days: formNetDays,
+        deposit_pct: formDepositPct,
+        payment_terms: paymentTermsLabel,
+        deposit_policy_note: formDepositNote.trim() || null,
+      });
+
+      toast.success(`Payment terms updated for ${vendor.name}`);
+      refetchVendors();
+      onVendorUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save terms");
+    } finally {
+      setIsSavingTerms(false);
+    }
+  };
+
+  const handleSaveCompliance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vendor) return;
+    setIsSavingCompliance(true);
+    try {
+      await update(vendor.id, {
+        coi_expiration_date: formCoiExpiry.trim() || null,
+        license_expiration_date: formLicExpiry.trim() || null,
+        license_number: formLicNumber.trim() || null,
+      });
+      toast.success("Compliance details updated");
+      setIsEditingCompliance(false);
+      refetchVendors();
+      onVendorUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update compliance");
+    } finally {
+      setIsSavingCompliance(false);
+    }
+  };
+
+  const handleTriggerInvite = async () => {
+    if (!vendor) return;
+    if (!vendor.email) {
+      if (onOpenInviteModal) {
+        onOpenInviteModal(vendor);
+      } else {
+        toast.error("Please add an email address to send an onboarding invite.");
+        setActiveTab("overview");
+        setIsEditingContact(true);
+      }
+      return;
+    }
+
+    setIsSendingInvite(true);
+    try {
+      const res = await fetch("/api/vendor-invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vendorId: vendor.id,
+          vendorName: vendor.name,
+          tradeCategory: vendor.category || "General Trade Partner",
+          email: vendor.email.trim(),
+          contactName: vendor.contact_name || undefined,
+          phone: vendor.phone || undefined,
+          companyId: vendor.company_id || undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json();
+        throw new Error(errJson.error || "Failed to dispatch invite");
+      }
+
+      const data = await res.json();
+      toast.success(`✉️ Onboarding invite sent to ${vendor.email}!`);
+      refetchVendors();
+      onVendorUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send invite");
+    } finally {
+      setIsSendingInvite(false);
+    }
+  };
+
+
+
+  const handleOpenDoc = async (doc: { url?: string | null; storage_path?: string | null; name?: string }) => {
+    if (doc.url) {
+      window.open(doc.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (doc.storage_path) {
+      try {
+        const { data, error } = await supabase.storage
+          .from("deal-files")
+          .createSignedUrl(doc.storage_path, 3600);
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
+      } catch {}
+    }
+    toast.error(`Could not open document ${doc.name || ""}`);
+  };
+
+  // Google maps URL
+  const fullAddress = [vendor?.address, vendor?.city, vendor?.state].filter(Boolean).join(", ");
+  const googleMapsUrl = fullAddress
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullAddress)}`
+    : null;
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="w-full sm:max-w-2xl md:max-w-3xl lg:max-w-4xl p-0 overflow-hidden flex flex-col h-full bg-background border-l border-border shadow-2xl"
+      >
+        <SheetHeader className="sr-only">
+          <SheetTitle>{vendor?.name || "Vendor Details"}</SheetTitle>
+          <SheetDescription>
+            {vendor ? `Profile, compliance records, and assigned projects for ${vendor.name}` : "Vendor details drawer"}
+          </SheetDescription>
+        </SheetHeader>
+        {vendor ? (
+          <div className="flex flex-col h-full overflow-hidden">
+            {/* Header & Status Banner */}
+            <div className="p-5 sm:p-6 border-b border-border bg-gradient-to-b from-card to-card/70 backdrop-blur-md shrink-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                {/* Vendor Avatar & Title */}
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="size-13 sm:size-14 rounded-2xl bg-gradient-to-br from-primary/20 via-primary/10 to-amber-500/10 border border-primary/25 flex items-center justify-center text-primary font-bold text-lg sm:text-xl shadow-sm shrink-0">
+                    {initials}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
+                        {vendor.name}
+                      </h2>
+                      {vendor.category && (
+                        <Badge
+                          variant="secondary"
+                          className="capitalize text-xs font-semibold px-2 py-0.5 border border-border"
+                        >
+                          {vendor.category}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                      {/* Live Compliance Badge */}
+                      {isApproved ? (
+                        <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1 text-xs py-0.5 px-2">
+                          <CheckCircle2 className="size-3" /> Compliant &amp; Approved
+                        </Badge>
+                      ) : isActionRequired ? (
+                        <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1 text-xs py-0.5 px-2">
+                          <AlertTriangle className="size-3" /> Action Required (Expired)
+                        </Badge>
+                      ) : isExpiringSoon ? (
+                        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-xs py-0.5 px-2 animate-pulse">
+                          <AlertTriangle className="size-3 text-amber-500" />
+                          {coiStatus.isExpiringSoon
+                            ? `COI in ${coiStatus.daysRemaining}d`
+                            : `License in ${licStatus.daysRemaining}d`}
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="text-muted-foreground gap-1 text-xs py-0.5 px-2"
+                        >
+                          <ShieldCheck className="size-3" /> Pending Verification
+                        </Badge>
+                      )}
+
+                      {/* Active Status Badge */}
+                      <span className="text-xs text-muted-foreground flex items-center gap-1.5 ml-1">
+                        <span
+                          className={`size-2 rounded-full ${
+                            vendor.is_active ? "bg-emerald-500" : "bg-muted-foreground/50"
+                          }`}
+                        />
+                        {vendor.is_active ? "Active Partner" : "Inactive"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Header Actions & Active Switch */}
+                <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-center">
+                  <div className="flex items-center gap-2 bg-muted/40 px-3 py-1.5 rounded-xl border border-border text-xs mr-1">
+                    <span className="font-medium text-muted-foreground">Active:</span>
+                    <Switch
+                      checked={!!vendor.is_active}
+                      onCheckedChange={handleToggleActive}
+                      aria-label="Toggle active status"
+                    />
+                  </div>
+
+
+
+                  <Button
+                    size="sm"
+                    onClick={handleTriggerInvite}
+                    disabled={isSendingInvite}
+                    className="h-8 text-xs gap-1.5 shadow-sm"
+                  >
+                    {isSendingInvite ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Send className="size-3.5" />
+                    )}
+                    <span>{vendor.onboarding_status === "invited" ? "Resend" : "Send Invite"}</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* KPI Summary Strip */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-5">
+                {/* KPI 1: Compliance Health */}
+                <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
+                  <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
+                    Compliance Health
+                  </span>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <ShieldCheck
+                      className={`size-4 ${
+                        isApproved
+                          ? "text-emerald-500"
+                          : isActionRequired
+                          ? "text-destructive"
+                          : isExpiringSoon
+                          ? "text-amber-500"
+                          : "text-muted-foreground"
+                      }`}
+                    />
+                    <span className="font-bold text-sm text-foreground">
+                      {isApproved
+                        ? "100% Verified"
+                        : isActionRequired
+                        ? "Credentials Lapsed"
+                        : isExpiringSoon
+                        ? "Expiring Soon"
+                        : "Incomplete"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                    {coiStatus.daysRemaining != null
+                      ? coiStatus.formatted
+                      : "W-9, COI, License"}
+                  </p>
+                </div>
+
+                {/* KPI 2: Financial Terms */}
+                <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
+                  <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
+                    Payment Terms
+                  </span>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <DollarSign className="size-4 text-primary" />
+                    <span className="font-bold text-sm text-foreground truncate">
+                      {vendor.net_days != null
+                        ? vendor.net_days === 0
+                          ? "Due on Receipt"
+                          : `Net ${vendor.net_days}`
+                        : vendor.payment_terms || "Not Configured"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                    {vendor.deposit_pct != null
+                      ? `${vendor.deposit_pct}% Deposit Required`
+                      : "0% Deposit Required"}
+                  </p>
+                </div>
+
+                {/* KPI 3: Active Work Orders */}
+                <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
+                  <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
+                    Assigned Work
+                  </span>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <Briefcase className="size-4 text-blue-500" />
+                    <span className="font-bold text-sm text-foreground">
+                      {assignments?.totalAssignmentsCount ?? 0} Items
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                    {isLoadingAssignments
+                      ? "Loading assignments..."
+                      : `${assignments?.uniqueProjectsCount ?? 0} active projects/estimates`}
+                  </p>
+                </div>
+
+                {/* KPI 4: Total Billed to Date */}
+                <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
+                  <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
+                    Total Billed
+                  </span>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <Receipt className="size-4 text-emerald-500" />
+                    <span className="font-bold text-sm text-foreground truncate">
+                      ${(billsData?.totalBilled ?? 0).toLocaleString("en-US", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                    {isLoadingBills
+                      ? "Loading bills..."
+                      : `${billsData?.billsCount ?? 0} bills recorded`}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Main Tabs Container */}
+            <Tabs
+              value={activeTab}
+              onValueChange={setActiveTab}
+              className="flex flex-col flex-1 min-h-0"
+            >
+              <div className="px-5 sm:px-6 pt-3 pb-0 border-b border-border bg-card/40 shrink-0">
+                <TabsList className="bg-transparent h-10 p-0 gap-6 border-b-0 w-full justify-start overflow-x-auto">
+                  <TabsTrigger
+                    value="overview"
+                    className="data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none border-b-2 border-transparent rounded-none px-1 pb-2.5 font-medium text-xs sm:text-sm gap-1.5"
+                  >
+                    <Building2 className="size-3.5" />
+                    <span>Overview &amp; Contact</span>
+                  </TabsTrigger>
+
+                  <TabsTrigger
+                    value="compliance"
+                    className="data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none border-b-2 border-transparent rounded-none px-1 pb-2.5 font-medium text-xs sm:text-sm gap-1.5"
+                  >
+                    <ShieldCheck className="size-3.5" />
+                    <span>Compliance &amp; Vault</span>
+                  </TabsTrigger>
+
+                  <TabsTrigger
+                    value="terms"
+                    className="data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none border-b-2 border-transparent rounded-none px-1 pb-2.5 font-medium text-xs sm:text-sm gap-1.5"
+                  >
+                    <DollarSign className="size-3.5" />
+                    <span>Terms &amp; Invoicing</span>
+                    {billsData?.billsCount ? (
+                      <span className="ml-1 text-[10px] px-1.5 py-0.2 rounded-full bg-muted font-mono font-bold">
+                        {billsData.billsCount}
+                      </span>
+                    ) : null}
+                  </TabsTrigger>
+
+                  <TabsTrigger
+                    value="work"
+                    className="data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none border-b-2 border-transparent rounded-none px-1 pb-2.5 font-medium text-xs sm:text-sm gap-1.5"
+                  >
+                    <Briefcase className="size-3.5" />
+                    <span>Assigned Work</span>
+                    {assignments?.totalAssignmentsCount ? (
+                      <span className="ml-1 text-[10px] px-1.5 py-0.2 rounded-full bg-muted font-mono font-bold">
+                        {assignments.totalAssignmentsCount}
+                      </span>
+                    ) : null}
+                  </TabsTrigger>
+
+                  <TabsTrigger
+                    value="audit"
+                    className="data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none border-b-2 border-transparent rounded-none px-1 pb-2.5 font-medium text-xs sm:text-sm gap-1.5"
+                  >
+                    <History className="size-3.5" />
+                    <span>Audit &amp; Timeline</span>
+                  </TabsTrigger>
+                </TabsList>
+              </div>
+
+              {/* Scrollable Tab Content Area */}
+              <ScrollArea className="flex-1 p-5 sm:p-6">
+                {/* TAB 1: OVERVIEW & CONTACT */}
+                <TabsContent value="overview" className="mt-0 space-y-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-bold text-base text-foreground">
+                        Vendor Profile &amp; Contact Details
+                      </h3>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Core trade information and communications channels.
+                      </p>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setIsEditingContact(!isEditingContact)}
+                      className="gap-1.5 text-xs h-8"
+                    >
+                      <Edit3 className="size-3.5" />
+                      <span>{isEditingContact ? "Cancel Edit" : "Quick Edit"}</span>
+                    </Button>
+                  </div>
+
+                  {isEditingContact ? (
+                    <form onSubmit={handleSaveContact} className="space-y-4 rounded-xl border border-border p-4 bg-card/60">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Company / DBA Name</Label>
+                          <Input
+                            value={contactForm.name}
+                            onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                            placeholder="e.g. Acme Concrete Inc."
+                            required
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Trade / Category</Label>
+                          <Input
+                            value={contactForm.category}
+                            onChange={(e) => setContactForm({ ...contactForm, category: e.target.value })}
+                            placeholder="e.g. Concrete, Framing, Plumbing"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Primary Contact Person</Label>
+                          <Input
+                            value={contactForm.contact_name}
+                            onChange={(e) => setContactForm({ ...contactForm, contact_name: e.target.value })}
+                            placeholder="e.g. John Doe"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Email Address</Label>
+                          <Input
+                            type="email"
+                            value={contactForm.email}
+                            onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+                            placeholder="e.g. bids@vendor.com"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Phone Number</Label>
+                          <Input
+                            type="tel"
+                            value={contactForm.phone}
+                            onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                            placeholder="e.g. (555) 123-4567"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Website</Label>
+                          <Input
+                            value={contactForm.website}
+                            onChange={(e) => setContactForm({ ...contactForm, website: e.target.value })}
+                            placeholder="e.g. https://acmeconcrete.com"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <Label className="text-xs font-semibold">Physical Street Address</Label>
+                          <Input
+                            value={contactForm.address}
+                            onChange={(e) => setContactForm({ ...contactForm, address: e.target.value })}
+                            placeholder="e.g. 123 Industrial Way"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">City</Label>
+                          <Input
+                            value={contactForm.city}
+                            onChange={(e) => setContactForm({ ...contactForm, city: e.target.value })}
+                            placeholder="e.g. Austin"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">State</Label>
+                          <Input
+                            value={contactForm.state}
+                            onChange={(e) => setContactForm({ ...contactForm, state: e.target.value })}
+                            placeholder="e.g. TX"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <Label className="text-xs font-semibold">Internal Notes &amp; Scope Summary</Label>
+                          <Textarea
+                            value={contactForm.notes}
+                            onChange={(e) => setContactForm({ ...contactForm, notes: e.target.value })}
+                            placeholder="Specializations, safety record, equipment capacity..."
+                            rows={3}
+                            className="text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setIsEditingContact(false)}
+                          className="h-8 text-xs"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={isSavingContact}
+                          className="h-8 text-xs font-semibold"
+                        >
+                          {isSavingContact ? (
+                            <>
+                              <Loader2 className="size-3 animate-spin mr-1.5" /> Saving...
+                            </>
+                          ) : (
+                            <>
+                              <Check className="size-3.5 mr-1.5" /> Save Changes
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {/* Contact Card */}
+                      <div className="p-4 rounded-xl border border-border bg-card space-y-3.5">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                          <User className="size-3.5 text-primary" />
+                          <span>Primary Representative</span>
+                        </h4>
+
+                        <div className="space-y-2 text-sm">
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Contact Name</span>
+                            <span className="font-semibold text-foreground">
+                              {vendor.contact_name || "—"}
+                            </span>
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Email Address</span>
+                            {vendor.email ? (
+                              <div className="flex items-center gap-2">
+                                <a
+                                  href={`mailto:${vendor.email}`}
+                                  className="font-semibold text-primary hover:underline flex items-center gap-1"
+                                >
+                                  <Mail className="size-3 text-muted-foreground" />
+                                  <span>{vendor.email}</span>
+                                </a>
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Phone</span>
+                            {vendor.phone ? (
+                              <a
+                                href={`tel:${vendor.phone}`}
+                                className="font-semibold text-foreground hover:text-primary flex items-center gap-1"
+                              >
+                                <Phone className="size-3 text-muted-foreground" />
+                                <span>{vendor.phone}</span>
+                              </a>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Location & Organization Card */}
+                      <div className="p-4 rounded-xl border border-border bg-card space-y-3.5">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                          <MapPin className="size-3.5 text-primary" />
+                          <span>Location &amp; Online</span>
+                        </h4>
+
+                        <div className="space-y-2 text-sm">
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Address</span>
+                            {fullAddress ? (
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-foreground">{fullAddress}</span>
+                                {googleMapsUrl && (
+                                  <a
+                                    href={googleMapsUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs text-primary hover:underline flex items-center gap-0.5 ml-1 shrink-0"
+                                  >
+                                    <span>Map</span>
+                                    <ArrowUpRight className="size-3" />
+                                  </a>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Website</span>
+                            {vendor.website ? (
+                              <a
+                                href={
+                                  vendor.website.startsWith("http")
+                                    ? vendor.website
+                                    : `https://${vendor.website}`
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-primary hover:underline flex items-center gap-1"
+                              >
+                                <Globe className="size-3 text-muted-foreground" />
+                                <span>{vendor.website}</span>
+                                <ExternalLink className="size-3" />
+                              </a>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Contractor License #</span>
+                            <span className="font-mono font-semibold text-foreground">
+                              {vendor.license_number || "—"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Company Notes & Scope */}
+                      <div className="md:col-span-2 p-4 rounded-xl border border-border bg-card space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                          Internal Scope Notes &amp; Capabilities
+                        </h4>
+                        <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed">
+                          {vendor.notes || "No notes recorded yet. Use Quick Edit to add trade specializations, safety notes, or internal rating."}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </TabsContent>
+
+                {/* TAB 2: COMPLIANCE & DOCUMENT VAULT */}
+                <TabsContent value="compliance" className="mt-0 space-y-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-bold text-base text-foreground">
+                        Compliance Checklist &amp; Document Vault
+                      </h3>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Mandatory DB16 compliance credentials and vendor-supplied files.
+                      </p>
+                    </div>
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setIsEditingCompliance(!isEditingCompliance)}
+                      className="gap-1.5 text-xs h-8"
+                    >
+                      <SlidersHorizontal className="size-3.5" />
+                      <span>{isEditingCompliance ? "Cancel" : "Edit Expiration Dates"}</span>
+                    </Button>
+                  </div>
+
+                  {isEditingCompliance && (
+                    <form onSubmit={handleSaveCompliance} className="p-4 rounded-xl border border-border bg-card/60 space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">COI Expiration Date</Label>
+                          <Input
+                            type="date"
+                            value={formCoiExpiry}
+                            onChange={(e) => setFormCoiExpiry(e.target.value)}
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">License Expiration Date</Label>
+                          <Input
+                            type="date"
+                            value={formLicExpiry}
+                            onChange={(e) => setFormLicExpiry(e.target.value)}
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Contractor License Number</Label>
+                          <Input
+                            type="text"
+                            value={formLicNumber}
+                            onChange={(e) => setFormLicNumber(e.target.value)}
+                            placeholder="e.g. C-10 1092834"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setIsEditingCompliance(false)}
+                          className="h-8 text-xs"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={isSavingCompliance}
+                          className="h-8 text-xs font-semibold"
+                        >
+                          {isSavingCompliance ? (
+                            <>
+                              <Loader2 className="size-3 animate-spin mr-1.5" /> Saving...
+                            </>
+                          ) : (
+                            <>
+                              <Check className="size-3.5 mr-1.5" /> Save Expirations
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* DB16 Mandatory Credentials Checklist */}
+                  <div className="space-y-3">
+                    {/* Item 1: W-9 Form */}
+                    <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
+                      <div className="flex items-center gap-3.5">
+                        <div
+                          className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            vendor.w9_url
+                              ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                              : "bg-muted text-muted-foreground border border-border"
+                          }`}
+                        >
+                          <FileText className="size-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-foreground">
+                              1. IRS Form W-9 (Taxpayer ID)
+                            </span>
+                            {vendor.w9_url ? (
+                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
+                                On File
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-muted-foreground text-[10px] py-0.2">
+                                Missing
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            {vendor.w9_url
+                              ? "Valid executed Taxpayer Identification Form."
+                              : "Mandatory for 1099 reporting before payment disbursement."}
+                          </p>
+                        </div>
+                      </div>
+
+                      {vendor.w9_url ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleOpenDoc({ url: vendor.w9_url, name: "W-9 Form" })}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <Eye className="size-3.5 text-primary" />
+                          <span>View W-9</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={handleTriggerInvite}
+                          className="h-8 text-xs text-primary hover:bg-primary/10 gap-1 shrink-0"
+                        >
+                          <Send className="size-3" />
+                          <span>Request W-9</span>
+                        </Button>
+                      )}
+                    </div>
+
+                    {/* Item 2: Certificate of Insurance (COI) */}
+                    <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
+                      <div className="flex items-center gap-3.5">
+                        <div
+                          className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            coiStatus.isExpired
+                              ? "bg-destructive/10 text-destructive border border-destructive/20"
+                              : coiStatus.isExpiringSoon
+                              ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                              : vendor.coi_url || vendor.coi_expiration_date
+                              ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                              : "bg-muted text-muted-foreground border border-border"
+                          }`}
+                        >
+                          <ShieldCheck className="size-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-foreground">
+                              2. Certificate of Insurance (COI)
+                            </span>
+                            {coiStatus.isExpired ? (
+                              <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0.2">
+                                Lapsed ({vendor.coi_expiration_date})
+                              </Badge>
+                            ) : coiStatus.isExpiringSoon ? (
+                              <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] py-0.2 animate-pulse font-semibold">
+                                Expires in {coiStatus.daysRemaining}d
+                              </Badge>
+                            ) : vendor.coi_expiration_date ? (
+                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
+                                Valid until {vendor.coi_expiration_date}
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-muted-foreground text-[10px] py-0.2">
+                                No Date Recorded
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            General liability &amp; workers compensation coverage.
+                          </p>
+                        </div>
+                      </div>
+
+                      {vendor.coi_url ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <Eye className="size-3.5 text-primary" />
+                          <span>View COI</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setIsEditingCompliance(true)}
+                          className="h-8 text-xs text-primary hover:bg-primary/10 gap-1 shrink-0"
+                        >
+                          <Calendar className="size-3" />
+                          <span>Set Expiry</span>
+                        </Button>
+                      )}
+                    </div>
+
+                    {/* Item 3: Contractor License */}
+                    <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
+                      <div className="flex items-center gap-3.5">
+                        <div
+                          className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            licStatus.isExpired
+                              ? "bg-destructive/10 text-destructive border border-destructive/20"
+                              : licStatus.isExpiringSoon
+                              ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                              : vendor.license_number || vendor.license_url
+                              ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                              : "bg-muted text-muted-foreground border border-border"
+                          }`}
+                        >
+                          <FileCheck2 className="size-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-foreground">
+                              3. State Trade License
+                            </span>
+                            {vendor.license_number ? (
+                              <Badge variant="secondary" className="font-mono text-[10px] py-0.2">
+                                #{vendor.license_number}
+                              </Badge>
+                            ) : null}
+                            {licStatus.isExpired ? (
+                              <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0.2">
+                                License Lapsed
+                              </Badge>
+                            ) : licStatus.isExpiringSoon ? (
+                              <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] py-0.2 animate-pulse font-semibold">
+                                Expires in {licStatus.daysRemaining}d
+                              </Badge>
+                            ) : vendor.license_expiration_date ? (
+                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
+                                Valid until {vendor.license_expiration_date}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            State board licensing and trade endorsement.
+                          </p>
+                        </div>
+                      </div>
+
+                      {vendor.license_url ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <Eye className="size-3.5 text-primary" />
+                          <span>View License</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setIsEditingCompliance(true)}
+                          className="h-8 text-xs text-primary hover:bg-primary/10 gap-1 shrink-0"
+                        >
+                          <Edit3 className="size-3" />
+                          <span>Update License #</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Additional Vendor-Supplied Documents */}
+                  <div className="space-y-3 pt-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      All Document Vault Items ({vendor.documents?.length ?? 0})
+                    </h4>
+
+                    {vendor.documents && vendor.documents.length > 0 ? (
+                      <div className="space-y-2">
+                        {vendor.documents.map((d: VendorDocumentItem) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between p-3 rounded-xl border border-border bg-card/60 text-xs"
+                          >
+                            <div className="flex items-center gap-2.5 truncate">
+                              <FileText className="size-4 text-primary shrink-0" />
+                              <div className="truncate">
+                                <span className="font-semibold text-foreground truncate block">
+                                  {d.name}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  Uploaded on {new Date(d.uploaded_at).toLocaleDateString()}
+                                  {d.is_vendor_supplied && " · Self-uploaded via onboarding"}
+                                </span>
+                              </div>
+                            </div>
+
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleOpenDoc({ url: d.file_url, storage_path: d.storage_path, name: d.name })}
+                              className="h-7 text-xs gap-1"
+                            >
+                              <ExternalLink className="size-3" />
+                              <span>Open</span>
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-8 text-center rounded-xl border border-dashed border-border bg-muted/20">
+                        <FileText className="size-8 mx-auto text-muted-foreground/60 mb-2" />
+                        <p className="text-xs font-semibold text-foreground">
+                          No supplementary onboarding files uploaded
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-1 max-w-sm mx-auto">
+                          When this trade partner completes their self-onboarding portal, signed contracts, W-9s, and insurance binders appear here.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </TabsContent>
+
+                {/* TAB 3: TERMS & INVOICING */}
+                <TabsContent value="terms" className="mt-0 space-y-6">
+                  {/* Financial Terms Configuration Card */}
+                  <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-bold text-sm text-foreground flex items-center gap-1.5">
+                          <DollarSign className="size-4 text-primary" />
+                          <span>Payment Terms &amp; Deposit Policy (S8)</span>
+                        </h4>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Configure default terms for draw requests, billing milestones, and cash-flow projections.
+                        </p>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleSaveTerms} className="space-y-4 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Payment Terms Schedule</Label>
+                          <select
+                            value={formNetDays}
+                            onChange={(e) => setFormNetDays(Number(e.target.value))}
+                            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                          >
+                            <option value={0}>Due on Receipt (Net 0)</option>
+                            <option value={7}>Net 7 Days</option>
+                            <option value={14}>Net 14 Days (Standard)</option>
+                            <option value={21}>Net 21 Days</option>
+                            <option value={30}>Net 30 Days</option>
+                            <option value={60}>Net 60 Days</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold">Required Deposit / Retainer %</Label>
+                          <select
+                            value={formDepositPct}
+                            onChange={(e) => setFormDepositPct(Number(e.target.value))}
+                            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                          >
+                            <option value={0}>0% — No upfront deposit</option>
+                            <option value={10}>10% Deposit</option>
+                            <option value={15}>15% Deposit</option>
+                            <option value={20}>20% Deposit</option>
+                            <option value={25}>25% Deposit</option>
+                            <option value={33}>33% (1/3 Upfront)</option>
+                            <option value={50}>50% (Half Upfront)</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5 sm:col-span-2">
+                          <Label className="text-xs font-semibold">Deposit Policy &amp; Milestones Note</Label>
+                          <Input
+                            value={formDepositNote}
+                            onChange={(e) => setFormDepositNote(e.target.value)}
+                            placeholder="e.g. 10% upon material delivery, remainder upon city inspection"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-1">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={isSavingTerms}
+                          className="h-8 text-xs font-semibold gap-1.5"
+                        >
+                          {isSavingTerms ? (
+                            <>
+                              <Loader2 className="size-3 animate-spin" /> Saving Terms...
+                            </>
+                          ) : (
+                            <>
+                              <Check className="size-3.5" /> Save Terms
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* Recorded Bills & Invoices Table */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-bold text-sm text-foreground flex items-center gap-1.5">
+                          <Receipt className="size-4 text-emerald-500" />
+                          <span>Recorded Invoices &amp; Bills ({billsData?.billsCount ?? 0})</span>
+                        </h4>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Actual bills linked across estimates, costing items, and procurement orders.
+                        </p>
+                      </div>
+
+                      {billsData?.totalBilled ? (
+                        <div className="text-right text-xs">
+                          <span className="text-muted-foreground">Total: </span>
+                          <span className="font-bold text-foreground">
+                            ${billsData.totalBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {isLoadingBills ? (
+                      <div className="p-8 text-center text-xs text-muted-foreground">
+                        <Loader2 className="size-5 animate-spin mx-auto mb-2" />
+                        Loading recorded invoices...
+                      </div>
+                    ) : billsData && billsData.bills.length > 0 ? (
+                      <div className="rounded-xl border border-border bg-card overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
+                              <tr>
+                                <th className="text-left px-3.5 py-2.5">Invoice / Ref #</th>
+                                <th className="text-left px-3.5 py-2.5">Project / Address</th>
+                                <th className="text-left px-3.5 py-2.5">Bill Date</th>
+                                <th className="text-right px-3.5 py-2.5">Amount</th>
+                                <th className="text-center px-3.5 py-2.5">Status</th>
+                                <th className="text-right px-3.5 py-2.5">Document</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {billsData.bills.map((b: VendorBillItem) => {
+                                const isPaid =
+                                  b.status.toLowerCase() === "paid" ||
+                                  b.status.toLowerCase() === "completed";
+
+                                return (
+                                  <tr key={b.id} className="hover:bg-muted/20">
+                                    <td className="px-3.5 py-2.5 font-mono font-medium text-foreground">
+                                      {b.reference || `INV-${b.id.slice(0, 6)}`}
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]">
+                                      {b.project_title || "Direct Project Cost"}
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-muted-foreground">
+                                      {b.bill_date
+                                        ? new Date(b.bill_date).toLocaleDateString()
+                                        : "—"}
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
+                                      ${b.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-center">
+                                      <Badge
+                                        className={`capitalize text-[10px] py-0.2 ${
+                                          isPaid
+                                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                            : "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                                        }`}
+                                      >
+                                        {b.status}
+                                      </Badge>
+                                    </td>
+                                    <td className="px-3.5 py-2.5 text-right">
+                                      {b.document_url || b.document_storage_path ? (
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() =>
+                                            handleOpenDoc({
+                                              url: b.document_url,
+                                              storage_path: b.document_storage_path,
+                                              name: b.document_file_name || "Invoice",
+                                            })
+                                          }
+                                          className="h-6 px-2 text-[11px] gap-1"
+                                        >
+                                          <Eye className="size-3 text-primary" />
+                                          <span>PDF</span>
+                                        </Button>
+                                      ) : (
+                                        <span className="text-muted-foreground/60">—</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-8 text-center rounded-xl border border-dashed border-border bg-muted/20">
+                        <Receipt className="size-8 mx-auto text-muted-foreground/60 mb-2" />
+                        <p className="text-xs font-semibold text-foreground">
+                          No bills or invoices recorded yet
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-1 max-w-sm mx-auto">
+                          Invoices uploaded in estimate cost tracking or purchase orders attached to this trade partner will appear here automatically.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </TabsContent>
+
+                {/* TAB 4: ASSIGNED WORK & SCOPES */}
+                <TabsContent value="work" className="mt-0 space-y-6">
+                  <div>
+                    <h3 className="font-bold text-base text-foreground">
+                      Assigned Work Orders &amp; Project Scopes
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Live line items across estimates and assigned schedule tasks.
+                    </p>
+                  </div>
+
+                  {isLoadingAssignments ? (
+                    <div className="p-8 text-center text-xs text-muted-foreground">
+                      <Loader2 className="size-5 animate-spin mx-auto mb-2" />
+                      Loading live task assignments...
+                    </div>
+                  ) : assignments &&
+                    assignments.estimateItems.length === 0 &&
+                    assignments.scheduleTasks.length === 0 ? (
+                    <div className="p-10 text-center rounded-xl border border-dashed border-border bg-muted/20">
+                      <Briefcase className="size-9 mx-auto text-muted-foreground/60 mb-2.5" />
+                      <p className="text-sm font-semibold text-foreground">
+                        No active assignments for this vendor
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
+                        When your estimating or project leads assign this trade partner to an estimate line item or schedule task, their work orders will be tracked here.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-6">
+                      {/* Section 1: Estimate Items Assigned */}
+                      {assignments && assignments.estimateItems.length > 0 && (
+                        <div className="space-y-3">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                            <span>Estimate Line Items ({assignments.estimateItems.length})</span>
+                          </h4>
+
+                          <div className="rounded-xl border border-border bg-card overflow-hidden">
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-xs">
+                                <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
+                                  <tr>
+                                    <th className="text-left px-3.5 py-2.5">Scope Description</th>
+                                    <th className="text-left px-3.5 py-2.5">Trade</th>
+                                    <th className="text-left px-3.5 py-2.5">Project / Deal</th>
+                                    <th className="text-right px-3.5 py-2.5">Amount</th>
+                                    <th className="text-center px-3.5 py-2.5">Status</th>
+                                    <th className="text-right px-3.5 py-2.5">Estimate</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-border/60">
+                                  {assignments.estimateItems.map((item) => (
+                                    <tr key={item.id} className="hover:bg-muted/20">
+                                      <td className="px-3.5 py-2.5 font-medium text-foreground">
+                                        {item.description}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-muted-foreground">
+                                        <Badge variant="outline" className="text-[10px] py-0.2">
+                                          {item.category_name}
+                                        </Badge>
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]">
+                                        {item.deal_address || item.estimate_name}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
+                                        ${item.total_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-center">
+                                        <Badge
+                                          className={`text-[10px] py-0.2 ${
+                                            item.is_complete
+                                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                              : "bg-muted text-muted-foreground"
+                                          }`}
+                                        >
+                                          {item.is_complete ? "Complete" : "In Progress"}
+                                        </Badge>
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-right">
+                                        <a
+                                          href={`/estimates/${item.estimate_id}`}
+                                          className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-0.5"
+                                        >
+                                          <span>View</span>
+                                          <ArrowUpRight className="size-3" />
+                                        </a>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Section 2: Schedule Tasks Assigned */}
+                      {assignments && assignments.scheduleTasks.length > 0 && (
+                        <div className="space-y-3">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                            <span>Build Schedule Tasks ({assignments.scheduleTasks.length})</span>
+                          </h4>
+
+                          <div className="rounded-xl border border-border bg-card overflow-hidden">
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-xs">
+                                <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
+                                  <tr>
+                                    <th className="text-left px-3.5 py-2.5">Task Name</th>
+                                    <th className="text-left px-3.5 py-2.5">Project / Address</th>
+                                    <th className="text-left px-3.5 py-2.5">Dates</th>
+                                    <th className="text-right px-3.5 py-2.5">Contract Value</th>
+                                    <th className="text-center px-3.5 py-2.5">Status</th>
+                                    <th className="text-right px-3.5 py-2.5">Schedule</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-border/60">
+                                  {assignments.scheduleTasks.map((t) => (
+                                    <tr key={t.id} className="hover:bg-muted/20">
+                                      <td className="px-3.5 py-2.5 font-medium text-foreground">
+                                        {t.name}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]">
+                                        {t.deal_address || t.schedule_title}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-muted-foreground text-[11px]">
+                                        {t.start_date || t.end_date
+                                          ? `${t.start_date || "—"} to ${t.end_date || "—"}`
+                                          : "Unscheduled"}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
+                                        {t.amount != null
+                                          ? `$${t.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}`
+                                          : "—"}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-center">
+                                        <Badge
+                                          variant="secondary"
+                                          className="capitalize text-[10px] py-0.2"
+                                        >
+                                          {t.status.replace("_", " ")}
+                                        </Badge>
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-right">
+                                        <a
+                                          href={`/schedules/${t.schedule_id}`}
+                                          className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-0.5"
+                                        >
+                                          <span>Open</span>
+                                          <ArrowUpRight className="size-3" />
+                                        </a>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </TabsContent>
+
+                {/* TAB 5: ONBOARDING & AUDIT LOG */}
+                <TabsContent value="audit" className="mt-0 space-y-6">
+                  <div>
+                    <h3 className="font-bold text-base text-foreground">
+                      Onboarding Milestones &amp; Audit Trail
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Verifiable audit log of vendor invitations, document uploads, and profile modifications.
+                    </p>
+                  </div>
+
+                  {/* Onboarding Stage Card */}
+                  <div className="p-4 rounded-xl border border-border bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground block">
+                        Current Onboarding State
+                      </span>
+                      <div className="flex items-center gap-2 mt-1">
+                        <Badge
+                          className={`capitalize text-xs font-semibold px-2 py-0.5 ${
+                            vendor.onboarding_status === "approved"
+                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                              : vendor.onboarding_status === "invited"
+                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                              : vendor.onboarding_status === "docs_submitted"
+                              ? "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                              : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {vendor.onboarding_status || "Pending Invitation"}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">
+                          {vendor.invited_at
+                            ? `Invite sent ${new Date(vendor.invited_at).toLocaleDateString()}`
+                            : "No invite dispatched yet"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+
+                      <Button
+                        size="sm"
+                        onClick={handleTriggerInvite}
+                        disabled={isSendingInvite}
+                        className="h-8 text-xs gap-1.5"
+                      >
+                        {isSendingInvite ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <Send className="size-3" />
+                        )}
+                        <span>{vendor.onboarding_status === "invited" ? "Resend Invite" : "Send Invite"}</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Audit Timeline */}
+                  <div className="space-y-4 pt-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Event History
+                    </h4>
+
+                    <div className="relative border-l-2 border-border ml-3 pl-5 space-y-6">
+                      {/* Event 1: Last Profile Update */}
+                      {vendor.updated_at && (
+                        <div className="relative">
+                          <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-primary border-2 border-background" />
+                          <div className="text-xs">
+                            <span className="font-semibold text-foreground">Profile &amp; Terms Updated</span>
+                            <span className="text-[11px] text-muted-foreground block mt-0.5">
+                              {new Date(vendor.updated_at).toLocaleString()}
+                            </span>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Record synchronized with company vendor registry and compliance store.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Event 2: Vendor Documents Uploaded */}
+                      {vendor.documents &&
+                        vendor.documents.map((d: VendorDocumentItem) => (
+                          <div key={d.id} className="relative">
+                            <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-emerald-500 border-2 border-background" />
+                            <div className="text-xs">
+                              <span className="font-semibold text-foreground">
+                                Document Attached: {d.name}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground block mt-0.5">
+                                {new Date(d.uploaded_at).toLocaleString()}
+                              </span>
+                              <p className="text-xs text-muted-foreground mt-1">
+                                Document type: <span className="font-mono uppercase">{d.doc_type}</span>
+                                {d.is_vendor_supplied ? " (Uploaded directly by trade partner)" : ""}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+
+                      {/* Event 3: Invite Dispatched */}
+                      {vendor.invited_at && (
+                        <div className="relative">
+                          <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-amber-500 border-2 border-background" />
+                          <div className="text-xs">
+                            <span className="font-semibold text-foreground">
+                              Self-Onboarding Invitation Sent
+                            </span>
+                            <span className="text-[11px] text-muted-foreground block mt-0.5">
+                              {new Date(vendor.invited_at).toLocaleString()}
+                            </span>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Digital onboarding token generated and delivered to trade contact.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Event 4: Vendor Created */}
+                      <div className="relative">
+                        <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-muted-foreground border-2 border-background" />
+                        <div className="text-xs">
+                          <span className="font-semibold text-foreground">Vendor Record Created</span>
+                          <span className="text-[11px] text-muted-foreground block mt-0.5">
+                            {vendor.created_at
+                              ? new Date(vendor.created_at).toLocaleString()
+                              : "Initial Registration"}
+                          </span>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Trade partner registered in company directory.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </TabsContent>
+              </ScrollArea>
+            </Tabs>
+          </div>
+        ) : (
+          <div className="p-8 text-center text-xs text-muted-foreground">
+            No vendor selected.
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}

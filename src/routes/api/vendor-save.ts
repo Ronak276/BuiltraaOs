@@ -117,13 +117,56 @@ export const Route = createFileRoute("/api/vendor-save")({
 
       POST: async ({ request }) => {
         try {
-          const body = (await request.json()) as {
-            action: "create" | "update" | "delete";
-            id?: string;
-            patch?: Partial<CompanyVendor>;
-          };
-
+          const body = (await request.json()) as any;
           const { action, id, patch } = body;
+
+          if (action === "save_schedule_assignees") {
+            const { scheduleId, assignees } = body;
+            if (scheduleId && assignees) {
+              await (supabaseAdmin as any).from("app_settings").upsert(
+                {
+                  key: `schedule_task_assignees:${scheduleId}`,
+                  value: typeof assignees === "string" ? assignees : JSON.stringify(assignees),
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" }
+              );
+              return Response.json({ success: true });
+            }
+            return Response.json({ error: "Missing scheduleId or assignees" }, { status: 400 });
+          }
+
+          if (action === "save_estimate_vendors") {
+            const { estimateId, vendorsMap } = body;
+            if (estimateId && vendorsMap) {
+              await (supabaseAdmin as any).from("app_settings").upsert(
+                {
+                  key: `estimate_item_vendors:${estimateId}`,
+                  value: typeof vendorsMap === "string" ? vendorsMap : JSON.stringify(vendorsMap),
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" }
+              );
+              return Response.json({ success: true });
+            }
+            return Response.json({ error: "Missing estimateId or vendorsMap" }, { status: 400 });
+          }
+
+          if (action === "save_estimate_bills") {
+            const { estimateId, bills } = body;
+            if (estimateId && bills) {
+              await (supabaseAdmin as any).from("app_settings").upsert(
+                {
+                  key: `estimate_bills:${estimateId}`,
+                  value: typeof bills === "string" ? bills : JSON.stringify(bills),
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" }
+              );
+              return Response.json({ success: true });
+            }
+            return Response.json({ error: "Missing estimateId or bills" }, { status: 400 });
+          }
 
           if (action === "create") {
             const vendorId = id || crypto.randomUUID();

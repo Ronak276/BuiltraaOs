@@ -238,13 +238,6 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
         .maybeSingle(),
     ]);
 
-    let localMap: Record<string, { vendor_id?: string | null }> = {};
-    if (typeof window !== "undefined") {
-      try {
-        const raw = localStorage.getItem(`schedule-task-assignees:${sched.id}`);
-        if (raw) localMap = JSON.parse(raw);
-      } catch {}
-    }
     let serverMap: Record<string, { vendor_id?: string | null }> = {};
     if (assigneesSetting?.value) {
       if (typeof assigneesSetting.value === "string") {
@@ -255,12 +248,12 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
         serverMap = assigneesSetting.value as Record<string, { vendor_id?: string | null }>;
       }
     }
-    const assigneesMap = { ...serverMap, ...localMap };
+    const assigneesMap = serverMap;
 
-    tasks = ((rawTasks ?? []) as unknown as TaskRow[]).map((t) => ({
+    tasks = ((rawTasks ?? []) as unknown as TaskRow[]).map((t: any) => ({
       ...t,
       amount: t.amount == null ? null : Number(t.amount),
-      vendor_id: assigneesMap[t.id]?.vendor_id ?? null,
+      vendor_id: t.assignee_kind === "vendor" ? t.assignee_member_id : (assigneesMap[t.id]?.vendor_id ?? null),
     }));
     const starts = tasks.map((t) => t.start_date).filter(Boolean).sort() as string[];
     const ends = tasks.map((t) => t.end_date).filter(Boolean).sort() as string[];

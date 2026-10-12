@@ -29,12 +29,15 @@ export const Route = createFileRoute("/api/vendor-onboard")({
 
           // Dynamically refresh assigned projects and company branding from live database
           try {
-            const liveContext = await getVendorContext(record.vendor_id, record.company_id);
-            const hasStaleHardcoded = record.assigned_projects?.some((p) => p.address?.includes("Tampa, FL 33614"));
+            const liveContext = await getVendorContext(
+              record.vendor_id,
+              record.company_id,
+              record.vendor_name || (record as any).name
+            );
 
             if (liveContext.assignedProjects && liveContext.assignedProjects.length > 0) {
               record.assigned_projects = liveContext.assignedProjects;
-            } else if (hasStaleHardcoded || !record.assigned_projects) {
+            } else if (!record.assigned_projects) {
               record.assigned_projects = [];
             }
 
