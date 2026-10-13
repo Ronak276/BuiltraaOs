@@ -320,9 +320,15 @@ function VendorsPanel() {
 
       const data = await res.json();
 
-      toast.success(
-        `✉️ Onboarding invite email sent directly to ${emailToUse.trim()}!`
-      );
+      if (data.emailSent) {
+        toast.success(
+          `✉️ Onboarding invite email sent directly to ${emailToUse.trim()}!`
+        );
+      } else {
+        toast.warning(
+          `Invite link created, but email dispatch failed: ${data.emailError || "Check SMTP settings"}`
+        );
+      }
 
       // If email was updated via modal, update the vendor record
       if (targetEmail && targetEmail !== vendor.email) {

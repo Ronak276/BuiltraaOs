@@ -65,7 +65,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
 
   // -------------------------------------------------------------
   // Provider 1: Nodemailer (SMTP / Gmail App Password)
-  // When configured, SMTP is prioritized for unrestricted live inbox delivery
+  // Dedicated active email provider
   // -------------------------------------------------------------
   const gmailUser = process.env.GMAIL_USER;
   const gmailPass = process.env.GMAIL_PASS;
@@ -138,13 +138,20 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
         provider: "smtp",
         messageId: info.messageId,
       };
-    } catch (smtpErr) {
-      console.warn("[email.service] SMTP dispatch failed. Falling back to alternate providers...", smtpErr);
+    } catch (smtpErr: any) {
+      console.error("[email.service] SMTP dispatch failed:", smtpErr);
+      const errMsg = smtpErr?.message || String(smtpErr);
+      return {
+        success: false,
+        provider: "smtp",
+        error: `SMTP error: ${errMsg}`,
+      };
     }
   }
 
+  /* 
   // -------------------------------------------------------------
-  // Provider 2: Resend API (Fallback if SMTP not configured or failed)
+  // Provider 2: Resend API (Temporarily commented out - no paid/custom domain key)
   // -------------------------------------------------------------
   const resendKey = process.env.RESEND_API_KEY;
   if (resendKey) {
@@ -188,81 +195,17 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
           provider: "resend",
           messageId: data.id,
         };
-      } else {
-        const errText = await r.text();
-        console.warn(`[email.service] Resend returned ${r.status}: ${errText}. Falling back to Ethereal...`);
       }
     } catch (resendErr) {
-      console.warn("[email.service] Resend dispatch failed. Falling back to Ethereal...", resendErr);
+      console.warn("[email.service] Resend dispatch failed.", resendErr);
     }
   }
+  */
 
-  // -------------------------------------------------------------
-  // Provider 3: Ethereal test inbox fallback
-  // -------------------------------------------------------------
-  try {
-    const transporter = await getEtherealTransporter();
-    const mailAttachments = (opts.attachments || []).map((att) => {
-      const ext = att.filename.split(".").pop()?.toLowerCase();
-      const contentType =
-        att.contentType ||
-        (ext === "png"
-          ? "image/png"
-          : ext === "jpg" || ext === "jpeg"
-          ? "image/jpeg"
-          : ext === "gif"
-          ? "image/gif"
-          : ext === "svg"
-          ? "image/svg+xml"
-          : ext === "pdf"
-          ? "application/pdf"
-          : "application/octet-stream");
-
-      return {
-        filename: att.filename,
-        content: Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content, "base64"),
-        contentType,
-        cid: att.cid,
-        contentDisposition: (att.disposition || (att.cid ? "inline" : "attachment")) as "inline" | "attachment",
-      };
-    });
-
-    const info = await transporter.sendMail({
-      from: from.includes("<") ? from : `"BuildOS" <${from}>`,
-      to: recipients.join(", "),
-      subject: opts.subject,
-      text: opts.text,
-      html: opts.html,
-      attachments: mailAttachments,
-    });
-
-    const previewUrl = nodemailer.getTestMessageUrl(info) || undefined;
-    console.log(`[email.service] Dispatched to Ethereal inbox (ID: ${info.messageId})`);
-    if (previewUrl) {
-      console.log(`[email.service] Preview URL: ${previewUrl}`);
-    }
-
-    return {
-      success: true,
-      provider: "nodemailer-ethereal",
-      messageId: info.messageId,
-      previewUrl,
-    };
-  } catch (nmErr: unknown) {
-    const errorMsg = nmErr instanceof Error ? nmErr.message : String(nmErr);
-    console.error("[email.service] Nodemailer delivery error:", errorMsg);
-
-    // Fallback log to console so no request is lost
-    console.log(`[email.service] --- LOGGED EMAIL TO CONSOLE ---`);
-    console.log(`To: ${recipients.join(", ")}`);
-    console.log(`Subject: ${opts.subject}`);
-    console.log(`HTML length: ${opts.html.length} chars`);
-    console.log(`-------------------------------------------`);
-
-    return {
-      success: true, // Still marked handled so flow continues
-      provider: "console",
-      error: `Email service notice: ${errorMsg}`,
-    };
-  }
+  console.error("[email.service] No working SMTP credentials found in environment.");
+  return {
+    success: false,
+    provider: "console",
+    error: "SMTP credentials not configured (GMAIL_USER / GMAIL_PASS or SMTP_HOST missing in environment).",
+  };
 }

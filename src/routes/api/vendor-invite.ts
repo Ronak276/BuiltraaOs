@@ -64,6 +64,7 @@ export const Route = createFileRoute("/api/vendor-invite")({
             token,
             inviteUrl,
             emailSent: emailResult.success,
+            emailError: emailResult.error,
             provider: emailResult.provider,
             messageId: emailResult.messageId,
             record,

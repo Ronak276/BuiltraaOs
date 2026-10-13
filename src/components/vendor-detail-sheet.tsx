@@ -327,7 +327,13 @@ export function VendorDetailSheet({
       }
 
       const data = await res.json();
-      toast.success(`✉️ Onboarding invite sent to ${vendor.email}!`);
+      if (data.emailSent) {
+        toast.success(`✉️ Onboarding invite email sent to ${vendor.email}!`);
+      } else {
+        toast.warning(
+          `Invite link created, but email dispatch failed: ${data.emailError || "Check SMTP credentials"}`
+        );
+      }
       refetchVendors();
       onVendorUpdated?.();
     } catch (err) {
