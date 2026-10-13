@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import {
   Sheet,
   SheetContent,
@@ -46,9 +47,11 @@ import {
   Eye,
   AlertCircle,
   X,
+  Flag,
 } from "lucide-react";
 import {
   getExpiryStatus,
+  getVendorExpiryFlags,
   evaluateVendorCompliance,
   type VendorDocumentItem,
 } from "@/lib/vendor-onboarding";
@@ -589,6 +592,105 @@ export function VendorDetailSheet({
                   </p>
                 </div>
               </div>
+
+              {/* Sleek Expiry Warning Card */}
+              {vendor && (() => {
+                const flagInfo = getVendorExpiryFlags(vendor);
+                if (!flagInfo.isExpired && !flagInfo.isExpiringSoon) return null;
+
+                return (
+                  <div
+                    className={cn(
+                      "mt-4 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs transition-all",
+                      flagInfo.isExpired
+                        ? "bg-rose-50/60 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/50"
+                        : "bg-amber-50/60 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/50",
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={cn(
+                          "size-7 rounded-lg flex items-center justify-center shrink-0 text-white shadow-2xs",
+                          flagInfo.isExpired ? "bg-rose-500" : "bg-amber-500",
+                        )}
+                      >
+                        {flagInfo.isExpired ? (
+                          <Flag className="size-3.5 fill-white text-white" />
+                        ) : (
+                          <AlertTriangle className="size-3.5 text-white" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-foreground">
+                            {flagInfo.isExpired ? "Document Expired:" : "Expiring Soon:"}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {flagInfo.items
+                              .map((i) =>
+                                i.type === "coi"
+                                  ? `COI (${i.isExpired ? "Expired" : `${i.daysRemaining}d left`})`
+                                  : `License (${i.isExpired ? "Expired" : `${i.daysRemaining}d left`})`,
+                              )
+                              .join(" • ")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {flagInfo.isExpired
+                            ? "Compliance credentials have lapsed. Please obtain an updated certificate."
+                            : "Credentials are approaching expiration. Please request renewal."}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <Button
+                        size="sm"
+                        variant={flagInfo.isExpired ? "destructive" : "outline"}
+                        onClick={async () => {
+                          if (!vendor.email) {
+                            toast.error("Please add an email address to send a renewal reminder.");
+                            setActiveTab("overview");
+                            setIsEditingContact(true);
+                            return;
+                          }
+                          try {
+                            const res = await fetch("/api/vendor-expiry-check", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ vendorId: vendor.id, daysThreshold: 999 }),
+                            });
+                            if (!res.ok) throw new Error("Failed to dispatch email");
+                            const data = await res.json();
+                            if (data.totalNotified > 0) {
+                              toast.success(`✉️ Renewal notice sent to ${vendor.email}!`);
+                            } else {
+                              toast.info("No documents met the threshold for email dispatch.");
+                            }
+                          } catch {
+                            toast.error("Failed to send renewal notice");
+                          }
+                        }}
+                        className="h-7 px-2.5 text-xs font-semibold gap-1.5 shadow-2xs"
+                      >
+                        <Send className="size-3" />
+                        <span>Send Renewal Notice</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setActiveTab("documents");
+                          setIsEditingCompliance(true);
+                        }}
+                        className="h-7 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        Edit Dates
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Main Tabs Container */}

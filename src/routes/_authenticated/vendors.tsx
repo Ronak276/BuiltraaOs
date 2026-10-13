@@ -27,6 +27,7 @@ import {
   CalendarDays,
   Edit3,
   MoreHorizontal,
+  Flag,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -37,6 +38,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   getExpiryStatus,
+  getVendorExpiryFlags,
   evaluateVendorCompliance,
   type ExpiryStatus,
 } from "@/lib/vendor-onboarding";
@@ -176,9 +178,9 @@ function VendorsPanel() {
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
 
-  // S8: Filter Tabs & Edit Terms Dialog State
+  // S8 & Expiry: Filter Tabs & Edit Terms Dialog State
   const [activeTabFilter, setActiveTabFilter] = useState<
-    "all" | "active" | "expiring" | "missing_terms"
+    "all" | "active" | "expired" | "expiring" | "missing_terms"
   >("all");
   const [editingTermsVendor, setEditingTermsVendor] = useState<CompanyVendor | null>(null);
   const [formTermsNetDays, setFormTermsNetDays] = useState<number>(14);
@@ -189,23 +191,30 @@ function VendorsPanel() {
   const [formTermsLicNumber, setFormTermsLicNumber] = useState<string>("");
   const [isSavingTerms, setIsSavingTerms] = useState(false);
 
-  const { expiringSoonCount, missingTermsCount, activeCount } = useMemo(() => {
+  const { expiredCount, expiringSoonCount, missingTermsCount, activeCount } = useMemo(() => {
+    let expired = 0;
     let expiring = 0;
     let missingTerms = 0;
     let active = 0;
 
     for (const v of vendors) {
       if (v.is_active) active++;
-      const c = getExpiryStatus(v.coi_expiration_date);
-      const l = getExpiryStatus(v.license_expiration_date);
-      if (c.isExpiringSoon || c.isExpired || l.isExpiringSoon || l.isExpired) {
+      const flagInfo = getVendorExpiryFlags(v);
+      if (flagInfo.isExpired) {
+        expired++;
+      } else if (flagInfo.isExpiringSoon) {
         expiring++;
       }
       if (v.deposit_pct == null && v.net_days == null && !v.payment_terms) {
         missingTerms++;
       }
     }
-    return { expiringSoonCount: expiring, missingTermsCount: missingTerms, activeCount: active };
+    return {
+      expiredCount: expired,
+      expiringSoonCount: expiring,
+      missingTermsCount: missingTerms,
+      activeCount: active,
+    };
   }, [vendors]);
 
   const merged = useMemo(
@@ -214,11 +223,13 @@ function VendorsPanel() {
         .map((v) => ({ ...v, ...drafts[v.id] }))
         .filter((v) => {
           if (activeTabFilter === "active" && !v.is_active) return false;
+          if (activeTabFilter === "expired") {
+            const flagInfo = getVendorExpiryFlags(v);
+            if (!flagInfo.isExpired) return false;
+          }
           if (activeTabFilter === "expiring") {
-            const c = getExpiryStatus(v.coi_expiration_date);
-            const l = getExpiryStatus(v.license_expiration_date);
-            if (!c.isExpiringSoon && !c.isExpired && !l.isExpiringSoon && !l.isExpired)
-              return false;
+            const flagInfo = getVendorExpiryFlags(v);
+            if (!flagInfo.isExpiringSoon) return false;
           }
           if (activeTabFilter === "missing_terms") {
             if (v.deposit_pct != null || v.net_days != null || v.payment_terms) return false;
@@ -478,6 +489,24 @@ function VendorsPanel() {
           </span>
         </button>
 
+        {/* 🚩 Dedicated Red Flag (Expired) Filter Tab */}
+        <button
+          onClick={() => setActiveTabFilter("expired")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
+            activeTabFilter === "expired"
+              ? "bg-rose-600 text-white shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+          }`}
+        >
+          <Flag className={`size-3.5 ${expiredCount > 0 ? "text-rose-500 fill-rose-500/30" : ""}`} />
+          <span>Expired (Red Flag)</span>
+          {expiredCount > 0 && (
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-500 text-white font-bold animate-pulse">
+              {expiredCount}
+            </span>
+          )}
+        </button>
+
         <button
           onClick={() => setActiveTabFilter("expiring")}
           className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
@@ -487,7 +516,7 @@ function VendorsPanel() {
           }`}
         >
           <AlertTriangle className={`size-3.5 ${expiringSoonCount > 0 ? "text-amber-500" : ""}`} />
-          <span>Expiring Soon (Flags)</span>
+          <span>Expiring Soon</span>
           {expiringSoonCount > 0 && (
             <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 font-bold border border-amber-500/30">
               {expiringSoonCount}
@@ -559,9 +588,20 @@ function VendorsPanel() {
                   ...(v.license_url ? ["license"] : []),
                 ]);
                 const docCount = uniqueDocTypes.size;
-                const coiStatus = getExpiryStatus(v.coi_expiration_date);
-                const licStatus = getExpiryStatus(v.license_expiration_date);
-                const hasExpiredDoc = coiStatus.isExpired || licStatus.isExpired;
+                const coiDoc = v.documents?.find((d) => d.doc_type === "coi");
+                const licDoc = v.documents?.find((d) => d.doc_type === "license");
+                const effectiveCoiDate = v.coi_expiration_date || coiDoc?.expiration_date;
+                const effectiveLicDate = v.license_expiration_date || licDoc?.expiration_date;
+
+                const flagInfo = getVendorExpiryFlags({
+                  ...v,
+                  coi_expiration_date: effectiveCoiDate,
+                  license_expiration_date: effectiveLicDate,
+                });
+                const coiStatus = getExpiryStatus(effectiveCoiDate);
+                const licStatus = getExpiryStatus(effectiveLicDate);
+                const hasExpiredDoc = flagInfo.isExpired;
+                const hasExpiringSoonDoc = flagInfo.isExpiringSoon;
                 const isApproved =
                   !hasExpiredDoc &&
                   (v.compliance_status === "approved" || v.onboarding_status === "approved");
@@ -573,44 +613,77 @@ function VendorsPanel() {
                 return (
                   <tr
                     key={v.id}
-                    className="border-t border-border/60 hover:bg-muted/20 transition-colors"
+                    className={cn(
+                      "border-t border-border/60 transition-colors",
+                      hasExpiredDoc
+                        ? "bg-rose-500/5 hover:bg-rose-500/10 border-l-4 border-l-rose-500"
+                        : hasExpiringSoonDoc
+                          ? "bg-amber-500/5 hover:bg-amber-500/10 border-l-4 border-l-amber-500"
+                          : "hover:bg-muted/20",
+                    )}
                   >
                     {FIELDS.map((f) => {
                       const val = (v[f.key] as string | number | null) ?? "";
                       const isEmpty = val === "" || val === null || val === undefined;
+                      const isNameCol = f.key === "name";
+
                       return (
                         <td
                           key={String(f.key)}
                           className={`px-2 py-1.5 align-middle ${f.width ?? ""}`}
                         >
-                          <Input
-                            type={f.numeric ? "number" : "text"}
-                            value={val}
-                            placeholder={f.numeric ? "—" : f.placeholder}
-                            onChange={(e) =>
-                              setDraft(v.id, {
-                                [f.key]: f.numeric
-                                  ? e.target.value === ""
-                                    ? null
-                                    : Number(e.target.value)
-                                  : e.target.value,
-                              } as Partial<CompanyVendor>)
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void save(v.id);
+                          <div className="relative flex items-center">
+                            <Input
+                              type={f.numeric ? "number" : "text"}
+                              value={val}
+                              placeholder={f.numeric ? "—" : f.placeholder}
+                              onChange={(e) =>
+                                setDraft(v.id, {
+                                  [f.key]: f.numeric
+                                    ? e.target.value === ""
+                                      ? null
+                                      : Number(e.target.value)
+                                    : e.target.value,
+                                } as Partial<CompanyVendor>)
                               }
-                            }}
-                            className={cn(
-                              "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal",
-                              "bg-background/80 hover:bg-background focus:bg-background",
-                              "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
-                              "placeholder:text-muted-foreground/60 placeholder:font-normal",
-                              isEmpty &&
-                                "border-dashed border-muted-foreground/40 hover:border-muted-foreground/70 bg-muted/15",
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void save(v.id);
+                                }
+                              }}
+                              className={cn(
+                                "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal",
+                                isNameCol && (hasExpiredDoc || hasExpiringSoonDoc) && "pr-8 font-medium",
+                                "bg-background/80 hover:bg-background focus:bg-background",
+                                "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
+                                "placeholder:text-muted-foreground/60 placeholder:font-normal",
+                                isEmpty &&
+                                  "border-dashed border-muted-foreground/40 hover:border-muted-foreground/70 bg-muted/15",
+                              )}
+                            />
+                            {/* 🚩 Visual Red Flag / Warning Indicator in Name field */}
+                            {isNameCol && hasExpiredDoc && (
+                              <button
+                                type="button"
+                                onClick={() => openVendorDetail(v.id)}
+                                title={`CRITICAL: Document Expired! Click to review (${flagInfo.items.map((i) => i.label).join(", ")})`}
+                                className="absolute right-2.5 z-10 flex items-center justify-center text-rose-600 hover:text-rose-700 dark:text-rose-400 p-0.5 rounded cursor-pointer animate-pulse"
+                              >
+                                <Flag className="size-4 fill-rose-500 text-rose-600 drop-shadow-xs" />
+                              </button>
                             )}
-                          />
+                            {isNameCol && !hasExpiredDoc && hasExpiringSoonDoc && (
+                              <button
+                                type="button"
+                                onClick={() => openVendorDetail(v.id)}
+                                title={`Warning: Document expiring soon! (${flagInfo.items.map((i) => i.label).join(", ")})`}
+                                className="absolute right-2.5 z-10 flex items-center justify-center text-amber-600 hover:text-amber-700 dark:text-amber-400 p-0.5 rounded cursor-pointer"
+                              >
+                                <AlertTriangle className="size-4 text-amber-500 fill-amber-500/20 drop-shadow-xs" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       );
                     })}
@@ -658,22 +731,22 @@ function VendorsPanel() {
                               <span className="truncate">Compliant</span>
                             </Badge>
                           ) : coiStatus.isExpired ? (
-                            <Badge className="w-full justify-center bg-destructive/15 text-destructive border-destructive/30 gap-1 text-[11px] py-0.5 px-1 font-medium">
-                              <AlertTriangle className="size-3 shrink-0" />
+                            <Badge className="w-full justify-center bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 gap-1 text-[11px] py-0.5 px-1 font-bold animate-pulse">
+                              <Flag className="size-3 shrink-0 fill-rose-500" />
                               <span className="truncate">COI Expired</span>
                             </Badge>
                           ) : licStatus.isExpired ? (
-                            <Badge className="w-full justify-center bg-destructive/15 text-destructive border-destructive/30 gap-1 text-[11px] py-0.5 px-1 font-medium">
-                              <AlertTriangle className="size-3 shrink-0" />
+                            <Badge className="w-full justify-center bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 gap-1 text-[11px] py-0.5 px-1 font-bold animate-pulse">
+                              <Flag className="size-3 shrink-0 fill-rose-500" />
                               <span className="truncate">Lic Expired</span>
                             </Badge>
                           ) : coiStatus.isExpiringSoon ? (
-                            <Badge className="w-full justify-center bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-1 animate-pulse font-medium">
+                            <Badge className="w-full justify-center bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-1 font-medium">
                               <AlertTriangle className="size-3 text-amber-500 shrink-0" />
                               <span className="truncate">COI in {coiStatus.daysRemaining}d</span>
                             </Badge>
                           ) : licStatus.isExpiringSoon ? (
-                            <Badge className="w-full justify-center bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-1 animate-pulse font-medium">
+                            <Badge className="w-full justify-center bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1 text-[11px] py-0.5 px-1 font-medium">
                               <AlertTriangle className="size-3 text-amber-500 shrink-0" />
                               <span className="truncate">Lic in {licStatus.daysRemaining}d</span>
                             </Badge>
@@ -703,28 +776,52 @@ function VendorsPanel() {
                           size="sm"
                           variant="ghost"
                           onClick={() => openVendorDetail(v.id)}
-                          className="w-[88px] h-7 px-1.5 text-xs gap-1.5 justify-center text-muted-foreground hover:text-foreground hover:bg-muted font-medium shrink-0"
+                          className={cn(
+                            "w-[88px] h-7 px-1.5 text-xs gap-1.5 justify-center font-medium shrink-0",
+                            hasExpiredDoc
+                              ? "text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 font-semibold"
+                              : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                          )}
                           title="Open Vendor Detail Hub"
                         >
                           <FileText className="size-3.5 text-primary shrink-0" />
                           <span>Docs ({docCount})</span>
                         </Button>
 
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void triggerInvite(v)}
-                          className={cn(
-                            "w-[88px] h-7 px-1.5 text-xs gap-1.5 justify-center font-medium transition-colors shrink-0",
-                            isInvited
-                              ? "border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
-                              : "border-primary/30 text-primary hover:bg-primary/10",
-                          )}
-                          title="Send or resend self-onboarding email invite"
-                        >
-                          <Send className="size-3 shrink-0" />
-                          <span>{isInvited ? "Resend" : "Invite"}</span>
-                        </Button>
+                        {/* If Expired or Expiring, give direct Notice action, otherwise Invite */}
+                        {hasExpiredDoc || hasExpiringSoonDoc ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleSendExpiryNotice(v)}
+                            className={cn(
+                              "w-[88px] h-7 px-1 text-xs gap-1 justify-center font-semibold transition-colors shrink-0",
+                              hasExpiredDoc
+                                ? "border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20"
+                                : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20",
+                            )}
+                            title="Send compliance renewal notice to vendor"
+                          >
+                            <Flag className="size-3 shrink-0" />
+                            <span>Remind</span>
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void triggerInvite(v)}
+                            className={cn(
+                              "w-[88px] h-7 px-1.5 text-xs gap-1.5 justify-center font-medium transition-colors shrink-0",
+                              isInvited
+                                ? "border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                                : "border-primary/30 text-primary hover:bg-primary/10",
+                            )}
+                            title="Send or resend self-onboarding email invite"
+                          >
+                            <Send className="size-3 shrink-0" />
+                            <span>{isInvited ? "Resend" : "Invite"}</span>
+                          </Button>
+                        )}
                       </div>
                     </td>
 

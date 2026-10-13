@@ -251,3 +251,99 @@ export async function listAllVendorCompliance(): Promise<Record<string, VendorOn
   }
   return map;
 }
+
+export interface VendorExpiryFlagInfo {
+  severity: "expired" | "expiring_soon" | "valid" | "none";
+  isExpired: boolean;
+  isExpiringSoon: boolean;
+  daysRemaining: number | null;
+  items: Array<{
+    type: "coi" | "license";
+    label: string;
+    isExpired: boolean;
+    isExpiringSoon: boolean;
+    daysRemaining: number | null;
+    date: string;
+  }>;
+}
+
+/**
+ * Returns a quick severity and list of flagged documents (COI, License)
+ */
+export function getVendorExpiryFlags(vendor: {
+  coi_expiration_date?: string | null;
+  license_expiration_date?: string | null;
+  documents?: Array<{ doc_type?: string; expiration_date?: string | null }>;
+}): VendorExpiryFlagInfo {
+  const items: VendorExpiryFlagInfo["items"] = [];
+
+  const coiDoc = vendor.documents?.find((d) => d.doc_type === "coi");
+  const effectiveCoiDate = vendor.coi_expiration_date || coiDoc?.expiration_date;
+  const coiStatus = getExpiryStatus(effectiveCoiDate);
+  if (effectiveCoiDate && (coiStatus.isExpired || coiStatus.isExpiringSoon)) {
+    items.push({
+      type: "coi",
+      label: coiStatus.isExpired
+        ? `COI Expired (${Math.abs(coiStatus.daysRemaining ?? 0)}d ago)`
+        : `COI expires in ${coiStatus.daysRemaining}d`,
+      isExpired: coiStatus.isExpired,
+      isExpiringSoon: coiStatus.isExpiringSoon,
+      daysRemaining: coiStatus.daysRemaining,
+      date: effectiveCoiDate,
+    });
+  }
+
+  const licDoc = vendor.documents?.find((d) => d.doc_type === "license");
+  const effectiveLicDate = vendor.license_expiration_date || licDoc?.expiration_date;
+  const licStatus = getExpiryStatus(effectiveLicDate);
+  if (effectiveLicDate && (licStatus.isExpired || licStatus.isExpiringSoon)) {
+    items.push({
+      type: "license",
+      label: licStatus.isExpired
+        ? `License Expired (${Math.abs(licStatus.daysRemaining ?? 0)}d ago)`
+        : `License expires in ${licStatus.daysRemaining}d`,
+      isExpired: licStatus.isExpired,
+      isExpiringSoon: licStatus.isExpiringSoon,
+      daysRemaining: licStatus.daysRemaining,
+      date: effectiveLicDate,
+    });
+  }
+
+  const hasExpired = items.some((i) => i.isExpired);
+  const hasExpiringSoon = items.some((i) => i.isExpiringSoon);
+
+  const minDays = items.reduce<number | null>((acc, cur) => {
+    if (cur.daysRemaining == null) return acc;
+    if (acc == null) return cur.daysRemaining;
+    return Math.min(acc, cur.daysRemaining);
+  }, null);
+
+  if (hasExpired) {
+    return {
+      severity: "expired",
+      isExpired: true,
+      isExpiringSoon: false,
+      daysRemaining: minDays,
+      items,
+    };
+  }
+
+  if (hasExpiringSoon) {
+    return {
+      severity: "expiring_soon",
+      isExpired: false,
+      isExpiringSoon: true,
+      daysRemaining: minDays,
+      items,
+    };
+  }
+
+  const hasAnyDate = !!vendor.coi_expiration_date || !!vendor.license_expiration_date;
+  return {
+    severity: hasAnyDate ? "valid" : "none",
+    isExpired: false,
+    isExpiringSoon: false,
+    daysRemaining: null,
+    items,
+  };
+}
