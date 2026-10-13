@@ -1007,42 +1007,51 @@ function VendorOnboardingPage() {
     <div className="min-h-screen bg-slate-50/80 dark:bg-slate-950 text-foreground flex flex-col">
       {/* 1. Full-Width Sticky Top Navigation Bar */}
       <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <BrandLogo height={36} className="shrink-0" />
-            <div className="h-5 w-px bg-border/80 hidden sm:block" />
-            <div className="min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
+            <BrandLogo height={28} className="shrink-0 sm:hidden" />
+            <BrandLogo height={36} className="shrink-0 hidden sm:block" />
+            <div className="h-5 w-px bg-border/80 hidden md:block" />
+            <div className="min-w-0 hidden md:block">
               <div className="flex items-center gap-2">
-                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-primary">
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-primary truncate">
                   Trade Partner Portal
                 </span>
-                <span className="text-muted-foreground/60 hidden sm:inline">•</span>
-                <span className="text-xs font-semibold text-foreground truncate hidden sm:inline">
+                <span className="text-muted-foreground/60">•</span>
+                <span className="text-xs font-semibold text-foreground truncate">
                   {recordData?.company_name || "General Contractor"}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {complianceEval.isApproved ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap shadow-xs">
-                <CheckCircle2 className="size-3.5 text-emerald-500" /> Approved DB16
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1 sm:gap-1.5 py-0.5 sm:py-1 px-1.5 sm:px-3 text-[10px] sm:text-xs font-semibold whitespace-nowrap shadow-xs">
+                <CheckCircle2 className="size-3 sm:size-3.5 text-emerald-500 shrink-0" />
+                <span className="hidden sm:inline">Approved DB16</span>
+                <span className="sm:hidden">Approved</span>
               </Badge>
             ) : complianceEval.complianceStatus === "action_required" ? (
-              <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap shadow-xs">
-                <AlertTriangle className="size-3.5" /> Action Required (
-                {complianceEval.expired.length > 0
-                  ? complianceEval.expired.map((e) => e.replace(/ on .*/, "")).join(", ")
-                  : "Expired Documents"}
-                )
+              <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1 sm:gap-1.5 py-0.5 sm:py-1 px-1.5 sm:px-3 text-[10px] sm:text-xs font-semibold whitespace-nowrap shadow-xs">
+                <AlertTriangle className="size-3 sm:size-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  Action Required (
+                  {complianceEval.expired.length > 0
+                    ? complianceEval.expired.map((e) => e.replace(/ on .*/, "")).join(", ")
+                    : "Expired Documents"}
+                  )
+                </span>
+                <span className="sm:hidden">Action Required</span>
               </Badge>
             ) : (
               <Badge
                 variant="outline"
-                className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1.5 py-1 px-3 text-xs font-semibold whitespace-nowrap shadow-xs"
+                className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1 sm:gap-1.5 py-0.5 sm:py-1 px-1.5 sm:px-3 text-[10px] sm:text-xs font-semibold whitespace-nowrap shadow-xs"
               >
-                <Clock className="size-3.5 text-amber-500" /> Verification Pending
+                <Clock className="size-3 sm:size-3.5 text-amber-500 shrink-0" />
+                <span className="hidden sm:inline">Verification Pending</span>
+                <span className="sm:hidden">Pending</span>
               </Badge>
             )}
 
@@ -1051,9 +1060,9 @@ function VendorOnboardingPage() {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex items-center gap-2 py-1 pl-1.5 pr-2.5 rounded-full bg-muted/70 hover:bg-muted border border-border/80 shadow-xs transition-colors text-left focus:outline-none focus:ring-2 focus:ring-primary/20 shrink-0 cursor-pointer"
+                  className="flex items-center gap-1.5 sm:gap-2 py-1 pl-1 sm:pl-1.5 pr-1.5 sm:pr-2.5 rounded-full bg-muted/70 hover:bg-muted border border-border/80 shadow-xs transition-colors text-left focus:outline-none focus:ring-2 focus:ring-primary/20 shrink-0 cursor-pointer"
                 >
-                  <div className="size-7 rounded-full bg-primary/20 text-primary font-bold text-xs flex items-center justify-center border border-primary/30">
+                  <div className="size-6 sm:size-7 rounded-full bg-primary/20 text-primary font-bold text-[10px] sm:text-xs flex items-center justify-center border border-primary/30 shrink-0">
                     {(formData.vendor_name || recordData?.vendor_name || "V")
                       .split(" ")
                       .map((n: string) => n[0])
@@ -1064,7 +1073,7 @@ function VendorOnboardingPage() {
                   <span className="text-xs font-semibold max-w-[120px] truncate hidden sm:inline-block">
                     {formData.vendor_name || recordData?.vendor_name}
                   </span>
-                  <ChevronDown className="size-3 text-muted-foreground" />
+                  <ChevronDown className="size-3 text-muted-foreground hidden sm:block" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -1135,14 +1144,14 @@ function VendorOnboardingPage() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {/* Quick Logout Button */}
+            {/* Quick Logout Button (hidden on mobile, in dropdown instead) */}
             <Button
               type="button"
               variant="ghost"
               size="icon"
               onClick={handleLogout}
               disabled={isLoggingOut}
-              className="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-full shrink-0"
+              className="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-full shrink-0 hidden sm:inline-flex"
               title="Log out of portal"
             >
               <LogOut className="size-3.5" />
@@ -1152,23 +1161,23 @@ function VendorOnboardingPage() {
       </header>
 
       {/* 2. Main Portal Body Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full flex-1 space-y-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 w-full flex-1 space-y-4 sm:space-y-6">
         {/* Hero Welcome & Onboarding Stepper Banner */}
-        <div className="p-6 sm:p-7 rounded-2xl bg-gradient-to-br from-card via-card to-primary/5 border border-border shadow-sm space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
+        <div className="p-4 sm:p-7 rounded-2xl bg-gradient-to-br from-card via-card to-primary/5 border border-border shadow-sm space-y-4 sm:space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Badge
                   variant="outline"
-                  className="text-[11px] font-mono tracking-wider text-primary border-primary/30 bg-primary/10 gap-1.5 py-0.5"
+                  className="text-[10px] sm:text-[11px] font-mono tracking-wider text-primary border-primary/30 bg-primary/10 gap-1.5 py-0.5"
                 >
-                  <Sparkles className="size-3 text-primary" /> Vendor Onboarding Portal
+                  <Sparkles className="size-3 text-primary shrink-0" /> Vendor Onboarding Portal
                 </Badge>
-                <span className="text-xs text-muted-foreground font-mono">
+                <span className="text-[11px] sm:text-xs text-muted-foreground font-mono">
                   S16 &amp; DB16 Standard
                 </span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-foreground">
+              <h1 className="text-xl sm:text-2xl md:text-3xl font-bold font-display tracking-tight text-foreground break-words">
                 Welcome, {formData.vendor_name || recordData?.vendor_name}!
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl leading-relaxed">
@@ -1181,13 +1190,13 @@ function VendorOnboardingPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-3 shrink-0 self-start md:self-auto w-full sm:w-auto">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setIsProfileModalOpen(true)}
-                className="gap-2 text-xs h-9 bg-background/80 hover:bg-background border-border shadow-2xs cursor-pointer"
+                className="gap-2 text-xs h-9 bg-background/80 hover:bg-background border-border shadow-2xs cursor-pointer w-full sm:w-auto justify-center"
               >
                 <User className="size-3.5 text-primary" />
                 <span>View Full Profile</span>
@@ -1196,84 +1205,89 @@ function VendorOnboardingPage() {
           </div>
 
           {/* Visual 4-Stage Stepper */}
-          <div className="pt-4 border-t border-border/80">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-2.5">
-                <div className="size-6 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shrink-0">
-                  <Check className="size-3" />
+          <div className="pt-3 sm:pt-4 border-t border-border/80">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+              <div className="p-2 sm:p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <div className="size-5 sm:size-6 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                  <Check className="size-2.5 sm:size-3" />
                 </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block font-semibold">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block font-semibold truncate">
                     Step 1
                   </span>
-                  <span className="text-xs font-bold text-foreground truncate block">
-                    Account Verified
+                  <span className="text-[11px] sm:text-xs font-bold text-foreground truncate block">
+                    <span className="sm:hidden">Account</span>
+                    <span className="hidden sm:inline">Account Verified</span>
                   </span>
                 </div>
               </div>
 
-              <div className="p-2.5 rounded-xl border border-primary/30 bg-primary/10 flex items-center gap-2.5">
-                <div className="size-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold shrink-0">
+              <div className="p-2 sm:p-2.5 rounded-xl border border-primary/30 bg-primary/10 flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <div className="size-5 sm:size-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold shrink-0">
                   2
                 </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-primary block font-semibold">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-primary block font-semibold truncate">
                     Step 2
                   </span>
-                  <span className="text-xs font-bold text-foreground truncate block">
-                    Company Details
+                  <span className="text-[11px] sm:text-xs font-bold text-foreground truncate block">
+                    <span className="sm:hidden">Company</span>
+                    <span className="hidden sm:inline">Company Details</span>
                   </span>
                 </div>
               </div>
 
               <div
-                className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
+                className={`p-2 sm:p-2.5 rounded-xl border flex items-center gap-2 sm:gap-2.5 min-w-0 ${
                   complianceEval.isApproved
                     ? "border-emerald-500/30 bg-emerald-500/10"
                     : "border-border bg-card"
                 }`}
               >
                 <div
-                  className={`size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                  className={`size-5 sm:size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
                     complianceEval.isApproved
                       ? "bg-emerald-500 text-white"
                       : "bg-muted text-muted-foreground"
                   }`}
                 >
-                  {complianceEval.isApproved ? <Check className="size-3" /> : "3"}
+                  {complianceEval.isApproved ? <Check className="size-2.5 sm:size-3" /> : "3"}
                 </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block font-semibold">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-muted-foreground block font-semibold truncate">
                     Step 3
                   </span>
-                  <span className="text-xs font-bold text-foreground truncate block">
+                  <span className="text-[11px] sm:text-xs font-bold text-foreground truncate block">
                     Docs ({3 - complianceEval.missing.length}/3)
                   </span>
                 </div>
               </div>
 
               <div
-                className={`p-2.5 rounded-xl border flex items-center gap-2.5 ${
+                className={`p-2 sm:p-2.5 rounded-xl border flex items-center gap-2 sm:gap-2.5 min-w-0 ${
                   complianceEval.isApproved
                     ? "border-emerald-500/30 bg-emerald-500/10"
                     : "border-border bg-card"
                 }`}
               >
                 <div
-                  className={`size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                  className={`size-5 sm:size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
                     complianceEval.isApproved
                       ? "bg-emerald-500 text-white"
                       : "bg-muted text-muted-foreground"
                   }`}
                 >
-                  {complianceEval.isApproved ? <Check className="size-3" /> : "4"}
+                  {complianceEval.isApproved ? <Check className="size-2.5 sm:size-3" /> : "4"}
                 </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block font-semibold">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-muted-foreground block font-semibold truncate">
                     Step 4
                   </span>
-                  <span className="text-xs font-bold text-foreground truncate block">
-                    {complianceEval.isApproved ? "Work Ready" : "Awaiting Review"}
+                  <span className="text-[11px] sm:text-xs font-bold text-foreground truncate block">
+                    <span className="sm:hidden">{complianceEval.isApproved ? "Approved" : "Review"}</span>
+                    <span className="hidden sm:inline">
+                      {complianceEval.isApproved ? "Work Ready" : "Awaiting Review"}
+                    </span>
                   </span>
                 </div>
               </div>
@@ -1283,22 +1297,22 @@ function VendorOnboardingPage() {
 
         {/* Success Banner if already fully approved */}
         {submittedSuccess && complianceEval.isApproved && (
-          <div className="p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-950 dark:text-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xs">
-            <div className="flex items-center gap-4">
-              <div className="size-11 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <ShieldCheck className="size-6" />
+          <div className="p-4 sm:p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-950 dark:text-emerald-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
+            <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0">
+              <div className="size-10 sm:size-11 rounded-xl bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+                <ShieldCheck className="size-5 sm:size-6" />
               </div>
-              <div>
-                <h3 className="font-bold text-sm sm:text-base text-emerald-800 dark:text-emerald-300">
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm sm:text-base text-emerald-800 dark:text-emerald-300 break-words">
                   Approved Trade Partner Status Active
                 </h3>
-                <p className="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">
+                <p className="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5 leading-relaxed">
                   All mandatory compliance items (W-9, active COI, and contractor license) are
                   verified. Your vendor record is approved for dispatch.
                 </p>
               </div>
             </div>
-            <Badge className="bg-emerald-600 text-white shrink-0 py-1 px-3 text-xs">
+            <Badge className="bg-emerald-600 text-white shrink-0 py-1 px-3 text-xs self-start sm:self-auto">
               Status: Verified
             </Badge>
           </div>
@@ -1312,22 +1326,22 @@ function VendorOnboardingPage() {
           {/* LEFT COLUMN: Main Form Workflow (lg:col-span-8) */}
           <div className="lg:col-span-8 space-y-6">
             {/* Section 1: Trade & Company Identity */}
-            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-6">
-              <div className="flex items-center justify-between pb-3 border-b border-border">
-                <div className="flex items-center gap-3">
-                  <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
+            <div className="p-4 sm:p-6 rounded-2xl bg-card border border-border shadow-xs space-y-5 sm:space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-border">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm shrink-0">
                     1
                   </div>
-                  <div>
-                    <h3 className="font-bold text-base text-foreground">
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm sm:text-base text-foreground truncate sm:whitespace-normal">
                       Trade Partner &amp; Company Details
                     </h3>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-[11px] sm:text-xs text-muted-foreground">
                       Confirm your company identity and legal registration details
                     </p>
                   </div>
                 </div>
-                <Badge variant="secondary" className="text-[10px] font-mono">
+                <Badge variant="secondary" className="text-[10px] font-mono self-start sm:self-auto shrink-0">
                   Identity &amp; License
                 </Badge>
               </div>
@@ -1465,30 +1479,29 @@ function VendorOnboardingPage() {
             </div>
 
             {/* Section 2: Mandatory Compliance Documents (DB16) */}
-            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-6">
-              <div className="flex items-center justify-between pb-3 border-b border-border">
-                <div className="flex items-center gap-3">
-                  <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
+            <div className="p-4 sm:p-6 rounded-2xl bg-card border border-border shadow-xs space-y-5 sm:space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-border">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm shrink-0">
                     2
                   </div>
-                  <div>
-                    <h3 className="font-bold text-base flex items-center gap-2">
-                      Required Compliance Documents
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm sm:text-base flex items-center gap-2 flex-wrap">
+                      <span>Required Compliance Documents</span>
                       <Badge
                         variant="outline"
-                        className="text-[10px] uppercase font-mono border-primary/30 text-primary"
+                        className="text-[9px] sm:text-[10px] uppercase font-mono border-primary/30 text-primary"
                       >
                         DB16 Mandatory
                       </Badge>
                     </h3>
-                    <p className="text-xs text-muted-foreground">
-                      Upload your current W-9, COI with valid expiration dates, and contractor
-                      license
+                    <p className="text-[11px] sm:text-xs text-muted-foreground">
+                      Upload your current W-9, COI with valid expiration dates, and contractor license
                     </p>
                   </div>
                 </div>
 
-                <div className="text-right text-xs">
+                <div className="text-left sm:text-right text-xs shrink-0 self-start sm:self-auto">
                   <span className="text-muted-foreground">Progress: </span>
                   <strong
                     className={
@@ -1842,14 +1855,14 @@ function VendorOnboardingPage() {
             </div>
 
             {/* Section 3: Assigned Project Scopes */}
-            <div className="p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+            <div className="p-4 sm:p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
               <div className="flex items-center gap-3 pb-3 border-b border-border">
-                <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
+                <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-sm shrink-0">
                   3
                 </div>
-                <div>
-                  <h3 className="font-bold text-base">Assigned Project Scopes</h3>
-                  <p className="text-xs text-muted-foreground">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-sm sm:text-base truncate">Assigned Project Scopes</h3>
+                  <p className="text-[11px] sm:text-xs text-muted-foreground">
                     Active construction jobs you are associated with{" "}
                     {recordData?.company_name ? `at ${recordData.company_name}` : ""}
                   </p>
@@ -1861,22 +1874,22 @@ function VendorOnboardingPage() {
                   {displayedProjects.map((proj) => (
                     <div
                       key={proj.id}
-                      className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-1"
+                      className="p-3 sm:p-3.5 rounded-xl border border-border bg-muted/20 space-y-1 min-w-0"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-sm flex items-center gap-1.5">
-                          <FolderGit2 className="size-3.5 text-primary" /> {proj.name}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm flex items-center gap-1.5 truncate">
+                          <FolderGit2 className="size-3.5 text-primary shrink-0" /> {proj.name}
                         </span>
-                        <Badge variant="outline" className="text-[10px] font-mono">
+                        <Badge variant="outline" className="text-[10px] font-mono shrink-0">
                           Active Scope
                         </Badge>
                       </div>
                       {proj.address && (
-                        <p className="text-xs text-muted-foreground flex items-center gap-1">
-                          <MapPin className="size-3" /> {proj.address}
+                        <p className="text-xs text-muted-foreground flex items-center gap-1 truncate">
+                          <MapPin className="size-3 shrink-0" /> {proj.address}
                         </p>
                       )}
-                      <p className="text-xs text-primary font-medium mt-1">
+                      <p className="text-xs text-primary font-medium mt-1 truncate">
                         Scope: {proj.trade_scope || "Subcontract Agreement"}
                       </p>
                     </div>
@@ -1892,43 +1905,43 @@ function VendorOnboardingPage() {
 
             {/* Section 4: Main Submit Bar */}
             <div
-              className={`p-6 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4 transition-all ${
+              className={`p-4 sm:p-6 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 transition-all ${
                 complianceEval.isApproved
                   ? "bg-emerald-500/5 border-emerald-500/30"
                   : "bg-card border-border"
               }`}
             >
-              <div className="space-y-1 text-center sm:text-left">
-                <div className="flex items-center justify-center sm:justify-start gap-2">
+              <div className="space-y-1 text-left min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <span className="text-xs font-semibold text-muted-foreground">
                     Compliance Evaluation:
                   </span>
                   {complianceEval.isApproved ? (
                     <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                      <CheckCircle2 className="size-4" /> All DB16 Criteria Met (Active &amp;
+                      <CheckCircle2 className="size-4 shrink-0" /> All DB16 Criteria Met (Active &amp;
                       Approved)
                     </span>
                   ) : (
-                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
-                      <AlertTriangle className="size-4" /> Missing:{" "}
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1.5 break-words">
+                      <AlertTriangle className="size-4 shrink-0" /> Missing:{" "}
                       {complianceEval.missing.concat(complianceEval.expired).join(", ")}
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground leading-relaxed">
                   {complianceEval.isApproved
                     ? "Credentials verified and synchronized with builder's vendor directory."
                     : "Upload all required documents to finalize vendor approval and enable automated payments."}
                 </p>
               </div>
 
-              <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+              <div className="flex items-center gap-3 w-full sm:w-auto justify-end shrink-0">
                 <Button
                   type="submit"
                   size="lg"
                   disabled={isSubmitting}
                   variant={complianceEval.isApproved ? "outline" : "default"}
-                  className={`gap-2 min-h-[46px] px-8 font-bold shadow-sm w-full sm:w-auto cursor-pointer ${
+                  className={`gap-2 min-h-[46px] px-6 sm:px-8 font-bold shadow-sm w-full sm:w-auto cursor-pointer ${
                     complianceEval.isApproved
                       ? "border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                       : ""
@@ -1958,7 +1971,7 @@ function VendorOnboardingPage() {
           {/* RIGHT COLUMN: Persistent Portal Dashboard Sidebar (lg:col-span-4) */}
           <aside className="lg:col-span-4 space-y-6">
             {/* Widget 1: Live Compliance Checklist */}
-            <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+            <div className="p-4 sm:p-5 rounded-2xl bg-card border border-border shadow-xs space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-border/80">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="size-4.5 text-primary" />
@@ -2109,7 +2122,7 @@ function VendorOnboardingPage() {
             </div>
 
             {/* Widget 2: Trade Partner Profile Snapshot */}
-            <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+            <div className="p-4 sm:p-5 rounded-2xl bg-card border border-border shadow-xs space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-border/80">
                 <span className="font-bold text-sm text-foreground flex items-center gap-2">
                   <User className="size-4 text-primary" /> Vendor Profile
@@ -2172,7 +2185,7 @@ function VendorOnboardingPage() {
             </div>
 
             {/* Widget 3: Agreed Financial Terms (S8) */}
-            <div className="p-5 rounded-2xl bg-card border border-border shadow-xs space-y-3 text-xs">
+            <div className="p-4 sm:p-5 rounded-2xl bg-card border border-border shadow-xs space-y-3 text-xs">
               <div className="flex items-center gap-2 pb-2 border-b border-border/80 text-foreground font-bold text-sm">
                 <DollarSign className="size-4 text-primary" />
                 <span>Payment Terms &amp; Draws (S8)</span>
@@ -2208,7 +2221,7 @@ function VendorOnboardingPage() {
             </div>
 
             {/* Widget 4: Inviting General Contractor Support */}
-            <div className="p-5 rounded-2xl bg-primary/5 border border-primary/20 shadow-xs space-y-3 text-xs">
+            <div className="p-4 sm:p-5 rounded-2xl bg-primary/5 border border-primary/20 shadow-xs space-y-3 text-xs">
               <div className="flex items-center gap-2 text-foreground font-bold text-sm">
                 <Building2 className="size-4 text-primary" />
                 <span>Contractor Office &amp; Support</span>
@@ -2241,15 +2254,15 @@ function VendorOnboardingPage() {
 
       {/* Vendor Profile & Account Dialog */}
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
-        <DialogContent className="max-w-xl sm:max-w-2xl max-h-[90vh] overflow-y-auto p-6">
-          <DialogHeader className="pb-2 border-b border-border/80">
+        <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-full h-[100dvh] max-w-none max-h-none rounded-none border-0 p-4 pb-8 overflow-y-auto sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-full sm:max-w-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:border sm:p-6 shadow-2xl">
+          <DialogHeader className="pb-2.5 border-b border-border/80 pr-8">
             <div className="flex items-center justify-between">
-              <DialogTitle className="flex items-center gap-2 text-lg">
-                <User className="size-5 text-primary" />
-                <span>Trade Partner Profile &amp; Account</span>
+              <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
+                <User className="size-4.5 sm:size-5 text-primary shrink-0" />
+                <span className="truncate">Trade Partner Profile &amp; Account</span>
               </DialogTitle>
             </div>
-            <DialogDescription className="text-xs">
+            <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
               Complete company credentials, compliance status, agreed financial terms, and project
               assignments.
             </DialogDescription>
@@ -2257,8 +2270,8 @@ function VendorOnboardingPage() {
 
           <div className="space-y-4 pt-2">
             {/* Top Identity Card */}
-            <div className="p-4 rounded-xl bg-muted/40 border border-border flex items-start gap-4">
-              <div className="size-14 rounded-xl bg-primary/20 text-primary font-bold text-xl flex items-center justify-center border border-primary/30 shrink-0 shadow-xs">
+            <div className="p-3.5 sm:p-4 rounded-xl bg-muted/40 border border-border flex items-start gap-3 sm:gap-4">
+              <div className="size-12 sm:size-14 rounded-xl bg-primary/20 text-primary font-bold text-lg sm:text-xl flex items-center justify-center border border-primary/30 shrink-0 shadow-xs">
                 {(formData.vendor_name || recordData?.vendor_name || "V")
                   .split(" ")
                   .map((n: string) => n[0])
@@ -2267,44 +2280,48 @@ function VendorOnboardingPage() {
                   .toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h3 className="font-bold text-base text-foreground truncate">
+                <div className="flex items-center justify-between gap-1.5 sm:gap-2 flex-wrap">
+                  <h3 className="font-bold text-sm sm:text-base text-foreground truncate">
                     {formData.vendor_name || recordData?.vendor_name || "Trade Partner"}
                   </h3>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {complianceEval.isApproved ? (
-                      <Badge className="text-[11px] py-0.5 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1">
+                      <Badge className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1">
                         <CheckCircle2 className="size-3" /> Approved DB16
                       </Badge>
                     ) : (
                       <Badge
                         variant="outline"
-                        className="text-[11px] py-0.5 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30 gap-1"
+                        className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30 gap-1"
                       >
                         <AlertTriangle className="size-3" /> Verification Pending
                       </Badge>
                     )}
-                    <Badge variant="secondary" className="text-[11px] py-0.5 px-2 font-mono">
+                    <Badge variant="secondary" className="text-[10px] sm:text-[11px] py-0.5 px-2 font-mono">
                       {formData.trade_category || recordData?.trade_category || "General Trade"}
                     </Badge>
                   </div>
                 </div>
 
-                <p className="text-xs text-muted-foreground flex items-center gap-2 mt-1">
-                  <Mail className="size-3 text-muted-foreground/80 shrink-0" />
-                  <span className="truncate">{formData.email || recordData?.email}</span>
+                <p className="text-xs text-muted-foreground flex items-center gap-1.5 sm:gap-2 mt-1 flex-wrap">
+                  <span className="flex items-center gap-1 min-w-0">
+                    <Mail className="size-3 text-muted-foreground/80 shrink-0" />
+                    <span className="truncate">{formData.email || recordData?.email}</span>
+                  </span>
                   {formData.phone || recordData?.phone ? (
                     <>
                       <span>•</span>
-                      <Phone className="size-3 text-muted-foreground/80 shrink-0" />
-                      <span>{formData.phone || recordData?.phone}</span>
+                      <span className="flex items-center gap-1">
+                        <Phone className="size-3 text-muted-foreground/80 shrink-0" />
+                        <span>{formData.phone || recordData?.phone}</span>
+                      </span>
                     </>
                   ) : null}
                 </p>
 
                 <p className="text-[11px] text-muted-foreground/90 mt-1 flex items-center gap-1.5">
                   <Building2 className="size-3 text-primary shrink-0" />
-                  <span>
+                  <span className="truncate">
                     Inviting General Contractor:{" "}
                     <strong className="text-foreground">
                       {recordData?.company_name || "Apex Construction"}
@@ -2325,18 +2342,20 @@ function VendorOnboardingPage() {
               }}
               className="space-y-3"
             >
-              <TabsList className="grid grid-cols-4 w-full h-9">
-                <TabsTrigger value="contact" className="text-xs gap-1.5">
-                  <Briefcase className="size-3.5" /> Contact
+              <TabsList className="grid grid-cols-4 w-full h-9 p-0.5 sm:p-1">
+                <TabsTrigger value="contact" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                  <Briefcase className="size-3 sm:size-3.5 shrink-0" /> Contact
                 </TabsTrigger>
-                <TabsTrigger value="compliance" className="text-xs gap-1.5">
-                  <ShieldCheck className="size-3.5" /> Compliance
+                <TabsTrigger value="compliance" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                  <ShieldCheck className="size-3 sm:size-3.5 shrink-0" /> Compliance
                 </TabsTrigger>
-                <TabsTrigger value="terms" className="text-xs gap-1.5">
-                  <DollarSign className="size-3.5" /> Terms &amp; Jobs
+                <TabsTrigger value="terms" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                  <DollarSign className="size-3 sm:size-3.5 shrink-0" />
+                  <span className="sm:hidden">Terms</span>
+                  <span className="hidden sm:inline">Terms &amp; Jobs</span>
                 </TabsTrigger>
-                <TabsTrigger value="security" className="text-xs gap-1.5">
-                  <KeyRound className="size-3.5" /> Security
+                <TabsTrigger value="security" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                  <KeyRound className="size-3 sm:size-3.5 shrink-0" /> Security
                 </TabsTrigger>
               </TabsList>
 
