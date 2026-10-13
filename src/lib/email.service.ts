@@ -64,8 +64,68 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
     "BuildOS <onboarding@resend.dev>";
 
   // -------------------------------------------------------------
-  // Provider 1: Nodemailer (SMTP / Gmail App Password)
-  // Dedicated active email provider
+  // Provider 1: Supabase Edge Function (send-email)
+  // Works 100% on Cloudflare Workers / Edge via standard HTTPS fetch
+  // -------------------------------------------------------------
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://vagmlwffogmiggmzfwka.supabase.co";
+  const supabaseAnonKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+
+  if (supabaseUrl) {
+    try {
+      const serializableAttachments = (opts.attachments || []).map((att) => {
+        let base64Content = "";
+        if (Buffer.isBuffer(att.content)) {
+          base64Content = att.content.toString("base64");
+        } else if (typeof att.content === "string") {
+          base64Content = att.content;
+        }
+        return {
+          filename: att.filename,
+          content: base64Content,
+          contentType: att.contentType,
+          cid: att.cid,
+          disposition: att.disposition,
+        };
+      });
+
+      const edgeRes = await fetch(`${supabaseUrl.replace(/\/$/, "")}/functions/v1/send-email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(supabaseAnonKey ? { apikey: supabaseAnonKey, Authorization: `Bearer ${supabaseAnonKey}` } : {}),
+        },
+        body: JSON.stringify({
+          to: recipients,
+          subject: opts.subject,
+          html: opts.html,
+          text: opts.text,
+          from,
+          attachments: serializableAttachments,
+        }),
+      });
+
+      if (edgeRes.ok) {
+        const data = (await edgeRes.json()) as any;
+        if (data.success) {
+          console.log(`[email.service] Email successfully dispatched via Supabase Edge Function (ID: ${data.messageId})`);
+          return {
+            success: true,
+            provider: "smtp",
+            messageId: data.messageId,
+          };
+        }
+      } else {
+        const errText = await edgeRes.text();
+        console.warn(`[email.service] Supabase Edge Function returned ${edgeRes.status}: ${errText}`);
+      }
+    } catch (edgeErr) {
+      console.warn("[email.service] Supabase Edge Function call failed. Falling back to local SMTP...", edgeErr);
+    }
+  }
+
+  // -------------------------------------------------------------
+  // Provider 2: Local Nodemailer (SMTP / Gmail App Password)
+  // Used in local dev environments or when edge function is unreachable
   // -------------------------------------------------------------
   const gmailUser = process.env.GMAIL_USER;
   const gmailPass = process.env.GMAIL_PASS;
