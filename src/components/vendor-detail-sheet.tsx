@@ -47,9 +47,21 @@ import {
   AlertCircle,
   X,
 } from "lucide-react";
-import { getExpiryStatus, evaluateVendorCompliance, type VendorDocumentItem } from "@/lib/vendor-onboarding";
-import { useCompanyVendors, useVendorActions, type CompanyVendor } from "@/hooks/use-company-vendors";
-import { useVendorAssignments, useVendorBills, type VendorBillItem } from "@/hooks/use-vendor-detail";
+import {
+  getExpiryStatus,
+  evaluateVendorCompliance,
+  type VendorDocumentItem,
+} from "@/lib/vendor-onboarding";
+import {
+  useCompanyVendors,
+  useVendorActions,
+  type CompanyVendor,
+} from "@/hooks/use-company-vendors";
+import {
+  useVendorAssignments,
+  useVendorBills,
+  type VendorBillItem,
+} from "@/hooks/use-vendor-detail";
 import { supabase } from "@/integrations/supabase/client";
 
 interface VendorDetailSheetProps {
@@ -142,11 +154,11 @@ export function VendorDetailSheet({
         (vendor.payment_terms?.includes("30")
           ? 30
           : vendor.payment_terms?.includes("21")
-          ? 21
-          : vendor.payment_terms?.includes("0") ||
-            vendor.payment_terms?.toLowerCase().includes("receipt")
-          ? 0
-          : 14);
+            ? 21
+            : vendor.payment_terms?.includes("0") ||
+                vendor.payment_terms?.toLowerCase().includes("receipt")
+              ? 0
+              : 14);
 
       setFormNetDays(existingDays);
       setFormDepositPct(vendor.deposit_pct ?? 0);
@@ -179,15 +191,14 @@ export function VendorDetailSheet({
   const coiStatus = getExpiryStatus(vendor?.coi_expiration_date);
   const licStatus = getExpiryStatus(vendor?.license_expiration_date);
 
-  const isApproved =
-    vendor?.compliance_status === "approved" ||
-    vendor?.onboarding_status === "approved" ||
-    compliance?.isApproved;
-
   const isActionRequired =
-    vendor?.compliance_status === "action_required" ||
-    coiStatus.isExpired ||
-    licStatus.isExpired;
+    vendor?.compliance_status === "action_required" || coiStatus.isExpired || licStatus.isExpired;
+
+  const isApproved =
+    !isActionRequired &&
+    (vendor?.compliance_status === "approved" ||
+      vendor?.onboarding_status === "approved" ||
+      compliance?.isApproved);
 
   const isExpiringSoon =
     !isActionRequired && (coiStatus.isExpiringSoon || licStatus.isExpiringSoon);
@@ -206,11 +217,7 @@ export function VendorDetailSheet({
     if (!vendor) return;
     try {
       await update(vendor.id, { is_active: checked });
-      toast.success(
-        checked
-          ? `✅ ${vendor.name} marked active`
-          : `⏸️ ${vendor.name} deactivated`
-      );
+      toast.success(checked ? `✅ ${vendor.name} marked active` : `⏸️ ${vendor.name} deactivated`);
       refetchVendors();
       onVendorUpdated?.();
     } catch {
@@ -251,8 +258,7 @@ export function VendorDetailSheet({
     if (!vendor) return;
     setIsSavingTerms(true);
     try {
-      const paymentTermsLabel =
-        formNetDays === 0 ? "Due on Receipt" : `Net ${formNetDays}`;
+      const paymentTermsLabel = formNetDays === 0 ? "Due on Receipt" : `Net ${formNetDays}`;
 
       await update(vendor.id, {
         net_days: formNetDays,
@@ -331,7 +337,7 @@ export function VendorDetailSheet({
         toast.success(`✉️ Onboarding invite email sent to ${vendor.email}!`);
       } else {
         toast.warning(
-          `Invite link created, but email dispatch failed: ${data.emailError || "Check SMTP credentials"}`
+          `Invite link created, but email dispatch failed: ${data.emailError || "Check SMTP credentials"}`,
         );
       }
       refetchVendors();
@@ -343,9 +349,11 @@ export function VendorDetailSheet({
     }
   };
 
-
-
-  const handleOpenDoc = async (doc: { url?: string | null; storage_path?: string | null; name?: string }) => {
+  const handleOpenDoc = async (doc: {
+    url?: string | null;
+    storage_path?: string | null;
+    name?: string;
+  }) => {
     if (doc.url) {
       window.open(doc.url, "_blank", "noopener,noreferrer");
       return;
@@ -379,7 +387,9 @@ export function VendorDetailSheet({
         <SheetHeader className="sr-only">
           <SheetTitle>{vendor?.name || "Vendor Details"}</SheetTitle>
           <SheetDescription>
-            {vendor ? `Profile, compliance records, and assigned projects for ${vendor.name}` : "Vendor details drawer"}
+            {vendor
+              ? `Profile, compliance records, and assigned projects for ${vendor.name}`
+              : "Vendor details drawer"}
           </SheetDescription>
         </SheetHeader>
         {vendor ? (
@@ -456,8 +466,6 @@ export function VendorDetailSheet({
                     />
                   </div>
 
-
-
                   <Button
                     size="sm"
                     onClick={handleTriggerInvite}
@@ -498,26 +506,24 @@ export function VendorDetailSheet({
                         isApproved
                           ? "text-emerald-500"
                           : isActionRequired
-                          ? "text-destructive"
-                          : isExpiringSoon
-                          ? "text-amber-500"
-                          : "text-muted-foreground"
+                            ? "text-destructive"
+                            : isExpiringSoon
+                              ? "text-amber-500"
+                              : "text-muted-foreground"
                       }`}
                     />
                     <span className="font-bold text-sm text-foreground">
                       {isApproved
                         ? "100% Verified"
                         : isActionRequired
-                        ? "Credentials Lapsed"
-                        : isExpiringSoon
-                        ? "Expiring Soon"
-                        : "Incomplete"}
+                          ? "Credentials Lapsed"
+                          : isExpiringSoon
+                            ? "Expiring Soon"
+                            : "Incomplete"}
                     </span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                    {coiStatus.daysRemaining != null
-                      ? coiStatus.formatted
-                      : "W-9, COI, License"}
+                    {coiStatus.daysRemaining != null ? coiStatus.formatted : "W-9, COI, License"}
                   </p>
                 </div>
 
@@ -569,7 +575,8 @@ export function VendorDetailSheet({
                   <div className="flex items-center gap-1.5 mt-1">
                     <Receipt className="size-4 text-emerald-500" />
                     <span className="font-bold text-sm text-foreground truncate">
-                      ${(billsData?.totalBilled ?? 0).toLocaleString("en-US", {
+                      $
+                      {(billsData?.totalBilled ?? 0).toLocaleString("en-US", {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
@@ -670,13 +677,18 @@ export function VendorDetailSheet({
                   </div>
 
                   {isEditingContact ? (
-                    <form onSubmit={handleSaveContact} className="space-y-4 rounded-xl border border-border p-4 bg-card/60">
+                    <form
+                      onSubmit={handleSaveContact}
+                      className="space-y-4 rounded-xl border border-border p-4 bg-card/60"
+                    >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                         <div className="space-y-1.5">
                           <Label className="text-xs font-semibold">Company / DBA Name</Label>
                           <Input
                             value={contactForm.name}
-                            onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, name: e.target.value })
+                            }
                             placeholder="e.g. Acme Concrete Inc."
                             required
                             className="h-9 text-xs"
@@ -687,7 +699,9 @@ export function VendorDetailSheet({
                           <Label className="text-xs font-semibold">Trade / Category</Label>
                           <Input
                             value={contactForm.category}
-                            onChange={(e) => setContactForm({ ...contactForm, category: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, category: e.target.value })
+                            }
                             placeholder="e.g. Concrete, Framing, Plumbing"
                             className="h-9 text-xs"
                           />
@@ -697,7 +711,9 @@ export function VendorDetailSheet({
                           <Label className="text-xs font-semibold">Primary Contact Person</Label>
                           <Input
                             value={contactForm.contact_name}
-                            onChange={(e) => setContactForm({ ...contactForm, contact_name: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, contact_name: e.target.value })
+                            }
                             placeholder="e.g. John Doe"
                             className="h-9 text-xs"
                           />
@@ -708,7 +724,9 @@ export function VendorDetailSheet({
                           <Input
                             type="email"
                             value={contactForm.email}
-                            onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, email: e.target.value })
+                            }
                             placeholder="e.g. bids@vendor.com"
                             className="h-9 text-xs"
                           />
@@ -719,7 +737,9 @@ export function VendorDetailSheet({
                           <Input
                             type="tel"
                             value={contactForm.phone}
-                            onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, phone: e.target.value })
+                            }
                             placeholder="e.g. (555) 123-4567"
                             className="h-9 text-xs"
                           />
@@ -729,7 +749,9 @@ export function VendorDetailSheet({
                           <Label className="text-xs font-semibold">Website</Label>
                           <Input
                             value={contactForm.website}
-                            onChange={(e) => setContactForm({ ...contactForm, website: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, website: e.target.value })
+                            }
                             placeholder="e.g. https://acmeconcrete.com"
                             className="h-9 text-xs"
                           />
@@ -739,7 +761,9 @@ export function VendorDetailSheet({
                           <Label className="text-xs font-semibold">Physical Street Address</Label>
                           <Input
                             value={contactForm.address}
-                            onChange={(e) => setContactForm({ ...contactForm, address: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, address: e.target.value })
+                            }
                             placeholder="e.g. 123 Industrial Way"
                             className="h-9 text-xs"
                           />
@@ -749,7 +773,9 @@ export function VendorDetailSheet({
                           <Label className="text-xs font-semibold">City</Label>
                           <Input
                             value={contactForm.city}
-                            onChange={(e) => setContactForm({ ...contactForm, city: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, city: e.target.value })
+                            }
                             placeholder="e.g. Austin"
                             className="h-9 text-xs"
                           />
@@ -759,17 +785,23 @@ export function VendorDetailSheet({
                           <Label className="text-xs font-semibold">State</Label>
                           <Input
                             value={contactForm.state}
-                            onChange={(e) => setContactForm({ ...contactForm, state: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, state: e.target.value })
+                            }
                             placeholder="e.g. TX"
                             className="h-9 text-xs"
                           />
                         </div>
 
                         <div className="space-y-1.5 sm:col-span-2">
-                          <Label className="text-xs font-semibold">Internal Notes &amp; Scope Summary</Label>
+                          <Label className="text-xs font-semibold">
+                            Internal Notes &amp; Scope Summary
+                          </Label>
                           <Textarea
                             value={contactForm.notes}
-                            onChange={(e) => setContactForm({ ...contactForm, notes: e.target.value })}
+                            onChange={(e) =>
+                              setContactForm({ ...contactForm, notes: e.target.value })
+                            }
                             placeholder="Specializations, safety record, equipment capacity..."
                             rows={3}
                             className="text-xs"
@@ -816,14 +848,18 @@ export function VendorDetailSheet({
 
                         <div className="space-y-2 text-sm">
                           <div>
-                            <span className="text-xs text-muted-foreground block">Contact Name</span>
+                            <span className="text-xs text-muted-foreground block">
+                              Contact Name
+                            </span>
                             <span className="font-semibold text-foreground">
                               {vendor.contact_name || "—"}
                             </span>
                           </div>
 
                           <div>
-                            <span className="text-xs text-muted-foreground block">Email Address</span>
+                            <span className="text-xs text-muted-foreground block">
+                              Email Address
+                            </span>
                             {vendor.email ? (
                               <div className="flex items-center gap-2">
                                 <a
@@ -909,7 +945,9 @@ export function VendorDetailSheet({
                           </div>
 
                           <div>
-                            <span className="text-xs text-muted-foreground block">Contractor License #</span>
+                            <span className="text-xs text-muted-foreground block">
+                              Contractor License #
+                            </span>
                             <span className="font-mono font-semibold text-foreground">
                               {vendor.license_number || "—"}
                             </span>
@@ -923,7 +961,8 @@ export function VendorDetailSheet({
                           Internal Scope Notes &amp; Capabilities
                         </h4>
                         <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed">
-                          {vendor.notes || "No notes recorded yet. Use Quick Edit to add trade specializations, safety notes, or internal rating."}
+                          {vendor.notes ||
+                            "No notes recorded yet. Use Quick Edit to add trade specializations, safety notes, or internal rating."}
                         </p>
                       </div>
                     </div>
@@ -942,19 +981,61 @@ export function VendorDetailSheet({
                       </p>
                     </div>
 
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setIsEditingCompliance(!isEditingCompliance)}
-                      className="gap-1.5 text-xs h-8"
-                    >
-                      <SlidersHorizontal className="size-3.5" />
-                      <span>{isEditingCompliance ? "Cancel" : "Edit Expiration Dates"}</span>
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      {(vendor.coi_expiration_date || vendor.license_expiration_date) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            if (!vendor.email) {
+                              toast.error(
+                                "Vendor must have an email address to send a renewal reminder.",
+                              );
+                              return;
+                            }
+                            try {
+                              const res = await fetch("/api/vendor-expiry-check", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ vendorId: vendor.id, daysThreshold: 999 }),
+                              });
+                              if (!res.ok) throw new Error("Failed to dispatch expiry notice");
+                              const d = await res.json();
+                              if (d.totalNotified > 0) {
+                                toast.success(
+                                  `✉️ Compliance renewal reminder sent to ${vendor.email}!`,
+                                );
+                              } else {
+                                toast.info(`No active expired/expiring documents flagged.`);
+                              }
+                            } catch {
+                              toast.error("Failed to send renewal reminder");
+                            }
+                          }}
+                          className="gap-1.5 text-xs h-8 border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                        >
+                          <AlertTriangle className="size-3.5 text-amber-500" />
+                          <span>Send Expiry Reminder</span>
+                        </Button>
+                      )}
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsEditingCompliance(!isEditingCompliance)}
+                        className="gap-1.5 text-xs h-8"
+                      >
+                        <SlidersHorizontal className="size-3.5" />
+                        <span>{isEditingCompliance ? "Cancel" : "Edit Expiration Dates"}</span>
+                      </Button>
+                    </div>
                   </div>
 
                   {isEditingCompliance && (
-                    <form onSubmit={handleSaveCompliance} className="p-4 rounded-xl border border-border bg-card/60 space-y-4">
+                    <form
+                      onSubmit={handleSaveCompliance}
+                      className="p-4 rounded-xl border border-border bg-card/60 space-y-4"
+                    >
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
                         <div className="space-y-1.5">
                           <Label className="text-xs font-semibold">COI Expiration Date</Label>
@@ -1042,7 +1123,10 @@ export function VendorDetailSheet({
                                 On File
                               </Badge>
                             ) : (
-                              <Badge variant="outline" className="text-muted-foreground text-[10px] py-0.2">
+                              <Badge
+                                variant="outline"
+                                className="text-muted-foreground text-[10px] py-0.2"
+                              >
                                 Missing
                               </Badge>
                             )}
@@ -1086,10 +1170,10 @@ export function VendorDetailSheet({
                             coiStatus.isExpired
                               ? "bg-destructive/10 text-destructive border border-destructive/20"
                               : coiStatus.isExpiringSoon
-                              ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                              : vendor.coi_url || vendor.coi_expiration_date
-                              ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                              : "bg-muted text-muted-foreground border border-border"
+                                ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                                : vendor.coi_url || vendor.coi_expiration_date
+                                  ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                  : "bg-muted text-muted-foreground border border-border"
                           }`}
                         >
                           <ShieldCheck className="size-5" />
@@ -1112,7 +1196,10 @@ export function VendorDetailSheet({
                                 Valid until {vendor.coi_expiration_date}
                               </Badge>
                             ) : (
-                              <Badge variant="outline" className="text-muted-foreground text-[10px] py-0.2">
+                              <Badge
+                                variant="outline"
+                                className="text-muted-foreground text-[10px] py-0.2"
+                              >
                                 No Date Recorded
                               </Badge>
                             )}
@@ -1127,7 +1214,9 @@ export function VendorDetailSheet({
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })}
+                          onClick={() =>
+                            handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })
+                          }
                           className="h-8 text-xs gap-1.5 shrink-0"
                         >
                           <Eye className="size-3.5 text-primary" />
@@ -1154,10 +1243,10 @@ export function VendorDetailSheet({
                             licStatus.isExpired
                               ? "bg-destructive/10 text-destructive border border-destructive/20"
                               : licStatus.isExpiringSoon
-                              ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                              : vendor.license_number || vendor.license_url
-                              ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                              : "bg-muted text-muted-foreground border border-border"
+                                ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                                : vendor.license_number || vendor.license_url
+                                  ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                  : "bg-muted text-muted-foreground border border-border"
                           }`}
                         >
                           <FileCheck2 className="size-5" />
@@ -1196,7 +1285,9 @@ export function VendorDetailSheet({
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })}
+                          onClick={() =>
+                            handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })
+                          }
                           className="h-8 text-xs gap-1.5 shrink-0"
                         >
                           <Eye className="size-3.5 text-primary" />
@@ -1245,7 +1336,13 @@ export function VendorDetailSheet({
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => handleOpenDoc({ url: d.file_url, storage_path: d.storage_path, name: d.name })}
+                              onClick={() =>
+                                handleOpenDoc({
+                                  url: d.file_url,
+                                  storage_path: d.storage_path,
+                                  name: d.name,
+                                })
+                              }
                               className="h-7 text-xs gap-1"
                             >
                               <ExternalLink className="size-3" />
@@ -1261,7 +1358,8 @@ export function VendorDetailSheet({
                           No supplementary onboarding files uploaded
                         </p>
                         <p className="text-[11px] text-muted-foreground mt-1 max-w-sm mx-auto">
-                          When this trade partner completes their self-onboarding portal, signed contracts, W-9s, and insurance binders appear here.
+                          When this trade partner completes their self-onboarding portal, signed
+                          contracts, W-9s, and insurance binders appear here.
                         </p>
                       </div>
                     )}
@@ -1279,7 +1377,8 @@ export function VendorDetailSheet({
                           <span>Payment Terms &amp; Deposit Policy (S8)</span>
                         </h4>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          Configure default terms for draw requests, billing milestones, and cash-flow projections.
+                          Configure default terms for draw requests, billing milestones, and
+                          cash-flow projections.
                         </p>
                       </div>
                     </div>
@@ -1303,7 +1402,9 @@ export function VendorDetailSheet({
                         </div>
 
                         <div className="space-y-1.5">
-                          <Label className="text-xs font-semibold">Required Deposit / Retainer %</Label>
+                          <Label className="text-xs font-semibold">
+                            Required Deposit / Retainer %
+                          </Label>
                           <select
                             value={formDepositPct}
                             onChange={(e) => setFormDepositPct(Number(e.target.value))}
@@ -1320,7 +1421,9 @@ export function VendorDetailSheet({
                         </div>
 
                         <div className="space-y-1.5 sm:col-span-2">
-                          <Label className="text-xs font-semibold">Deposit Policy &amp; Milestones Note</Label>
+                          <Label className="text-xs font-semibold">
+                            Deposit Policy &amp; Milestones Note
+                          </Label>
                           <Input
                             value={formDepositNote}
                             onChange={(e) => setFormDepositNote(e.target.value)}
@@ -1360,7 +1463,8 @@ export function VendorDetailSheet({
                           <span>Recorded Invoices &amp; Bills ({billsData?.billsCount ?? 0})</span>
                         </h4>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          Actual bills linked across estimates, costing items, and procurement orders.
+                          Actual bills linked across estimates, costing items, and procurement
+                          orders.
                         </p>
                       </div>
 
@@ -1368,7 +1472,10 @@ export function VendorDetailSheet({
                         <div className="text-right text-xs">
                           <span className="text-muted-foreground">Total: </span>
                           <span className="font-bold text-foreground">
-                            ${billsData.totalBilled.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                            $
+                            {billsData.totalBilled.toLocaleString("en-US", {
+                              minimumFractionDigits: 2,
+                            })}
                           </span>
                         </div>
                       ) : null}
@@ -1413,7 +1520,10 @@ export function VendorDetailSheet({
                                         : "—"}
                                     </td>
                                     <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
-                                      ${b.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                      $
+                                      {b.amount.toLocaleString("en-US", {
+                                        minimumFractionDigits: 2,
+                                      })}
                                     </td>
                                     <td className="px-3.5 py-2.5 text-center">
                                       <Badge
@@ -1461,7 +1571,8 @@ export function VendorDetailSheet({
                           No bills or invoices recorded yet
                         </p>
                         <p className="text-[11px] text-muted-foreground mt-1 max-w-sm mx-auto">
-                          Invoices uploaded in estimate cost tracking or purchase orders attached to this trade partner will appear here automatically.
+                          Invoices uploaded in estimate cost tracking or purchase orders attached to
+                          this trade partner will appear here automatically.
                         </p>
                       </div>
                     )}
@@ -1493,7 +1604,8 @@ export function VendorDetailSheet({
                         No active assignments for this vendor
                       </p>
                       <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                        When your estimating or project leads assign this trade partner to an estimate line item or schedule task, their work orders will be tracked here.
+                        When your estimating or project leads assign this trade partner to an
+                        estimate line item or schedule task, their work orders will be tracked here.
                       </p>
                     </div>
                   ) : (
@@ -1533,7 +1645,10 @@ export function VendorDetailSheet({
                                         {item.deal_address || item.estimate_name}
                                       </td>
                                       <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
-                                        ${item.total_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                        $
+                                        {item.total_amount.toLocaleString("en-US", {
+                                          minimumFractionDigits: 2,
+                                        })}
                                       </td>
                                       <td className="px-3.5 py-2.5 text-center">
                                         <Badge
@@ -1639,7 +1754,8 @@ export function VendorDetailSheet({
                       Onboarding Milestones &amp; Audit Trail
                     </h3>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Verifiable audit log of vendor invitations, document uploads, and profile modifications.
+                      Verifiable audit log of vendor invitations, document uploads, and profile
+                      modifications.
                     </p>
                   </div>
 
@@ -1655,10 +1771,10 @@ export function VendorDetailSheet({
                             vendor.onboarding_status === "approved"
                               ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                               : vendor.onboarding_status === "invited"
-                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
-                              : vendor.onboarding_status === "docs_submitted"
-                              ? "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
-                              : "bg-muted text-muted-foreground"
+                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                : vendor.onboarding_status === "docs_submitted"
+                                  ? "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                                  : "bg-muted text-muted-foreground"
                           }`}
                         >
                           {vendor.onboarding_status || "Pending Invitation"}
@@ -1672,7 +1788,6 @@ export function VendorDetailSheet({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-
                       <Button
                         size="sm"
                         onClick={handleTriggerInvite}
@@ -1684,7 +1799,9 @@ export function VendorDetailSheet({
                         ) : (
                           <Send className="size-3" />
                         )}
-                        <span>{vendor.onboarding_status === "invited" ? "Resend Invite" : "Send Invite"}</span>
+                        <span>
+                          {vendor.onboarding_status === "invited" ? "Resend Invite" : "Send Invite"}
+                        </span>
                       </Button>
                     </div>
                   </div>
@@ -1701,7 +1818,9 @@ export function VendorDetailSheet({
                         <div className="relative">
                           <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-primary border-2 border-background" />
                           <div className="text-xs">
-                            <span className="font-semibold text-foreground">Profile &amp; Terms Updated</span>
+                            <span className="font-semibold text-foreground">
+                              Profile &amp; Terms Updated
+                            </span>
                             <span className="text-[11px] text-muted-foreground block mt-0.5">
                               {new Date(vendor.updated_at).toLocaleString()}
                             </span>
@@ -1725,8 +1844,11 @@ export function VendorDetailSheet({
                                 {new Date(d.uploaded_at).toLocaleString()}
                               </span>
                               <p className="text-xs text-muted-foreground mt-1">
-                                Document type: <span className="font-mono uppercase">{d.doc_type}</span>
-                                {d.is_vendor_supplied ? " (Uploaded directly by trade partner)" : ""}
+                                Document type:{" "}
+                                <span className="font-mono uppercase">{d.doc_type}</span>
+                                {d.is_vendor_supplied
+                                  ? " (Uploaded directly by trade partner)"
+                                  : ""}
                               </p>
                             </div>
                           </div>
@@ -1754,7 +1876,9 @@ export function VendorDetailSheet({
                       <div className="relative">
                         <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-muted-foreground border-2 border-background" />
                         <div className="text-xs">
-                          <span className="font-semibold text-foreground">Vendor Record Created</span>
+                          <span className="font-semibold text-foreground">
+                            Vendor Record Created
+                          </span>
                           <span className="text-[11px] text-muted-foreground block mt-0.5">
                             {vendor.created_at
                               ? new Date(vendor.created_at).toLocaleString()

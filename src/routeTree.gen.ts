@@ -22,6 +22,8 @@ import { Route as ApiVendorUploadRouteImport } from './routes/api/vendor-upload'
 import { Route as ApiVendorSaveRouteImport } from './routes/api/vendor-save'
 import { Route as ApiVendorOnboardRouteImport } from './routes/api/vendor-onboard'
 import { Route as ApiVendorInviteRouteImport } from './routes/api/vendor-invite'
+import { Route as ApiVendorExtractDocRouteImport } from './routes/api/vendor-extract-doc'
+import { Route as ApiVendorExpiryCheckRouteImport } from './routes/api/vendor-expiry-check'
 import { Route as ApiSendReportEmailRouteImport } from './routes/api/send-report-email'
 import { Route as ApiGeocodeRouteImport } from './routes/api/geocode'
 import { Route as ApiForemanRouteImport } from './routes/api/foreman'
@@ -113,6 +115,16 @@ const ApiVendorOnboardRoute = ApiVendorOnboardRouteImport.update({
 const ApiVendorInviteRoute = ApiVendorInviteRouteImport.update({
   id: '/api/vendor-invite',
   path: '/api/vendor-invite',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVendorExtractDocRoute = ApiVendorExtractDocRouteImport.update({
+  id: '/api/vendor-extract-doc',
+  path: '/api/vendor-extract-doc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiVendorExpiryCheckRoute = ApiVendorExpiryCheckRouteImport.update({
+  id: '/api/vendor-expiry-check',
+  path: '/api/vendor-expiry-check',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSendReportEmailRoute = ApiSendReportEmailRouteImport.update({
@@ -289,6 +301,8 @@ export interface FileRoutesByFullPath {
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/api/send-report-email': typeof ApiSendReportEmailRoute
+  '/api/vendor-expiry-check': typeof ApiVendorExpiryCheckRoute
+  '/api/vendor-extract-doc': typeof ApiVendorExtractDocRoute
   '/api/vendor-invite': typeof ApiVendorInviteRoute
   '/api/vendor-onboard': typeof ApiVendorOnboardRoute
   '/api/vendor-save': typeof ApiVendorSaveRoute
@@ -331,6 +345,8 @@ export interface FileRoutesByTo {
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/api/send-report-email': typeof ApiSendReportEmailRoute
+  '/api/vendor-expiry-check': typeof ApiVendorExpiryCheckRoute
+  '/api/vendor-extract-doc': typeof ApiVendorExtractDocRoute
   '/api/vendor-invite': typeof ApiVendorInviteRoute
   '/api/vendor-onboard': typeof ApiVendorOnboardRoute
   '/api/vendor-save': typeof ApiVendorSaveRoute
@@ -375,6 +391,8 @@ export interface FileRoutesById {
   '/api/foreman': typeof ApiForemanRoute
   '/api/geocode': typeof ApiGeocodeRoute
   '/api/send-report-email': typeof ApiSendReportEmailRoute
+  '/api/vendor-expiry-check': typeof ApiVendorExpiryCheckRoute
+  '/api/vendor-extract-doc': typeof ApiVendorExtractDocRoute
   '/api/vendor-invite': typeof ApiVendorInviteRoute
   '/api/vendor-onboard': typeof ApiVendorOnboardRoute
   '/api/vendor-save': typeof ApiVendorSaveRoute
@@ -419,6 +437,8 @@ export interface FileRouteTypes {
     | '/api/foreman'
     | '/api/geocode'
     | '/api/send-report-email'
+    | '/api/vendor-expiry-check'
+    | '/api/vendor-extract-doc'
     | '/api/vendor-invite'
     | '/api/vendor-onboard'
     | '/api/vendor-save'
@@ -461,6 +481,8 @@ export interface FileRouteTypes {
     | '/api/foreman'
     | '/api/geocode'
     | '/api/send-report-email'
+    | '/api/vendor-expiry-check'
+    | '/api/vendor-extract-doc'
     | '/api/vendor-invite'
     | '/api/vendor-onboard'
     | '/api/vendor-save'
@@ -504,6 +526,8 @@ export interface FileRouteTypes {
     | '/api/foreman'
     | '/api/geocode'
     | '/api/send-report-email'
+    | '/api/vendor-expiry-check'
+    | '/api/vendor-extract-doc'
     | '/api/vendor-invite'
     | '/api/vendor-onboard'
     | '/api/vendor-save'
@@ -540,6 +564,8 @@ export interface RootRouteChildren {
   ApiForemanRoute: typeof ApiForemanRoute
   ApiGeocodeRoute: typeof ApiGeocodeRoute
   ApiSendReportEmailRoute: typeof ApiSendReportEmailRoute
+  ApiVendorExpiryCheckRoute: typeof ApiVendorExpiryCheckRoute
+  ApiVendorExtractDocRoute: typeof ApiVendorExtractDocRoute
   ApiVendorInviteRoute: typeof ApiVendorInviteRoute
   ApiVendorOnboardRoute: typeof ApiVendorOnboardRoute
   ApiVendorSaveRoute: typeof ApiVendorSaveRoute
@@ -642,6 +668,20 @@ declare module '@tanstack/react-router' {
       path: '/api/vendor-invite'
       fullPath: '/api/vendor-invite'
       preLoaderRoute: typeof ApiVendorInviteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vendor-extract-doc': {
+      id: '/api/vendor-extract-doc'
+      path: '/api/vendor-extract-doc'
+      fullPath: '/api/vendor-extract-doc'
+      preLoaderRoute: typeof ApiVendorExtractDocRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vendor-expiry-check': {
+      id: '/api/vendor-expiry-check'
+      path: '/api/vendor-expiry-check'
+      fullPath: '/api/vendor-expiry-check'
+      preLoaderRoute: typeof ApiVendorExpiryCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/send-report-email': {
@@ -917,6 +957,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiForemanRoute: ApiForemanRoute,
   ApiGeocodeRoute: ApiGeocodeRoute,
   ApiSendReportEmailRoute: ApiSendReportEmailRoute,
+  ApiVendorExpiryCheckRoute: ApiVendorExpiryCheckRoute,
+  ApiVendorExtractDocRoute: ApiVendorExtractDocRoute,
   ApiVendorInviteRoute: ApiVendorInviteRoute,
   ApiVendorOnboardRoute: ApiVendorOnboardRoute,
   ApiVendorSaveRoute: ApiVendorSaveRoute,

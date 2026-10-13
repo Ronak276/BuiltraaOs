@@ -19,7 +19,10 @@ export const Route = createFileRoute("/api/vendor-save")({
           const activeOnly = url.searchParams.get("activeOnly") === "true";
 
           // 1. Fetch from vendors table with admin client (bypasses RLS)
-          let q = (supabaseAdmin as any).from("vendors").select("*").order("created_at", { ascending: false });
+          let q = (supabaseAdmin as any)
+            .from("vendors")
+            .select("*")
+            .order("created_at", { ascending: false });
           if (activeOnly) q = q.eq("is_active", true);
           const { data: vdata, error: verror } = await q;
 
@@ -87,15 +90,36 @@ export const Route = createFileRoute("/api/vendor-save")({
               state: comp.state || v.state || null,
               website: comp.website || null,
               license_number: comp.license_number || null,
-              payment_terms: comp.payment_terms !== undefined && comp.payment_terms !== null ? comp.payment_terms : null,
-              deposit_pct: comp.deposit_pct !== undefined && comp.deposit_pct !== null ? Number(comp.deposit_pct) : null,
-              net_days: comp.net_days !== undefined && comp.net_days !== null ? Number(comp.net_days) : null,
+              payment_terms:
+                comp.payment_terms !== undefined && comp.payment_terms !== null
+                  ? comp.payment_terms
+                  : null,
+              deposit_pct:
+                comp.deposit_pct !== undefined && comp.deposit_pct !== null
+                  ? Number(comp.deposit_pct)
+                  : null,
+              net_days:
+                comp.net_days !== undefined && comp.net_days !== null
+                  ? Number(comp.net_days)
+                  : null,
               notes: comp.notes || v.blurb || null,
               is_active: comp.is_active !== undefined ? comp.is_active : (v.is_active ?? true),
               created_at: v.created_at,
               updated_at: comp.updated_at || v.updated_at,
-              onboarding_status: comp.onboarding_status || "pending",
-              compliance_status: comp.compliance_status || "pending_docs",
+              onboarding_status:
+                (comp.coi_expiration_date && new Date(comp.coi_expiration_date) < new Date()) ||
+                (comp.license_expiration_date &&
+                  new Date(comp.license_expiration_date) < new Date())
+                  ? comp.onboarding_status === "approved"
+                    ? "action_required"
+                    : comp.onboarding_status || "pending"
+                  : comp.onboarding_status || "pending",
+              compliance_status:
+                (comp.coi_expiration_date && new Date(comp.coi_expiration_date) < new Date()) ||
+                (comp.license_expiration_date &&
+                  new Date(comp.license_expiration_date) < new Date())
+                  ? "action_required"
+                  : comp.compliance_status || "pending_docs",
               coi_expiration_date: comp.coi_expiration_date || null,
               license_expiration_date: comp.license_expiration_date || null,
               deposit_policy_note: comp.deposit_policy_note || null,
@@ -105,7 +129,6 @@ export const Route = createFileRoute("/api/vendor-save")({
               invited_at: comp.invited_at || null,
               documents: comp.documents || [],
             };
-
           });
 
           return Response.json({ success: true, vendors });
@@ -129,7 +152,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                   value: typeof assignees === "string" ? assignees : JSON.stringify(assignees),
                   updated_at: new Date().toISOString(),
                 },
-                { onConflict: "key" }
+                { onConflict: "key" },
               );
               return Response.json({ success: true });
             }
@@ -145,7 +168,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                   value: typeof vendorsMap === "string" ? vendorsMap : JSON.stringify(vendorsMap),
                   updated_at: new Date().toISOString(),
                 },
-                { onConflict: "key" }
+                { onConflict: "key" },
               );
               return Response.json({ success: true });
             }
@@ -161,7 +184,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                   value: typeof bills === "string" ? bills : JSON.stringify(bills),
                   updated_at: new Date().toISOString(),
                 },
-                { onConflict: "key" }
+                { onConflict: "key" },
               );
               return Response.json({ success: true });
             }
@@ -211,7 +234,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                 description: `Extended vendor record for ${name}`,
                 updated_at: new Date().toISOString(),
               },
-              { onConflict: "key" }
+              { onConflict: "key" },
             );
 
             return Response.json({ success: true, vendor: fullRecord });
@@ -224,15 +247,13 @@ export const Route = createFileRoute("/api/vendor-save")({
                 updated_at: new Date().toISOString(),
               };
               if (patch?.name !== undefined) updatePayload.name = patch.name;
-              if (patch?.category !== undefined) updatePayload.category = sanitizeDbCategory(patch.category);
+              if (patch?.category !== undefined)
+                updatePayload.category = sanitizeDbCategory(patch.category);
               if (patch?.city !== undefined) updatePayload.city = patch.city;
               if (patch?.state !== undefined) updatePayload.state = patch.state;
               if (patch?.is_active !== undefined) updatePayload.is_active = patch.is_active;
 
-              await (supabaseAdmin as any)
-                .from("vendors")
-                .update(updatePayload)
-                .eq("id", id);
+              await (supabaseAdmin as any).from("vendors").update(updatePayload).eq("id", id);
             } catch (err) {
               console.warn("[api/vendor-save update] vendors update notice:", err);
             }
@@ -253,10 +274,22 @@ export const Route = createFileRoute("/api/vendor-save")({
               ...patch,
               id,
               vendor_id: id,
-              name: patch?.name !== undefined ? patch.name : (existing.name || (existing as any).vendor_name || "Vendor"),
-              vendor_name: patch?.name !== undefined ? patch.name : ((existing as any).vendor_name || existing.name || "Vendor"),
-              category: patch?.category !== undefined ? patch.category : (existing.category || (existing as any).trade_category || "general"),
-              trade_category: patch?.category !== undefined ? patch.category : ((existing as any).trade_category || existing.category || "general"),
+              name:
+                patch?.name !== undefined
+                  ? patch.name
+                  : existing.name || (existing as any).vendor_name || "Vendor",
+              vendor_name:
+                patch?.name !== undefined
+                  ? patch.name
+                  : (existing as any).vendor_name || existing.name || "Vendor",
+              category:
+                patch?.category !== undefined
+                  ? patch.category
+                  : existing.category || (existing as any).trade_category || "general",
+              trade_category:
+                patch?.category !== undefined
+                  ? patch.category
+                  : (existing as any).trade_category || existing.category || "general",
               updated_at: new Date().toISOString(),
             };
 
@@ -267,7 +300,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                 description: `Extended vendor record for ${merged.name || id}`,
                 updated_at: new Date().toISOString(),
               },
-              { onConflict: "key" }
+              { onConflict: "key" },
             );
 
             if ((merged as any).token) {
@@ -278,7 +311,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                   description: `Extended vendor invite token for ${merged.name || id}`,
                   updated_at: new Date().toISOString(),
                 },
-                { onConflict: "key" }
+                { onConflict: "key" },
               );
             }
 
@@ -293,7 +326,10 @@ export const Route = createFileRoute("/api/vendor-save")({
               await (supabaseAdmin as any).from("company_vendors").delete().eq("id", id);
             } catch {}
             try {
-              await (supabaseAdmin as any).from("app_settings").delete().eq("key", `vendor_compliance:${id}`);
+              await (supabaseAdmin as any)
+                .from("app_settings")
+                .delete()
+                .eq("key", `vendor_compliance:${id}`);
             } catch {}
 
             return Response.json({ success: true, id });
@@ -304,7 +340,7 @@ export const Route = createFileRoute("/api/vendor-save")({
           console.error("[api/vendor-save] Error:", err);
           return Response.json(
             { error: err instanceof Error ? err.message : "Failed to execute vendor action" },
-            { status: 500 }
+            { status: 500 },
           );
         }
       },

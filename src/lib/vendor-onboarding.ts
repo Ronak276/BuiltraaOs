@@ -90,10 +90,17 @@ export interface ExpiryStatus {
  * expiring soon (within 30 days - warning flag), or valid.
  */
 export function getExpiryStatus(dateStr?: string | null): ExpiryStatus {
-  if (!dateStr) return { isExpired: false, isExpiringSoon: false, daysRemaining: null, formatted: "No date" };
+  if (!dateStr)
+    return { isExpired: false, isExpiringSoon: false, daysRemaining: null, formatted: "No date" };
   const date = new Date(dateStr);
-  if (isNaN(date.getTime())) return { isExpired: false, isExpiringSoon: false, daysRemaining: null, formatted: "Invalid date" };
-  
+  if (isNaN(date.getTime()))
+    return {
+      isExpired: false,
+      isExpiringSoon: false,
+      daysRemaining: null,
+      formatted: "Invalid date",
+    };
+
   const now = new Date();
   const d1 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const d2 = new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -175,6 +182,8 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
 
   if (!hasLicenseDoc && !hasLicenseNum) {
     missing.push("Contractor License / License Number");
+  } else if (hasLicenseDoc && !licExp) {
+    missing.push("License Expiration Date");
   } else if (licExp) {
     const status = getExpiryStatus(licExp);
     if (status.isExpired) {
@@ -228,11 +237,13 @@ export async function listAllVendorCompliance(): Promise<Record<string, VendorOn
     if (data && Array.isArray(data)) {
       for (const row of data) {
         try {
-          const parsed = JSON.parse(row.value) as VendorOnboardingRecord;
+          const parsed = JSON.parse((row as any).value) as VendorOnboardingRecord;
           if (parsed && parsed.vendor_id) {
             map[parsed.vendor_id] = parsed;
           }
-        } catch {}
+        } catch {
+          // Ignore unparseable JSON row
+        }
       }
     }
   } catch (err) {
