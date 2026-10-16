@@ -1,12 +1,10 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 
 export const VENDOR_CREDENTIAL_TYPES = ["w9", "coi", "license"] as const;
 export type VendorCredentialType = (typeof VENDOR_CREDENTIAL_TYPES)[number];
 
 export const MAX_VENDOR_DOCUMENT_BYTES = 12 * 1024 * 1024;
-const REVIEW_TICKET_TTL_MS = 10 * 60 * 1000;
-
 const reviewSchema = z.object({
   document_type_matches: z.boolean(),
   readable: z.boolean(),
@@ -28,27 +26,7 @@ const reviewSchema = z.object({
   effective_date: z.string().nullable().optional(),
   evidence: z.array(z.string().max(240)).max(8),
   rejection_reason: z.string().max(500).nullable(),
-});
-
-export type VendorDocumentReview = z.infer<typeof reviewSchema> & {
-  accepted: boolean;
-  rejectionReason: string | null;
-  confidence: number;
-};
-
-type ReviewTicketPayload = {
-  version: 1;
-  vendorId: string;
-  docType: VendorCredentialType;
-  sha256: string;
-  expiresAt: number;
-};
-
-function ticketSecret() {
-  const secret = process.env.VENDOR_DOC_REVIEW_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!secret) throw new Error("Vendor document review signing is not configured.");
-  return secret;
-}
+}).strict();
 
 export function sha256(buffer: Buffer) {
   return createHash("sha256").update(buffer).digest("hex");
@@ -84,44 +62,6 @@ export function validateDocumentBytes(buffer: Buffer, mimeType: string) {
     if (/\/Encrypt\b/.test(bytes.toString("latin1"))) throw new Error("Password-protected PDFs cannot be reviewed. Upload an unlocked copy.");
     const pageCount = (bytes.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length;
     if (pageCount > 50) throw new Error("This PDF has more than 50 pages. Upload only the relevant credential pages.");
-  }
-}
-
-export function createReviewTicket(payload: Omit<ReviewTicketPayload, "version" | "expiresAt">) {
-  const complete: ReviewTicketPayload = {
-    version: 1,
-    ...payload,
-    expiresAt: Date.now() + REVIEW_TICKET_TTL_MS,
-  };
-  const encoded = Buffer.from(JSON.stringify(complete)).toString("base64url");
-  const signature = createHmac("sha256", ticketSecret()).update(encoded).digest("base64url");
-  return `${encoded}.${signature}`;
-}
-
-export function verifyReviewTicket(ticket: string): ReviewTicketPayload | null {
-  const [encoded, receivedSignature, extra] = ticket.split(".");
-  if (!encoded || !receivedSignature || extra) return null;
-  const expectedSignature = createHmac("sha256", ticketSecret()).update(encoded).digest();
-  let actualSignature: Buffer;
-  try {
-    actualSignature = Buffer.from(receivedSignature, "base64url");
-  } catch {
-    return null;
-  }
-  if (actualSignature.length !== expectedSignature.length || !timingSafeEqual(actualSignature, expectedSignature)) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as ReviewTicketPayload;
-    if (
-      payload.version !== 1 ||
-      !payload.vendorId ||
-      !VENDOR_CREDENTIAL_TYPES.includes(payload.docType) ||
-      !/^[a-f0-9]{64}$/.test(payload.sha256) ||
-      !Number.isFinite(payload.expiresAt) ||
-      payload.expiresAt < Date.now()
-    ) return null;
-    return payload;
-  } catch {
-    return null;
   }
 }
 

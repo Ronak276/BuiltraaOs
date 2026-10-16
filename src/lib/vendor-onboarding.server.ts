@@ -515,34 +515,40 @@ export async function updateVendorOnboardingSubmission(
     throw new Error("Invalid or expired vendor onboarding session.");
   }
 
+  // Only documents already stored through the server review endpoint may be
+  // marked as vendor supplied. All other client-provided document URLs/metadata
+  // are discarded, so this endpoint cannot bypass the review gate.
+  const storedCredentialDocs = (current.documents || []).filter((doc) =>
+    ["w9", "coi", "license"].includes(doc.doc_type) &&
+    typeof doc.storage_path === "string" &&
+    doc.storage_path.startsWith(`vendors/${current.vendor_id}/`)
+  );
+  const verifiedByType = new Map(storedCredentialDocs.map((doc) => [doc.doc_type, doc]));
   const mergedDocuments = [...(current.documents || [])];
-  if (updates.documents) {
-    for (const newDoc of updates.documents) {
-      const existingIdx = mergedDocuments.findIndex((d) => d.doc_type === newDoc.doc_type);
-      if (existingIdx >= 0) {
-        mergedDocuments[existingIdx] = { ...mergedDocuments[existingIdx], ...newDoc, is_vendor_supplied: true };
-      } else {
-        mergedDocuments.push({ ...newDoc, is_vendor_supplied: true });
-      }
-    }
+  for (const docType of ["w9", "coi", "license"] as const) {
+    const verifiedDoc = verifiedByType.get(docType);
+    if (!verifiedDoc) continue;
+    const idx = mergedDocuments.findIndex((item) => item.doc_type === docType);
+    if (idx >= 0) mergedDocuments[idx] = verifiedDoc;
+    else mergedDocuments.push(verifiedDoc);
   }
 
   const merged: VendorOnboardingRecord = {
     ...current,
     ...updates,
     documents: mergedDocuments,
-    w9_url: updates.w9_url || current.w9_url,
-    w9_name: updates.w9_name || current.w9_name,
+    w9_url: verifiedByType.get("w9")?.file_url || current.w9_url,
+    w9_name: verifiedByType.get("w9")?.name || current.w9_name,
     w9_is_vendor_supplied: true,
-    coi_url: updates.coi_url || current.coi_url,
-    coi_name: updates.coi_name || current.coi_name,
-    coi_expiration_date: updates.coi_expiration_date || current.coi_expiration_date,
+    coi_url: verifiedByType.get("coi")?.file_url || current.coi_url,
+    coi_name: verifiedByType.get("coi")?.name || current.coi_name,
+    coi_expiration_date: verifiedByType.get("coi")?.expiration_date || current.coi_expiration_date,
     coi_is_vendor_supplied: true,
-    license_url: updates.license_url || current.license_url,
-    license_name: updates.license_name || current.license_name,
-    license_expiration_date: updates.license_expiration_date || current.license_expiration_date,
+    license_url: verifiedByType.get("license")?.file_url || current.license_url,
+    license_name: verifiedByType.get("license")?.name || current.license_name,
+    license_expiration_date: verifiedByType.get("license")?.expiration_date || current.license_expiration_date,
     license_is_vendor_supplied: true,
-    license_number: updates.license_number || current.license_number,
+    license_number: current.license_number,
     completed_at: new Date().toISOString(),
   };
 

@@ -1,31 +1,124 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { getVendorOnboardingByToken, updateVendorProfile } from "@/lib/vendor-onboarding.server";
+import {
+  MAX_VENDOR_DOCUMENT_BYTES,
+  VENDOR_CREDENTIAL_TYPES,
+  reviewVendorDocumentWithClaude,
+  validateDocumentBytes,
+} from "@/lib/vendor-document-review.server";
+
+const SUPPORTED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+
+async function authorizeAdminUpload(vendorId: string, accessToken: string) {
+  const { data, error } = await (supabaseAdmin as any).auth.getUser(accessToken);
+  if (error || !data?.user) return false;
+  const userId = data.user.id as string;
+
+  const { data: vendor } = await (supabaseAdmin as any)
+    .from("company_vendors")
+    .select("id, owner_id, company_id")
+    .eq("id", vendorId)
+    .maybeSingle();
+  if (!vendor) return false;
+  if (vendor.owner_id === userId) return true;
+  if (!vendor.company_id) return false;
+
+  const { data: companyIds, error: membershipError } = await (supabaseAdmin as any)
+    .rpc("user_company_ids", { _user_id: userId });
+  if (membershipError || !Array.isArray(companyIds)) return false;
+  return companyIds.some((company: string | { id?: string }) =>
+    (typeof company === "string" ? company : company?.id) === vendor.company_id
+  );
+}
 
 export const Route = createFileRoute("/api/vendor-upload")({
   server: {
     handlers: {
       POST: async ({ request }) => {
         try {
+          const declaredLength = Number(request.headers.get("content-length") || 0);
+          if (declaredLength > MAX_VENDOR_DOCUMENT_BYTES + 128 * 1024) {
+            return Response.json({ error: "File exceeds the 12 MB limit." }, { status: 413 });
+          }
           const formData = await request.formData();
           const file = formData.get("file") as File | null;
-          const vendorId = (formData.get("vendorId") as string) || "general";
-          const docType = (formData.get("docType") as string) || "doc";
+          const vendorId = String(formData.get("vendorId") || "");
+          const docType = String(formData.get("docType") || "");
+          const token = String(formData.get("token") || "");
+          const accessToken = String(formData.get("accessToken") || "");
 
           if (!file) {
             return Response.json({ error: "No file provided" }, { status: 400 });
           }
+          if (!vendorId || ![...VENDOR_CREDENTIAL_TYPES, "other"].includes(docType as any)) {
+            return Response.json({ error: "A valid vendor and document type are required." }, { status: 400 });
+          }
+          if (file.size <= 0 || file.size > MAX_VENDOR_DOCUMENT_BYTES) {
+            return Response.json({ error: "File is empty or exceeds the 12 MB limit." }, { status: 413 });
+          }
 
-          const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-          const path = `vendors/${vendorId}/${docType}-${Date.now()}-${safeName}`;
+          let vendorName = "";
+          let inviteRecord = null;
+          if (token) {
+            inviteRecord = await getVendorOnboardingByToken(token);
+            if (!inviteRecord || inviteRecord.vendor_id !== vendorId) {
+              return Response.json({ error: "This vendor invitation is invalid or no longer active." }, { status: 403 });
+            }
+            vendorName = inviteRecord.vendor_name;
+            if (docType === "other") {
+              return Response.json({ error: "Vendor portal uploads are limited to W-9, COI, and license documents." }, { status: 400 });
+            }
+          } else if (!accessToken || !(await authorizeAdminUpload(vendorId, accessToken))) {
+            return Response.json({ error: "Sign in with an authorized company account before uploading vendor documents." }, { status: 403 });
+          }
 
-          const arrayBuffer = await file.arrayBuffer();
-          const buffer = Buffer.from(arrayBuffer);
+          const buffer = Buffer.from(await file.arrayBuffer());
+          if (buffer.length !== file.size || buffer.length > MAX_VENDOR_DOCUMENT_BYTES) {
+            return Response.json({ error: "The uploaded file is incomplete or exceeds the 12 MB limit." }, { status: 400 });
+          }
+
+          let review: Awaited<ReturnType<typeof reviewVendorDocumentWithClaude>> | null = null;
+          if (VENDOR_CREDENTIAL_TYPES.includes(docType as any)) {
+            if (!SUPPORTED_MIME_TYPES.has(file.type)) {
+              return Response.json({ error: "Upload a PDF, JPG, PNG, or WEBP credential document." }, { status: 415 });
+            }
+            try {
+              validateDocumentBytes(buffer, file.type);
+            } catch (error) {
+              return Response.json({ accepted: false, rejectionReason: error instanceof Error ? error.message : "This file could not be verified." }, { status: 422 });
+            }
+            if (!vendorName) {
+              const { data: vendor } = await (supabaseAdmin as any)
+                .from("company_vendors").select("name").eq("id", vendorId).maybeSingle();
+              vendorName = vendor?.name || "";
+            }
+            if (!vendorName) return Response.json({ error: "The vendor name could not be verified." }, { status: 422 });
+            try {
+              review = await reviewVendorDocumentWithClaude({
+                fileName: file.name,
+                docType: docType as "w9" | "coi" | "license",
+                vendorName,
+                mimeType: file.type,
+                buffer,
+              });
+            } catch (error) {
+              return Response.json({ error: error instanceof Error ? error.message : "Claude review failed. The document was not accepted." }, { status: 503 });
+            }
+            if (!review.accepted) {
+              return Response.json({ accepted: false, rejectionReason: review.rejectionReason, confidence: review.confidence, evidence: review.evidence }, { status: 422 });
+            }
+          }
+
+          const safeVendorId = vendorId.replace(/[^a-zA-Z0-9_-]/g, "");
+          const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-120) || "document";
+          const path = `vendors/${safeVendorId}/${docType}-${crypto.randomUUID()}-${safeName}`;
 
           const { error: upErr } = await (supabaseAdmin as any).storage
             .from("deal-files")
             .upload(path, buffer, {
               contentType: file.type || "application/pdf",
-              upsert: true,
+              upsert: false,
             });
 
           if (upErr) {
@@ -39,11 +132,46 @@ export const Route = createFileRoute("/api/vendor-upload")({
 
           const fileUrl = pub?.publicUrl || "";
 
+          if (inviteRecord && review) {
+            const currentDocs = inviteRecord.documents || [];
+            const nextDoc = {
+              id: `vdoc_${crypto.randomUUID()}`,
+              name: file.name,
+              doc_type: docType as "w9" | "coi" | "license",
+              file_url: fileUrl,
+              storage_path: path,
+              expiration_date: review.expirationDate,
+              uploaded_at: new Date().toISOString(),
+              is_vendor_supplied: true,
+              status: "valid" as const,
+            };
+            const documents = [...currentDocs.filter((item) => item.doc_type !== docType), nextDoc];
+            const updates: Record<string, unknown> = { documents };
+            if (docType === "w9") Object.assign(updates, { w9_url: fileUrl, w9_name: file.name, w9_is_vendor_supplied: true });
+            if (docType === "coi") Object.assign(updates, { coi_url: fileUrl, coi_name: file.name, coi_expiration_date: review.expirationDate, coi_is_vendor_supplied: true });
+            if (docType === "license") Object.assign(updates, { license_url: fileUrl, license_name: file.name, license_expiration_date: review.expirationDate, license_number: review.licenseNumber || inviteRecord.license_number, license_is_vendor_supplied: true });
+            const saved = await updateVendorProfile(token, updates as any);
+            if (!saved.success) {
+              await (supabaseAdmin as any).storage.from("deal-files").remove([path]);
+              return Response.json({ error: "The reviewed document could not be recorded. Please try again." }, { status: 500 });
+            }
+          }
+
           return Response.json({
             success: true,
             fileUrl,
             fileName: file.name,
             storagePath: path,
+            accepted: review?.accepted ?? true,
+            rejectionReason: null,
+            confidence: review?.confidence ?? null,
+            expirationDate: review?.expirationDate ?? null,
+            effectiveDate: review?.effectiveDate ?? null,
+            policyNumber: review?.policyNumber ?? null,
+            licenseNumber: review?.licenseNumber ?? null,
+            insurerName: review?.insurerName ?? null,
+            vendorName: review ? vendorName : null,
+            evidence: review?.evidence ?? [],
           });
         } catch (err) {
           console.error("[api/vendor-upload] Exception:", err);

@@ -514,8 +514,6 @@ function VendorOnboardingPage() {
     const vendorId = formData.vendor_id || recordData!.vendor_id;
     setUploadingDocType(docType);
     setUploadErrors((prev) => ({ ...prev, [docType]: undefined }));
-    let passedClaudeReview = false;
-
     try {
       const extensionMimeTypes: Record<string, string> = {
         pdf: "application/pdf",
@@ -531,54 +529,20 @@ function VendorOnboardingPage() {
         throw new Error("Upload a PDF, JPG, PNG, or WEBP document so Claude can review it.");
       }
 
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(new Error("Could not read this file. Please try another copy."));
-        reader.readAsDataURL(file);
-      });
-      const base64String = dataUrl.slice(dataUrl.indexOf(",") + 1);
-
-      const extRes = await fetch("/api/vendor-extract-doc", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: file.name,
-          docType,
-          base64Data: base64String,
-          mimeType: detectedMime,
-        }),
-      });
-      const extData = await extRes.json();
-      if (!extRes.ok) throw new Error(extData.error || "Claude could not review this document.");
-      if (extData.extractedFrom !== "claude-sonnet") {
-        throw new Error("Claude could not verify this file. It was not accepted or saved; please try a clearer PDF or image.");
-      }
-      if (!extData.documentTypeMatches || !extData.isAcceptable) {
-        throw new Error(extData.rejectionReason || `This file is not an acceptable ${docType.toUpperCase()} document. Upload the correct, readable document.`);
-      }
-      const detectedExpirationDate = extData.expirationDate || expirationDate || null;
-      if ((docType === "coi" || docType === "license") && detectedExpirationDate) {
-        const expStatus = getExpiryStatus(detectedExpirationDate);
-        if (expStatus.isExpired) {
-          throw new Error(`This document expired on ${detectedExpirationDate}. Upload a current ${docType === "coi" ? "certificate of insurance" : "contractor license"}.`);
-        }
-      }
-      passedClaudeReview = true;
-
-      // Upload only after Claude confirms the document is acceptable.
       const uploadData = new FormData();
       uploadData.append("file", file);
       uploadData.append("vendorId", vendorId);
       uploadData.append("docType", docType);
+      uploadData.append("token", token);
       const upRes = await fetch("/api/vendor-upload", { method: "POST", body: uploadData });
       const upJson = await upRes.json();
       if (!upRes.ok || !upJson.fileUrl) {
-        throw new Error(upJson.error || "The document passed review but could not be saved. Please try again.");
+        throw new Error(upJson.rejectionReason || upJson.error || "Claude could not accept or save this document. Please try again.");
       }
       const fileUrl = upJson.fileUrl as string;
       const path = (upJson.storagePath as string) || "";
-      const detectedLicenseNumber: string | null = extData.licenseNumber || null;
+      const detectedExpirationDate = upJson.expirationDate || expirationDate || null;
+      const detectedLicenseNumber: string | null = upJson.licenseNumber || null;
 
       const docExpiry = getExpiryStatus(detectedExpirationDate);
       const newDoc: VendorDocumentItem = {
@@ -626,8 +590,8 @@ function VendorOnboardingPage() {
       toast.success(`Uploaded ${file.name} as a verified vendor credential`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to verify document";
-      if (!passedClaudeReview) setUploadErrors((prev) => ({ ...prev, [docType]: message }));
-      toast.error(`${passedClaudeReview ? "Upload failed" : "Document not accepted"}: ${message}`);
+      setUploadErrors((prev) => ({ ...prev, [docType]: message }));
+      toast.error(`Document not accepted: ${message}`);
     } finally {
       setUploadingDocType(null);
     }

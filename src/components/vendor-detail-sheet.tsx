@@ -148,6 +148,13 @@ export function VendorDetailSheet({
       formData.append("vendorId", vendor.id);
       formData.append("docType", docType);
 
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (sessionError || !accessToken) {
+        throw new Error("Sign in again before uploading vendor documents.");
+      }
+      formData.append("accessToken", accessToken);
+
       let fileUrl = "";
       let storagePath = "";
 
@@ -156,13 +163,12 @@ export function VendorDetailSheet({
         body: formData,
       });
 
-      if (res.ok) {
-        const json = await res.json();
-        fileUrl = json.fileUrl;
-        storagePath = json.storagePath;
-      } else {
-        fileUrl = URL.createObjectURL(file);
+      const json = await res.json();
+      if (!res.ok || !json.fileUrl) {
+        throw new Error(json.rejectionReason || json.error || "The document was not accepted or could not be saved.");
       }
+      fileUrl = json.fileUrl;
+      storagePath = json.storagePath;
 
       const newDoc: VendorDocumentItem = {
         id: `vdoc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -172,7 +178,8 @@ export function VendorDetailSheet({
         storage_path: storagePath || undefined,
         uploaded_at: new Date().toISOString(),
         is_vendor_supplied: false,
-        status: "valid",
+        status: json.accepted ? "valid" : "pending_review",
+        expiration_date: json.expirationDate || null,
       };
 
       const existingDocs = (vendor.documents || []).filter((d) => d.doc_type !== docType);
