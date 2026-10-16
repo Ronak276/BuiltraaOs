@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  ChevronsUpDown,
   ClipboardList,
   Loader2,
   Paperclip,
@@ -19,9 +20,20 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { supabase } from "@/integrations/supabase/client";
 import { draftDailyLog } from "@/lib/daily-logs.functions";
 import { parseFreeFormAddress } from "@/lib/address-validation";
+import { normalizeProjectLabel } from "@/lib/project-picker";
+import { cn } from "@/lib/utils";
 
 const BUCKET = "daily-log-files";
 const MAX_FILES = 4;
@@ -97,6 +109,7 @@ export function DailyLogChat({
   const [makeTask, setMakeTask] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [jobPickerOpen, setJobPickerOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -123,6 +136,7 @@ export function DailyLogChat({
     setMakeTask(false);
     setInput("");
     setBusy(false);
+    setJobPickerOpen(false);
 
     if (presetJob) {
       setStep("note");
@@ -150,7 +164,7 @@ export function DailyLogChat({
   }, [bubbles, step, questions, qIndex]);
 
   useEffect(() => {
-    if (step === "pick-job" || step === "date" || step === "note" || step === "questions") {
+    if (step === "date" || step === "note" || step === "questions") {
       const t = setTimeout(() => inputRef.current?.focus(), 80);
       return () => clearTimeout(t);
     }
@@ -164,9 +178,8 @@ export function DailyLogChat({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("projects")
-        .select("id, name, current_phase")
-        .order("created_at", { ascending: false })
-        .limit(30);
+        .select("id, name, current_phase, deal_id, source_deal_id")
+        .order("created_at", { ascending: false });
       if (error) throw error;
       return data ?? [];
     },
@@ -179,22 +192,32 @@ export function DailyLogChat({
       const { data, error } = await supabase
         .from("deals")
         .select("id, address, city, state")
-        .order("created_at", { ascending: false })
-        .limit(30);
+        .order("created_at", { ascending: false });
       if (error) throw error;
       return data ?? [];
     },
   });
 
   const jobOptions = useMemo<DailyLogJob[]>(() => {
-    return [
+    const raw: DailyLogJob[] = [
+      ...projects.map((p) => ({ kind: "project" as const, id: p.id, label: p.name })),
       ...deals.map((d) => ({
         kind: "deal" as const,
         id: d.id,
         label: [d.address, d.city, d.state].filter(Boolean).join(", ") || "Untitled deal",
       })),
-      ...projects.map((p) => ({ kind: "project" as const, id: p.id, label: p.name })),
     ];
+    const byKey = new Map<string, DailyLogJob>();
+    for (const j of raw) {
+      const key = normalizeProjectLabel(j.label) || `${j.kind}:${j.id}`;
+      const existing = byKey.get(key);
+      if (!existing || (existing.kind === "deal" && j.kind === "project")) {
+        byKey.set(key, j);
+      }
+    }
+    return [...byKey.values()].sort((a, b) =>
+      a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+    );
   }, [projects, deals]);
 
   /* ---------------------------- attachments ---------------------------- */
@@ -226,31 +249,32 @@ export function DailyLogChat({
 
   /* ------------------------------ flow handlers ------------------------------ */
 
+  const chooseJob = (j: DailyLogJob) => {
+    echo(j.label);
+    setInput("");
+    setJob(j);
+    setJobPickerOpen(false);
+    say(`Got it for ${j.label}. What date is this log for?`);
+    setStep("date");
+  };
+
   // Exchange 1: User gives property name/address in free text or taps chip
   const submitProperty = (rawText: string) => {
     const raw = rawText.trim();
     if (!raw) return;
-    echo(raw);
-    setInput("");
 
-    // Check if matches existing job
     const lower = raw.toLowerCase();
     const matched = jobOptions.find(
       (j) => j.label.toLowerCase().includes(lower) || lower.includes(j.label.toLowerCase())
     );
 
-    let selectedJob: DailyLogJob;
     if (matched) {
-      selectedJob = matched;
-    } else {
-      const parsed = parseFreeFormAddress(raw);
-      const label = parsed.formattedAddress || raw;
-      selectedJob = { kind: "deal", id: crypto.randomUUID(), label };
+      chooseJob(matched);
+      return;
     }
 
-    setJob(selectedJob);
-    say(`Got it for ${selectedJob.label}. What date is this log for?`);
-    setStep("date");
+    const parsed = parseFreeFormAddress(raw);
+    chooseJob({ kind: "deal", id: crypto.randomUUID(), label: parsed.formattedAddress || raw });
   };
 
   // Exchange 2: User gives date in text, taps chip ("Today", "Yesterday") or calendar
@@ -472,12 +496,39 @@ export function DailyLogChat({
         ...structured,
       };
 
+      let targetProjectId = job?.kind === "project" ? job.id : null;
+      let targetDealId = job?.kind === "deal" ? job.id : null;
+
+      // If only project_id is known, check if it links to a deal
+      if (targetProjectId && !targetDealId) {
+        const { data: prj } = await supabase
+          .from("projects")
+          .select("deal_id, source_deal_id")
+          .eq("id", targetProjectId)
+          .maybeSingle();
+        targetDealId = prj?.deal_id ?? prj?.source_deal_id ?? null;
+      }
+
+      // If only deal_id is known, check if there is an associated project
+      if (targetDealId && !targetProjectId) {
+        const { data: prj } = await supabase
+          .from("projects")
+          .select("id")
+          .or(`deal_id.eq.${targetDealId},source_deal_id.eq.${targetDealId}`)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (prj?.id) {
+          targetProjectId = prj.id;
+        }
+      }
+
       const { data: created, error } = await supabase
         .from("daily_logs")
         .insert({
           owner_id: user.id,
-          project_id: job?.kind === "project" ? job.id : null,
-          deal_id: job?.kind === "deal" ? job.id : null,
+          project_id: targetProjectId,
+          deal_id: targetDealId,
           log_date: logDate,
           author_name: authorName,
           notes: draftNote.trim(),
@@ -589,22 +640,59 @@ export function DailyLogChat({
         {(step === "pick-job" || step === "date" || step === "note" || step === "questions") && (
           <div className="border-t border-border p-4 space-y-2.5 bg-muted/10 w-full min-w-0 shrink-0">
             {/* Tap-to-answer chips */}
-            {step === "pick-job" && jobOptions.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none min-w-0">
-                <span className="text-[10px] font-mono text-muted-foreground shrink-0 flex items-center gap-1">
-                  <Building2 className="size-3" /> Quick pick:
-                </span>
-                {jobOptions.slice(0, 4).map((j) => (
-                  <button
-                    key={`${j.kind}-${j.id}`}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => submitProperty(j.label)}
-                    className="shrink-0 rounded-full border border-border bg-card px-2.5 py-1 text-xs transition hover:border-primary/40 hover:text-primary disabled:opacity-50 flex items-center gap-1"
+            {step === "pick-job" && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground">
+                  <Building2 className="size-3" />
+                  Select a property or job
+                </div>
+                <Popover modal open={jobPickerOpen} onOpenChange={setJobPickerOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 text-left text-sm transition hover:border-primary/40 focus:border-primary/50 focus:outline-none disabled:opacity-50"
+                    >
+                      <Building2 className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="flex-1 truncate text-muted-foreground">
+                        {jobOptions.length > 0
+                          ? `Search ${jobOptions.length} properties and jobs…`
+                          : "Search properties and jobs…"}
+                      </span>
+                      <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground/60" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    sideOffset={6}
+                    className="z-[80] w-[var(--radix-popover-trigger-width)] p-0"
                   >
-                    <span className="max-w-[140px] truncate">{j.label}</span>
-                  </button>
-                ))}
+                    <Command>
+                      <CommandInput placeholder="Search address or job name…" />
+                      <CommandList className="max-h-[240px]">
+                        <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
+                          No matching job. Type a new address below.
+                        </CommandEmpty>
+                        <CommandGroup heading={jobOptions.length ? `${jobOptions.length} saved` : undefined}>
+                          {jobOptions.map((j) => (
+                            <CommandItem
+                              key={`${j.kind}-${j.id}`}
+                              value={`${j.label} ${j.kind} ${j.id}`}
+                              disabled={busy}
+                              onSelect={() => chooseJob(j)}
+                              className="text-sm"
+                            >
+                              <span className="min-w-0 flex-1 truncate font-medium">{j.label}</span>
+                              <span className="shrink-0 text-[9px] font-mono uppercase tracking-wider text-muted-foreground">
+                                {j.kind}
+                              </span>
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
               </div>
             )}
 
@@ -749,7 +837,7 @@ export function DailyLogChat({
                 }}
                 placeholder={
                   step === "pick-job"
-                    ? "Type property address or job name (or tap a chip above)..."
+                    ? "Or type a new property address…"
                     : step === "date"
                       ? "Type date (e.g. Today, Yesterday) or pick date above..."
                       : step === "note"

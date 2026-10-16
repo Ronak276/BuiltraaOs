@@ -32,7 +32,7 @@ import {
   addDays, cascadeFrom, daysBetween, fmtDate, todayISO, parseISO, toISO,
 } from "@/lib/schedule-graph";
 import {
-  DEFAULT_FILTERS, TASK_TYPE_META, TASK_TYPES,
+  DEFAULT_FILTERS, isScheduleTaskComplete, TASK_TYPE_META, TASK_TYPES,
   type ScheduleTask, type TaskLink, type ScheduleCategory, type ScheduleFilters, type TaskType,
 } from "@/lib/schedule-types";
 import { type ProjectModelContext } from "@/lib/schedule-validation";
@@ -277,6 +277,13 @@ function SchedulePage() {
   const patchTask = async (id: string, patch: Partial<ScheduleTask>) => {
     const dbPatch: any = { ...patch };
 
+    // Preserve done state when editing another field, such as assigning a vendor.
+    const currentTask = tasks.find((task) => task.id === id);
+    if (!("status" in patch) && isScheduleTaskComplete(currentTask)) {
+      dbPatch.status = "Completed";
+      dbPatch.percent_complete = 100;
+    }
+
     // Map vendor_id / assignee to native database columns assignee_member_id & assignee_kind
     if ("vendor_id" in patch) {
       dbPatch.assignee_member_id = patch.vendor_id || null;
@@ -382,8 +389,8 @@ function SchedulePage() {
         const fullTaskText = `${t.name} ${t.cost_code ?? ""} ${t.assignee ?? ""} ${t.phase ?? ""} ${t.task_type ?? ""} ${t.description ?? ""} ${catName}`.toLowerCase();
         if (!searchWords.every((w) => fullTaskText.includes(w))) return false;
       }
-      if (filters.status === "incomplete" && t.status === "Completed") return false;
-      if (filters.status === "complete" && t.status !== "Completed") return false;
+      if (filters.status === "incomplete" && isScheduleTaskComplete(t)) return false;
+      if (filters.status === "complete" && !isScheduleTaskComplete(t)) return false;
       if (filters.assignment === "unassigned" && (t.assignee || t.vendor_id || t.assignee_member_id)) return false;
       if (filters.type !== "all" && t.task_type !== filters.type) return false;
       if (filters.categoryId !== "all" && (t.category_id ?? "__none") !== filters.categoryId) return false;

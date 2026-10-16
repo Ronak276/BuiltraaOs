@@ -139,9 +139,17 @@ function SectionHeader({ title, right }: { title: string; right?: React.ReactNod
   );
 }
 
-function ProjectDailyLogs({ projectId, projectName }: { projectId: string; projectName: string }) {
+function ProjectDailyLogs({
+  projectId,
+  dealId,
+  projectName,
+}: {
+  projectId: string;
+  dealId?: string | null;
+  projectName: string;
+}) {
   const [open, setOpen] = useState(false);
-  const { data: logs = [], isLoading } = useDailyLogs({ projectId, limit: 10 });
+  const { data: logs = [], isLoading } = useDailyLogs({ projectId, dealId: dealId ?? undefined, limit: 10 });
 
   return (
     <section className="bg-card border border-border p-6">
@@ -202,20 +210,52 @@ function ProjectDetail() {
 
   const { data: subdivisionRollup } = useSubdivisionRollup(projectId);
 
-  // Linked schedule (via schedules.project_id)
+  // Linked schedule (via schedules.project_id, fallback to deal_id or estimate_id)
+  const dealId = project?.deal_id ?? project?.source_deal_id ?? null;
+  const effectiveEstimateId = project?.estimate_id ?? null;
+
   const { data: schedule } = useQuery({
-    queryKey: ["project", projectId, "schedule"],
+    queryKey: ["project", projectId, "schedule", dealId, effectiveEstimateId],
     enabled: !!project,
     queryFn: async () => {
-      const { data, error } = await supabase
+      // 1. Direct match on project_id
+      const { data: directSched } = await supabase
         .from("schedules")
         .select("id, title, start_date, created_at")
         .eq("project_id", projectId)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (error) throw error;
-      return data;
+
+      if (directSched) return directSched;
+
+      // 2. Fallback to deal_id if project originated from a deal
+      if (dealId) {
+        const { data: dealSched } = await supabase
+          .from("schedules")
+          .select("id, title, start_date, created_at")
+          .eq("deal_id", dealId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (dealSched) return dealSched;
+      }
+
+      // 3. Fallback to estimate_id
+      if (effectiveEstimateId) {
+        const { data: estSched } = await supabase
+          .from("schedules")
+          .select("id, title, start_date, created_at")
+          .eq("estimate_id", effectiveEstimateId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (estSched) return estSched;
+      }
+
+      return null;
     },
   });
 
@@ -235,7 +275,6 @@ function ProjectDetail() {
 
   // Linked estimate
   // Linked deal (deal_id preferred, fallback source_deal_id)
-  const dealId = project?.deal_id ?? project?.source_deal_id ?? null;
   const { data: linkedDeal } = useQuery({
     queryKey: ["project", projectId, "deal", dealId],
     enabled: !!dealId,
@@ -287,15 +326,15 @@ function ProjectDetail() {
   });
 
   // Fetch estimate items to calculate live baseline build cost
-  const effectiveEstimateId = project?.estimate_id ?? linkedEstimate?.id ?? null;
+  const liveEstimateId = project?.estimate_id ?? linkedEstimate?.id ?? null;
   const { data: estimateItems = [] } = useQuery({
-    queryKey: ["project_estimate_items", effectiveEstimateId],
-    enabled: !!effectiveEstimateId,
+    queryKey: ["project_estimate_items", liveEstimateId],
+    enabled: !!liveEstimateId,
     queryFn: async () => {
       const { data } = await supabase
         .from("estimate_items")
         .select("quantity, unit_cost, markup_pct")
-        .eq("estimate_id", effectiveEstimateId!);
+        .eq("estimate_id", liveEstimateId!);
       return (data ?? []) as Array<{ quantity: number; unit_cost: number; markup_pct: number | null }>;
     },
   });
@@ -331,6 +370,9 @@ function ProjectDetail() {
       .filter((it: any) => !it.is_excluded)
       .reduce((acc: number, it: any) => acc + (Number(it.amount) || 0), 0);
   }, [costItems]);
+
+  // BuildSheet mutations invalidate the shared project_cost_items key prefix,
+  // keeping this finance summary in sync with newly added or edited bills.
 
   // Documents (unified files from projects/<projectId>/ AND deal_documents / deal vault)
   const { data: docs = [], refetch: refetchDocs } = useQuery({
@@ -583,6 +625,8 @@ function ProjectDetail() {
           qc={qc}
           deal={linkedDeal ?? null}
           estimate={linkedEstimate ?? null}
+          schedule={schedule}
+          tasks={scheduleTasks}
           phases={phases}
         />
         {schedule ? (
@@ -612,7 +656,7 @@ function ProjectDetail() {
         <SectionE schedule={schedule} tasks={scheduleTasks} />
         <SectionF project={project} qc={qc} />
         <ComingSoon title="Section G — Risk & Issues" />
-        <ProjectDailyLogs projectId={project.id} projectName={project.name || "this project"} />
+        <ProjectDailyLogs projectId={project.id} dealId={dealId} projectName={project.name || "this project"} />
         <SectionI
           project={project}
           dealId={dealId}
@@ -636,6 +680,8 @@ function SectionA({
   qc,
   deal,
   estimate,
+  schedule,
+  tasks = [],
   phases = DEFAULT_PHASES,
 }: {
   project: ProjectRow;
@@ -650,6 +696,8 @@ function SectionA({
     feasibility_data?: unknown;
   } | null;
   estimate?: any;
+  schedule?: { id?: string; title?: string | null; start_date?: string | null; target_end_date?: string | null; created_at?: string } | null;
+  tasks?: ScheduleTask[];
   phases?: string[];
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -699,6 +747,45 @@ function SectionA({
     project.contract_value ??
     (typeof deal?.arv_estimate === "number" ? deal.arv_estimate : null);
 
+  // Compute effective start and target completion dates from schedule and schedule tasks
+  const scheduleTaskStartDates = tasks
+    .map((t) => t.start_date)
+    .filter((d): d is string => !!d && !isNaN(new Date(d).getTime()))
+    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+
+  const scheduleTaskEndDates = tasks
+    .map((t) => t.end_date || t.start_date)
+    .filter((d): d is string => !!d && !isNaN(new Date(d).getTime()))
+    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+
+  const effectiveStartDate =
+    project.start_date ||
+    schedule?.start_date ||
+    scheduleTaskStartDates[0] ||
+    null;
+
+  const effectiveTargetCompletion =
+    project.target_completion ||
+    (schedule as any)?.target_end_date ||
+    scheduleTaskEndDates[scheduleTaskEndDates.length - 1] ||
+    null;
+
+  // Auto-sync missing dates to project record if schedule provides them
+  useEffect(() => {
+    const patch: Partial<ProjectRow> = {};
+    if (!project.start_date && effectiveStartDate) {
+      patch.start_date = effectiveStartDate;
+    }
+    if (!project.target_completion && effectiveTargetCompletion) {
+      patch.target_completion = effectiveTargetCompletion;
+    }
+    if (Object.keys(patch).length > 0) {
+      void supabase.from("projects").update(patch as never).eq("id", project.id).then(() => {
+        qc.invalidateQueries({ queryKey: ["project", project.id] });
+      });
+    }
+  }, [project.id, project.start_date, project.target_completion, effectiveStartDate, effectiveTargetCompletion, qc]);
+
   const update = async (patch: Partial<ProjectRow>) => {
     const { error } = await supabase.from("projects").update(patch as never).eq("id", project.id);
     if (error) return toast.error(error.message);
@@ -707,6 +794,7 @@ function SectionA({
     if (deal?.id && patch.current_phase) {
       const phaseToLifecycle: Record<string, string> = {
         "Pre-Construction": "preconstruction",
+        "Under Construction": "construction",
         "Horizontal": "construction",
         "Vertical": "construction",
         "Closeout": "disposition",
@@ -823,7 +911,7 @@ function SectionA({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {phases.map((p) => (
+                  {[...new Set([...phases, "Under Construction"])].map((p) => (
                     <SelectItem key={p} value={p}>{p}</SelectItem>
                   ))}
                 </SelectContent>
@@ -865,8 +953,14 @@ function SectionA({
               value={`${effectiveBeds ?? "—"} / ${effectiveBaths ?? "—"}`}
             />
             <Stat label="Contract (ARV)" value={<span className="font-mono text-emerald-400 font-semibold">{money(effectiveContract)}</span>} />
-            <Stat label="Start" value={fmtDate(project.start_date)} />
-            <Stat label="Target Complete" value={fmtDate(project.target_completion)} />
+            <Stat
+              label="Start"
+              value={effectiveStartDate ? fmtDate(effectiveStartDate) : "—"}
+            />
+            <Stat
+              label="Target Complete"
+              value={effectiveTargetCompletion ? fmtDate(effectiveTargetCompletion) : "—"}
+            />
           </div>
         </div>
       </div>

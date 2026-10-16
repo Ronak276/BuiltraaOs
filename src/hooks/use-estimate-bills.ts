@@ -52,29 +52,109 @@ function extractVendorFromDocName(name: string): string {
 }
 
 /**
- * Opens a bill or source invoice document safely via signed URL or public URL.
+ * Opens a bill or source invoice document safely via signed URL, public URL, or multi-bucket lookup.
  */
 export async function openBillDocument(doc: {
   storage_path?: string | null;
   document_url?: string | null;
   document_name?: string | null;
+  dealId?: string | null;
 }) {
-  if (doc.document_url) {
+  // 1. Direct Web URLs
+  if (doc.document_url && (doc.document_url.startsWith("http://") || doc.document_url.startsWith("https://"))) {
     window.open(doc.document_url, "_blank", "noopener,noreferrer");
     return;
   }
-  if (doc.storage_path) {
+
+  const docName = doc.document_name || "Invoice";
+  const cleanBaseName = docName.split("/").pop() || docName;
+
+  // 2. Bundled Sample Documents fallback
+  const sampleFiles = [
+    "ALTA_Settlement_Statement_Sample.jpg",
+    "Apex_Lumber_Invoice_Sample.jpg",
+    "Builders_Risk_Insurance_Binder_Sample.jpg",
+    "Tri_Valley_Multi_Trade_Invoice_Low_Confidence_Sample.jpg",
+    "ALTA_Settlement_Statement_Closing_Disclosure_3312_Lake_Washington.pdf",
+    "ClosingStatementBuyer_7-26-2023.pdf",
+    "INVOICE_APEX_BUILDERS_CONTRACTOR_DRAW_AIA_G702.pdf",
+    "INVOICE_SIGNATUREOCI_VOYAGER3312_INTERIORPAINT.pdf",
+    "Sample_Architectural_Plan_Set.pdf",
+    "Sample_Builders_Risk_Policy.pdf",
+    "Sample_County_Property_Tax_Bill.pdf",
+    "Sample_Electric_Utility_Invoice.pdf",
+    "test-sample-w9.pdf",
+    "test-sample-valid-coi.pdf",
+    "test-sample-valid-license.pdf",
+  ];
+
+  if (sampleFiles.some((s) => s.toLowerCase() === cleanBaseName.toLowerCase())) {
+    window.open(`/sample-documents/${cleanBaseName}`, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  // 3. Try to resolve path from deal_documents if missing or invalid
+  let rawPath = doc.storage_path;
+  if (!rawPath && docName) {
     try {
-      const { data, error } = await supabase.storage
-        .from("deal-files")
-        .createSignedUrl(doc.storage_path, 3600);
-      if (!error && data?.signedUrl) {
-        window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+      const { data } = await supabase
+        .from("deal_documents")
+        .select("storage_path, url")
+        .or(`name.ilike.%${cleanBaseName}%,storage_path.ilike.%${cleanBaseName}%`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (data?.url) {
+        window.open(data.url, "_blank", "noopener,noreferrer");
         return;
       }
-    } catch {/* noop */}
+      if (data?.storage_path) {
+        rawPath = data.storage_path;
+      }
+    } catch {}
   }
-  toast.error(`Could not open document "${doc.document_name || "Invoice"}"`);
+
+  if (rawPath) {
+    const bucketsToTry = ["deal-files", "estimate-files", "company-assets", "billing-files"];
+    const cleanPath = rawPath.replace(/^(deal-files|estimate-files|company-assets|billing-files)\//, "");
+
+    for (const bucket of bucketsToTry) {
+      try {
+        const { data, error } = await supabase.storage
+          .from(bucket)
+          .createSignedUrl(cleanPath, 3600);
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
+
+        // Try getting public url
+        const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(cleanPath);
+        if (pubData?.publicUrl) {
+          // verify if accessible or use as fallback
+          try {
+            const check = await fetch(pubData.publicUrl, { method: "HEAD" });
+            if (check.ok) {
+              window.open(pubData.publicUrl, "_blank", "noopener,noreferrer");
+              return;
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+  }
+
+  // 4. Final check if static file exists in public/
+  try {
+    const pubCheck = await fetch(`/${cleanBaseName}`, { method: "HEAD" });
+    if (pubCheck.ok) {
+      window.open(`/${cleanBaseName}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+  } catch {}
+
+  toast.error(`Could not open document "${docName}"`);
 }
 
 export function useEstimateBills(estimateId: string, dealId?: string | null) {
@@ -132,9 +212,38 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
         }
       } catch {/* noop */}
 
+      // Load dismissed bill IDs (so removed synth bills and deleted bills do not resurface)
+      const dismissedBillIds = new Set<string>();
+      try {
+        const rawDismissed = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills-dismissed:${estimateId}`) : null;
+        if (rawDismissed) {
+          const list: string[] = JSON.parse(rawDismissed);
+          for (const did of list) dismissedBillIds.add(did);
+        }
+        const { data: dData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills_dismissed:${estimateId}`)
+          .maybeSingle();
+        if (dData?.value) {
+          const parsed = typeof dData.value === "string" ? JSON.parse(dData.value) : dData.value;
+          if (Array.isArray(parsed)) {
+            for (const did of parsed) dismissedBillIds.add(did);
+          }
+        }
+      } catch {}
+
       const byId = new Map<string, EstimateBill>();
-      for (const b of localBills) byId.set(b.id, b);
-      for (const b of remoteBills) byId.set(b.id, { ...byId.get(b.id), ...b });
+      for (const b of localBills) {
+        if (!dismissedBillIds.has(b.id) && !dismissedBillIds.has(b.document_name || "")) {
+          byId.set(b.id, b);
+        }
+      }
+      for (const b of remoteBills) {
+        if (!dismissedBillIds.has(b.id) && !dismissedBillIds.has(b.document_name || "")) {
+          byId.set(b.id, { ...byId.get(b.id), ...b });
+        }
+      }
 
       // Automatically surface Foreman and Document Vault categorized bills from deal.documents
       if (dealId) {
@@ -174,6 +283,18 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
                 const folder = doc.folder || "";
                 const cat = doc.category || "";
                 const path = doc.storage_path || "";
+                const synthBillId = `deal-doc-${doc.id || path || name}`;
+
+                // Check if user previously deleted / dismissed this bill
+                if (
+                  dismissedBillIds.has(synthBillId) ||
+                  dismissedBillIds.has(doc.id) ||
+                  dismissedBillIds.has(name) ||
+                  (path && dismissedBillIds.has(path))
+                ) {
+                  continue;
+                }
+
                 const isBillFolder = /bill|invoice|receipt/i.test(folder);
                 const isBillCat = /estimate|invoice|bill/i.test(cat);
                 const isForeman = /foreman/i.test(folder) || /foreman/i.test(name);
@@ -411,12 +532,35 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       return true;
     },
 
-    async remove(id: string) {
+    async remove(id: string, docNameOrPath?: string | null) {
+      // 1. Record ID and doc identifier in dismissed set so it never auto-resurfaces
+      try {
+        const rawDismissed = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills-dismissed:${estimateId}`) : null;
+        const dismissedList: string[] = rawDismissed ? JSON.parse(rawDismissed) : [];
+        if (!dismissedList.includes(id)) dismissedList.push(id);
+        if (docNameOrPath && !dismissedList.includes(docNameOrPath)) dismissedList.push(docNameOrPath);
+        if (typeof window !== "undefined") {
+          localStorage.setItem(`estimate-bills-dismissed:${estimateId}`, JSON.stringify(dismissedList));
+        }
+
+        // Persist dismissed list to database
+        await fetch("/api/vendor-save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "save_estimate_bills_dismissed",
+            estimateId,
+            dismissed: dismissedList,
+          }),
+        }).catch(() => {});
+      } catch {}
+
+      // 2. Remove from local list & app_settings
       try {
         const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
         if (raw) {
           const list: EstimateBill[] = JSON.parse(raw);
-          const filtered = list.filter((b) => b.id !== id);
+          const filtered = list.filter((b) => b.id !== id && (docNameOrPath ? b.document_name !== docNameOrPath && b.storage_path !== docNameOrPath : true));
           if (typeof window !== "undefined") {
             localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(filtered));
           }
@@ -424,6 +568,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         }
       } catch {/* noop */}
 
+      // 3. Delete from Supabase table if recorded
       try {
         await supabase.from("estimate_item_bills").delete().eq("id", id);
       } catch {}

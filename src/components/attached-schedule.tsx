@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { CalendarDays, Hammer, Truck, ClipboardCheck, Star, ArrowRight, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
+import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 type Task = {
   id: string;
@@ -14,6 +15,7 @@ type Task = {
   start_date: string;
   end_date: string;
   status: string;
+  percent_complete: number | null;
 };
 
 const TYPE_META = {
@@ -60,7 +62,7 @@ export function AttachedSchedule({
     enabled: !!schedule,
     queryFn: async () => {
       const { data, error } = await supabase
-        .from("schedule_tasks").select("id, phase, name, task_type, start_date, end_date, status")
+        .from("schedule_tasks").select("id, phase, name, task_type, start_date, end_date, status, percent_complete")
         .eq("schedule_id", schedule!.id).order("start_date");
       if (error) throw error;
       return (data ?? []) as Task[];
@@ -72,15 +74,15 @@ export function AttachedSchedule({
   for (const t of tasks) {
     const cur = phases.get(t.phase) ?? { total: 0, done: 0 };
     cur.total += 1;
-    if (t.status === "Completed") cur.done += 1;
+    if (isScheduleTaskComplete(t)) cur.done += 1;
     phases.set(t.phase, cur);
   }
 
   const upcoming = tasks
-    .filter((t) => t.status !== "Completed")
+    .filter((t) => !isScheduleTaskComplete(t))
     .slice(0, 5);
 
-  const completed = tasks.filter((t) => t.status === "Completed").length;
+  const completed = tasks.filter(isScheduleTaskComplete).length;
   const overallPct = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
 
   return (

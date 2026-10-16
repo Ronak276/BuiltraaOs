@@ -11,6 +11,7 @@ import { deleteScheduleCascade } from "@/lib/delete-records";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
 import { AttachScheduleProjectDialog } from "@/components/attach-schedule-project-dialog";
+import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 
 export const Route = createFileRoute("/_authenticated/schedules/")({
@@ -117,14 +118,14 @@ function SchedulesIndex() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("schedule_tasks")
-        .select("schedule_id, status")
+        .select("schedule_id, status, percent_complete")
         .in("schedule_id", ids);
       if (error) throw error;
       const map: Record<string, { total: number; done: number }> = {};
       for (const t of data ?? []) {
         const row = (map[t.schedule_id] ??= { total: 0, done: 0 });
         row.total += 1;
-        if (t.status === "Completed") row.done += 1;
+        if (isScheduleTaskComplete(t)) row.done += 1;
       }
       return map;
     },

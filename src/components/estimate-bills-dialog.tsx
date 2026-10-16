@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { VendorPicker } from "@/components/vendor-picker";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
-import { useBillActions, type EstimateBill } from "@/hooks/use-estimate-bills";
+import { useBillActions, openBillDocument, type EstimateBill } from "@/hooks/use-estimate-bills";
 import { money } from "@/lib/estimate-costing";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
@@ -69,7 +69,7 @@ export function EstimateBillsDialog({
   categoryName?: string | null;
 }) {
   const [open, setOpen] = useState(false);
-  const { create, remove, update } = useBillActions(estimateId);
+  const { create, remove, update } = useBillActions(estimateId, dealId);
   const { data: vendors = [] } = useCompanyVendors();
 
   const [vendorId, setVendorId] = useState<string | null>(null);
@@ -166,24 +166,14 @@ export function EstimateBillsDialog({
     },
   });
 
-  // Open document in new tab using signed URL
+  // Open document in new tab using openBillDocument
   const openDoc = async (doc: { storage_path?: string | null; url?: string | null; name: string }) => {
-    if (doc.url) {
-      window.open(doc.url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    if (doc.storage_path) {
-      try {
-        const { data, error } = await supabase.storage
-          .from("deal-files")
-          .createSignedUrl(doc.storage_path, 3600);
-        if (!error && data?.signedUrl) {
-          window.open(data.signedUrl, "_blank", "noopener,noreferrer");
-          return;
-        }
-      } catch {/* noop */}
-    }
-    toast.error(`Could not open document "${doc.name}"`);
+    await openBillDocument({
+      storage_path: doc.storage_path,
+      document_url: doc.url,
+      document_name: doc.name,
+      dealId,
+    });
   };
 
   // Attach a categorized document from the list
@@ -478,7 +468,7 @@ export function EstimateBillsDialog({
                     <button
                       type="button"
                       aria-label="Delete bill"
-                      onClick={() => void remove(b.id)}
+                      onClick={() => void remove(b.id, b.document_name || b.storage_path)}
                       className="shrink-0 text-muted-foreground/60 hover:text-destructive transition cursor-pointer"
                     >
                       <Trash2 className="size-3.5" />
