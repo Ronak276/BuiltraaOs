@@ -23,6 +23,9 @@ export interface VendorDocExtractRequest {
 
 export interface VendorDocExtractResponse {
   success: boolean;
+  isAcceptable?: boolean;
+  documentTypeMatches?: boolean;
+  rejectionReason?: string | null;
   expirationDate: string | null;
   effectiveDate?: string | null;
   policyNumber?: string | null;
@@ -160,21 +163,29 @@ export const Route = createFileRoute("/api/vendor-extract-doc")({
                 ? "image/webp"
                 : "image/jpeg";
 
-          const systemPrompt = `You are a compliance document auditor specializing in construction certificates (ACORD 25 Certificate of Liability Insurance, State Contractor Licenses, and W-9s).
-Analyze the uploaded ${docType.toUpperCase()} document and extract the expiration date and credentials.
+          const systemPrompt = `You are a construction vendor compliance document reviewer. Review the supplied file as the requested document type: ${docType.toUpperCase()}.
+Decide whether it is actually the requested document, readable enough to review, and acceptable for vendor compliance. Do not trust the filename. Do not infer missing details.
 
 CRITICAL INSTRUCTIONS:
 1. For Certificate of Insurance (COI / ACORD 25):
-   - Find "POLICY EXP" or "POLICY EXPIRATION DATE" (in table columns under GENERAL LIABILITY or AUTOMOBILE LIABILITY).
-   - Format the expiration date strictly as "YYYY-MM-DD".
-   - Extract Policy Number if visible.
-   - Extract Insurer / Producer company name if visible.
+   - Accept only a readable certificate of liability insurance (ACORD 25 or equivalent) that identifies coverage and an insurer.
+   - Reject invoices, quotes, insurance cards, unrelated documents, unreadable files, or certificates whose liability coverage has expired.
+   - Find the policy expiration date and format it strictly as "YYYY-MM-DD". If no expiration date can be verified, reject it.
+   - Extract policy number and insurer name if visible.
 2. For Contractor License:
-   - Find "EXPIRATION DATE", "EXPIRES", "VALID UNTIL", or renewal date.
-   - Format date strictly as "YYYY-MM-DD".
-   - Extract License Number.
-3. Return ONLY a valid JSON object without markdown formatting:
+   - Accept only a readable official state/local contractor or trade license, or an official licensing authority verification.
+   - Reject applications, estimates, invoices, unrelated documents, unreadable files, and licenses explicitly shown as expired or inactive.
+   - Extract expiration date (YYYY-MM-DD) and license number when visible. A missing printed expiration date is not by itself grounds for rejection if the authority clearly shows active status.
+3. For W-9:
+   - Accept only a readable IRS Form W-9 (Request for Taxpayer Identification Number and Certification), not a W-4, 1099, invoice, or unrelated tax document.
+   - Reject a blank template with no taxpayer name or entity classification entered, an unreadable file, or a document that is clearly a different form.
+   - Do not reproduce or return any Social Security Number, EIN, or other tax identifier.
+4. If the requested document type does not match, set documentTypeMatches=false and isAcceptable=false. Give a short, specific, vendor-facing rejectionReason.
+5. Return ONLY a valid JSON object without markdown formatting:
 {
+  "documentTypeMatches": true or false,
+  "isAcceptable": true or false,
+  "rejectionReason": "short reason or null",
   "expirationDate": "YYYY-MM-DD" or null,
   "effectiveDate": "YYYY-MM-DD" or null,
   "policyNumber": "string or null",
@@ -218,7 +229,7 @@ CRITICAL INSTRUCTIONS:
                 },
                 body: JSON.stringify({
                   model: "claude-3-5-sonnet-20241022",
-                  max_tokens: 1024,
+                  max_tokens: 1200,
                   temperature: 0.1,
                   system: systemPrompt,
                   messages: [
@@ -228,7 +239,7 @@ CRITICAL INSTRUCTIONS:
                         contentBlock,
                         {
                           type: "text",
-                          text: `Extract compliance details from this ${fileName} (${docType}). Return ONLY JSON.`,
+                          text: `Review this uploaded file named ${fileName} as a ${docType.toUpperCase()} credential. Return the compliance decision and extracted fields as JSON only.`,
                         },
                       ],
                     },
@@ -244,16 +255,31 @@ CRITICAL INSTRUCTIONS:
                   .replace(/```/g, "")
                   .trim();
                 const parsed = JSON.parse(cleanedJson);
+                const confidence = Number.isFinite(Number(parsed.confidence))
+                  ? Math.min(1, Math.max(0, Number(parsed.confidence)))
+                  : 0;
+                const documentTypeMatches = parsed.documentTypeMatches === true;
+                const isAcceptable =
+                  parsed.isAcceptable === true && documentTypeMatches && confidence >= 0.75;
+                const rejectionReason = isAcceptable
+                  ? null
+                  : parsed.rejectionReason ||
+                    (confidence < 0.75
+                      ? "Claude could not verify this document with enough confidence. Upload a clearer copy."
+                      : "This document does not meet the requirements for this document type.");
 
                 return Response.json({
                   success: true,
+                  documentTypeMatches,
+                  isAcceptable,
+                  rejectionReason,
                   expirationDate: parsed.expirationDate || null,
                   effectiveDate: parsed.effectiveDate || null,
                   policyNumber: parsed.policyNumber || null,
                   licenseNumber: parsed.licenseNumber || null,
                   insurerName: parsed.insurerName || null,
                   vendorName: parsed.vendorName || null,
-                  confidence: parsed.confidence || 0.95,
+                  confidence,
                   extractedFrom: "claude-sonnet",
                 } satisfies VendorDocExtractResponse);
               } else {

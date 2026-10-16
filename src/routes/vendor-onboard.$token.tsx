@@ -119,6 +119,7 @@ function VendorOnboardingPage() {
   const [accountCreated, setAccountCreated] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+  const [uploadErrors, setUploadErrors] = useState<Partial<Record<"w9" | "coi" | "license", string>>>({});
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
   // Live vendor assignments (queries database + synchronized task scopes)
@@ -503,7 +504,7 @@ function VendorOnboardingPage() {
     }
   };
 
-  // Handle generic file upload to storage or resilient data URI
+  // Ask Claude to validate the document before storing or accepting it.
   const handleUploadFile = async (
     file: File,
     docType: "w9" | "coi" | "license",
@@ -512,102 +513,72 @@ function VendorOnboardingPage() {
     if (!formData.vendor_id && !recordData?.vendor_id) return;
     const vendorId = formData.vendor_id || recordData!.vendor_id;
     setUploadingDocType(docType);
+    setUploadErrors((prev) => ({ ...prev, [docType]: undefined }));
+    let passedClaudeReview = false;
 
     try {
-      let fileUrl = "";
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      let path = `vendors/${vendorId}/${docType}-${Date.now()}-${safeName}`;
-
-      try {
-        const uploadData = new FormData();
-        uploadData.append("file", file);
-        uploadData.append("vendorId", vendorId);
-        uploadData.append("docType", docType);
-
-        const upRes = await fetch("/api/vendor-upload", {
-          method: "POST",
-          body: uploadData,
-        });
-
-        if (upRes.ok) {
-          const upJson = await upRes.json();
-          if (upJson.fileUrl) {
-            fileUrl = upJson.fileUrl;
-            path = upJson.storagePath || path;
-          }
-        }
-      } catch (uploadApiErr) {
-        console.warn("Server upload fallback:", uploadApiErr);
+      const extensionMimeTypes: Record<string, string> = {
+        pdf: "application/pdf",
+        jpg: "image/jpeg",
+        jpeg: "image/jpeg",
+        png: "image/png",
+        webp: "image/webp",
+      };
+      const supportedMimeTypes = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+      const extensionMime = extensionMimeTypes[file.name.split(".").pop()?.toLowerCase() ?? ""];
+      const detectedMime = supportedMimeTypes.includes(file.type) ? file.type : extensionMime;
+      if (!detectedMime || !supportedMimeTypes.includes(detectedMime)) {
+        throw new Error("Upload a PDF, JPG, PNG, or WEBP document so Claude can review it.");
       }
 
-      // Fallback base64 / blob URL for resilient direct preview
-      let base64String = "";
-      if (!fileUrl) {
-        fileUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (e) => {
-            const res = (e.target?.result as string) || "";
-            base64String = res.includes(",") ? res.split(",")[1] : res;
-            resolve(res || URL.createObjectURL(file));
-          };
-          reader.readAsDataURL(file);
-        });
-      } else {
-        try {
-          base64String = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-              const res = (e.target?.result as string) || "";
-              resolve(res.includes(",") ? res.split(",")[1] : res);
-            };
-            reader.readAsDataURL(file);
-          });
-        } catch {}
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("Could not read this file. Please try another copy."));
+        reader.readAsDataURL(file);
+      });
+      const base64String = dataUrl.slice(dataUrl.indexOf(",") + 1);
+
+      const extRes = await fetch("/api/vendor-extract-doc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: file.name,
+          docType,
+          base64Data: base64String,
+          mimeType: detectedMime,
+        }),
+      });
+      const extData = await extRes.json();
+      if (!extRes.ok) throw new Error(extData.error || "Claude could not review this document.");
+      if (extData.extractedFrom !== "claude-sonnet") {
+        throw new Error("Claude could not verify this file. It was not accepted or saved; please try a clearer PDF or image.");
       }
-
-      // AI Document Date Extraction for compliance documents
-      let detectedExpirationDate = expirationDate || null;
-      let detectedPolicyNumber: string | null = null;
-      let detectedLicenseNumber: string | null = null;
-
-      if (docType === "coi" || docType === "license") {
-        try {
-          const extRes = await fetch("/api/vendor-extract-doc", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              fileName: file.name,
-              docType,
-              fileUrl: fileUrl.startsWith("http") ? fileUrl : undefined,
-              base64Data: base64String || undefined,
-              mimeType: file.type,
-            }),
-          });
-
-          if (extRes.ok) {
-            const extData = await extRes.json();
-            if (extData.success && extData.expirationDate) {
-              detectedExpirationDate = extData.expirationDate;
-              detectedPolicyNumber = extData.policyNumber || null;
-              detectedLicenseNumber = extData.licenseNumber || null;
-              const expStatus = getExpiryStatus(extData.expirationDate);
-              if (expStatus.isExpired) {
-                toast.error(
-                  `⚠️ Document expired on ${extData.expirationDate}. Verification requires a valid renewal.`,
-                );
-              } else {
-                toast.info(`✨ Auto-detected expiration date: ${extData.expirationDate}`);
-              }
-            } else {
-              toast.warning(
-                `Could not auto-detect expiration date from ${file.name}. Please enter it below.`,
-              );
-            }
-          }
-        } catch (aiErr) {
-          console.warn("[handleUploadFile] AI date extraction notice:", aiErr);
+      if (!extData.documentTypeMatches || !extData.isAcceptable) {
+        throw new Error(extData.rejectionReason || `This file is not an acceptable ${docType.toUpperCase()} document. Upload the correct, readable document.`);
+      }
+      const detectedExpirationDate = extData.expirationDate || expirationDate || null;
+      if ((docType === "coi" || docType === "license") && detectedExpirationDate) {
+        const expStatus = getExpiryStatus(detectedExpirationDate);
+        if (expStatus.isExpired) {
+          throw new Error(`This document expired on ${detectedExpirationDate}. Upload a current ${docType === "coi" ? "certificate of insurance" : "contractor license"}.`);
         }
       }
+      passedClaudeReview = true;
+
+      // Upload only after Claude confirms the document is acceptable.
+      const uploadData = new FormData();
+      uploadData.append("file", file);
+      uploadData.append("vendorId", vendorId);
+      uploadData.append("docType", docType);
+      const upRes = await fetch("/api/vendor-upload", { method: "POST", body: uploadData });
+      const upJson = await upRes.json();
+      if (!upRes.ok || !upJson.fileUrl) {
+        throw new Error(upJson.error || "The document passed review but could not be saved. Please try again.");
+      }
+      const fileUrl = upJson.fileUrl as string;
+      const path = (upJson.storagePath as string) || "";
+      const detectedLicenseNumber: string | null = extData.licenseNumber || null;
 
       const docExpiry = getExpiryStatus(detectedExpirationDate);
       const newDoc: VendorDocumentItem = {
@@ -652,9 +623,11 @@ function VendorOnboardingPage() {
         return patch;
       });
 
-      toast.success(`Uploaded ${file.name} as vendor-supplied credential`);
+      toast.success(`Uploaded ${file.name} as a verified vendor credential`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to upload document");
+      const message = err instanceof Error ? err.message : "Failed to verify document";
+      if (!passedClaudeReview) setUploadErrors((prev) => ({ ...prev, [docType]: message }));
+      toast.error(`${passedClaudeReview ? "Upload failed" : "Document not accepted"}: ${message}`);
     } finally {
       setUploadingDocType(null);
     }
@@ -1554,6 +1527,11 @@ function VendorOnboardingPage() {
                     <p className="text-xs text-muted-foreground leading-relaxed">
                       Signed IRS W-9 form for tax classification and 1099 reporting.
                     </p>
+                    {uploadErrors.w9 && (
+                      <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-[11px] text-destructive">
+                        Not accepted: {uploadErrors.w9}
+                      </p>
+                    )}
                     {formData.w9_name && (
                       <div className="p-2 rounded bg-card border border-border text-xs truncate font-mono text-muted-foreground flex items-center justify-between">
                         <span className="truncate">{formData.w9_name}</span>
@@ -1568,12 +1546,13 @@ function VendorOnboardingPage() {
                     <input
                       ref={w9InputRef}
                       type="file"
-                      accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
                       className="hidden"
                       onChange={(e) => {
                         if (e.target.files?.[0]) {
                           void handleUploadFile(e.target.files[0], "w9");
                         }
+                        e.target.value = "";
                       }}
                     />
                     <Button
@@ -1631,6 +1610,11 @@ function VendorOnboardingPage() {
                     <p className="text-xs text-muted-foreground leading-relaxed">
                       General Liability certificate with verified expiration date.
                     </p>
+                    {uploadErrors.coi && (
+                      <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-[11px] text-destructive">
+                        Not accepted: {uploadErrors.coi}
+                      </p>
+                    )}
 
                     <div className="space-y-1">
                       <Label
@@ -1678,7 +1662,7 @@ function VendorOnboardingPage() {
                     <input
                       ref={coiInputRef}
                       type="file"
-                      accept=".pdf,.png,.jpg,.jpeg"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
                       className="hidden"
                       onChange={(e) => {
                         if (e.target.files?.[0]) {
@@ -1688,6 +1672,7 @@ function VendorOnboardingPage() {
                             formData.coi_expiration_date || undefined,
                           );
                         }
+                        e.target.value = "";
                       }}
                     />
                     <Button
@@ -1765,6 +1750,11 @@ function VendorOnboardingPage() {
                         <p className="text-xs text-muted-foreground leading-relaxed">
                           State trade license or official verification document.
                         </p>
+                        {uploadErrors.license && (
+                          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-[11px] text-destructive">
+                            Not accepted: {uploadErrors.license}
+                          </p>
+                        )}
 
                         <div className="space-y-1">
                           <Label
@@ -1828,7 +1818,7 @@ function VendorOnboardingPage() {
                         <input
                           ref={licenseInputRef}
                           type="file"
-                          accept=".pdf,.png,.jpg,.jpeg"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp"
                           className="hidden"
                           onChange={(e) => {
                             if (e.target.files?.[0]) {
@@ -1838,6 +1828,7 @@ function VendorOnboardingPage() {
                                 formData.license_expiration_date || undefined,
                               );
                             }
+                            e.target.value = "";
                           }}
                         />
                         <Button
