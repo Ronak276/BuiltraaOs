@@ -25,10 +25,14 @@ import {
   SlidersHorizontal,
   AlertCircle,
   CalendarDays,
-  Edit3,
   MoreHorizontal,
   Flag,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  Edit3,
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -431,6 +435,190 @@ function VendorsPanel() {
     }
   };
 
+  const downloadVendorTemplate = () => {
+    const headers = [
+      "Vendor Name",
+      "Trade / Category",
+      "Primary Contact",
+      "Phone",
+      "Email",
+      "City",
+      "State",
+      "Contractor License #",
+      "License Expiration (YYYY-MM-DD)",
+      "COI Expiration (YYYY-MM-DD)",
+      "Deposit %",
+      "Net Days",
+      "Payment Terms",
+    ];
+
+    const sampleRow1 = [
+      "Apex Framing & Lumber LLC",
+      "Framing",
+      "David Miller",
+      "(206) 555-0142",
+      "david@apexframing.com",
+      "Seattle",
+      "WA",
+      "APEXFL*891K2",
+      "2026-12-31",
+      "2026-11-15",
+      10,
+      14,
+      "Net 14",
+    ];
+
+    const sampleRow2 = [
+      "Precision Concrete Works",
+      "Concrete",
+      "Maria Garcia",
+      "(253) 555-0199",
+      "maria@precisionconcrete.com",
+      "Tacoma",
+      "WA",
+      "PRECIW*102J9",
+      "2027-04-30",
+      "2026-09-30",
+      25,
+      30,
+      "Net 30",
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
+    ws["!cols"] = [
+      { wch: 28 }, // Vendor Name
+      { wch: 18 }, // Trade
+      { wch: 18 }, // Contact
+      { wch: 16 }, // Phone
+      { wch: 26 }, // Email
+      { wch: 14 }, // City
+      { wch: 8 },  // State
+      { wch: 22 }, // License #
+      { wch: 26 }, // Lic Exp
+      { wch: 26 }, // COI Exp
+      { wch: 12 }, // Dep %
+      { wch: 12 }, // Net Days
+      { wch: 16 }, // Payment Terms
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Vendors Template");
+    XLSX.writeFile(wb, "vendor_directory_import_template.xlsx");
+    toast.success("Excel vendor template downloaded");
+  };
+
+  const handleImportExcel = async (file: File) => {
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const wb = XLSX.read(arrayBuffer, { type: "array" });
+      const firstSheetName = wb.SheetNames[0];
+      if (!firstSheetName) throw new Error("Empty spreadsheet");
+
+      const ws = wb.Sheets[firstSheetName];
+      const rows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, { defval: "" });
+
+      if (rows.length === 0) {
+        toast.error("Spreadsheet contains no rows to import");
+        return;
+      }
+
+      const normalizeKey = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+      let importedCount = 0;
+      for (const row of rows) {
+        const rowNorm: Record<string, any> = {};
+        for (const [k, v] of Object.entries(row)) {
+          rowNorm[normalizeKey(k)] = v;
+        }
+
+        const name = (
+          rowNorm["vendorname"] ||
+          rowNorm["name"] ||
+          rowNorm["companyname"] ||
+          rowNorm["vendor"] ||
+          rowNorm["company"] ||
+          ""
+        ).toString().trim();
+
+        if (!name) continue;
+
+        const category = (
+          rowNorm["tradecategory"] ||
+          rowNorm["category"] ||
+          rowNorm["trade"] ||
+          "general"
+        ).toString().trim();
+
+        const contactName = (
+          rowNorm["primarycontact"] ||
+          rowNorm["contactname"] ||
+          rowNorm["contact"] ||
+          ""
+        ).toString().trim();
+
+        const phone = (rowNorm["phone"] || rowNorm["phonenumber"] || "").toString().trim();
+        const email = (rowNorm["email"] || rowNorm["emailaddress"] || "").toString().trim();
+        const city = (rowNorm["city"] || "").toString().trim();
+        const state = (rowNorm["state"] || "").toString().trim();
+        const licenseNumber = (
+          rowNorm["contractorlicense"] ||
+          rowNorm["licensenumber"] ||
+          rowNorm["license"] ||
+          ""
+        ).toString().trim();
+
+        const licExp = (
+          rowNorm["licenseexpirationyyyymmdd"] ||
+          rowNorm["licenseexpiration"] ||
+          rowNorm["licexpiration"] ||
+          ""
+        ).toString().trim();
+
+        const coiExp = (
+          rowNorm["coiexpirationyyyymmdd"] ||
+          rowNorm["coiexpiration"] ||
+          rowNorm["insuranceexpiration"] ||
+          ""
+        ).toString().trim();
+
+        const rawDeposit = rowNorm["deposit"] || rowNorm["depositpct"] || "";
+        const depositPct = rawDeposit !== "" ? Number(rawDeposit) : null;
+
+        const rawNetDays = rowNorm["netdays"] || rowNorm["termsdays"] || "";
+        const netDays = rawNetDays !== "" ? Number(rawNetDays) : null;
+
+        const paymentTerms = (
+          rowNorm["paymentterms"] ||
+          (netDays != null ? `Net ${netDays}` : "")
+        ).toString().trim();
+
+        await create({
+          name,
+          category: category || "general",
+          contact_name: contactName || null,
+          phone: phone || null,
+          email: email || null,
+          city: city || null,
+          state: state || null,
+          license_number: licenseNumber || null,
+          license_expiration_date: licExp || null,
+          coi_expiration_date: coiExp || null,
+          deposit_pct: Number.isFinite(depositPct) ? depositPct : null,
+          net_days: Number.isFinite(netDays) ? netDays : null,
+          payment_terms: paymentTerms || (netDays != null ? `Net ${netDays}` : null),
+          is_active: true,
+        });
+
+        importedCount++;
+      }
+
+      await refetch();
+      toast.success(`Successfully imported ${importedCount} vendor(s) into directory!`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to import Excel file");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -443,7 +631,7 @@ function VendorsPanel() {
             expiry. Assigned terms flow into cash-flow.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <div className="relative">
             <Search className="size-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -453,6 +641,32 @@ function VendorsPanel() {
               className="h-10 pl-8 w-full sm:w-56"
             />
           </div>
+
+          <Button
+            variant="outline"
+            onClick={downloadVendorTemplate}
+            className="gap-1.5 min-h-[44px]"
+            title="Download an Excel template to fill in vendor information"
+          >
+            <Download className="size-4 text-emerald-600 dark:text-emerald-400" />
+            <span>Excel Template</span>
+          </Button>
+
+          <label className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-md border border-border bg-card hover:bg-muted font-medium text-sm cursor-pointer shadow-2xs transition-colors">
+            <FileSpreadsheet className="size-4 text-primary" />
+            <span>Import Excel</span>
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleImportExcel(f);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
+
           <Button onClick={addVendor} className="gap-1.5 min-h-[44px]">
             <Plus className="size-4" /> Add vendor
           </Button>

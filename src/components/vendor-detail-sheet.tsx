@@ -48,6 +48,7 @@ import {
   AlertCircle,
   X,
   Flag,
+  Upload,
 } from "lucide-react";
 import {
   getExpiryStatus,
@@ -135,6 +136,69 @@ export function VendorDetailSheet({
 
   // Action states
   const [isSendingInvite, setIsSendingInvite] = useState(false);
+  const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+
+  const handleUploadComplianceDoc = async (docType: "w9" | "coi" | "license" | "other", file: File) => {
+    if (!vendor) return;
+    setUploadingDocType(docType);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("vendorId", vendor.id);
+      formData.append("docType", docType);
+
+      let fileUrl = "";
+      let storagePath = "";
+
+      const res = await fetch("/api/vendor-upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        fileUrl = json.fileUrl;
+        storagePath = json.storagePath;
+      } else {
+        fileUrl = URL.createObjectURL(file);
+      }
+
+      const newDoc: VendorDocumentItem = {
+        id: `vdoc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        name: file.name,
+        doc_type: docType,
+        file_url: fileUrl,
+        storage_path: storagePath || undefined,
+        uploaded_at: new Date().toISOString(),
+        is_vendor_supplied: false,
+        status: "valid",
+      };
+
+      const existingDocs = (vendor.documents || []).filter((d) => d.doc_type !== docType);
+      const updatedDocs = [...existingDocs, newDoc];
+
+      const patch: Partial<CompanyVendor> = {
+        documents: updatedDocs,
+      };
+
+      if (docType === "w9") {
+        patch.w9_url = fileUrl;
+      } else if (docType === "coi") {
+        patch.coi_url = fileUrl;
+      } else if (docType === "license") {
+        patch.license_url = fileUrl;
+      }
+
+      await update(vendor.id, patch);
+      toast.success(`Uploaded ${file.name} for ${vendor.name}`);
+      refetchVendors();
+      onVendorUpdated?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to upload document");
+    } finally {
+      setUploadingDocType(null);
+    }
+  };
 
   // Sync state when vendor changes
   useEffect(() => {
@@ -1241,27 +1305,38 @@ export function VendorDetailSheet({
                         </div>
                       </div>
 
-                      {vendor.w9_url ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleOpenDoc({ url: vendor.w9_url, name: "W-9 Form" })}
-                          className="h-8 text-xs gap-1.5 shrink-0"
-                        >
-                          <Eye className="size-3.5 text-primary" />
-                          <span>View W-9</span>
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={handleTriggerInvite}
-                          className="h-8 text-xs text-primary hover:bg-primary/10 gap-1 shrink-0"
-                        >
-                          <Send className="size-3" />
-                          <span>Request W-9</span>
-                        </Button>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {vendor.w9_url ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleOpenDoc({ url: vendor.w9_url, name: "W-9 Form" })}
+                            className="h-8 text-xs gap-1.5"
+                          >
+                            <Eye className="size-3.5 text-primary" />
+                            <span>View W-9</span>
+                          </Button>
+                        ) : null}
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
+                          {uploadingDocType === "w9" ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="size-3.5 text-primary" />
+                          )}
+                          <span>{vendor.w9_url ? "Replace W-9" : "Upload W-9"}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,image/*"
+                            className="hidden"
+                            disabled={uploadingDocType === "w9"}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadComplianceDoc("w9", f);
+                              e.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
 
                     {/* Item 2: Certificate of Insurance (COI) */}
@@ -1312,29 +1387,40 @@ export function VendorDetailSheet({
                         </div>
                       </div>
 
-                      {vendor.coi_url ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })
-                          }
-                          className="h-8 text-xs gap-1.5 shrink-0"
-                        >
-                          <Eye className="size-3.5 text-primary" />
-                          <span>View COI</span>
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setIsEditingCompliance(true)}
-                          className="h-8 text-xs text-primary hover:bg-primary/10 gap-1 shrink-0"
-                        >
-                          <Calendar className="size-3" />
-                          <span>Set Expiry</span>
-                        </Button>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {vendor.coi_url ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })
+                            }
+                            className="h-8 text-xs gap-1.5"
+                          >
+                            <Eye className="size-3.5 text-primary" />
+                            <span>View COI</span>
+                          </Button>
+                        ) : null}
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
+                          {uploadingDocType === "coi" ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="size-3.5 text-primary" />
+                          )}
+                          <span>{vendor.coi_url ? "Replace COI" : "Upload COI"}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,image/*"
+                            className="hidden"
+                            disabled={uploadingDocType === "coi"}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadComplianceDoc("coi", f);
+                              e.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
 
                     {/* Item 3: Contractor License */}
@@ -1383,37 +1469,63 @@ export function VendorDetailSheet({
                         </div>
                       </div>
 
-                      {vendor.license_url ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })
-                          }
-                          className="h-8 text-xs gap-1.5 shrink-0"
-                        >
-                          <Eye className="size-3.5 text-primary" />
-                          <span>View License</span>
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setIsEditingCompliance(true)}
-                          className="h-8 text-xs text-primary hover:bg-primary/10 gap-1 shrink-0"
-                        >
-                          <Edit3 className="size-3" />
-                          <span>Update License #</span>
-                        </Button>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {vendor.license_url ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })
+                            }
+                            className="h-8 text-xs gap-1.5"
+                          >
+                            <Eye className="size-3.5 text-primary" />
+                            <span>View License</span>
+                          </Button>
+                        ) : null}
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
+                          {uploadingDocType === "license" ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="size-3.5 text-primary" />
+                          )}
+                          <span>{vendor.license_url ? "Replace License" : "Upload License"}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,image/*"
+                            className="hidden"
+                            disabled={uploadingDocType === "license"}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadComplianceDoc("license", f);
+                              e.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
 
                   {/* Additional Vendor-Supplied Documents */}
                   <div className="space-y-3 pt-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      All Document Vault Items ({vendor.documents?.length ?? 0})
-                    </h4>
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        All Document Vault Items ({vendor.documents?.length ?? 0})
+                      </h4>
+                      <label className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer">
+                        <Upload className="size-3" />
+                        <span>Add document</span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadComplianceDoc("other", f);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
 
                     {vendor.documents && vendor.documents.length > 0 ? (
                       <div className="space-y-2">

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   CheckCircle2,
   Receipt,
@@ -9,6 +9,7 @@ import {
   DollarSign,
   Scale,
   ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { money, type CostingRollup } from "@/lib/estimate-costing";
 import { formatUSD } from "@/lib/formatters";
@@ -33,6 +34,7 @@ export function EstimateCostSummary({
   projectId?: string | null;
   onCollapse?: () => void;
 }) {
+  const [isCollapsed, setIsCollapsed] = useState(false);
   const overBudget = rollup.variance < 0;
   const projectedOver = rollup.projectedRemaining < 0;
   const spentPct =
@@ -48,9 +50,9 @@ export function EstimateCostSummary({
   const estPerSf = (livingSf && livingSf > 0) ? Math.round(rollup.estimated / livingSf) : null;
 
   return (
-    <div className="print-card rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+    <div className="print-card rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5 transition-all">
       {/* Header */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${isCollapsed ? "" : "border-b border-border/60 pb-3 mb-4"}`}>
         <div className="flex items-center gap-2.5">
           <span className="inline-flex items-center gap-1 rounded bg-primary/20 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-primary border border-primary/30">
             <Layers className="size-3" />
@@ -59,39 +61,55 @@ export function EstimateCostSummary({
           <h3 className="font-display text-sm font-bold uppercase tracking-wider text-foreground">
             Cost Tracking & Variance Statement
           </h3>
+          {isCollapsed && (
+            <span className="hidden sm:inline-flex items-center gap-2 text-xs font-mono text-muted-foreground ml-2">
+              <span>Budget: <b className="text-foreground">{money(rollup.estimated)}</b></span>
+              <span>·</span>
+              <span>Actual: <b className="text-foreground">{money(rollup.actual)}</b></span>
+              <span>·</span>
+              <span>Variance: <b className={rollup.variance < 0 ? "text-destructive" : rollup.variance > 0 ? "text-emerald-500" : "text-foreground"}>
+                {rollup.estimated === 0 && rollup.actual === 0 ? "$0.00" : `${rollup.variance >= 0 ? "+" : ""}${money(rollup.variance)}`}
+              </b></span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-4 font-mono text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <Receipt className="size-3" />
-            {rollup.billsCount} bill{rollup.billsCount === 1 ? "" : "s"}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <CheckCircle2 className="size-3" />
-            {rollup.completeCount}/{rollup.itemCount} items complete
-          </span>
-          {projectId && (
-            <Link
-              to="/projects/$projectId"
-              params={{ projectId }}
-              className="inline-flex items-center gap-1 text-primary hover:underline text-[11px]"
-            >
-              <span>Full Project Build Sheet</span>
-              <ExternalLink className="size-3" />
-            </Link>
+          {!isCollapsed && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <Receipt className="size-3" />
+                {rollup.billsCount} bill{rollup.billsCount === 1 ? "" : "s"}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="size-3" />
+                {rollup.completeCount}/{rollup.itemCount} items complete
+              </span>
+              {projectId && (
+                <Link
+                  to="/projects/$projectId"
+                  params={{ projectId }}
+                  className="inline-flex items-center gap-1 text-primary hover:underline text-[11px]"
+                >
+                  <span>Full Project Build Sheet</span>
+                  <ExternalLink className="size-3" />
+                </Link>
+              )}
+            </>
           )}
-          {onCollapse && (
-            <button
-              type="button"
-              onClick={onCollapse}
-              className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground text-[11px] font-mono px-2 py-1 rounded hover:bg-muted/50 transition-colors"
-              title="Collapse Cost Tracking & Variance Statement"
-            >
-              <ChevronUp className="size-3.5" />
-              <span>Collapse</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsCollapsed(!isCollapsed)}
+            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground text-[11px] font-mono px-2 py-1 rounded hover:bg-muted/50 transition-colors cursor-pointer"
+            title={isCollapsed ? "Expand Cost Tracking & Variance Statement" : "Collapse Cost Tracking & Variance Statement"}
+          >
+            {isCollapsed ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
+            <span>{isCollapsed ? "Expand" : "Collapse"}</span>
+          </button>
         </div>
       </div>
+
+      {!isCollapsed && (
+        <>
 
       {/* KPI Metric Cards — Budget, Actual, Variance, Projected */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -196,6 +214,8 @@ export function EstimateCostSummary({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

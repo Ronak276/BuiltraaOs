@@ -52,8 +52,10 @@ import {
   batchUpdateEstimateItems,
   addEstimateItem,
   deleteEstimateItem,
+  deleteEstimateItemsBatch,
 } from "@/lib/estimates.functions";
 import { exportEstimateToPdf, exportEstimateToExcel } from "@/lib/estimate-export";
+import { loadCompanyBranding, type CompanyBranding } from "@/lib/company-branding";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Command,
@@ -72,8 +74,10 @@ import {
   getSpineCategory,
   getAllSubcategories,
   findCostCodeForSubcategory,
-  CSI_COST_CODES,
+  getCustomCostCodes,
+  type SubcategoryDef,
 } from "@/lib/cost-categories";
+import { useCompanyConfiguration } from "@/hooks/use-company-configuration";
 import {
   DndContext,
   PointerSensor,
@@ -205,7 +209,7 @@ const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tr
   { key: "cost_total", label: "Cost Total" },
   { key: "markup", label: "Markup %" },
   { key: "total", label: "Total" },
-  { key: "bills", label: "Bills & Invoices" },
+  { key: "bills", label: "Bills & Invoices", tracking: true },
   { key: "actual_cost", label: "Actual Cost", tracking: true },
   { key: "variance", label: "Variance", tracking: true },
   { key: "actual_remaining", label: "Actual Budget Rem.", tracking: true },
@@ -359,6 +363,14 @@ function EstimateDetail() {
 
   const resolvedDealId = (estimate as any)?.deal_id || attachedDeal?.id || null;
 
+  const { data: branding } = useQuery({
+    queryKey: ["company_branding"],
+    queryFn: async () => {
+      return await loadCompanyBranding();
+    },
+    staleTime: 60_000,
+  });
+
   const { data: existingSchedule } = useQuery({
     queryKey: ["schedule_by_estimate", estimateId],
     enabled: !!estimateId,
@@ -378,8 +390,109 @@ function EstimateDetail() {
   const [activeSpineFilter, setActiveSpineFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Track deleted / hidden cost code categories (stored in estimate params if available)
+  const [deletedCategories, setDeletedCategories] = useState<string[]>(() => {
+    try {
+      const p = (estimate as any)?.params;
+      if (p?.deleted_categories && Array.isArray(p.deleted_categories)) {
+        return p.deleted_categories;
+      }
+    } catch {}
+    return [];
+  });
+
+  const [categoryToDelete, setCategoryToDelete] = useState<{ code: string; name: string; itemCount: number } | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState(false);
+
+  const handleDeleteCategory = async (code: string) => {
+    if (isBudgetOrLocked) {
+      toast.error("This budget baseline is locked.");
+      return;
+    }
+    const catItems = localItems.filter((it) => resolveItemSpineCategory(it) === code);
+    setDeletingCategory(true);
+    try {
+      if (catItems.length > 0) {
+        await deleteEstimateItemsBatch({
+          data: {
+            estimateId,
+            itemIds: catItems.map((i) => i.id),
+          },
+        });
+      }
+      const nextDeleted = Array.from(new Set([...deletedCategories, code]));
+      setDeletedCategories(nextDeleted);
+      const currentParams = (estimate as any)?.params || {};
+      await supabase
+        .from("estimates")
+        .update({ params: { ...currentParams, deleted_categories: nextDeleted } as never })
+        .eq("id", estimateId);
+
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
+      toast.success(`Removed category ${code}${catItems.length ? ` and ${catItems.length} line items` : ""}`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove category");
+    } finally {
+      setDeletingCategory(false);
+      setCategoryToDelete(null);
+    }
+  };
+
+  const handleRestoreCategory = async (code: string) => {
+    const nextDeleted = deletedCategories.filter((c) => c !== code);
+    setDeletedCategories(nextDeleted);
+    const currentParams = (estimate as any)?.params || {};
+    await supabase
+      .from("estimates")
+      .update({ params: { ...currentParams, deleted_categories: nextDeleted } as never })
+      .eq("id", estimateId);
+    qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
+    // Also add an initial placeholder item so the category is immediately visible and ready
+    await addItem(code as SpineCategory);
+    toast.success(`Added ${code} category`);
+  };
+
+  const { config: companyConfig } = useCompanyConfiguration();
   const { data: companyVendors = [] } = useCompanyVendors();
   const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
+
+  // Suggestions for activity / description input from canonical taxonomy & company uploaded cost codes
+  const costCodeSuggestions = useMemo(() => {
+    const customCodes: SubcategoryDef[] = Array.isArray(companyConfig?.cost_codes)
+      ? (companyConfig.cost_codes as SubcategoryDef[])
+      : getCustomCostCodes();
+
+    const canonical: SubcategoryDef[] = [];
+    for (const cat of Object.values(SPINE_CATEGORIES)) {
+      canonical.push(...cat.subcategories);
+    }
+
+    const seen = new Set<string>();
+    const suggestions: {
+      code: string;
+      name: string;
+      category: SpineCategory;
+      display: string;
+      description?: string;
+    }[] = [];
+
+    for (const c of [...customCodes, ...canonical]) {
+      const key = `${c.defaultCostCode || ""} - ${c.name || ""}`.toLowerCase().trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const code = c.defaultCostCode || `${c.category}-100`;
+      suggestions.push({
+        code,
+        name: c.name,
+        category: c.category,
+        display: `[${code}] ${c.name}`,
+        description: c.description,
+      });
+    }
+
+    return suggestions;
+  }, [companyConfig?.cost_codes]);
 
   const vendorNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -459,17 +572,18 @@ function EstimateDetail() {
   }, [normalizedQuery, spineGroups, localItems.length]);
 
   const groups = useMemo(() => {
+    const visibleSpineGroups = spineGroups.filter((g) => !deletedCategories.includes(g.code));
     if (activeSpineFilter === "ALL") {
       if (normalizedQuery) {
         // When searching, show categories with matches
-        return spineGroups.filter((g) => g.items.length > 0);
+        return visibleSpineGroups.filter((g) => g.items.length > 0);
       }
-      return spineGroups.filter(
+      return visibleSpineGroups.filter(
         (g) => ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"].includes(g.code) || g.items.length > 0
       );
     }
-    return spineGroups.filter((g) => g.code === activeSpineFilter);
-  }, [spineGroups, activeSpineFilter, normalizedQuery]);
+    return visibleSpineGroups.filter((g) => g.code === activeSpineFilter);
+  }, [spineGroups, activeSpineFilter, normalizedQuery, deletedCategories]);
 
   // ---------- Cost tracking (bills, actuals, projections) ----------
   const costing = (i: any) => deriveLineCosting(i, billsIndex);
@@ -498,12 +612,14 @@ function EstimateDetail() {
     projected_remaining: true,
   });
 
-  // Tracking columns stay active so budget and cost tracking are visible by default
-  const [trackingOn, setTrackingOn] = useState(true);
+  // Cost tracking / budget columns only active when in budget/locked mode or explicitly toggled by user
+  const [trackingOn, setTrackingOn] = useState(() => isBudgetOrLocked);
   const [trackingTouched, setTrackingTouched] = useState(false);
   useEffect(() => {
-    if (!trackingTouched && rollup.hasActivity) setTrackingOn(true);
-  }, [rollup.hasActivity, trackingTouched]);
+    if (!trackingTouched) {
+      setTrackingOn(isBudgetOrLocked);
+    }
+  }, [isBudgetOrLocked, trackingTouched]);
 
   const isVisible = (k: ColKey) => {
     if (!visibleCols[k]) return false;
@@ -915,19 +1031,89 @@ function EstimateDetail() {
       />
       <style>{`
         @media print {
-          @page { margin: 14mm; size: letter portrait; }
+          @page { margin: 12mm 10mm; size: letter portrait; }
           .no-print { display: none !important; }
           .print-open { display: block !important; }
-          .print-card { break-inside: avoid; box-shadow: none !important; border-color: #d4d4d8 !important; }
+          .print-card { break-inside: avoid; page-break-inside: avoid; box-shadow: none !important; border: 1px solid #e2e8f0 !important; background: #fff !important; }
           .print-shell { background: #fff !important; padding: 0 !important; max-width: none !important; }
           .print-input { background: transparent !important; border: 0 !important; padding: 0 !important; }
           input, textarea, select, button { color: #111 !important; }
-          body { background: #fff !important; }
+          body { background: #fff !important; color: #111 !important; font-size: 11px !important; }
+
+          /* Force tables to fit printable letter width without cutoffs or overlapping */
+          .overflow-x-auto {
+            overflow: visible !important;
+          }
+          table {
+            min-width: 100% !important;
+            width: 100% !important;
+            table-layout: auto !important;
+          }
+          table colgroup {
+            display: none !important;
+          }
+          th, td {
+            min-width: 0 !important;
+            padding: 4px 6px !important;
+            font-size: 10px !important;
+          }
+          th {
+            background-color: #f8fafc !important;
+            color: #475569 !important;
+            border-bottom: 1px solid #cbd5e1 !important;
+          }
+          tr {
+            break-inside: avoid;
+            page-break-inside: avoid;
+          }
         }
       `}</style>
       <div className="print-shell w-full px-4 sm:px-6 lg:px-10 py-6 space-y-6 min-w-0">
+        {/* Dedicated Branded Print Header (Shown only on print / PDF print view) */}
+        <div className="hidden print:block border-b border-border/80 pb-5 mb-6">
+          <div className="flex items-start justify-between gap-6">
+            <div className="flex items-start gap-4">
+              <img
+                src={branding?.logoDataUrl || "/buildos-logo.png"}
+                alt="Logo"
+                className="h-10 w-auto object-contain shrink-0"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                }}
+              />
+              <div>
+                <h1 className="font-display font-bold text-lg text-foreground tracking-tight leading-tight">
+                  {branding?.name || "BUILDOS"}
+                </h1>
+                <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                  {isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE"}
+                  {branding?.license ? ` · ${branding.license}` : ""}
+                </p>
+                {branding?.contactLines && branding.contactLines.length > 0 && (
+                  <p className="text-[10px] text-muted-foreground font-mono mt-1">
+                    {branding.contactLines.join(" · ")}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <h2 className="font-display font-bold text-base text-foreground">
+                {estimate.name || "Estimate"}
+              </h2>
+              {attachedDeal?.address && (
+                <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                  {attachedDeal.address}{attachedDeal.city ? `, ${attachedDeal.city}` : ""}
+                </p>
+              )}
+              <p className="text-[10px] text-muted-foreground font-mono mt-1">
+                Generated {new Date().toLocaleDateString("en-US")} · {localItems.length} line item{localItems.length === 1 ? "" : "s"}
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* Metadata bar */}
-        <div className="print-card bg-card border border-border rounded-xl px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-[11px] font-mono text-muted-foreground">
+        <div className="no-print print-card bg-card border border-border rounded-xl px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-[11px] font-mono text-muted-foreground">
           <span>
             CREATED <span className="text-foreground">{fmtDate((estimate as any).created_at)}</span>
             {creator?.display_name && <> BY <span className="text-foreground">{creator.display_name}</span></>}
@@ -971,7 +1157,7 @@ function EstimateDetail() {
         </div>
 
         {attachedDeal && (
-          <div className="px-4 py-2 bg-accent-yellow/5 border border-accent-yellow/30 text-[11px] font-mono text-accent-yellow rounded-md">
+          <div className="no-print px-4 py-2 bg-accent-yellow/5 border border-accent-yellow/30 text-[11px] font-mono text-accent-yellow rounded-md">
             Pulled from linked deal: <span className="font-semibold">{attachedDeal.address}</span>
             {(attachedDeal.city || attachedDeal.state) && (
               <span className="text-muted-foreground"> · {[attachedDeal.city, attachedDeal.state].filter(Boolean).join(", ")}</span>
@@ -980,31 +1166,31 @@ function EstimateDetail() {
           </div>
         )}
 
-        <DeveloperMetrics
-          key={`${estimateId}-${resolvedDealId ?? (estimate as any).project_id ?? "none"}`}
-          estimateId={estimateId}
-          items={localItems as never}
-          taxPct={Number(estimate.tax_pct ?? 0)}
-          marginPct={Number(estimate.margin_pct ?? 0)}
-          dealId={resolvedDealId}
-        />
+        <div className="no-print">
+          <DeveloperMetrics
+            key={`${estimateId}-${resolvedDealId ?? (estimate as any).project_id ?? "none"}`}
+            estimateId={estimateId}
+            items={localItems as never}
+            taxPct={Number(estimate.tax_pct ?? 0)}
+            marginPct={Number(estimate.margin_pct ?? 0)}
+            dealId={resolvedDealId}
+          />
+        </div>
 
         {trackingOn && (
-          <EstimateCostSummary
-            rollup={rollup}
-            revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
-            livingSf={(attachedDeal as any)?.max_buildable_sf || (estimate as any)?.living_area_sf}
-            marginPct={Number(estimate?.margin_pct || 0)}
-            projectId={(estimate as any)?.project_id}
-            onCollapse={() => {
-              setTrackingTouched(true);
-              setTrackingOn(false);
-            }}
-          />
+          <div className="no-print">
+            <EstimateCostSummary
+              rollup={rollup}
+              revenue={(estimate as any)?.contract_value || (estimate as any)?.total_price || total}
+              livingSf={(attachedDeal as any)?.max_buildable_sf || (estimate as any)?.living_area_sf}
+              marginPct={Number(estimate?.margin_pct || 0)}
+              projectId={(estimate as any)?.project_id}
+            />
+          </div>
         )}
 
         {isBudgetOrLocked && (
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-mono text-xs shadow-2xs">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 dark:text-emerald-300 font-mono text-xs shadow-2xs">
             <div className="flex items-center gap-3">
               <div className="size-8 rounded-lg bg-emerald-500/20 flex items-center justify-center shrink-0">
                 <Lock className="size-4 text-emerald-600 dark:text-emerald-400" />
@@ -1031,7 +1217,7 @@ function EstimateDetail() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+        <div className="no-print grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           <Field
             label="Tax %"
             value={String(estimate.tax_pct)}
@@ -1096,7 +1282,7 @@ function EstimateDetail() {
         </div>
 
         {/* Spine Categories Filter Bar (R1 / R2 Framework) */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+        <div className="no-print flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
           <button
             type="button"
             onClick={() => setActiveSpineFilter("ALL")}
@@ -1291,17 +1477,24 @@ function EstimateDetail() {
                 <AddItemDialog
                   onAdd={(spine, sub, desc) => addItem(spine, sub, desc)}
                 />
+                <ManageCategoriesDialog
+                  deletedCategories={deletedCategories}
+                  onRestoreCategory={handleRestoreCategory}
+                  onAddNewCategory={(code) => handleRestoreCategory(code)}
+                />
               </>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/30">
                 <Lock className="size-3" /> Baseline Locked
               </span>
             )}
-            <EstimateUploadBillDialog
-              estimateId={estimateId}
-              dealId={(estimate as any)?.deal_id ?? null}
-              items={items as any}
-            />
+            {isBudgetOrLocked && (
+              <EstimateUploadBillDialog
+                estimateId={estimateId}
+                dealId={(estimate as any)?.deal_id ?? null}
+                items={items as any}
+              />
+            )}
           </div>
         </div>
 
@@ -1311,7 +1504,7 @@ function EstimateDetail() {
           const inRange = items.filter((i: any) => i.benchmark_flag === "in_range").length;
           if (high + low + inRange === 0) return null;
           return (
-            <div className="print-card bg-card border border-border rounded-xl px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono">
+            <div className="no-print print-card bg-card border border-border rounded-xl px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono">
               <span className="text-[10px] uppercase tracking-widest text-muted-foreground">Benchmark</span>
               <span className="inline-flex items-center gap-1.5 text-foreground"><span className="size-2 rounded-full bg-amber-400" /><b className="text-amber-500 tabular-nums">{high}</b> above</span>
               <span className="inline-flex items-center gap-1.5 text-foreground"><span className="size-2 rounded-full bg-blue-400" /><b className="text-blue-500 tabular-nums">{low}</b> below</span>
@@ -1385,12 +1578,24 @@ function EstimateDetail() {
                   <span className="text-sm font-mono text-accent-yellow tabular-nums">
                     Subtotal <span className="text-muted-foreground">·</span> {formatUSD(subtotalFor(grp.items), { decimals: 2 })}
                   </span>
-                  <button
-                    onClick={() => addItem(grp.code)}
-                    className="no-print text-[10px] font-mono uppercase text-primary hover:underline flex items-center gap-1 font-semibold"
-                  >
-                    <Plus className="size-3" /> Add
-                  </button>
+                  {!isBudgetOrLocked && (
+                    <div className="no-print flex items-center gap-2">
+                      <button
+                        onClick={() => addItem(grp.code)}
+                        className="text-[10px] font-mono uppercase text-primary hover:underline flex items-center gap-1 font-semibold"
+                        title={`Add line item to ${grp.def.name}`}
+                      >
+                        <Plus className="size-3" /> Add
+                      </button>
+                      <button
+                        onClick={() => setCategoryToDelete({ code: grp.code, name: grp.def.name, itemCount: grp.items.length })}
+                        className="text-[10px] font-mono uppercase text-muted-foreground hover:text-destructive flex items-center gap-1 transition-colors px-1 py-0.5 rounded hover:bg-destructive/10"
+                        title={`Delete ${grp.def.name} category`}
+                      >
+                        <Trash2 className="size-3" /> Delete
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
               {(isOpen || true) && (
@@ -1515,9 +1720,41 @@ function EstimateDetail() {
                                           <input
                                             key={"t" + it.description}
                                             defaultValue={it.description}
-                                            onBlur={(e) => { if (e.currentTarget.value !== it.description) updateItem(it.id, { description: e.currentTarget.value }); }}
+                                            list="estimate-activity-suggestions"
+                                            onChange={(e) => {
+                                              const val = e.currentTarget.value;
+                                              const match = costCodeSuggestions.find(
+                                                (s) => s.display === val || s.name.toLowerCase() === val.toLowerCase()
+                                              );
+                                              if (match) {
+                                                const catDef = SPINE_CATEGORIES[match.category];
+                                                updateItem(it.id, {
+                                                  description: match.display,
+                                                  category_name: `${catDef.code} · ${catDef.name}`,
+                                                  line_type: match.name,
+                                                });
+                                              }
+                                            }}
+                                            onBlur={(e) => {
+                                              const val = e.currentTarget.value.trim();
+                                              if (val !== it.description) {
+                                                const match = costCodeSuggestions.find(
+                                                  (s) => s.display === val || s.name.toLowerCase() === val.toLowerCase()
+                                                );
+                                                if (match) {
+                                                  const catDef = SPINE_CATEGORIES[match.category];
+                                                  updateItem(it.id, {
+                                                    description: match.display,
+                                                    category_name: `${catDef.code} · ${catDef.name}`,
+                                                    line_type: match.name,
+                                                  });
+                                                } else {
+                                                  updateItem(it.id, { description: val });
+                                                }
+                                              }
+                                            }}
                                             className="print-input w-full bg-transparent text-foreground font-semibold text-xs focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1 py-0.5 rounded truncate"
-                                            placeholder="Description"
+                                            placeholder="Description / activity name..."
                                             title={it.description}
                                           />
                                         )}
@@ -1856,6 +2093,60 @@ function EstimateDetail() {
         }))}
         </DndContext>
 
+        {!isBudgetOrLocked && (
+          <div className="no-print flex items-center justify-between p-4 rounded-xl border border-dashed border-border bg-card/40">
+            <div className="text-xs text-muted-foreground">
+              Need to add another cost code category or restore a deleted one?
+            </div>
+            <ManageCategoriesDialog
+              deletedCategories={deletedCategories}
+              onRestoreCategory={handleRestoreCategory}
+              onAddNewCategory={(code) => handleRestoreCategory(code)}
+              trigger={
+                <Button size="sm" variant="outline" className="gap-1.5 text-xs font-semibold">
+                  <Plus className="size-3.5" /> Add / Restore Cost Code Category
+                </Button>
+              }
+            />
+          </div>
+        )}
+
+        {/* Delete Category Confirmation Dialog */}
+        <Dialog open={!!categoryToDelete} onOpenChange={(open) => !open && setCategoryToDelete(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-destructive font-display text-base">
+                <AlertTriangle className="size-4" /> Delete {categoryToDelete?.name} ({categoryToDelete?.code})?
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground pt-1.5 space-y-2">
+                <p>
+                  Are you sure you want to delete the <b>{categoryToDelete?.name}</b> category?
+                </p>
+                {categoryToDelete && categoryToDelete.itemCount > 0 ? (
+                  <p className="text-amber-600 dark:text-amber-400 font-medium">
+                    Warning: This will also permanently remove all <b>{categoryToDelete.itemCount} line item{categoryToDelete.itemCount === 1 ? "" : "s"}</b> currently in this category.
+                  </p>
+                ) : (
+                  <p>This category currently contains no line items.</p>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button variant="outline" size="sm" onClick={() => setCategoryToDelete(null)} disabled={deletingCategory}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={deletingCategory}
+                onClick={() => categoryToDelete && handleDeleteCategory(categoryToDelete.code)}
+              >
+                {deletingCategory ? "Deleting..." : `Delete ${categoryToDelete?.code} Category`}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
 
         <div className="print-card ml-auto w-full sm:max-w-md bg-card border border-border rounded-xl p-5 sm:p-6 space-y-2.5 text-sm shadow-sm">
           <Row label="Subtotal" value={subtotal} />
@@ -1866,14 +2157,18 @@ function EstimateDetail() {
           <Row label="Grand Total" value={total} bold />
         </div>
 
-        <div id="estimate-schedule-trigger">
+        <div className="no-print" id="estimate-schedule-trigger">
           <ScheduleTrigger estimateId={estimateId} />
         </div>
 
         {/* S2 Change Orders Section */}
-        <ChangeOrdersSection estimateId={estimateId} lineItems={localItems} />
+        <div className="no-print">
+          <ChangeOrdersSection estimateId={estimateId} lineItems={localItems} />
+        </div>
 
-        <EstimateExtras estimateId={estimateId} estimate={estimate as never} />
+        <div className="no-print">
+          <EstimateExtras estimateId={estimateId} estimate={estimate as never} />
+        </div>
       </div>
 
       <ScheduleBuilderChat
@@ -1938,6 +2233,15 @@ function EstimateDetail() {
           </div>
         </div>
       )}
+
+      {/* Datalist for autocomplete on activity / description input */}
+      <datalist id="estimate-activity-suggestions">
+        {costCodeSuggestions.map((s) => (
+          <option key={`${s.category}-${s.code}-${s.name}`} value={s.display}>
+            {s.name} ({s.category})
+          </option>
+        ))}
+      </datalist>
     </>
   );
 }
@@ -2357,6 +2661,7 @@ function SubcategoryDropdown({
   onSelect: (newSub: string) => void;
   disabled?: boolean;
 }) {
+  const { config } = useCompanyConfiguration();
   const spineDef = SPINE_CATEGORIES[currentSpine] || SPINE_CATEGORIES.CON;
   const canonicalSubs = spineDef.subcategories || [];
 
@@ -2368,18 +2673,24 @@ function SubcategoryDropdown({
     );
   }
 
-  const allOptions = [
-    ...canonicalSubs.map((s) => ({
+  // Get custom/uploaded company cost codes for this spine category (no unuploaded CSI codes)
+  const customCodes: SubcategoryDef[] = Array.isArray(config?.cost_codes)
+    ? (config.cost_codes as SubcategoryDef[])
+    : getCustomCostCodes();
+  const categoryCustomSubs = customCodes.filter((c) => c.category === currentSpine);
+
+  const seen = new Set<string>();
+  const allOptions: { name: string; code: string }[] = [];
+
+  for (const s of [...canonicalSubs, ...categoryCustomSubs]) {
+    const key = (s.name || "").toLowerCase().trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    allOptions.push({
       name: s.name,
-      code: s.defaultCostCode,
-    })),
-    ...(currentSpine === "CON"
-      ? CSI_COST_CODES.map((c) => ({
-          name: c.category,
-          code: c.code,
-        }))
-      : []),
-  ];
+      code: s.defaultCostCode || `${currentSpine}-100`,
+    });
+  }
 
   const matched = allOptions.find(
     (o) => o.name.toLowerCase() === currentSub.toLowerCase()
@@ -2421,13 +2732,30 @@ function AddItemDialog({
 }: {
   onAdd: (spineCategory: SpineCategory, subcategoryName: string, customDesc?: string) => Promise<void> | void;
 }) {
+  const { config } = useCompanyConfiguration();
   const [open, setOpen] = useState(false);
   const [selectedSpine, setSelectedSpine] = useState<SpineCategory>("CON");
   const [selectedSub, setSelectedSub] = useState<string>("");
   const [customDesc, setCustomDesc] = useState("");
 
   const currentCatDef = SPINE_CATEGORIES[selectedSpine];
-  const subcategories = currentCatDef?.subcategories || [];
+  const canonicalSubs = currentCatDef?.subcategories || [];
+
+  const subcategories = useMemo(() => {
+    const customCodes: SubcategoryDef[] = Array.isArray(config?.cost_codes)
+      ? (config.cost_codes as SubcategoryDef[])
+      : getCustomCostCodes();
+    const catCustom = customCodes.filter((c) => c.category === selectedSpine);
+    const seen = new Set<string>();
+    const list: SubcategoryDef[] = [];
+    for (const s of [...canonicalSubs, ...catCustom]) {
+      const key = (s.name || "").toLowerCase().trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push(s);
+    }
+    return list;
+  }, [selectedSpine, canonicalSubs, config?.cost_codes]);
 
   useEffect(() => {
     if (subcategories.length > 0 && (!selectedSub || !subcategories.some((s) => s.name === selectedSub))) {
@@ -2498,7 +2826,7 @@ function AddItemDialog({
               </SelectTrigger>
               <SelectContent>
                 {subcategories.map((s) => (
-                  <SelectItem key={s.id} value={s.name} className="text-xs">
+                  <SelectItem key={s.id || s.defaultCostCode + s.name} value={s.name} className="text-xs">
                     <span className="font-mono text-primary mr-1.5">[{s.defaultCostCode}]</span>
                     {s.name}
                   </SelectItem>
@@ -2522,6 +2850,113 @@ function AddItemDialog({
           <Button variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
           <Button size="sm" onClick={submit} className="brand-gradient text-white font-semibold">
             Add to {selectedSpine}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ManageCategoriesDialog({
+  deletedCategories,
+  onRestoreCategory,
+  onAddNewCategory,
+  trigger,
+}: {
+  deletedCategories: string[];
+  onRestoreCategory: (code: string) => Promise<void> | void;
+  onAddNewCategory: (code: string) => Promise<void> | void;
+  trigger?: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [selectedToAdd, setSelectedToAdd] = useState<string>("");
+
+  const availableToRestore = SPINE_ORDER.filter((code) => deletedCategories.includes(code));
+  const activeCategories = SPINE_ORDER.filter((code) => !deletedCategories.includes(code));
+
+  useEffect(() => {
+    if (availableToRestore.length > 0) {
+      setSelectedToAdd(availableToRestore[0]);
+    }
+  }, [deletedCategories]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        {trigger || (
+          <Button size="sm" variant="outline" className="gap-1.5 font-semibold text-xs">
+            <Plus className="size-3.5" /> Add Category
+          </Button>
+        )}
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md bg-card border-border">
+        <DialogHeader>
+          <DialogTitle className="font-display font-bold text-base flex items-center gap-2">
+            <Layers className="size-4 text-primary" /> Manage Cost Code Categories
+          </DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground">
+            Add or restore cost code categories to this estimate. You can also delete unused categories directly from their section header.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          {availableToRestore.length > 0 ? (
+            <div className="space-y-2">
+              <Label className="text-xs font-mono uppercase text-muted-foreground">
+                Available Standard Categories
+              </Label>
+              <div className="flex flex-col gap-2">
+                {availableToRestore.map((code) => {
+                  const def = SPINE_CATEGORIES[code];
+                  return (
+                    <div
+                      key={code}
+                      className="flex items-center justify-between p-2.5 rounded-lg border border-border/80 bg-muted/20 hover:bg-muted/30 transition-colors"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${def.badgeClass}`}>
+                          {code}
+                        </span>
+                        <div>
+                          <div className="text-xs font-semibold">{def.name}</div>
+                          <div className="text-[11px] text-muted-foreground line-clamp-1">{def.description}</div>
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs gap-1 text-primary shrink-0"
+                        onClick={async () => {
+                          await onRestoreCategory(code);
+                          setOpen(false);
+                        }}
+                      >
+                        <Plus className="size-3" /> Add
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-border/80 bg-muted/20 p-4 text-center space-y-1">
+              <p className="text-xs font-semibold text-foreground">All standard categories are currently active</p>
+              <p className="text-[11px] text-muted-foreground">
+                All 7 cost code spine categories (ACQ, PRE, CON, FIN, HOLD, DIS, REV) are present in this estimate.
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-1.5 pt-1 border-t border-border/60">
+            <div className="text-[11px] font-mono text-muted-foreground">
+              Active categories: {activeCategories.join(", ")}
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+            Close
           </Button>
         </DialogFooter>
       </DialogContent>

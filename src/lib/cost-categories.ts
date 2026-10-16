@@ -586,6 +586,60 @@ export function fmtMoneyExact(val: number | null | undefined): string {
   return `$${Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+export const SPINE_ORDER: SpineCategory[] = ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"];
+
+export function resolveItemSpineCategory(it: any): SpineCategory {
+  const catName = String(it?.category_name || it?.category || "").trim();
+  const lineType = String(it?.line_type || it?.subcategory || "").trim();
+  const desc = String(it?.description || "").trim();
+
+  // 1. Explicit Category Name always takes absolute top priority
+  if (catName) {
+    for (const code of SPINE_ORDER) {
+      const def = SPINE_CATEGORIES[code];
+      if (
+        catName.toUpperCase() === code ||
+        catName.toUpperCase().startsWith(`${code} `) ||
+        catName.toUpperCase().startsWith(`${code}·`) ||
+        catName.toUpperCase().startsWith(`${code} ·`) ||
+        catName.toUpperCase().startsWith(`${code} -`) ||
+        catName.toUpperCase().startsWith(`${code}:`) ||
+        catName.toUpperCase().startsWith(`[${code}`) ||
+        catName.toLowerCase() === def.name.toLowerCase() ||
+        catName.toLowerCase().startsWith(def.name.toLowerCase())
+      ) {
+        return code;
+      }
+    }
+  }
+
+  // 2. Line Type / Subcategory matching against known taxonomy
+  if (lineType) {
+    const allSubs = getAllSubcategories();
+    const foundSub = allSubs.find((s) => s.name.toLowerCase() === lineType.toLowerCase());
+    if (foundSub) return foundSub.category;
+  }
+
+  // 3. Description cost-code tag (e.g. "[ACQ-100]" or "[FIN-400]")
+  for (const code of SPINE_ORDER) {
+    if (desc.toUpperCase().startsWith(`[${code}`)) {
+      return code;
+    }
+  }
+
+  // 4. Keyword heuristics fallback
+  const combined = `${catName} ${lineType} ${desc}`.toUpperCase();
+  if (/ACQUISITION|LAND PURCHASE|TITLE|ESCROW|DEED|COMMISSION.*BUY/i.test(combined)) return "ACQ";
+  if (/PRE-DEV|PRE-DEVELOPMENT|ARCHITECT|ENGINEER|PERMIT|IMPACT FEE|ENTITLE|SURVEY|GEOTECH/i.test(combined)) return "PRE";
+  if (/FINANCING|LOAN|ORIGINATION|LENDER|INTEREST|APPRAISAL|DRAW/i.test(combined)) return "FIN";
+  if (/HOLDING|PROPERTY TAX|TAX.*BILL|INSURANCE|BUILDER.*RISK|UTILITIES|HOA|SECURITY/i.test(combined)) return "HOLD";
+  if (/DISPOSITION|SELLER.*CLOSING|LISTING|STAGING|WARRANTY/i.test(combined)) return "DIS";
+  if (/REVENUE|CONTRACT PRICE|SALE PRICE|GROSS SALE/i.test(combined)) return "REV";
+  if (/CONSTRUCTION|HARD COST|FRAMING|CONCRETE|PLUMBING|ELECTRICAL|HVAC|ROOF|DRYWALL|PAINT|FINISH|MASONRY|SITE WORK|EARTHWORK/i.test(combined)) return "CON";
+
+  return "CON";
+}
+
 /**
  * Formats a percentage nicely with 1 decimal.
  */

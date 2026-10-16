@@ -4,12 +4,14 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { MODEL } from "@/lib/ai-model";
 import {
   planDraws,
+  planDrawsWithCustomPercentages,
   PLANNER_DEFAULTS,
   addDays,
   type PlannerItem,
   type PlannerTask,
   type VendorTerms,
   type PlannerDefaults,
+  type CustomPercentageDrawTarget,
 } from "@/lib/draw-planner";
 import { sendEmail } from "@/lib/email.service";
 
@@ -52,7 +54,20 @@ const DRAW_TOOL = {
 export const generateDrawSchedule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) =>
-    z.object({ estimateId: z.string().uuid() }).parse(input),
+    z
+      .object({
+        estimateId: z.string().uuid(),
+        customDraws: z
+          .array(
+            z.object({
+              name: z.string(),
+              milestone: z.string(),
+              percent: z.number(),
+            }),
+          )
+          .optional(),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
     const { userId } = context;
@@ -148,7 +163,9 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
       drawFundingLagDays: Number(defRow?.draw_funding_lag_days ?? PLANNER_DEFAULTS.drawFundingLagDays),
     };
 
-    const plan = planDraws(items as PlannerItem[], tasks, vendors, defaults);
+    const plan = data.customDraws?.length
+      ? planDrawsWithCustomPercentages(items as PlannerItem[], tasks, vendors, data.customDraws, defaults)
+      : planDraws(items as PlannerItem[], tasks, vendors, defaults);
     if (!plan.draws.length) throw new Error("No fundable cost lines found on this estimate.");
 
     // Foreman names the draws — amounts and dates stay exactly as computed.

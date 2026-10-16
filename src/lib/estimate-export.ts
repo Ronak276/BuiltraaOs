@@ -56,18 +56,27 @@ function resolveItemSpine(it: Item): SpineCategory {
 }
 
 async function loadLogo(): Promise<string | null> {
-  try {
-    const r = await fetch(logoAsset.url);
-    if (!r.ok) return null;
-    const blob = await r.blob();
-    return await new Promise<string>((resolve) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result));
-      fr.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
+  const candidates = [
+    "/buildos-logo.png",
+    "/buildos-logo.jpg",
+    logoAsset.url,
+  ];
+
+  for (const src of candidates) {
+    try {
+      const r = await fetch(src);
+      if (!r.ok) continue;
+      const blob = await r.blob();
+      return await new Promise<string>((resolve) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result));
+        fr.readAsDataURL(blob);
+      });
+    } catch {
+      // try next candidate
+    }
   }
+  return null;
 }
 
 
@@ -130,23 +139,30 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   const companyTitle = branding?.name || "BUILDOS";
   const docSubtitle = isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE";
 
+  let headerTextLeft = margin;
   if (logo) {
     try {
-      doc.addImage(logo, "PNG", margin, margin - 4, 34, 34);
+      // 873x254 logo has ~3.43 aspect ratio. A height of 28pt gives width ~96pt.
+      // For general logos, allocate up to 110pt width and 30pt height.
+      const maxW = 105;
+      const maxH = 30;
+      doc.addImage(logo, "PNG", margin, margin - 4, maxW, maxH, undefined, "FAST");
+      headerTextLeft = margin + maxW + 14;
     } catch {
-      // ignore
+      headerTextLeft = margin;
     }
   }
+
   doc.setFont(fontName, "bold");
   doc.setFontSize(14);
   doc.setTextColor(...INK);
-  doc.text(companyTitle, margin + 44, margin + 8);
+  doc.text(companyTitle, headerTextLeft, margin + 8);
   doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
     `${docSubtitle}${branding?.license ? `  ·  ${branding.license}` : ""}`,
-    margin + 44,
+    headerTextLeft,
     margin + 22,
   );
 

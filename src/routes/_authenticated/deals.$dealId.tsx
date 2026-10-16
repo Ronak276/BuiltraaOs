@@ -1094,13 +1094,35 @@ function DealDetail() {
           </p>
         </div>
 
-        {/* hero: address + location subline */}
-        <div>
-          <h1 className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-foreground">
-            {deal.address}
-          </h1>
+        {/* hero: address / project name (editable) + location subline */}
+        <div className="group">
+          <div className="flex items-center gap-2">
+            <h1
+              className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-foreground"
+              title="Click to edit deal name / address"
+            >
+              <EditableInput
+                value={form.address || deal.address}
+                onChange={(v) => {
+                  set("address", v);
+                }}
+                onBlur={async (v) => {
+                  const finalVal = v ?? (formRef.current.address as string) ?? deal.address;
+                  await save({ address: finalVal });
+                  // If linked project exists and its name was synced with deal address, update project name as well
+                  if (linkedProjectId) {
+                    await supabase.from("projects").update({ name: finalVal } as never).eq("id", linkedProjectId);
+                    qc.invalidateQueries({ queryKey: ["project", linkedProjectId] });
+                    qc.invalidateQueries({ queryKey: ["projects"] });
+                  }
+                }}
+                placeholder="Enter property address or project name"
+                className="!text-left !text-3xl lg:!text-4xl !font-display !font-bold !tracking-tight !p-0 !border-b !border-transparent hover:!border-border focus:!border-primary !tabular-nums-normal"
+              />
+            </h1>
+          </div>
           <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-            <MapPin className="size-4" />
+            <MapPin className="size-4 shrink-0" />
             <span>
               {[deal.city, deal.state].filter(Boolean).join(", ") || "Location not set"}
               {deal.apn ? ` · APN ${deal.apn}` : ""}
@@ -2527,6 +2549,8 @@ function EditableInput({
   suffix,
   compact,
   placeholder,
+  className,
+  align = "right",
 }: {
   value: unknown;
   onChange: (v: string) => void;
@@ -2535,10 +2559,14 @@ function EditableInput({
   suffix?: string;
   compact?: boolean;
   placeholder?: string;
+  className?: string;
+  align?: "left" | "right" | "center";
 }) {
-  const cls = `${compact ? "w-14" : "w-full"} bg-transparent border-0 border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5 text-sm font-medium text-right tabular-nums text-foreground`;
+  const alignCls = align === "left" ? "text-left justify-start" : align === "center" ? "text-center justify-center" : "text-right justify-end";
+  const defaultCls = `${compact ? "w-14" : "w-full"} bg-transparent border-0 border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-1 py-0.5 text-sm font-medium ${align === "left" ? "text-left" : "text-right"} tabular-nums text-foreground`;
+  const cls = className ? `${className}` : defaultCls;
   return (
-    <span className="inline-flex items-center gap-1 justify-end w-full">
+    <span className={`inline-flex items-center gap-1 w-full ${alignCls}`}>
       {type === "number" ? (
         <NumericInput
           value={(value as string | number | null | undefined) ?? ""}

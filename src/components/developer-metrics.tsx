@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useDealDerivedMetrics } from "@/hooks/use-deal-derived-metrics";
 import { DEFAULT_CONTINGENCY_PCT } from "@/lib/deal-budget";
 import { NumericInput } from "@/components/ui/numeric-input";
+import { ChevronDown, ChevronUp } from "lucide-react";
 
 type Item = {
   id: string;
@@ -41,6 +42,7 @@ const lsKey = (id: string) => `dev-metrics:${id}`;
 
 export function DeveloperMetrics({ estimateId, items, taxPct, marginPct, dealId }: Props) {
   const [state, setState] = useState<Stored>({});
+  const [isCollapsed, setIsCollapsed] = useState(false);
 
   useEffect(() => {
     try {
@@ -149,13 +151,26 @@ export function DeveloperMetrics({ estimateId, items, taxPct, marginPct, dealId 
 
   return (
     <div className="space-y-3">
-      <div className={`px-5 py-3 border ${flagBorder(bannerColor)} ${flagBg(bannerColor)} text-sm font-mono`}>
-        <span className="text-[10px] uppercase tracking-widest opacity-70 mr-3">Developer Health</span>
-        <span className="text-foreground">{banner}</span>
+      <div className={`px-5 py-3 border ${flagBorder(bannerColor)} ${flagBg(bannerColor)} text-sm font-mono flex items-center justify-between gap-3`}>
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-[10px] uppercase tracking-widest opacity-70 shrink-0">Developer Health</span>
+          <span className="text-foreground truncate">{banner}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setIsCollapsed(!isCollapsed)}
+          className="inline-flex items-center gap-1 text-xs font-mono px-2 py-1 rounded hover:bg-black/10 dark:hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+          title={isCollapsed ? "Expand reporting" : "Collapse reporting"}
+        >
+          {isCollapsed ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
+          <span>{isCollapsed ? "Expand" : "Collapse"}</span>
+        </button>
       </div>
 
-      {/* Inputs — pulled from the deal card unless overridden here */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {!isCollapsed && (
+        <>
+          {/* Inputs — pulled from the deal card unless overridden here */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <InputField
           label="Buildable SF"
           value={state.buildable_sf ?? (deal?.buildableSf ?? undefined)}
@@ -267,7 +282,8 @@ export function DeveloperMetrics({ estimateId, items, taxPct, marginPct, dealId 
           />
         )}
       </div>
-
+        </>
+      )}
     </div>
   );
 }

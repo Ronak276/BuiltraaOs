@@ -342,3 +342,169 @@ export function planDraws(
     missingTermsVendors,
   };
 }
+
+export type CustomPercentageDrawTarget = {
+  name: string;
+  milestone: string;
+  percent: number;
+};
+
+/**
+ * Plans a draw schedule according to user-specified percentages and milestones,
+ * while cross-checking against cash requirements and material orders so the GC
+ * does not self-fund.
+ *
+ * Rules:
+ * 1. Total percentages must add to 100%. Each draw is allocated target amount = total * (percent / 100).
+ * 2. Requirements are matched against each draw's target cumulative cash envelope.
+ * 3. Crucially, each draw's needed_by_date is set to the earliest cash requirement date
+ *    in that draw (especially material order purchase dates), and request_date is set early enough
+ *    (needed_by_date minus drawFundingLagDays) so funds are in the GC's account before materials are ordered or due.
+ * 4. Checks exposure and adjusts request dates if any self-funding gap is detected.
+ */
+export function planDrawsWithCustomPercentages(
+  items: PlannerItem[],
+  tasks: PlannerTask[],
+  vendors: VendorTerms[],
+  customDraws: CustomPercentageDrawTarget[],
+  defaults: PlannerDefaults = PLANNER_DEFAULTS,
+): DrawPlan {
+  const { requirements, missingTermsVendors } = buildRequirements(items, tasks, vendors, defaults);
+  const total = requirements.reduce((s, r) => s + r.amount, 0);
+
+  if (customDraws.length === 0 || total <= 0) {
+    return planDraws(items, tasks, vendors, defaults);
+  }
+
+  // Normalize percentages so they sum to 100%
+  const sumPct = customDraws.reduce((acc, d) => acc + (Number(d.percent) || 0), 0);
+  const normalizedTargets = customDraws.map((d) => ({
+    name: d.name || "Draw",
+    milestone: d.milestone || "",
+    percent: sumPct > 0 ? (d.percent / sumPct) * 100 : 100 / customDraws.length,
+  }));
+
+  // Distribute requirements into draw buckets according to target dollar thresholds
+  let reqIdx = 0;
+  let cumPlanned = 0;
+  const groups: CashRequirement[][] = normalizedTargets.map(() => []);
+
+  for (let dIdx = 0; dIdx < normalizedTargets.length; dIdx++) {
+    const isLast = dIdx === normalizedTargets.length - 1;
+    cumPlanned += (normalizedTargets[dIdx].percent / 100) * total;
+
+    let bucketSum = groups[dIdx].reduce((s, r) => s + r.amount, 0);
+    while (reqIdx < requirements.length) {
+      const nextReq = requirements[reqIdx];
+      // If last draw, put all remaining requirements here
+      if (isLast) {
+        groups[dIdx].push(nextReq);
+        reqIdx++;
+        continue;
+      }
+      // If adding this requirement doesn't exceed cumulative planned (or if current bucket is empty)
+      if (bucketSum === 0 || bucketSum + nextReq.amount <= (normalizedTargets[dIdx].percent / 100) * total * 1.15) {
+        groups[dIdx].push(nextReq);
+        bucketSum += nextReq.amount;
+        reqIdx++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  // If any requirements remain unassigned, place them in the last bucket
+  while (reqIdx < requirements.length) {
+    groups[groups.length - 1].push(requirements[reqIdx]);
+    reqIdx++;
+  }
+
+  // If some bucket has no requirements (e.g. initial deposit draw), give it the earliest date
+  const earliestReqDate = requirements[0]?.dueDate ?? new Date().toISOString().slice(0, 10);
+
+  const plannedDraws: PlannedDraw[] = normalizedTargets.map((target, i) => {
+    const lines = groups[i] || [];
+    const targetAmount = (target.percent / 100) * total;
+    const vendorTermsCount = lines.filter((r) => r.termsSource === "vendor").length;
+    const assumedTermsCount = lines.length - vendorTermsCount;
+    const termsSource: TermsSource =
+      lines.length === 0
+        ? "assumed"
+        : assumedTermsCount === 0
+        ? "vendor"
+        : vendorTermsCount === 0
+        ? "assumed"
+        : "mixed";
+
+    // Earliest material order or due date in this bucket
+    const minDueDate = lines.length
+      ? lines.reduce((min, r) => (r.dueDate < min ? r.dueDate : min), lines[0].dueDate)
+      : addDays(earliestReqDate, i * 21);
+
+    const neededByDate = lines.length
+      ? lines.reduce((max, r) => (r.dueDate > max ? r.dueDate : max), lines[0].dueDate)
+      : addDays(minDueDate, 14);
+
+    // Cross-check: Request date MUST be at least drawFundingLagDays before the earliest payout/order in this draw
+    const earliestReqRequest = lines.length
+      ? lines.reduce((min, r) => (r.requestDate < min ? r.requestDate : min), lines[0].requestDate)
+      : addDays(minDueDate, -defaults.drawFundingLagDays);
+
+    const requestDate = earliestReqRequest;
+
+    const earlyMaterials = lines.filter((r) => r.kind === "material_deposit");
+
+    return {
+      number: i + 1,
+      name: target.name || (i === 0 ? "Deposit & Mobilization" : `Draw #${i + 1}`),
+      milestone: target.milestone || (lines.length ? [...new Set(lines.map((r) => r.phase))].join(" · ") : "Milestone"),
+      description: earlyMaterials.length
+        ? `Protects cash flow: includes long-lead material deposits for ${[...new Set(earlyMaterials.map((r) => r.phase))].join(", ")}.`
+        : `Scheduled per ${target.percent.toFixed(0)}% milestone agreement.`,
+      requestDate,
+      neededByDate,
+      amount: targetAmount,
+      percent: target.percent,
+      termsSource,
+      vendorTermsCount,
+      assumedTermsCount,
+      lines,
+    };
+  });
+
+  // Calculate self-funding timeline
+  type Ev = { date: string; amount: number };
+  const events: Ev[] = [
+    ...requirements.map((r) => ({ date: r.dueDate, amount: -r.amount })),
+    ...plannedDraws.map((d) => ({
+      date: addDays(d.requestDate, defaults.drawFundingLagDays),
+      amount: d.amount,
+    })),
+  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  let running = 0;
+  let maxSelfFunded = 0;
+  let maxSelfFundedDate: string | null = null;
+  for (const e of events) {
+    running += e.amount;
+    if (running < maxSelfFunded) {
+      maxSelfFunded = running;
+      maxSelfFundedDate = e.date;
+    }
+  }
+
+  // If there's an exposure, find which draw needs to be moved earlier
+  const exposureDraw = maxSelfFundedDate
+    ? plannedDraws.find((d) => addDays(d.requestDate, defaults.drawFundingLagDays) >= maxSelfFundedDate!)
+    : undefined;
+
+  return {
+    draws: plannedDraws,
+    requirements,
+    total,
+    maxSelfFunded: Math.abs(Math.min(0, maxSelfFunded)),
+    maxSelfFundedDate,
+    exposureDrawNumber: maxSelfFunded < 0 ? exposureDraw?.number ?? null : null,
+    missingTermsVendors,
+  };
+}

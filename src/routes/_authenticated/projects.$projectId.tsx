@@ -773,9 +773,49 @@ function SectionA({
         {/* Header content */}
         <div className="flex-1 min-w-0 space-y-4">
           <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div className="min-w-0">
-              <h1 className="font-display font-bold text-2xl truncate">{effectiveName}</h1>
-              <p className="text-sm text-muted-foreground truncate">{effectiveAddress}</p>
+            <div className="min-w-0 flex-1 max-w-xl">
+              <h1 className="font-display font-bold text-2xl truncate">
+                <input
+                  type="text"
+                  defaultValue={effectiveName}
+                  onBlur={async (e) => {
+                    const v = e.target.value.trim();
+                    if (v && v !== effectiveName) {
+                      await update({ name: v });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                  className="w-full bg-transparent border-0 border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-0 py-0.5 text-2xl font-bold font-display text-foreground"
+                  placeholder="Project Name"
+                  title="Click to edit project name"
+                />
+              </h1>
+              <div className="text-sm text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                <MapPin className="size-3.5 shrink-0 text-muted-foreground/70" />
+                <input
+                  type="text"
+                  defaultValue={effectiveAddress !== "No address on file" ? effectiveAddress : ""}
+                  onBlur={async (e) => {
+                    const v = e.target.value.trim();
+                    if (v !== effectiveAddress) {
+                      await update({ address: v });
+                      if (deal?.id) {
+                        await supabase.from("deals").update({ address: v } as never).eq("id", deal.id);
+                        qc.invalidateQueries({ queryKey: ["deal", deal.id] });
+                        qc.invalidateQueries({ queryKey: ["deals"] });
+                      }
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                  className="w-full bg-transparent border-0 border-b border-transparent hover:border-border focus:border-primary focus:outline-none px-0 py-0.5 text-sm text-muted-foreground placeholder:text-muted-foreground/40"
+                  placeholder="Property Address"
+                  title="Click to edit property address"
+                />
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <Select value={project.current_phase ?? phases[0]} onValueChange={(v) => update({ current_phase: v })}>

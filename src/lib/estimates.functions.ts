@@ -528,3 +528,25 @@ export const addEstimateItem = createServerFn({ method: "POST" })
     return { success: true, item: created };
   });
 
+export const deleteEstimateItemsBatch = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: { estimateId: string; itemIds: string[] }) => data)
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (!data.itemIds.length) return { success: true };
+    const { error } = await supabaseAdmin
+      .from("estimate_items")
+      .delete()
+      .in("id", data.itemIds)
+      .eq("estimate_id", data.estimateId);
+    if (error) throw new Error(error.message);
+    if (context.userId) {
+      await supabaseAdmin
+        .from("estimates")
+        .update({ updated_by: context.userId })
+        .eq("id", data.estimateId);
+    }
+    return { success: true };
+  });
+
+
