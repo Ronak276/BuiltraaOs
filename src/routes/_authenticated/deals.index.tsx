@@ -409,6 +409,11 @@ function DeveloperDealsPage() {
       const projectId = await setDealLifecycle(deal.id, phase as DealLifecycle);
       await qc.invalidateQueries({ queryKey: ["deals"] });
       await qc.invalidateQueries({ queryKey: ["projects"] });
+      await qc.invalidateQueries({ queryKey: ["schedules-index"] });
+      await qc.invalidateQueries({ queryKey: ["attached-schedules"] });
+      if (projectId) {
+        await qc.invalidateQueries({ queryKey: ["project", projectId, "schedule"] });
+      }
       setLifecycle(phase);
       if (phase === "pipeline") setPipelineView("active");
       toast.success(`Moved to ${PHASE_LABEL[phase]}`, {

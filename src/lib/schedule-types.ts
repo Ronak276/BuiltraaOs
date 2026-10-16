@@ -16,6 +16,14 @@ export type TaskLink = Tables<"schedule_task_links">;
 export type ScheduleCategory = Tables<"schedule_categories">;
 export type ScheduleTemplate = Tables<"schedule_templates">;
 
+export function isScheduleTaskComplete(
+  task: Pick<ScheduleTask, "status" | "percent_complete"> | null | undefined,
+): boolean {
+  if (!task) return false;
+  const status = (task.status ?? "").trim().toLowerCase();
+  return ["complete", "completed", "done"].includes(status) || Number(task.percent_complete) >= 100;
+}
+
 export const TASK_TYPE_META: Record<
   TaskType,
   {

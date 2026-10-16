@@ -51,8 +51,15 @@ export function useDailyLogs(opts: { projectId?: string; dealId?: string; limit?
         .select(SELECT)
         .order("log_date", { ascending: false })
         .order("created_at", { ascending: false });
-      if (opts.projectId) q = q.eq("project_id", opts.projectId);
-      if (opts.dealId) q = q.eq("deal_id", opts.dealId);
+
+      if (opts.projectId && opts.dealId) {
+        q = q.or(`project_id.eq.${opts.projectId},deal_id.eq.${opts.dealId}`);
+      } else if (opts.projectId) {
+        q = q.eq("project_id", opts.projectId);
+      } else if (opts.dealId) {
+        q = q.eq("deal_id", opts.dealId);
+      }
+
       if (opts.limit) q = q.limit(opts.limit);
       const { data, error } = await q;
       if (error) throw error;

@@ -119,7 +119,7 @@ import { EstimateBillsDialog } from "@/components/estimate-bills-dialog";
 import { EstimateUploadBillDialog } from "@/components/estimate-upload-bill-dialog";
 import { EstimateCostSummary } from "@/components/estimate-cost-summary";
 import { ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
-import { useEstimateBills, openBillDocument } from "@/hooks/use-estimate-bills";
+import { useEstimateBills, useBillActions, openBillDocument } from "@/hooks/use-estimate-bills";
 import { deriveLineCosting, rollupCosting, money } from "@/lib/estimate-costing";
 import { NumericInput } from "@/components/ui/numeric-input";
 
@@ -458,6 +458,7 @@ function EstimateDetail() {
   const { config: companyConfig } = useCompanyConfiguration();
   const { data: companyVendors = [] } = useCompanyVendors();
   const { index: billsIndex, byItem: billsByItem, bills: allEstimateBills = [] } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
+  const { remove: removeBill } = useBillActions(estimateId, (estimate as any)?.deal_id);
   const [billsLedgerOpen, setBillsLedgerOpen] = useState(false);
 
   // Suggestions for activity / description input from canonical taxonomy & company uploaded cost codes
@@ -1829,7 +1830,7 @@ function EstimateDetail() {
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               e.preventDefault();
-                                              void openBillDocument(itemBills[0]);
+                                              void openBillDocument({ ...itemBills[0], dealId: (estimate as any)?.deal_id });
                                             }}
                                             title={`Open source bill: ${itemBills[0].document_name || "Invoice"} — ${money(Number(itemBills[0].amount || 0))} (Click to view)`}
                                             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/35 hover:bg-emerald-500/25 transition cursor-pointer shrink-0 shadow-2xs group"
@@ -1944,7 +1945,7 @@ function EstimateDetail() {
                                                   type="button"
                                                   onClick={(e) => {
                                                     e.stopPropagation();
-                                                    void openBillDocument(b);
+                                                    void openBillDocument({ ...b, dealId: (estimate as any)?.deal_id });
                                                   }}
                                                   title={`Open source bill: ${b.document_name || b.reference || "Invoice"} — ${money(Number(b.amount || 0))}`}
                                                   className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition cursor-pointer max-w-full group shadow-2xs"

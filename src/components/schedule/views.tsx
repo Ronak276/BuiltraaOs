@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { addDays, daysBetween, fmtDate, parseISO, todayISO, toISO } from "@/lib/schedule-graph";
-import { TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule-types";
+import { isScheduleTaskComplete, TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule-types";
 import { ChevronDown, ChevronRight, Flag, Plus, Truck, AlertTriangle, ShieldCheck } from "lucide-react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import {
@@ -164,7 +164,7 @@ export function ListView({
               <div className="divide-y divide-border">
                 {g.items.map((t) => {
                   const m = TASK_TYPE_META[t.task_type as keyof typeof TASK_TYPE_META];
-                  const done = t.status === "Completed";
+                  const done = isScheduleTaskComplete(t);
                   return (
                     <div key={t.id} className="px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-muted/10">
                       <Checkbox checked={done} onCheckedChange={(v) => onToggleDone(t, !!v)} />
@@ -447,7 +447,7 @@ export function GanttView({
                           className={cn(
                             "absolute rounded-sm border cursor-grab active:cursor-grabbing flex items-center px-1.5",
                             m?.barClass,
-                            t.status === "Completed" && "opacity-60",
+                            isScheduleTaskComplete(t) && "opacity-60",
                           )}
                           style={{ left, width: barW, top: 5, height: ROW_H - 16 }}
                           title={`${t.name} · ${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}`}
@@ -552,7 +552,7 @@ export function CalendarView({
                     className={cn(
                       "w-full text-left text-[10px] rounded px-1.5 py-0.5 truncate border text-white/90 inline-flex items-center justify-between gap-1",
                       m?.barClass,
-                      t.status === "Completed" && "opacity-60 line-through",
+                      isScheduleTaskComplete(t) && "opacity-60 line-through",
                     )}
                     title={`${t.name} · ${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}`}
                   >

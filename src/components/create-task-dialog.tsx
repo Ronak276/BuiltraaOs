@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { dedupeProjectsForPicker, type ProjectPickerRow } from "@/lib/project-picker";
 import {
   Dialog,
   DialogContent,
@@ -46,19 +47,36 @@ export function CreateTaskDialog({
   const [status, setStatus] = useState<"todo" | "in_progress">("todo");
   const [submitting, setSubmitting] = useState(false);
 
-  // Fetch available projects
-  const { data: projects = [], isLoading: projectsLoading } = useQuery({
-    queryKey: ["projects"],
+  // Projects only — never union deals. Deal conversion creates a project
+  // named after the address, so an unfiltered list looks like duplicates.
+  const { data: projectRows = [], isLoading: projectsLoading } = useQuery({
+    queryKey: ["projects", "create-task"],
     enabled: open,
     queryFn: async () => {
+      const db = supabase as unknown as { from: (t: string) => any };
+      const full = await db
+        .from("projects")
+        .select("id, name, status, deal_id, source_deal_id, created_at, parent_project_id, is_parent, lot_number")
+        .order("name", { ascending: true });
+      if (!full.error) return (full.data ?? []) as ProjectPickerRow[];
+
       const { data, error } = await supabase
         .from("projects")
-        .select("id, name, status")
+        .select("id, name, status, deal_id, source_deal_id, created_at")
         .order("name", { ascending: true });
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as ProjectPickerRow[];
     },
   });
+
+  const projects = useMemo(() => {
+    const unique = dedupeProjectsForPicker(projectRows);
+    if (defaultProjectId && !unique.some((p) => p.id === defaultProjectId)) {
+      const extra = projectRows.find((p) => p.id === defaultProjectId);
+      if (extra) return [extra, ...unique];
+    }
+    return unique;
+  }, [projectRows, defaultProjectId]);
 
   // Fetch team members for assignee dropdown
   const { data: teamMembers = [] } = useQuery({
@@ -91,7 +109,7 @@ export function CreateTaskDialog({
     if (defaultProjectId) {
       setProjectId(defaultProjectId);
       setIsCreatingNewProject(false);
-    } else if (projects.length > 0 && !projectId) {
+    } else if (projects.length > 0 && (!projectId || !projects.some((p) => p.id === projectId))) {
       setProjectId(projects[0].id);
       setIsCreatingNewProject(false);
     } else if (projects.length === 0 && !projectsLoading) {
