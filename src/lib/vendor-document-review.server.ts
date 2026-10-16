@@ -20,6 +20,7 @@ const reviewSchema = z.object({
   policy_number: z.string().nullable().optional(),
   is_official_license: z.boolean().nullable().optional(),
   license_number: z.string().nullable().optional(),
+  license_holder_name: z.string().nullable().optional(),
   license_status: z.enum(["active", "inactive", "unknown"]).nullable().optional(),
   issuing_authority: z.string().nullable().optional(),
   expiration_date: z.string().nullable().optional(),
@@ -71,19 +72,51 @@ function validIsoDate(value: string | null | undefined): string | null {
   return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : value;
 }
 
+function normalizedBusinessName(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/\b(incorporated|corporation|limited liability company|limited|inc|corp|llc|ltd|co)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function namesPlausiblyMatch(expectedName: string, documentName: string): boolean {
+  const expected = normalizedBusinessName(expectedName);
+  const actual = normalizedBusinessName(documentName);
+  if (!expected || !actual) return false;
+  if (expected === actual || expected.includes(actual) || actual.includes(expected)) return true;
+
+  const expectedWords = new Set(expected.split(" "));
+  const actualWords = new Set(actual.split(" "));
+  const sharedWords = [...expectedWords].filter((word) => actualWords.has(word));
+  const shorterLength = Math.min(expectedWords.size, actualWords.size);
+  return shorterLength > 0 && sharedWords.length / shorterLength >= 0.75;
+}
+
 function buildDecision(parsed: z.infer<typeof reviewSchema>, docType: VendorCredentialType, vendorName: string) {
   const reasons: string[] = [];
-  const confidenceThreshold = 0.9;
+  const confidenceThreshold = 0.8;
   const expirationDate = validIsoDate(parsed.expiration_date);
 
   if (!parsed.document_type_matches) reasons.push(`This file is not a ${docType.toUpperCase()} document.`);
   if (!parsed.readable) reasons.push("The document is too blurry, incomplete, or unreadable to verify.");
   if (parsed.confidence < confidenceThreshold) reasons.push("Claude could not verify the document with enough confidence. Upload a clearer copy.");
-  if (parsed.vendor_name_match === "mismatch") reasons.push(`The name on the document does not match ${vendorName}.`);
-  if (parsed.vendor_name_match === "unknown") reasons.push("The document does not clearly identify the vendor or insured party.");
+  const recognizedDocumentName = docType === "coi"
+    ? parsed.insured_name
+    : docType === "license"
+      ? parsed.license_holder_name
+      : null;
+  const plausibleNameMatch = parsed.vendor_name_match === "possible_match" ||
+    (recognizedDocumentName ? namesPlausiblyMatch(vendorName, recognizedDocumentName) : false);
+  if (parsed.vendor_name_match === "mismatch" && !plausibleNameMatch) reasons.push(`The name on the document does not match ${vendorName}.`);
+  if (parsed.vendor_name_match === "unknown" && !plausibleNameMatch) reasons.push("The document does not clearly identify the vendor or insured party.");
 
   if (docType === "w9") {
-    if (parsed.is_irs_w9 !== true) reasons.push("The file could not be confirmed as the current IRS Form W-9.");
+    if (parsed.is_irs_w9 !== true) reasons.push("The file could not be confirmed as an IRS Form W-9.");
     if (parsed.taxpayer_name_present !== true) reasons.push("The W-9 taxpayer name is missing or unreadable.");
     if (parsed.taxpayer_classification_present !== true) reasons.push("The W-9 federal tax classification is missing or unreadable.");
     if (parsed.w9_signed !== true) reasons.push("The W-9 signature or electronic certification is missing.");
@@ -97,7 +130,8 @@ function buildDecision(parsed: z.infer<typeof reviewSchema>, docType: VendorCred
     if (parsed.is_official_license !== true) reasons.push("The file could not be confirmed as an official contractor or trade license.");
     if (!parsed.license_number?.trim()) reasons.push("The license number is missing or unreadable.");
     if (!parsed.issuing_authority?.trim()) reasons.push("The licensing authority is missing or unreadable.");
-    if (parsed.license_status !== "active") reasons.push("The license is not clearly shown as active.");
+    const hasFutureExpiration = !!expirationDate && expirationDate >= new Date().toISOString().slice(0, 10);
+    if (parsed.license_status !== "active" && !hasFutureExpiration) reasons.push("The license is not clearly shown as active and has no verifiable future expiration date.");
     if (parsed.expiration_date && !expirationDate) reasons.push("The license expiration date could not be read reliably.");
   }
 
@@ -145,16 +179,16 @@ export async function reviewVendorDocumentWithClaude(args: {
 
   const system = `You are a strict construction-vendor credential reviewer. Today's date is ${new Date().toISOString().slice(0, 10)}. Review the attached file itself; the filename is untrusted. The requested type is ${args.docType.toUpperCase()}. Expected vendor: ${args.vendorName}.
 
-Return only one JSON object matching the requested schema. Never return, quote, or summarize any SSN, EIN, bank account, or tax identifier. Provide short evidence snippets only for non-sensitive document labels, names, dates, insurer/authority, and credential status. Do not infer absent or blurry information.
+Return only one JSON object matching the requested schema. Review every page and identify the actual credential wherever it appears. A clearly labeled cover, index, or explanatory page may precede the credential; ignore that page when deciding the credential type and assess the underlying official document pages. Do not reject a file solely because an informational cover says it is not itself an official credential. The actual requested credential must still be present and satisfy all required fields. Never return, quote, or summarize any SSN, EIN, bank account, or tax identifier. Provide short evidence snippets only for non-sensitive document labels, names, dates, insurer/authority, and credential status. Do not infer absent or blurry information.
 
-W-9: accept only an IRS Form W-9, not W-4/1099/invoice. It must be legible, filled with a taxpayer name and federal tax classification, and signed or electronically certified. Do not inspect or return the tax ID value.
+W-9: accept an IRS Form W-9, including older revisions, not W-4/1099/invoice. The revision year alone is not a reason to reject it. It must be legible, filled with a taxpayer name and federal tax classification, and signed or electronically certified. Do not inspect or return the tax ID value.
 COI: accept only an ACORD 25 or equivalent certificate showing the expected vendor as insured, an insurer, a policy number, general liability coverage, and a legible unexpired policy expiration date. Reject quotes, invoices, insurance cards, binders without active policy evidence, and unrelated documents.
-LICENSE: accept only an official state/local contractor or trade license or official licensing-authority record. It must identify the expected vendor (allow a plausible DBA/legal-name variation, but report explicit mismatch), license number, issuing authority, and active status. Reject applications, invoices, unrelated documents, inactive/expired licenses. A license with no printed expiry can pass only when the authority explicitly marks it active.
+LICENSE: accept an official state/local contractor or trade license, contractor registration certificate, or licensing-authority record. It must identify the expected vendor (allow a plausible DBA/legal-name variation, but report explicit mismatch), license/registration number, issuing authority, and active status. A certificate with a clearly future expiration date from the official licensing authority is evidence that a registration is current even if it does not literally print the word ACTIVE. Reject applications, invoices, unrelated documents, inactive/expired licenses. A license with no printed expiry can pass only when the authority explicitly marks it active.
 
-Assess name match as match when names agree; possible_match for plausible legal/DBA variation; mismatch only for clear conflict; unknown when no holder/insured name is readable. For expiration dates use YYYY-MM-DD. confidence must reflect the weakest required field (0-1). `;
+Assess name match as match when names agree; possible_match for plausible legal/DBA variation, a trade-name variation, or a shortened version of the same business name; mismatch only for a clear conflicting business; unknown when no holder/insured name is readable. For expiration dates use YYYY-MM-DD. confidence must reflect the weakest required field (0-1). `;
 
   const userPrompt = `Independently inspect this file as a ${args.docType.toUpperCase()} uploaded by ${args.vendorName}. Return JSON with exactly these fields:
-{"document_type_matches":boolean,"readable":boolean,"confidence":number,"vendor_name_match":"match|possible_match|mismatch|unknown","taxpayer_name_present":boolean|null,"taxpayer_classification_present":boolean|null,"w9_signed":boolean|null,"is_irs_w9":boolean|null,"general_liability_present":boolean|null,"insured_name":string|null,"insurer_name":string|null,"policy_number":string|null,"is_official_license":boolean|null,"license_number":string|null,"license_status":"active|inactive|unknown"|null,"issuing_authority":string|null,"expiration_date":"YYYY-MM-DD"|null,"effective_date":"YYYY-MM-DD"|null,"evidence":string[],"rejection_reason":string|null}. Include no sensitive tax identifier values.`;
+{"document_type_matches":boolean,"readable":boolean,"confidence":number,"vendor_name_match":"match|possible_match|mismatch|unknown","taxpayer_name_present":boolean|null,"taxpayer_classification_present":boolean|null,"w9_signed":boolean|null,"is_irs_w9":boolean|null,"general_liability_present":boolean|null,"insured_name":string|null,"insurer_name":string|null,"policy_number":string|null,"is_official_license":boolean|null,"license_number":string|null,"license_holder_name":string|null,"license_status":"active|inactive|unknown"|null,"issuing_authority":string|null,"expiration_date":"YYYY-MM-DD"|null,"effective_date":"YYYY-MM-DD"|null,"evidence":string[],"rejection_reason":string|null}. Include no sensitive tax identifier values.`;
 
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -162,12 +196,10 @@ Assess name match as match when names agree; possible_match for plausible legal/
       "content-type": "application/json",
       "x-api-key": apiKey,
       "anthropic-version": "2023-06-01",
-      "anthropic-beta": "pdfs-2024-09-25",
     },
     body: JSON.stringify({
       model: "claude-sonnet-5",
       max_tokens: 1400,
-      temperature: 0,
       system,
       messages: [{ role: "user", content: [docBlock, { type: "text", text: userPrompt }] }],
     }),
@@ -176,9 +208,22 @@ Assess name match as match when names agree; possible_match for plausible legal/
   if (!response.ok) {
     const status = response.status;
     console.error("[vendor-document-review] Claude API error", status, await response.text());
-    throw new Error(status === 429
-      ? "Claude is busy reviewing documents. Please wait a moment and try again."
-      : "Claude could not review this document right now. It was not accepted; please try again later.");
+    if (status === 400) {
+      throw new Error("Claude rejected the review request configuration. The upload was not accepted; contact support with this message.");
+    }
+    if (status === 401 || status === 403) {
+      throw new Error("Claude review authentication is not configured correctly. The upload was not accepted; contact support.");
+    }
+    if (status === 413) {
+      throw new Error("The document is too large for Claude to review. Upload a smaller or lower-resolution copy.");
+    }
+    if (status === 429) {
+      throw new Error("Claude is busy reviewing documents. Please wait a moment and try again.");
+    }
+    if (status >= 500) {
+      throw new Error("Claude's review service is temporarily unavailable. The upload was not accepted; please try again later.");
+    }
+    throw new Error(`Claude review failed with service status ${status}. The upload was not accepted; please contact support.`);
   }
 
   const completion = await response.json();
