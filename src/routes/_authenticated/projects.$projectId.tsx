@@ -32,7 +32,9 @@ import {
   ShieldAlert,
   Building2,
   FolderKanban,
+  Receipt,
 } from "lucide-react";
+import { ProjectBillsLedger, ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
 import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
@@ -294,9 +296,9 @@ function ProjectDetail() {
     queryFn: async () => {
       const { data } = await supabase
         .from("estimate_items")
-        .select("quantity, unit_cost, markup_pct")
+        .select("id, description, category_name, line_type, cost_code, quantity, unit_cost, markup_pct")
         .eq("estimate_id", effectiveEstimateId!);
-      return (data ?? []) as Array<{ quantity: number; unit_cost: number; markup_pct: number | null }>;
+      return (data ?? []) as any[];
     },
   });
 
@@ -601,6 +603,9 @@ function ProjectDetail() {
           buildCost={estimatedBuildCost}
           actuals={actualIncurredCost}
           canViewMargins={accessGuard?.capabilities.can_view_margins ?? true}
+          effectiveEstimateId={effectiveEstimateId}
+          estimateItems={estimateItems}
+          dealId={dealId}
         />
         <BuildSheet
           project={project}
@@ -1019,13 +1024,20 @@ function SectionC({
   buildCost,
   actuals = 0,
   canViewMargins = true,
+  effectiveEstimateId,
+  estimateItems = [],
+  dealId,
 }: {
   project: ProjectRow;
   estimate: unknown;
   buildCost?: number | null;
   actuals?: number;
   canViewMargins?: boolean;
+  effectiveEstimateId?: string | null;
+  estimateItems?: any[];
+  dealId?: string | null;
 }) {
+  const [billsLedgerOpen, setBillsLedgerOpen] = useState(false);
   const params = (estimate as { params?: Record<string, unknown> } | null | undefined)?.params ?? {};
   const effectiveBuildCost =
     buildCost ??
@@ -1045,15 +1057,28 @@ function SectionC({
       <SectionHeader
         title="Budget & Finance"
         right={
-          project.estimate_id && (
-            <Link
-              to="/estimates/$estimateId"
-              params={{ estimateId: project.estimate_id }}
-              className="text-[10px] font-mono uppercase text-accent-yellow hover:underline inline-flex items-center gap-1 font-semibold"
-            >
-              Open Estimate Details <ExternalLink className="size-3" />
-            </Link>
-          )
+          <div className="flex items-center gap-2">
+            {effectiveEstimateId && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setBillsLedgerOpen(true)}
+                className="text-xs font-mono font-semibold h-7 px-2.5 gap-1.5 border-primary/40 text-primary hover:bg-primary/10 shadow-2xs"
+                title="Open pop-up Bills & Invoices ledger"
+              >
+                <Receipt className="size-3.5" /> Full Screen Ledger
+              </Button>
+            )}
+            {project.estimate_id && (
+              <Link
+                to="/estimates/$estimateId"
+                params={{ estimateId: project.estimate_id }}
+                className="text-[10px] font-mono uppercase text-accent-yellow hover:underline inline-flex items-center gap-1 font-semibold"
+              >
+                Open Estimate Details <ExternalLink className="size-3" />
+              </Link>
+            )}
+          </div>
         }
       />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
@@ -1096,6 +1121,30 @@ function SectionC({
           <div className="text-[11px] text-muted-foreground mt-0.5">No pending cost overruns flagged</div>
         </div>
       </div>
+
+      {effectiveEstimateId && (
+        <div className="pt-5 border-t border-border/70 mt-4">
+          <ProjectBillsLedger
+            estimateId={effectiveEstimateId}
+            dealId={dealId ?? (project as any).deal_id ?? null}
+            projectId={project.id}
+            projectName={project.name || "Project"}
+            items={estimateItems}
+          />
+        </div>
+      )}
+
+      {effectiveEstimateId && (
+        <ProjectBillsLedgerDialog
+          open={billsLedgerOpen}
+          onOpenChange={setBillsLedgerOpen}
+          estimateId={effectiveEstimateId}
+          dealId={dealId ?? (project as any).deal_id ?? null}
+          projectId={project.id}
+          projectName={project.name || "Project"}
+          items={estimateItems}
+        />
+      )}
     </section>
   );
 }

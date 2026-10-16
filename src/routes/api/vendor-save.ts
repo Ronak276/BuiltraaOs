@@ -196,6 +196,22 @@ export const Route = createFileRoute("/api/vendor-save")({
             return Response.json({ error: "Missing estimateId or bills" }, { status: 400 });
           }
 
+          if (action === "save_unlinked_bills") {
+            const { estimateId, unlinked } = body;
+            if (estimateId && unlinked) {
+              await (supabaseAdmin as any).from("app_settings").upsert(
+                {
+                  key: `estimate_unlinked_bills:${estimateId}`,
+                  value: typeof unlinked === "string" ? unlinked : JSON.stringify(unlinked),
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" },
+              );
+              return Response.json({ success: true });
+            }
+            return Response.json({ error: "Missing estimateId or unlinked" }, { status: 400 });
+          }
+
           if (action === "create") {
             const vendorId = id || crypto.randomUUID();
             const name = patch?.name || "New vendor";

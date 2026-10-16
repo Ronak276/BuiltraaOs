@@ -108,7 +108,34 @@ function EstimatesIndex() {
     return subtotal + tax + margin;
   };
 
-  const isBudget = (e: any) => e.status === "approved" || e.status === "budget";
+  // Load locked / approved budgets from app_settings as well for robust fallback
+  const { data: lockedEstimateIds = new Set<string>() } = useQuery({
+    queryKey: ["locked_estimates_map"],
+    queryFn: async () => {
+      const set = new Set<string>();
+      try {
+        const { data } = await (supabase as any)
+          .from("app_settings")
+          .select("key, value")
+          .like("key", "estimate_lock:%");
+        if (data) {
+          for (const row of (data as any[])) {
+            try {
+              const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
+              if (parsed?.is_locked) {
+                const estId = row.key.replace("estimate_lock:", "");
+                set.add(estId);
+              }
+            } catch {}
+          }
+        }
+      } catch {}
+      return set;
+    },
+  });
+
+  const isBudget = (e: any) =>
+    e.status === "approved" || e.status === "budget" || lockedEstimateIds.has(e.id);
 
   const workingEstimates = estimates.filter((e) => !isBudget(e));
   const approvedBudgets = estimates.filter((e) => isBudget(e));

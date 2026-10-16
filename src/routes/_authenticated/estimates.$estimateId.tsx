@@ -118,6 +118,7 @@ import { VendorPicker } from "@/components/vendor-picker";
 import { EstimateBillsDialog } from "@/components/estimate-bills-dialog";
 import { EstimateUploadBillDialog } from "@/components/estimate-upload-bill-dialog";
 import { EstimateCostSummary } from "@/components/estimate-cost-summary";
+import { ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
 import { useEstimateBills, openBillDocument } from "@/hooks/use-estimate-bills";
 import { deriveLineCosting, rollupCosting, money } from "@/lib/estimate-costing";
 import { NumericInput } from "@/components/ui/numeric-input";
@@ -456,7 +457,8 @@ function EstimateDetail() {
 
   const { config: companyConfig } = useCompanyConfiguration();
   const { data: companyVendors = [] } = useCompanyVendors();
-  const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
+  const { index: billsIndex, byItem: billsByItem, bills: allEstimateBills = [] } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
+  const [billsLedgerOpen, setBillsLedgerOpen] = useState(false);
 
   // Suggestions for activity / description input from canonical taxonomy & company uploaded cost codes
   const costCodeSuggestions: ActivitySuggestion[] = useMemo(() => {
@@ -1439,6 +1441,23 @@ function EstimateDetail() {
                 <Layers className="size-3.5 mr-1.5" /> Cost Tracking
               </Button>
             )}
+
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setBillsLedgerOpen(true)}
+              className="font-semibold gap-1.5 bg-card hover:bg-muted/40 border-border/80"
+              title="View consolidated bills & invoices ledger and export to Excel"
+            >
+              <Receipt className="size-3.5 text-primary" />
+              <span>Bills & Invoices</span>
+              {allEstimateBills.length > 0 && (
+                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-mono bg-primary/10 text-primary">
+                  {allEstimateBills.length}
+                </Badge>
+              )}
+            </Button>
+
             <Popover>
               <PopoverTrigger asChild>
                 <Button size="sm" variant="outline">
@@ -2288,6 +2307,17 @@ function EstimateDetail() {
           </option>
         ))}
       </datalist>
+
+      <ProjectBillsLedgerDialog
+        open={billsLedgerOpen}
+        onOpenChange={setBillsLedgerOpen}
+        estimateId={estimateId}
+        dealId={(estimate as any)?.deal_id ?? null}
+        projectId={(estimate as any)?.project_id ?? null}
+        projectName={estimate?.name || "Construction Estimate"}
+        items={localItems as any}
+        isBudgetOrLocked={isBudgetOrLocked}
+      />
     </>
   );
 }

@@ -31,6 +31,7 @@ import {
   Download,
   FileSpreadsheet,
   Edit3,
+  ChevronDown,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import {
@@ -62,6 +63,11 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { confirm } from "@/components/confirm-dialog";
 import {
   useCompanyVendors,
@@ -97,6 +103,147 @@ export const Route = createFileRoute("/_authenticated/vendors")({
   component: DirectoryPage,
 });
 
+export const COMMON_TRADES = [
+  "Concrete & Foundation",
+  "Framing & Lumber",
+  "Plumbing & Piping",
+  "Electrical & Low Voltage",
+  "HVAC & Mechanical",
+  "Roofing & Waterproofing",
+  "Drywall & Plaster",
+  "Painting & Finishes",
+  "Masonry & Stonework",
+  "Tile & Flooring",
+  "Cabinets & Millwork",
+  "Doors, Windows & Glass",
+  "Earthwork & Grading",
+  "Paving & Flatwork",
+  "Landscaping & Irrigation",
+  "General Contractor",
+  "Architectural & Engineering",
+  "Supplier & Building Materials",
+  "Demolition & Hauling",
+  "Insulation",
+  "Fire Protection",
+  "General / Miscellaneous",
+];
+
+export function TradeSelector({
+  value,
+  onChange,
+  className,
+  placeholder = "Select trade / category...",
+}: {
+  value: string;
+  onChange: (trade: string) => void;
+  className?: string;
+  placeholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const displayLabel = useMemo(() => {
+    if (!value) return "";
+    if (value.toLowerCase() === "general") return "General / Miscellaneous";
+    return value;
+  }, [value]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return COMMON_TRADES;
+    return COMMON_TRADES.filter((t) => t.toLowerCase().includes(q));
+  }, [search]);
+
+  const trimmedSearch = search.trim();
+  const isCustom =
+    trimmedSearch.length > 0 &&
+    !COMMON_TRADES.some((t) => t.toLowerCase() === trimmedSearch.toLowerCase());
+
+  const handleSelect = (trade: string) => {
+    onChange(trade);
+    setOpen(false);
+    setSearch("");
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal flex items-center justify-between gap-1.5 text-left cursor-pointer",
+            "bg-background/80 hover:bg-background focus:bg-background",
+            "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
+            !value &&
+              "border-dashed border-muted-foreground/40 hover:border-muted-foreground/70 bg-muted/15 text-muted-foreground/60",
+            className,
+          )}
+        >
+          <span className="truncate">{displayLabel || placeholder}</span>
+          <ChevronDown className="size-3.5 text-muted-foreground shrink-0 opacity-70" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="w-64 p-2 z-[100] shadow-xl border border-border bg-popover rounded-xl"
+        align="start"
+      >
+        <div className="relative mb-2">
+          <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && trimmedSearch) {
+                e.preventDefault();
+                handleSelect(trimmedSearch);
+              }
+            }}
+            placeholder="Search trade or type custom..."
+            className="h-8 text-xs pl-8 pr-2 bg-muted/30"
+            autoFocus
+          />
+        </div>
+        <div className="max-h-56 overflow-y-auto space-y-0.5 text-xs">
+          {isCustom && (
+            <button
+              type="button"
+              onClick={() => handleSelect(trimmedSearch)}
+              className="w-full text-left px-2 py-1.5 rounded-md hover:bg-primary/10 text-primary font-medium flex items-center justify-between transition-colors"
+            >
+              <span className="truncate">Add custom: &ldquo;{trimmedSearch}&rdquo;</span>
+              <Plus className="size-3.5 shrink-0" />
+            </button>
+          )}
+          {filtered.map((trade) => {
+            const isSelected =
+              value?.toLowerCase() === trade.toLowerCase() ||
+              (value?.toLowerCase() === "general" && trade === "General / Miscellaneous");
+            return (
+              <button
+                key={trade}
+                type="button"
+                onClick={() => handleSelect(trade)}
+                className={cn(
+                  "w-full text-left px-2 py-1.5 rounded-md hover:bg-muted flex items-center justify-between transition-colors text-foreground",
+                  isSelected && "bg-primary/10 text-primary font-semibold",
+                )}
+              >
+                <span className="truncate">{trade}</span>
+                {isSelected && <Check className="size-3.5 text-primary shrink-0" />}
+              </button>
+            );
+          })}
+          {filtered.length === 0 && !isCustom && (
+            <div className="py-3 text-center text-xs text-muted-foreground">
+              No matching trades
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 const FIELDS: {
   key: keyof CompanyVendor;
   label: string;
@@ -109,7 +256,7 @@ const FIELDS: {
     key: "category",
     label: "Trade / Category",
     placeholder: "Trade / Category",
-    width: "w-40 min-w-[150px]",
+    width: "w-44 min-w-[170px]",
   },
   {
     key: "contact_name",
@@ -182,6 +329,7 @@ function VendorsPanel() {
   const [inviteEmailInput, setInviteEmailInput] = useState("");
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
 
   // S8 & Expiry: Filter Tabs & Edit Terms Dialog State
   const [activeTabFilter, setActiveTabFilter] = useState<
@@ -682,7 +830,10 @@ function VendorsPanel() {
             />
           </label>
 
-          <Button onClick={addVendor} className="gap-1.5 h-10 px-4 rounded-full shrink-0 whitespace-nowrap shadow-xs">
+          <Button
+            onClick={() => setIsCreateDialogOpen(true)}
+            className="gap-1.5 h-10 px-4 rounded-full shrink-0 whitespace-nowrap shadow-xs cursor-pointer font-medium"
+          >
             <Plus className="size-4" /> Add vendor
           </Button>
         </div>
@@ -855,6 +1006,30 @@ function VendorsPanel() {
                       const val = (v[f.key] as string | number | null) ?? "";
                       const isEmpty = val === "" || val === null || val === undefined;
                       const isNameCol = f.key === "name";
+                      const isCategoryCol = f.key === "category";
+
+                      if (isCategoryCol) {
+                        return (
+                          <td
+                            key={String(f.key)}
+                            className={`px-2 py-1.5 align-middle ${f.width ?? ""}`}
+                          >
+                            <TradeSelector
+                              value={String(val)}
+                              onChange={async (newTrade) => {
+                                setDraft(v.id, { category: newTrade });
+                                try {
+                                  await update(v.id, { category: newTrade });
+                                  toast.success(`Trade updated to "${newTrade}"`);
+                                  await refetch();
+                                } catch (err: any) {
+                                  toast.error(err.message || "Failed to update trade");
+                                }
+                              }}
+                            />
+                          </td>
+                        );
+                      }
 
                       return (
                         <td
@@ -1905,6 +2080,29 @@ function VendorsPanel() {
         </Dialog>
       )}
 
+      {/* State-of-the-art Create New Vendor Modal Form */}
+      <CreateVendorDialog
+        open={isCreateDialogOpen}
+        onOpenChange={setIsCreateDialogOpen}
+        onDownloadTemplate={downloadVendorTemplate}
+        onImportExcel={(file) => {
+          handleImportExcel(file);
+          setIsCreateDialogOpen(false);
+        }}
+        onSubmit={async (vendorData, shouldStayOpen) => {
+          try {
+            await create(vendorData);
+            toast.success(`Vendor "${vendorData.name}" created successfully!`);
+            await refetch();
+            if (!shouldStayOpen) {
+              setIsCreateDialogOpen(false);
+            }
+          } catch (err: any) {
+            toast.error(err.message || "Failed to create vendor");
+          }
+        }}
+      />
+
       {/* State-of-the-art Vendor Detail Slide-Over Sheet */}
       <VendorDetailSheet
         vendorId={detailVendorId}
@@ -1916,5 +2114,413 @@ function VendorsPanel() {
         onOpenInviteModal={(vendorToInvite) => triggerInvite(vendorToInvite)}
       />
     </div>
+  );
+}
+
+function CreateVendorDialog({
+  open,
+  onOpenChange,
+  onDownloadTemplate,
+  onImportExcel,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDownloadTemplate?: () => void;
+  onImportExcel?: (file: File) => void;
+  onSubmit: (data: Partial<CompanyVendor> & { name: string }, shouldStayOpen: boolean) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
+  const [contactName, setContactName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [website, setWebsite] = useState("");
+  const [address, setAddress] = useState("");
+  const [city, setCity] = useState("");
+  const [state, setState] = useState("");
+  const [licenseNumber, setLicenseNumber] = useState("");
+  const [netDays, setNetDays] = useState<number>(14);
+  const [coiExpirationDate, setCoiExpirationDate] = useState("");
+  const [licenseExpirationDate, setLicenseExpirationDate] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const resetForm = () => {
+    setName("");
+    setCategory("");
+    setContactName("");
+    setPhone("");
+    setEmail("");
+    setWebsite("");
+    setAddress("");
+    setCity("");
+    setState("");
+    setLicenseNumber("");
+    setNetDays(14);
+    setCoiExpirationDate("");
+    setLicenseExpirationDate("");
+    setShowAdvanced(false);
+  };
+
+  const handleSubmit = async (addAnother = false) => {
+    if (!name.trim()) {
+      toast.error("Vendor / Company Name is required");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const paymentTermsLabel = netDays === 0 ? "Due on Receipt" : `Net ${netDays}`;
+      await onSubmit(
+        {
+          name: name.trim(),
+          category: category.trim() || "general",
+          contact_name: contactName.trim() || null,
+          phone: phone.trim() || null,
+          email: email.trim() || null,
+          website: website.trim() || null,
+          address: address.trim() || null,
+          city: city.trim() || null,
+          state: state.trim() || null,
+          license_number: licenseNumber.trim() || null,
+          net_days: netDays,
+          payment_terms: paymentTermsLabel,
+          coi_expiration_date: coiExpirationDate.trim() || null,
+          license_expiration_date: licenseExpirationDate.trim() || null,
+          is_active: true,
+        },
+        addAnother,
+      );
+
+      if (addAnother) {
+        resetForm();
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) resetForm();
+        onOpenChange(nextOpen);
+      }}
+    >
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-xl p-6 max-h-[92vh] overflow-y-auto">
+        <DialogHeader>
+          <div className="flex items-center gap-2">
+            <div className="size-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+              <Truck className="size-4.5" />
+            </div>
+            <div>
+              <DialogTitle className="text-lg font-display font-bold text-foreground">
+                Create New Vendor
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Add a trade partner, supplier, or contractor with contact details and terms in a single view.
+              </DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+
+        {/* Bulk Upload Excel Option Banner */}
+        <div className="rounded-xl border border-border/80 bg-muted/40 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <div className="size-7 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <FileSpreadsheet className="size-4" />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-foreground">Have multiple vendors to add?</div>
+              <div className="text-[11px] text-muted-foreground">Import all your vendors in bulk using Excel (.xlsx, .csv).</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onDownloadTemplate && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onDownloadTemplate}
+                className="h-7 px-2 text-[11px] font-mono gap-1 text-muted-foreground hover:text-foreground"
+                title="Download standard Excel template"
+              >
+                <Download className="size-3 text-emerald-600 dark:text-emerald-400" />
+                Template
+              </Button>
+            )}
+            {onImportExcel && (
+              <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-border bg-card hover:bg-muted text-foreground text-xs font-medium cursor-pointer transition shadow-2xs">
+                <Upload className="size-3 text-primary" />
+                <span>Upload Excel</span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onImportExcel(f);
+                    e.currentTarget.value = "";
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSubmit(false);
+          }}
+          className="space-y-4 py-2"
+        >
+          {/* Section 1: Company & Trade Info */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-foreground flex items-center gap-1">
+                  <span>Vendor / Company Name</span>
+                  <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Apex Framing & Lumber LLC"
+                  required
+                  autoFocus
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-foreground flex items-center gap-1">
+                  <span>Trade / Category</span>
+                  <span className="text-destructive">*</span>
+                </Label>
+                <TradeSelector
+                  value={category}
+                  onChange={setCategory}
+                  className="h-9 text-xs bg-muted/30"
+                  placeholder="Select trade (e.g. Concrete, Framing, Plumbing...)"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: Contact Information */}
+          <div className="space-y-3 pt-2 border-t border-border/60">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <ContactIcon className="size-3 text-primary" />
+              <span>Contact Information</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Primary Contact Person</Label>
+                <Input
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="e.g. John Miller"
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Phone Number</Label>
+                <Input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="e.g. (813) 555-0192"
+                  className="h-9 text-xs bg-muted/30 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Email Address</Label>
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="e.g. invoices@apexlumber.com"
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Website / Portal</Label>
+                <Input
+                  type="url"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  placeholder="e.g. https://apexlumber.com"
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3: Location / Address */}
+          <div className="space-y-3 pt-2 border-t border-border/60">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <span>Location / Headquarters</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-foreground">Street Address</Label>
+              <Input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="e.g. 1420 Commerce Park Blvd, Suite 200"
+                className="h-9 text-xs bg-muted/30"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">City</Label>
+                <Input
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="e.g. Tampa"
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">State</Label>
+                <Input
+                  value={state}
+                  onChange={(e) => setState(e.target.value)}
+                  placeholder="e.g. FL"
+                  maxLength={2}
+                  className="h-9 text-xs bg-muted/30 uppercase font-mono"
+                />
+              </div>
+
+              <div className="col-span-2 sm:col-span-1 space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Payment Terms</Label>
+                <select
+                  value={netDays}
+                  onChange={(e) => setNetDays(Number(e.target.value))}
+                  className="w-full h-9 px-2.5 rounded-md border border-input bg-muted/30 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value={0}>Due on Receipt</option>
+                  <option value={7}>Net 7</option>
+                  <option value={14}>Net 14 (Standard)</option>
+                  <option value={21}>Net 21</option>
+                  <option value={30}>Net 30</option>
+                  <option value={45}>Net 45</option>
+                  <option value={60}>Net 60</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 4: Collapsible Compliance & License */}
+          <div className="pt-2 border-t border-border/60">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((prev) => !prev)}
+              className="flex items-center justify-between w-full text-xs font-semibold text-primary hover:text-primary/80 transition py-1"
+            >
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="size-3.5 text-primary" />
+                <span>Compliance &amp; License Details (Optional)</span>
+              </span>
+              <span className="text-[11px] font-mono text-muted-foreground">
+                {showAdvanced ? "▲ Hide" : "▼ Expand"}
+              </span>
+            </button>
+
+            {showAdvanced && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-foreground">Contractor License #</Label>
+                  <Input
+                    value={licenseNumber}
+                    onChange={(e) => setLicenseNumber(e.target.value)}
+                    placeholder="e.g. CGC-152431"
+                    className="h-9 text-xs bg-muted/30 font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-foreground">License Expiration</Label>
+                  <Input
+                    type="date"
+                    value={licenseExpirationDate}
+                    onChange={(e) => setLicenseExpirationDate(e.target.value)}
+                    className="h-9 text-xs bg-muted/30 font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-foreground">COI Insurance Expiry</Label>
+                  <Input
+                    type="date"
+                    value={coiExpirationDate}
+                    onChange={(e) => setCoiExpirationDate(e.target.value)}
+                    className="h-9 text-xs bg-muted/30 font-mono"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex flex-wrap items-center justify-end gap-2 pt-4 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                resetForm();
+                onOpenChange(false);
+              }}
+              disabled={isSubmitting}
+              className="h-9 px-4 text-xs font-medium"
+            >
+              Cancel
+            </Button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleSubmit(true)}
+              disabled={isSubmitting || !name.trim()}
+              className="h-9 px-4 text-xs font-semibold gap-1.5 cursor-pointer"
+            >
+              {isSubmitting ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}
+              <span>Save &amp; Add Another</span>
+            </Button>
+
+            <Button
+              type="submit"
+              size="sm"
+              disabled={isSubmitting || !name.trim()}
+              className="h-9 px-5 text-xs font-semibold gap-1.5 shadow-sm cursor-pointer"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="size-3 animate-spin" />
+                  <span>Saving…</span>
+                </>
+              ) : (
+                <>
+                  <Check className="size-3.5" />
+                  <span>Create Vendor</span>
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

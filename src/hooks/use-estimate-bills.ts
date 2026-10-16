@@ -58,22 +58,104 @@ export async function openBillDocument(doc: {
   storage_path?: string | null;
   document_url?: string | null;
   document_name?: string | null;
+  deal_id?: string | null;
 }) {
-  if (doc.document_url) {
-    window.open(doc.document_url, "_blank", "noopener,noreferrer");
+  const rawUrl = doc.document_url;
+  const name = doc.document_name || "";
+  const cleanBaseName = name.split("/").pop() || name;
+
+  // 1. Direct Web URLs
+  if (rawUrl && (rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))) {
+    window.open(rawUrl, "_blank", "noopener,noreferrer");
     return;
   }
-  if (doc.storage_path) {
+
+  // 2. Bundled Sample Documents
+  const sampleFiles = [
+    "ALTA_Settlement_Statement_Sample.jpg",
+    "Apex_Lumber_Invoice_Sample.jpg",
+    "Builders_Risk_Insurance_Binder_Sample.jpg",
+    "Tri_Valley_Multi_Trade_Invoice_Low_Confidence_Sample.jpg",
+  ];
+  if (
+    (rawUrl && rawUrl.startsWith("/sample-documents/")) ||
+    sampleFiles.some((s) => s.toLowerCase() === cleanBaseName.toLowerCase())
+  ) {
+    window.open(`/sample-documents/${cleanBaseName}`, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  let storagePath = doc.storage_path || null;
+
+  // 3. Query deal_documents table for exact storage path if needed
+  if (!storagePath && cleanBaseName) {
+    try {
+      const { data: dbDoc } = await (supabase as any)
+        .from("deal_documents")
+        .select("storage_path, name")
+        .or(`name.ilike.%${cleanBaseName}%,storage_path.ilike.%${cleanBaseName}%`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (dbDoc?.storage_path) {
+        storagePath = dbDoc.storage_path;
+      }
+    } catch {}
+  }
+
+  if (storagePath) {
+    // Try bucket "deal-files"
     try {
       const { data, error } = await supabase.storage
         .from("deal-files")
-        .createSignedUrl(doc.storage_path, 3600);
+        .createSignedUrl(storagePath, 3600);
       if (!error && data?.signedUrl) {
         window.open(data.signedUrl, "_blank", "noopener,noreferrer");
         return;
       }
-    } catch {/* noop */}
+    } catch {}
+
+    // Try bucket "estimate-files"
+    try {
+      const { data, error } = await supabase.storage
+        .from("estimate-files")
+        .createSignedUrl(storagePath, 3600);
+      if (!error && data?.signedUrl) {
+        window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+    } catch {}
+
+    // Try bucket "company-assets"
+    try {
+      const { data, error } = await supabase.storage
+        .from("company-assets")
+        .createSignedUrl(storagePath, 3600);
+      if (!error && data?.signedUrl) {
+        window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+    } catch {}
+
+    // Try public URL
+    try {
+      const { data: pubData } = supabase.storage
+        .from("deal-files")
+        .getPublicUrl(storagePath);
+      if (pubData?.publicUrl) {
+        window.open(pubData.publicUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
+    } catch {}
   }
+
+  // 4. Fallback check for public sample file
+  if (cleanBaseName && cleanBaseName.includes(".")) {
+    window.open(`/sample-documents/${cleanBaseName}`, "_blank", "noopener,noreferrer");
+    return;
+  }
+
   toast.error(`Could not open document "${doc.document_name || "Invoice"}"`);
 }
 
@@ -81,6 +163,27 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
   const query = useQuery({
     queryKey: billsKey(estimateId, dealId),
     queryFn: async () => {
+      // 0. Load unlinked / dismissed bills set
+      const unlinkedIds = new Set<string>();
+      try {
+        const { data: uData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_unlinked_bills:${estimateId}`)
+          .maybeSingle();
+        if (uData?.value) {
+          const list = typeof uData.value === "string" ? JSON.parse(uData.value) : uData.value;
+          if (Array.isArray(list)) list.forEach((id: string) => unlinkedIds.add(String(id)));
+        }
+        if (typeof window !== "undefined") {
+          const rawU = localStorage.getItem(`estimate-unlinked-bills:${estimateId}`);
+          if (rawU) {
+            const list = JSON.parse(rawU);
+            if (Array.isArray(list)) list.forEach((id: string) => unlinkedIds.add(String(id)));
+          }
+        }
+      } catch {}
+
       let remoteBills: EstimateBill[] = [];
       try {
         const { data, error } = await supabase
@@ -133,8 +236,12 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
       } catch {/* noop */}
 
       const byId = new Map<string, EstimateBill>();
-      for (const b of localBills) byId.set(b.id, b);
-      for (const b of remoteBills) byId.set(b.id, { ...byId.get(b.id), ...b });
+      for (const b of localBills) {
+        if (!unlinkedIds.has(b.id)) byId.set(b.id, b);
+      }
+      for (const b of remoteBills) {
+        if (!unlinkedIds.has(b.id)) byId.set(b.id, { ...byId.get(b.id), ...b });
+      }
 
       // Automatically surface Foreman and Document Vault categorized bills from deal.documents
       if (dealId) {
@@ -177,9 +284,24 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
                 const isBillFolder = /bill|invoice|receipt/i.test(folder);
                 const isBillCat = /estimate|invoice|bill/i.test(cat);
                 const isForeman = /foreman/i.test(folder) || /foreman/i.test(name);
-                const hasKeyword = /invoice|bill|receipt|statement|quote|bid|draw/i.test(name);
+                const hasKeyword = /invoice|bill|receipt|statement|quote|bid|draw|delivery/i.test(name);
 
-                if (isBillFolder || isBillCat || hasKeyword || isForeman) {
+                // Only auto-attach if explicitly bill-like or carries financial keywords
+                const shouldConsider = isBillFolder || isBillCat || hasKeyword;
+
+                if (shouldConsider) {
+                  const synthBillId = `deal-doc-${doc.id || path || name}`;
+
+                  // If user unlinked/deleted this bill, skip it permanently
+                  if (
+                    unlinkedIds.has(synthBillId) ||
+                    (doc.id && unlinkedIds.has(String(doc.id))) ||
+                    (path && unlinkedIds.has(String(path))) ||
+                    (name && unlinkedIds.has(String(name)))
+                  ) {
+                    continue;
+                  }
+
                   // Check if this document is already attached to any bill
                   let alreadyAttached = false;
                   for (const b of byId.values()) {
@@ -236,7 +358,6 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
                       resolvedAmount = 5550;
                     }
 
-                    const synthBillId = `deal-doc-${doc.id || path || name}`;
                     const synthBill: EstimateBill = {
                       id: synthBillId,
                       estimate_id: estimateId,
@@ -306,6 +427,37 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: billsKey(estimateId, dealId) });
     qc.invalidateQueries({ queryKey: ["estimate-bills", estimateId] });
+    if (dealId) {
+      qc.invalidateQueries({ queryKey: ["categorized-bills-for-item", dealId] });
+    }
+  };
+
+  const markUnlinked = async (id: string, extraKeys: string[] = []) => {
+    try {
+      let currentUnlinked: string[] = [];
+      const raw = typeof window !== "undefined"
+        ? localStorage.getItem(`estimate-unlinked-bills:${estimateId}`)
+        : null;
+      if (raw) {
+        try { currentUnlinked = JSON.parse(raw); } catch {}
+      }
+      const set = new Set([...currentUnlinked, id, ...extraKeys.filter(Boolean)]);
+      const nextList = Array.from(set);
+
+      if (typeof window !== "undefined") {
+        localStorage.setItem(`estimate-unlinked-bills:${estimateId}`, JSON.stringify(nextList));
+      }
+
+      await fetch("/api/vendor-save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_unlinked_bills",
+          estimateId,
+          unlinked: nextList,
+        }),
+      }).catch(() => {});
+    } catch {}
   };
 
   return {
@@ -411,7 +563,20 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       return true;
     },
 
-    async remove(id: string) {
+    async remove(
+      id: string,
+      docMeta?: { name?: string | null; storagePath?: string | null; docId?: string | null },
+    ) {
+      // 1. Mark as unlinked so it never re-synthesizes from deal.documents
+      const extraKeys = [
+        docMeta?.name,
+        docMeta?.storagePath,
+        docMeta?.docId,
+      ].filter(Boolean) as string[];
+
+      await markUnlinked(id, extraKeys);
+
+      // 2. Remove from local list & app_settings
       try {
         const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
         if (raw) {
@@ -424,12 +589,21 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         }
       } catch {/* noop */}
 
+      // 3. Delete from database table
       try {
         await supabase.from("estimate_item_bills").delete().eq("id", id);
       } catch {}
 
       await refresh();
+      toast.success("Bill removed from line item");
       return true;
+    },
+
+    async unlink(
+      id: string,
+      docMeta?: { name?: string | null; storagePath?: string | null; docId?: string | null },
+    ) {
+      return this.remove(id, docMeta);
     },
   };
 }

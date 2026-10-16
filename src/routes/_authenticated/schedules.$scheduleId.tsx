@@ -10,8 +10,9 @@ import { toast } from "sonner";
 import {
   List as ListIcon, GanttChart, CalendarDays, CalendarRange, FileDown,
   LayoutTemplate, Search, ChevronLeft, ChevronRight, Filter, X,
-  FileSpreadsheet, Mail, UploadCloud, Pencil,
+  FileSpreadsheet, Mail, UploadCloud, Pencil, Receipt,
 } from "lucide-react";
+import { ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -57,6 +58,7 @@ function SchedulePage() {
   const [anchor, setAnchor] = useState<string>(todayISO());
   const [showFilters, setShowFilters] = useState(false);
   const [scheduleEmailOpen, setScheduleEmailOpen] = useState(false);
+  const [billsLedgerOpen, setBillsLedgerOpen] = useState(false);
 
   const { data: schedule } = useQuery({
     queryKey: ["schedule", scheduleId],
@@ -575,6 +577,17 @@ function SchedulePage() {
             >
               <Mail className="size-3.5" /> <span className="hidden sm:inline">Email</span>
             </button>
+
+            {schedule.estimate_id && (
+              <button
+                type="button"
+                onClick={() => setBillsLedgerOpen(true)}
+                className="inline-flex items-center gap-1.5 border border-primary/40 bg-primary/10 text-primary rounded px-3 py-1.5 text-xs font-mono uppercase hover:bg-primary/20 transition font-semibold shadow-2xs"
+                title="View all bills & invoices linked to this project and export to Excel"
+              >
+                <Receipt className="size-3.5" /> <span className="hidden sm:inline">Bills & Invoices</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -902,6 +915,16 @@ function SchedulePage() {
           return atts;
         }}
       />
+
+      {schedule.estimate_id && (
+        <ProjectBillsLedgerDialog
+          open={billsLedgerOpen}
+          onOpenChange={setBillsLedgerOpen}
+          estimateId={schedule.estimate_id}
+          dealId={schedule.deal_id ?? null}
+          projectName={displayTitle || schedule.title || "Project Schedule"}
+        />
+      )}
     </>
   );
 }
