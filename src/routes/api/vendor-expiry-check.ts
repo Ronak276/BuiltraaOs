@@ -5,6 +5,8 @@ import { sendEmail } from "@/lib/email.service";
 export interface SendExpiryNoticeRequest {
   vendorId?: string; // Optional: send to a specific vendor
   daysThreshold?: number; // Default: 30 days
+  reminderSentBy?: string | null;
+  reminderSentByName?: string | null;
 }
 
 interface VendorWithExpiry {
@@ -167,6 +169,39 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
                 subject: `${isExpired ? '🚨 URGENT: Expired' : '⚠️ Action Required: Expiring'} ${doc.type} for ${v.name}`,
                 html: emailHtml,
               });
+
+              if (mailRes.success) {
+                // Record who sent the reminder and when in app_settings
+                try {
+                  const nowIso = new Date().toISOString();
+                  const { data: existRow } = await (supabaseAdmin as any)
+                    .from("app_settings")
+                    .select("value")
+                    .eq("key", `vendor_compliance:${v.id}`)
+                    .maybeSingle();
+
+                  let parsedComp: Record<string, any> = {};
+                  if (existRow?.value) {
+                    try { parsedComp = JSON.parse(existRow.value); } catch {}
+                  }
+
+                  parsedComp.reminder_sent_at = nowIso;
+                  parsedComp.reminder_sent_by = body.reminderSentBy || "Team Member";
+                  parsedComp.reminder_sent_by_name = body.reminderSentByName || "Current User";
+
+                  await (supabaseAdmin as any).from("app_settings").upsert(
+                    {
+                      key: `vendor_compliance:${v.id}`,
+                      value: JSON.stringify(parsedComp),
+                      description: `Updated compliance reminder log for ${v.name}`,
+                      updated_at: nowIso,
+                    },
+                    { onConflict: "key" }
+                  );
+                } catch (updateErr) {
+                  console.warn("[vendor-expiry-check] Failed to log reminder audit:", updateErr);
+                }
+              }
 
               results.push({
                 vendorId: v.id,

@@ -130,15 +130,21 @@ export function SearchableEstimateSelector({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-[320px] sm:w-[420px] p-2 bg-card border border-border rounded-xl shadow-xl z-50 text-xs space-y-2 max-h-[320px] flex flex-col"
+        sideOffset={4}
+        onOpenAutoFocus={(e) => {
+          // Prevent Radix Dialog focus trap from blocking focus inside the Popover
+          e.preventDefault();
+        }}
+        className="w-[320px] sm:w-[420px] p-2 bg-card border border-border rounded-xl shadow-2xl z-[100] text-xs space-y-2 max-h-[320px] flex flex-col pointer-events-auto"
       >
         <div className="relative">
-          <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
-          <Input
+          <Search className="size-3.5 absolute left-2.5 top-2.5 text-muted-foreground pointer-events-none" />
+          <input
+            type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Type 'paint', 'ex', code to filter..."
-            className="h-8 pl-8 text-xs font-mono bg-muted/40 border-border"
+            className="w-full h-8 pl-8 pr-2 text-xs font-mono bg-muted/50 border border-border rounded-md text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
             autoFocus
           />
         </div>

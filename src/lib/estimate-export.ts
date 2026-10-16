@@ -139,55 +139,61 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   const companyTitle = branding?.name || "BUILDOS";
   const docSubtitle = isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE";
 
-  let headerTextLeft = margin;
+  // ===== Left block: Logo + Company name + Subtitle / License =====
+  let leftBlockRight = margin;
   if (logo) {
     try {
-      // 873x254 logo has ~3.43 aspect ratio. A height of 28pt gives width ~96pt.
-      // For general logos, allocate up to 110pt width and 30pt height.
-      const maxW = 105;
-      const maxH = 30;
-      doc.addImage(logo, "PNG", margin, margin - 4, maxW, maxH, undefined, "FAST");
-      headerTextLeft = margin + maxW + 14;
+      const maxW = 95;
+      const maxH = 28;
+      doc.addImage(logo, "PNG", margin, margin - 2, maxW, maxH, undefined, "FAST");
+      leftBlockRight = margin + maxW + 12;
     } catch {
-      headerTextLeft = margin;
+      leftBlockRight = margin;
     }
   }
 
   doc.setFont(fontName, "bold");
-  doc.setFontSize(14);
+  doc.setFontSize(13);
   doc.setTextColor(...INK);
-  doc.text(companyTitle, headerTextLeft, margin + 8);
+  doc.text(companyTitle, leftBlockRight, margin + 9);
+
   doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
     `${docSubtitle}${branding?.license ? `  ·  ${branding.license}` : ""}`,
-    headerTextLeft,
+    leftBlockRight,
     margin + 22,
   );
 
-  // Right block: estimate title + date
+  // ===== Right block: estimate title + date =====
   const rightX = pageW - margin;
   doc.setFont(fontName, "bold");
-  doc.setFontSize(12);
+  doc.setFontSize(11);
   doc.setTextColor(...INK);
-  doc.text(estimate.name || "Estimate", rightX, margin + 6, { align: "right" });
+  // Truncate long estimate title if needed to prevent colliding with company name
+  const rawEstTitle = estimate.name || "Estimate";
+  const maxTitleW = pageW * 0.48; // max 48% width of page
+  const estTitleLines = doc.splitTextToSize(rawEstTitle, maxTitleW);
+  doc.text(estTitleLines[0] || rawEstTitle, rightX, margin + 8, { align: "right" });
+
   doc.setFont(fontName, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...MUTED);
   doc.text(
     `Generated ${new Date().toLocaleDateString("en-US")}  ·  ${items.length} line item${items.length === 1 ? "" : "s"}`,
     rightX,
-    margin + 21,
+    margin + 22,
     { align: "right" },
   );
 
-  // Divider
+  // ===== Header Divider Line =====
+  const lineY = margin + 34;
   doc.setDrawColor(...RULE);
-  doc.setLineWidth(0.5);
-  doc.line(margin, margin + 38, pageW - margin, margin + 38);
+  doc.setLineWidth(0.65);
+  doc.line(margin, lineY, pageW - margin, lineY);
 
-  let y = margin + 50;
+  let y = lineY + 14;
 
   if (branding?.contactLines?.length) {
     doc.setFont(fontName, "normal");
@@ -196,9 +202,9 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
     const contactText = branding.contactLines.join("   ·   ");
     const splitLines = doc.splitTextToSize(contactText, pageW - margin * 2);
     doc.text(splitLines, margin, y);
-    y += splitLines.length * 10 + 6;
+    y += splitLines.length * 9.5 + 8;
   } else {
-    y += 8;
+    y += 10;
   }
   const groups = groupItems(items, isConstruction);
 

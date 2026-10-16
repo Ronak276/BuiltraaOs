@@ -238,8 +238,32 @@ function ChatInner({ threadId }: { threadId: string }) {
           qc.invalidateQueries({ queryKey: ["deal", data.queued_feasibility_deal_id] });
           setPendingFeasibility(false);
           if (result.type === "complete") {
+            try {
+              const { data: updatedDeal } = await supabase
+                .from("deals")
+                .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
+                .eq("id", data.queued_feasibility_deal_id!)
+                .maybeSingle();
+
+              if (updatedDeal) {
+                const { deliverFeasibilityReport } = await import("@/lib/feasibility-report");
+                await deliverFeasibilityReport({
+                  dealId: data.queued_feasibility_deal_id!,
+                  address: updatedDeal.address,
+                  city: updatedDeal.city,
+                  state: updatedDeal.state,
+                  lotSizeSf: updatedDeal.lot_size_sf,
+                  zoningCode: updatedDeal.zoning_code,
+                  maxBuildableSf: updatedDeal.max_buildable_sf,
+                  feasibilityData: (updatedDeal.feasibility_data as Record<string, unknown>) || {},
+                });
+              }
+            } catch (deliverErr) {
+              console.warn("Could not auto-deliver feasibility report from chat:", deliverErr);
+            }
+
             toast.success("Feasibility analysis complete!", {
-              description: "Zoning and development standards have been analyzed.",
+              description: "Zoning and development standards have been analyzed and delivered to Foreman Deliverables.",
             });
             if (result.summary) {
               setMessages((m) => [

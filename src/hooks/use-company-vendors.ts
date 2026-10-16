@@ -38,6 +38,11 @@ export type CompanyVendor = {
   coi_url?: string | null;
   license_url?: string | null;
   invited_at?: string | null;
+  invited_by?: string | null;
+  invited_by_name?: string | null;
+  reminder_sent_at?: string | null;
+  reminder_sent_by?: string | null;
+  reminder_sent_by_name?: string | null;
   documents?: VendorDocumentItem[];
 };
 
@@ -158,6 +163,11 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
               coi_url: comp.coi_url || v.coi_url || null,
               license_url: comp.license_url || v.license_url || null,
               invited_at: comp.invited_at || v.invited_at || null,
+              invited_by: comp.invited_by || (v as any).invited_by || null,
+              invited_by_name: comp.invited_by_name || (v as any).invited_by_name || null,
+              reminder_sent_at: comp.reminder_sent_at || (v as any).reminder_sent_at || null,
+              reminder_sent_by: comp.reminder_sent_by || (v as any).reminder_sent_by || null,
+              reminder_sent_by_name: comp.reminder_sent_by_name || (v as any).reminder_sent_by_name || null,
               documents: comp.documents || v.documents || [],
             };
           }

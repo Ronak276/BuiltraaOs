@@ -127,6 +127,11 @@ export const Route = createFileRoute("/api/vendor-save")({
               coi_url: comp.coi_url || null,
               license_url: comp.license_url || null,
               invited_at: comp.invited_at || null,
+              invited_by: comp.invited_by || null,
+              invited_by_name: comp.invited_by_name || null,
+              reminder_sent_at: comp.reminder_sent_at || null,
+              reminder_sent_by: comp.reminder_sent_by || null,
+              reminder_sent_by_name: comp.reminder_sent_by_name || null,
               documents: comp.documents || [],
             };
           });

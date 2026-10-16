@@ -71,6 +71,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ContactsTab } from "@/components/contacts-tab";
 import { VendorDetailSheet } from "@/components/vendor-detail-sheet";
+import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated/vendors")({
   head: () => ({
@@ -362,6 +363,9 @@ function VendorsPanel() {
 
     setIsSendingInvite(true);
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const senderName = user?.user_metadata?.full_name || user?.email || "Team Member";
+
       const res = await fetch("/api/vendor-invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -373,6 +377,8 @@ function VendorsPanel() {
           contactName: vendor.contact_name || undefined,
           phone: vendor.phone || undefined,
           companyId: vendor.company_id || undefined,
+          invitedBy: user?.id || null,
+          invitedByName: senderName,
         }),
       });
 
@@ -413,10 +419,18 @@ function VendorsPanel() {
     }
 
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const senderName = user?.user_metadata?.full_name || user?.email || "Team Member";
+
       const res = await fetch("/api/vendor-expiry-check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ vendorId: vendor.id, daysThreshold: 999 }),
+        body: JSON.stringify({
+          vendorId: vendor.id,
+          daysThreshold: 999,
+          reminderSentBy: user?.id || null,
+          reminderSentByName: senderName,
+        }),
       });
 
       if (!res.ok) {
@@ -427,6 +441,7 @@ function VendorsPanel() {
       const data = await res.json();
       if (data.totalNotified > 0) {
         toast.success(`✉️ Compliance renewal reminder sent to ${vendor.email}!`);
+        refetch();
       } else {
         toast.info(`No active expired/expiring documents flagged for ${vendor.name}.`);
       }
@@ -982,6 +997,11 @@ function VendorsPanel() {
                               <ShieldCheck className="size-3 shrink-0" />
                               <span className="truncate">Pending Docs</span>
                             </Badge>
+                          )}
+                          {(v.reminder_sent_by_name || v.invited_by_name) && (
+                            <p className="text-[10px] text-muted-foreground truncate max-w-[120px] text-center mt-0.5" title={v.reminder_sent_by_name ? `Reminder sent by ${v.reminder_sent_by_name}` : `Invited by ${v.invited_by_name}`}>
+                              {v.reminder_sent_by_name ? `Reminded by ${v.reminder_sent_by_name}` : `Invited by ${v.invited_by_name}`}
+                            </p>
                           )}
                         </div>
 

@@ -9,11 +9,11 @@ import { confirm } from "@/components/confirm-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { CONTACT_TYPES, useContacts, useContactActions, type Contact } from "@/hooks/use-contacts";
 
-type DealOption = { id: string; address: string | null; city: string | null };
+type DealOption = { id: string; address: string | null; city: string | null; lot_number?: string | null };
 
 const FIELDS: { key: keyof Contact; label: string; width?: string }[] = [
-  { key: "name", label: "Name", width: "w-52 min-w-[200px]" },
-  { key: "company_name", label: "Company", width: "w-40" },
+  { key: "name", label: "Client / Contact Name", width: "w-52 min-w-[200px]" },
+  { key: "company_name", label: "Company / Organization", width: "w-44" },
   { key: "email", label: "Email", width: "w-48" },
   { key: "phone", label: "Phone", width: "w-36" },
   { key: "city", label: "City", width: "w-32" },
@@ -75,7 +75,7 @@ export function ContactsTab() {
 
   const addContact = async () => {
     try {
-      await create({ name: "New contact", contact_type: "client" });
+      await create({ name: "New Client", contact_type: "client" });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not add contact");
     }
@@ -90,18 +90,21 @@ export function ContactsTab() {
     }
   };
 
-  const dealLabel = (d: DealOption) => [d.address, d.city].filter(Boolean).join(", ") || "Untitled deal";
+  const dealLabel = (d: DealOption) => {
+    const loc = [d.address, d.city].filter(Boolean).join(", ");
+    const lot = d.lot_number ? ` (Lot ${d.lot_number})` : "";
+    return `${loc || "Untitled Job / Property"}${lot}`;
+  };
 
   return (
     <div className="space-y-6">
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
-            <ContactIcon className="size-5 text-primary" /> Contacts
+            <ContactIcon className="size-5 text-primary" /> Contacts &amp; Clients
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            The people you build for — clients, prospects, lenders, architects and agents. Link them to a deal so
-            everyone knows who the estimate or analysis is for.
+            Direct clients, buyers, lenders, architects, and trade partners tied to active jobs and properties.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -110,12 +113,12 @@ export function ContactsTab() {
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search contacts…"
-              className="h-10 pl-8 w-full sm:w-56"
+              placeholder="Search clients & contacts…"
+              className="h-10 pl-8 w-full sm:w-64"
             />
           </div>
           <Button onClick={addContact} className="gap-1.5 min-h-[44px]">
-            <Plus className="size-4" /> Add contact
+            <Plus className="size-4" /> Add Client
           </Button>
         </div>
       </header>
@@ -130,8 +133,8 @@ export function ContactsTab() {
                     {f.label}
                   </th>
                 ))}
-                <th className="text-left px-4 py-3 font-medium whitespace-nowrap">Type</th>
-                <th className="text-left px-4 py-3 font-medium whitespace-nowrap">Linked deal</th>
+                <th className="text-left px-4 py-3 font-medium whitespace-nowrap">Contact Role</th>
+                <th className="text-left px-4 py-3 font-medium whitespace-nowrap">Tied Job / Deal</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>

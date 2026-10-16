@@ -46,6 +46,11 @@ export interface VendorOnboardingRecord {
   onboarding_status: VendorOnboardingStatus;
   compliance_status: VendorComplianceStatus;
   invited_at: string;
+  invited_by?: string | null;
+  invited_by_name?: string | null;
+  reminder_sent_at?: string | null;
+  reminder_sent_by?: string | null;
+  reminder_sent_by_name?: string | null;
   completed_at?: string;
   company_id?: string;
   company_name?: string;

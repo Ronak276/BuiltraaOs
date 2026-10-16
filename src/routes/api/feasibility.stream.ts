@@ -280,7 +280,14 @@ export const Route = createFileRoute("/api/feasibility/stream")({
         if (deal.owner_id !== userId) return new Response("Forbidden", { status: 403 });
         if (!deal.address) return new Response("Deal has no address", { status: 400 });
 
-        const address = [deal.address, deal.city, deal.state].filter(Boolean).join(", ");
+        // Clean out custom lot or project designations (e.g. "20616 91st Ave S - Kent 14 Lot 3" -> "20616 91st Ave S")
+        // so county assessor / GIS search tools can accurately resolve the physical parcel.
+        const cleanStreet = deal.address
+          .replace(/\s*[-–—]\s*(?:lot|unit|suite|bldg|building|phase|parcel|tract|kent)\b.*$/i, "")
+          .replace(/\s+(?:lot|unit|ste|suite|bldg|building|phase|parcel|tract)\s+#?[0-9a-zA-Z-]+$/i, "")
+          .trim() || deal.address;
+
+        const address = [cleanStreet, deal.city, deal.state].filter(Boolean).join(", ");
 
         await supabase
           .from("deals")

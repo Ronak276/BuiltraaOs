@@ -303,11 +303,12 @@ export function EstimateUploadBillDialog({
       if (res.ok) {
         const data = await res.json();
         if (data.isRelevant === false) {
-          toast.info("No Financial Data Found", {
-            description: data.irrelevanceReason || "This document does not contain recognizable invoice totals or line items.",
+          toast.info("Manual Entry Ready", {
+            description: data.irrelevanceReason || "Please verify the bill amount, vendor, and reference number below.",
           });
-          setExtractedSummary("No financial data found in document");
-          setSelectedFile(null);
+          setExtractedSummary(data.vendor ? `File attached: ${data.vendor}` : "File attached — verify details below");
+          if (data.vendor && !vendorName) setVendorName(data.vendor);
+          if (data.docNumber && !reference) setReference(data.docNumber);
           return;
         }
 

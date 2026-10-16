@@ -137,6 +137,7 @@ export function VendorDetailSheet({
   // Action states
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<"all" | "paid" | "unpaid">("all");
 
   const handleUploadComplianceDoc = async (docType: "w9" | "coi" | "license" | "other", file: File) => {
     if (!vendor) return;
@@ -380,6 +381,9 @@ export function VendorDetailSheet({
 
     setIsSendingInvite(true);
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const senderName = user?.user_metadata?.full_name || user?.email || "Team Member";
+
       const res = await fetch("/api/vendor-invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -391,6 +395,8 @@ export function VendorDetailSheet({
           contactName: vendor.contact_name || undefined,
           phone: vendor.phone || undefined,
           companyId: vendor.company_id || undefined,
+          invitedBy: user?.id || null,
+          invitedByName: senderName,
         }),
       });
 
@@ -1677,23 +1683,84 @@ export function VendorDetailSheet({
                           <span>Recorded Invoices &amp; Bills ({billsData?.billsCount ?? 0})</span>
                         </h4>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          Actual bills linked across estimates, costing items, and procurement
-                          orders.
+                          Actual bills linked across estimates, costing items, and procurement orders.
                         </p>
                       </div>
 
-                      {billsData?.totalBilled ? (
-                        <div className="text-right text-xs">
-                          <span className="text-muted-foreground">Total: </span>
-                          <span className="font-bold text-foreground">
-                            $
-                            {billsData.totalBilled.toLocaleString("en-US", {
-                              minimumFractionDigits: 2,
-                            })}
+                      <div className="flex items-center gap-2">
+                        {/* Filter Pills */}
+                        <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceStatusFilter("all")}
+                            className={cn(
+                              "px-2.5 py-1 rounded-md text-xs font-medium transition-colors",
+                              invoiceStatusFilter === "all"
+                                ? "bg-background text-foreground shadow-xs font-semibold"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            All ({billsData?.billsCount ?? 0})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceStatusFilter("unpaid")}
+                            className={cn(
+                              "px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1",
+                              invoiceStatusFilter === "unpaid"
+                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 font-semibold shadow-xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <span className="size-1.5 rounded-full bg-amber-500" />
+                            Unpaid ({billsData?.bills.filter((b) => b.status.toLowerCase() !== "paid" && b.status.toLowerCase() !== "completed").length ?? 0})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceStatusFilter("paid")}
+                            className={cn(
+                              "px-2.5 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1",
+                              invoiceStatusFilter === "paid"
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-semibold shadow-xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            <span className="size-1.5 rounded-full bg-emerald-500" />
+                            Paid ({billsData?.bills.filter((b) => b.status.toLowerCase() === "paid" || b.status.toLowerCase() === "completed").length ?? 0})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Financial Summary Strip */}
+                    {billsData && billsData.bills.length > 0 && (
+                      <div className="grid grid-cols-3 gap-3 p-3 rounded-xl bg-muted/30 border border-border/80 text-xs">
+                        <div>
+                          <span className="text-[10px] uppercase font-mono text-muted-foreground block">
+                            Total Invoiced
+                          </span>
+                          <span className="font-bold text-foreground text-sm mt-0.5 block">
+                            ${(billsData.totalBilled || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                           </span>
                         </div>
-                      ) : null}
-                    </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-mono text-emerald-600 dark:text-emerald-400 block">
+                            Paid Invoices
+                          </span>
+                          <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 block">
+                            ${(billsData.paidAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-mono text-amber-600 dark:text-amber-400 block">
+                            Outstanding (Unpaid)
+                          </span>
+                          <span className="font-bold text-amber-600 dark:text-amber-400 text-sm mt-0.5 block">
+                            ${(billsData.pendingAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     {isLoadingBills ? (
                       <div className="p-8 text-center text-xs text-muted-foreground">
@@ -1701,56 +1768,77 @@ export function VendorDetailSheet({
                         Loading recorded invoices...
                       </div>
                     ) : billsData && billsData.bills.length > 0 ? (
-                      <div className="rounded-xl border border-border bg-card overflow-hidden">
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-xs">
-                            <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
-                              <tr>
-                                <th className="text-left px-3.5 py-2.5">Invoice / Ref #</th>
-                                <th className="text-left px-3.5 py-2.5">Project / Address</th>
-                                <th className="text-left px-3.5 py-2.5">Bill Date</th>
-                                <th className="text-right px-3.5 py-2.5">Amount</th>
-                                <th className="text-center px-3.5 py-2.5">Status</th>
-                                <th className="text-right px-3.5 py-2.5">Document</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border/60">
-                              {billsData.bills.map((b: VendorBillItem) => {
-                                const isPaid =
-                                  b.status.toLowerCase() === "paid" ||
-                                  b.status.toLowerCase() === "completed";
+                      (() => {
+                        const filteredBills = billsData.bills.filter((b: VendorBillItem) => {
+                          const isPaid =
+                            b.status.toLowerCase() === "paid" ||
+                            b.status.toLowerCase() === "completed";
+                          if (invoiceStatusFilter === "paid") return isPaid;
+                          if (invoiceStatusFilter === "unpaid") return !isPaid;
+                          return true;
+                        });
 
-                                return (
-                                  <tr key={b.id} className="hover:bg-muted/20">
-                                    <td className="px-3.5 py-2.5 font-mono font-medium text-foreground">
-                                      {b.reference || `INV-${b.id.slice(0, 6)}`}
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]">
-                                      {b.project_title || "Direct Project Cost"}
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-muted-foreground">
-                                      {b.bill_date
-                                        ? new Date(b.bill_date).toLocaleDateString()
-                                        : "—"}
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
-                                      $
-                                      {b.amount.toLocaleString("en-US", {
-                                        minimumFractionDigits: 2,
-                                      })}
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-center">
-                                      <Badge
-                                        className={`capitalize text-[10px] py-0.2 ${
-                                          isPaid
-                                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                                            : "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
-                                        }`}
-                                      >
-                                        {b.status}
-                                      </Badge>
-                                    </td>
-                                    <td className="px-3.5 py-2.5 text-right">
+                        if (filteredBills.length === 0) {
+                          return (
+                            <div className="p-8 text-center border border-dashed rounded-xl border-border bg-card">
+                              <p className="text-xs text-muted-foreground">
+                                No {invoiceStatusFilter} invoices found for this vendor.
+                              </p>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className="rounded-xl border border-border bg-card overflow-hidden">
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-xs">
+                                <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
+                                  <tr>
+                                    <th className="text-left px-3.5 py-2.5">Invoice / Ref #</th>
+                                    <th className="text-left px-3.5 py-2.5">Project / Address</th>
+                                    <th className="text-left px-3.5 py-2.5">Bill Date</th>
+                                    <th className="text-right px-3.5 py-2.5">Amount</th>
+                                    <th className="text-center px-3.5 py-2.5">Payment Status</th>
+                                    <th className="text-right px-3.5 py-2.5">Document</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-border/60">
+                                  {filteredBills.map((b: VendorBillItem) => {
+                                    const isPaid =
+                                      b.status.toLowerCase() === "paid" ||
+                                      b.status.toLowerCase() === "completed";
+
+                                    return (
+                                      <tr key={b.id} className="hover:bg-muted/20">
+                                        <td className="px-3.5 py-2.5 font-mono font-medium text-foreground">
+                                          {b.reference || `INV-${b.id.slice(0, 6)}`}
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]">
+                                          {b.project_title || "Direct Project Cost"}
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-muted-foreground">
+                                          {b.bill_date
+                                            ? new Date(b.bill_date).toLocaleDateString()
+                                            : "—"}
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
+                                          $
+                                          {b.amount.toLocaleString("en-US", {
+                                            minimumFractionDigits: 2,
+                                          })}
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-center">
+                                          <Badge
+                                            className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${
+                                              isPaid
+                                                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                                : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                            }`}
+                                          >
+                                            {isPaid ? "Paid" : "Not Paid"}
+                                          </Badge>
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-right">
                                       {b.document_url || b.document_storage_path ? (
                                         <Button
                                           size="sm"
@@ -1778,6 +1866,8 @@ export function VendorDetailSheet({
                           </table>
                         </div>
                       </div>
+                    );
+                  })()
                     ) : (
                       <div className="p-8 text-center rounded-xl border border-dashed border-border bg-muted/20">
                         <Receipt className="size-8 mx-auto text-muted-foreground/60 mb-2" />
@@ -1999,6 +2089,23 @@ export function VendorDetailSheet({
                             : "No invite dispatched yet"}
                         </span>
                       </div>
+                      {(vendor.invited_by_name || vendor.reminder_sent_by_name) && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-muted-foreground">
+                          {vendor.invited_by_name && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20">
+                              <Send className="size-3" />
+                              Invited by <strong className="font-semibold">{vendor.invited_by_name}</strong>
+                            </span>
+                          )}
+                          {vendor.reminder_sent_by_name && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                              <Clock className="size-3" />
+                              Reminder by <strong className="font-semibold">{vendor.reminder_sent_by_name}</strong>
+                              {vendor.reminder_sent_at && ` (${new Date(vendor.reminder_sent_at).toLocaleDateString()})`}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -2081,6 +2188,34 @@ export function VendorDetailSheet({
                             </span>
                             <p className="text-xs text-muted-foreground mt-1">
                               Digital onboarding token generated and delivered to trade contact.
+                              {vendor.invited_by_name && (
+                                <span className="font-medium text-foreground block mt-0.5">
+                                  Invited by: <span className="text-primary font-semibold">{vendor.invited_by_name}</span>
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Event 3b: Expiry / Compliance Reminder Sent */}
+                      {vendor.reminder_sent_at && (
+                        <div className="relative">
+                          <div className="absolute -left-[27px] top-1 size-3 rounded-full bg-rose-500 border-2 border-background" />
+                          <div className="text-xs">
+                            <span className="font-semibold text-foreground flex items-center gap-1.5">
+                              Compliance Renewal Reminder Sent
+                            </span>
+                            <span className="text-[11px] text-muted-foreground block mt-0.5">
+                              {new Date(vendor.reminder_sent_at).toLocaleString()}
+                            </span>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Automated or manual compliance renewal alert dispatched.
+                              {vendor.reminder_sent_by_name && (
+                                <span className="font-medium text-foreground block mt-0.5">
+                                  Reminder sent by: <span className="text-rose-600 dark:text-rose-400 font-semibold">{vendor.reminder_sent_by_name}</span>
+                                </span>
+                              )}
                             </p>
                           </div>
                         </div>

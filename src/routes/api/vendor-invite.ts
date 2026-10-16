@@ -13,6 +13,8 @@ export interface VendorInviteRequest {
   contactName?: string;
   phone?: string;
   companyId?: string | null;
+  invitedBy?: string | null;
+  invitedByName?: string | null;
 }
 
 export const Route = createFileRoute("/api/vendor-invite")({
@@ -46,6 +48,8 @@ export const Route = createFileRoute("/api/vendor-invite")({
             contactName: body.contactName,
             phone: body.phone,
             companyId: body.companyId,
+            invitedBy: body.invitedBy,
+            invitedByName: body.invitedByName,
             origin,
           });
 

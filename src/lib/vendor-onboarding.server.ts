@@ -251,6 +251,8 @@ export async function createVendorInviteRecord(params: {
   contactName?: string;
   phone?: string;
   companyId?: string | null;
+  invitedBy?: string | null;
+  invitedByName?: string | null;
   origin?: string;
 }): Promise<{ token: string; inviteUrl: string; record: VendorOnboardingRecord }> {
   const token = `vond_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -267,6 +269,8 @@ export async function createVendorInviteRecord(params: {
     onboarding_status: "invited",
     compliance_status: "pending_docs",
     invited_at: new Date().toISOString(),
+    invited_by: params.invitedBy || null,
+    invited_by_name: params.invitedByName || null,
     company_id: params.companyId || undefined,
     company_name: context.companyName,
     company_email: context.companyEmail,

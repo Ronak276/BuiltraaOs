@@ -25,16 +25,23 @@ export function AttachedEstimates({
     queryKey: ["attached-estimates", dealId ?? null, projectId ?? null],
     enabled: !!(dealId || projectId),
     queryFn: async () => {
-      const filters: string[] = [];
-      if (dealId) filters.push(`deal_id.eq.${dealId}`);
-      if (projectId) filters.push(`project_id.eq.${projectId}`);
-      const { data, error } = await supabase
+      let query = supabase
         .from("estimates")
-        .select("id, name, status, estimate_type, created_at, tax_pct, margin_pct, total_price, contract_value")
-        .or(filters.join(","))
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
+        .select("id, name, status, estimate_type, created_at, tax_pct, margin_pct");
+      if (dealId && projectId) {
+        query = query.or(`deal_id.eq.${dealId},project_id.eq.${projectId}`);
+      } else if (dealId) {
+        query = query.eq("deal_id", dealId);
+      } else if (projectId) {
+        query = query.eq("project_id", projectId);
+      }
+      const { data, error } = await query.order("created_at", { ascending: false });
+      if (error) {
+        console.error("[AttachedEstimates] query error:", error);
+        throw error;
+      }
+      console.log("[AttachedEstimates] fetched estimates:", data);
+      return data ?? [];
     },
   });
 

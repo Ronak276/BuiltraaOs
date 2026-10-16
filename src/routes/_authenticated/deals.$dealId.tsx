@@ -99,6 +99,7 @@ import {
 import { RequestDesignDialog } from "@/components/request-design-dialog";
 import { ForemanArvChat } from "@/components/foreman-arv-chat";
 import { runArvAndDeliver, FOREMAN_FOLDER_NAME } from "@/lib/arv-run";
+import { deliverFeasibilityReport } from "@/lib/feasibility-report";
 import { deriveBuildableEnvelope } from "@/lib/foreman-feasibility";
 import { DesignRequestStatusCard } from "@/components/design-request-status";
 import { NumericInput } from "@/components/ui/numeric-input";
@@ -1004,6 +1005,28 @@ function DealDetail() {
   const decision = (form.decision as string | null) ?? null;
   const linkedProjectId = ((deal as any)?.project_id ?? existingProject?.id ?? null) as string | null;
 
+  if (isLoading) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center">
+        <div className="flex items-center gap-3 text-muted-foreground font-mono text-sm">
+          <Loader2 className="size-5 animate-spin text-primary" />
+          <span>Loading deal…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!deal) {
+    return (
+      <div className="flex h-[50vh] flex-col items-center justify-center gap-3">
+        <p className="font-display font-bold text-lg text-foreground">Deal not found</p>
+        <Link to="/deals" className="text-xs text-primary font-mono underline">
+          ← Back to deals
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <>
       <TopBar
@@ -1096,30 +1119,41 @@ function DealDetail() {
 
         {/* hero: address / project name (editable) + location subline */}
         <div className="group">
-          <div className="flex items-center gap-2">
-            <h1
-              className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-foreground"
-              title="Click to edit deal name / address"
-            >
-              <EditableInput
-                value={form.address || deal.address}
-                onChange={(v) => {
-                  set("address", v);
-                }}
-                onBlur={async (v) => {
-                  const finalVal = v ?? (formRef.current.address as string) ?? deal.address;
-                  await save({ address: finalVal });
-                  // If linked project exists and its name was synced with deal address, update project name as well
-                  if (linkedProjectId) {
-                    await supabase.from("projects").update({ name: finalVal } as never).eq("id", linkedProjectId);
-                    qc.invalidateQueries({ queryKey: ["project", linkedProjectId] });
-                    qc.invalidateQueries({ queryKey: ["projects"] });
-                  }
-                }}
-                placeholder="Enter property address or project name"
-                className="!text-left !text-3xl lg:!text-4xl !font-display !font-bold !tracking-tight !p-0 !border-b !border-transparent hover:!border-border focus:!border-primary !tabular-nums-normal"
-              />
-            </h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 group/title">
+              <h1
+                className="font-display text-3xl lg:text-4xl font-bold tracking-tight text-foreground flex items-center gap-2"
+                title="Click to edit property address"
+              >
+                <EditableInput
+                  value={form.address || deal.address}
+                  onChange={(v) => {
+                    set("address", v);
+                  }}
+                  onBlur={async (v) => {
+                    const finalVal = v ?? (formRef.current.address as string) ?? deal.address;
+                    await save({ address: finalVal });
+                    // If linked project exists and its name was synced with deal address, update project name as well
+                    if (linkedProjectId) {
+                      await supabase.from("projects").update({ name: finalVal } as never).eq("id", linkedProjectId);
+                      qc.invalidateQueries({ queryKey: ["project", linkedProjectId] });
+                      qc.invalidateQueries({ queryKey: ["projects"] });
+                    }
+                  }}
+                  placeholder="Enter property address"
+                  className="!text-left !text-3xl lg:!text-4xl !font-display !font-bold !tracking-tight !p-0 !border-b-2 !border-transparent hover:!border-border focus:!border-primary !tabular-nums-normal cursor-pointer"
+                />
+              </h1>
+              <span className="opacity-0 group-hover/title:opacity-100 transition-opacity text-xs font-mono text-muted-foreground bg-muted/60 px-2 py-0.5 rounded border border-border select-none pointer-events-none">
+                Click to edit
+              </span>
+            </div>
+            {(form.lot_number || form.model_name || (deal as any)?.lot_number || (deal as any)?.model_name) && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-mono font-semibold tracking-wide uppercase bg-muted/60 text-foreground border border-border/80 shadow-2xs self-center">
+                <span className="size-1.5 rounded-full bg-primary" />
+                {[form.model_name || (deal as any)?.model_name, form.lot_number || (deal as any)?.lot_number].filter(Boolean).join(" · ")}
+              </span>
+            )}
           </div>
           <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
             <MapPin className="size-4 shrink-0" />
@@ -1284,7 +1318,31 @@ function DealDetail() {
           <aside className="space-y-6">
             <DetailPanel title="Site" icon={<MapPin className="size-3.5" />}>
               <DetailRow label="Address" value={
-                <EditableInput value={form.address} onChange={(v) => set("address", v)} onBlur={() => save()} />
+                <div>
+                  <EditableInput
+                    value={form.address}
+                    onChange={(v) => set("address", v)}
+                    onBlur={() => save()}
+                    placeholder="Physical street address"
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">Used for GIS &amp; Foreman feasibility</p>
+                </div>
+              } />
+              <DetailRow label="Lot #" value={
+                <EditableInput
+                  value={form.lot_number ?? ""}
+                  onChange={(v) => set("lot_number", v)}
+                  onBlur={() => save()}
+                  placeholder="e.g. Lot 3"
+                />
+              } />
+              <DetailRow label="Model / Plan" value={
+                <EditableInput
+                  value={form.model_name ?? ""}
+                  onChange={(v) => set("model_name", v)}
+                  onBlur={() => save()}
+                  placeholder="e.g. Kent 14"
+                />
               } />
               <DetailRow label="City" value={
                 <div>
@@ -1593,17 +1651,6 @@ function DealDetail() {
 
               {/* ESTIMATE */}
               <TabsContent value="estimate" className="mt-5 space-y-4">
-                {dealLinks?.estimateId && (
-                  <div className="flex justify-end">
-                    <Link
-                      to="/estimates/$estimateId"
-                      params={{ estimateId: dealLinks.estimateId }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-foreground shadow-sm hover:bg-accent/60"
-                    >
-                      <Calculator className="size-4" /> Open full estimate
-                    </Link>
-                  </div>
-                )}
                 <AttachedEstimates dealId={dealId} projectId={existingProject?.id ?? null} />
               </TabsContent>
 
@@ -5157,6 +5204,30 @@ async function rerunFeasibility(dealId: string) {
   const result = await runFeasibilityStream(dealId);
   if (result.type === "error") {
     toast.error("Feasibility failed", { description: result.error });
+  } else if (result.type === "complete") {
+    try {
+      const { data: updatedDeal } = await supabase
+        .from("deals")
+        .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
+        .eq("id", dealId)
+        .maybeSingle();
+
+      if (updatedDeal) {
+        const { fileName } = await deliverFeasibilityReport({
+          dealId,
+          address: updatedDeal.address,
+          city: updatedDeal.city,
+          state: updatedDeal.state,
+          lotSizeSf: updatedDeal.lot_size_sf,
+          zoningCode: updatedDeal.zoning_code,
+          maxBuildableSf: updatedDeal.max_buildable_sf,
+          feasibilityData: (updatedDeal.feasibility_data as Record<string, unknown>) || {},
+        });
+        toast.success(`Feasibility report delivered to "${FOREMAN_FOLDER_NAME}" as ${fileName}`);
+      }
+    } catch (deliverErr) {
+      console.warn("Could not generate/deliver feasibility PDF report:", deliverErr);
+    }
   }
 }
 

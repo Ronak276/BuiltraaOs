@@ -56,7 +56,7 @@ import {
 } from "@/lib/estimates.functions";
 import { exportEstimateToPdf, exportEstimateToExcel } from "@/lib/estimate-export";
 import { loadCompanyBranding, type CompanyBranding } from "@/lib/company-branding";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger, PopoverAnchor } from "@/components/ui/popover";
 import {
   Command,
   CommandEmpty,
@@ -75,6 +75,7 @@ import {
   getAllSubcategories,
   findCostCodeForSubcategory,
   getCustomCostCodes,
+  CSI_COST_CODES,
   type SubcategoryDef,
 } from "@/lib/cost-categories";
 import { useCompanyConfiguration } from "@/hooks/use-company-configuration";
@@ -458,7 +459,7 @@ function EstimateDetail() {
   const { index: billsIndex, byItem: billsByItem } = useEstimateBills(estimateId, (estimate as any)?.deal_id);
 
   // Suggestions for activity / description input from canonical taxonomy & company uploaded cost codes
-  const costCodeSuggestions = useMemo(() => {
+  const costCodeSuggestions: ActivitySuggestion[] = useMemo(() => {
     const customCodes: SubcategoryDef[] = Array.isArray(companyConfig?.cost_codes)
       ? (companyConfig.cost_codes as SubcategoryDef[])
       : getCustomCostCodes();
@@ -469,16 +470,11 @@ function EstimateDetail() {
     }
 
     const seen = new Set<string>();
-    const suggestions: {
-      code: string;
-      name: string;
-      category: SpineCategory;
-      display: string;
-      description?: string;
-    }[] = [];
+    const suggestions: ActivitySuggestion[] = [];
 
-    for (const c of [...customCodes, ...canonical]) {
-      const key = `${c.defaultCostCode || ""} - ${c.name || ""}`.toLowerCase().trim();
+    // 1. First add company uploaded custom cost codes
+    for (const c of customCodes) {
+      const key = (c.name || "").toLowerCase().trim();
       if (!key || seen.has(key)) continue;
       seen.add(key);
       const code = c.defaultCostCode || `${c.category}-100`;
@@ -486,8 +482,69 @@ function EstimateDetail() {
         code,
         name: c.name,
         category: c.category,
-        display: `[${code}] ${c.name}`,
+        display: c.name,
         description: c.description,
+        isUploaded: true,
+      });
+    }
+
+    // 2. Add CSI MasterFormat construction trades (Concrete, Paving, Framing, Plumbing, etc.)
+    for (const csi of CSI_COST_CODES) {
+      const key = csi.category.toLowerCase().trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      suggestions.push({
+        code: csi.code,
+        name: csi.category,
+        category: "CON",
+        display: csi.category,
+        description: `CSI Division ${csi.division} Trade (${csi.code})`,
+        isUploaded: false,
+      });
+    }
+
+    // 3. Add common construction scopes / activities
+    const commonActivities: Array<{ name: string; category: SpineCategory; code: string; desc: string }> = [
+      { name: "Concrete Driveway & Apron", category: "CON", code: "32-1000", desc: "Exterior concrete driveway, apron and flatwork" },
+      { name: "Driveway & Walkway Paving", category: "CON", code: "32-1000", desc: "Concrete, pavers, or asphalt driveway flatwork" },
+      { name: "Concrete Foundation & Footings", category: "CON", code: "03-3000", desc: "Stem wall, slab on grade, monolithic foundation" },
+      { name: "Rough Framing & Lumber", category: "CON", code: "06-1000", desc: "Studs, plates, trusses, and wall framing lumber" },
+      { name: "Roofing Dry-In & Shingles", category: "CON", code: "07-2000", desc: "Architectural shingles, underlayment, drip edge" },
+      { name: "Plumbing Rough-In & Piping", category: "CON", code: "22-1000", desc: "Water supply, DWV drainage piping, gas lines" },
+      { name: "HVAC Rough & Ductwork", category: "CON", code: "23-0000", desc: "Air conditioning, furnace, supply/return ducts" },
+      { name: "Electrical Rough & Service Panel", category: "CON", code: "26-0000", desc: "200A service, wiring, junction boxes, breakers" },
+      { name: "Drywall Hang, Tape & Texture", category: "CON", code: "09-2000", desc: "1/2 inch drywall, level 4 finish, orange peel texture" },
+      { name: "Interior & Exterior Painting", category: "CON", code: "09-2000", desc: "Primer, two coats acrylic latex wall and trim paint" },
+      { name: "Site Clearing & Earthwork Excavation", category: "CON", code: "31-2000", desc: "Grading, pad compaction, site clearing, fill dirt" },
+    ];
+
+    for (const act of commonActivities) {
+      const key = act.name.toLowerCase().trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      suggestions.push({
+        code: act.code,
+        name: act.name,
+        category: act.category,
+        display: act.name,
+        description: act.desc,
+        isUploaded: false,
+      });
+    }
+
+    // 4. Then add standard canonical categories
+    for (const c of canonical) {
+      const key = (c.name || "").toLowerCase().trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const code = c.defaultCostCode || `${c.category}-100`;
+      suggestions.push({
+        code,
+        name: c.name,
+        category: c.category,
+        display: c.name,
+        description: c.description,
+        isUploaded: false,
       });
     }
 
@@ -612,18 +669,19 @@ function EstimateDetail() {
     projected_remaining: true,
   });
 
-  // Cost tracking / budget columns only active when in budget/locked mode or explicitly toggled by user
+  // Cost tracking / budget columns are strictly available ONLY in Budget view (approved/locked).
+  // In Draft Estimate view, only the 10 core estimate fields are rendered.
   const [trackingOn, setTrackingOn] = useState(() => isBudgetOrLocked);
-  const [trackingTouched, setTrackingTouched] = useState(false);
   useEffect(() => {
-    if (!trackingTouched) {
-      setTrackingOn(isBudgetOrLocked);
-    }
-  }, [isBudgetOrLocked, trackingTouched]);
+    setTrackingOn(isBudgetOrLocked);
+  }, [isBudgetOrLocked]);
 
   const isVisible = (k: ColKey) => {
     if (!visibleCols[k]) return false;
-    if (TRACKING_COLS.includes(k) && !trackingOn) return false;
+    // Tracking columns (Bills, Actual, Variance, etc.) MUST NEVER show in Estimate view
+    if (TRACKING_COLS.includes(k)) {
+      return isBudgetOrLocked && trackingOn;
+    }
     return true;
   };
 
@@ -1032,13 +1090,22 @@ function EstimateDetail() {
       <style>{`
         @media print {
           @page { margin: 12mm 10mm; size: letter portrait; }
-          .no-print { display: none !important; }
+          .no-print,
+          nav,
+          aside,
+          header,
+          [role="status"],
+          .blueprint-grid > header,
+          .TopBar,
+          button[type="button"] {
+            display: none !important;
+          }
           .print-open { display: block !important; }
           .print-card { break-inside: avoid; page-break-inside: avoid; box-shadow: none !important; border: 1px solid #e2e8f0 !important; background: #fff !important; }
-          .print-shell { background: #fff !important; padding: 0 !important; max-width: none !important; }
+          .print-shell { background: #fff !important; padding: 0 !important; max-width: none !important; margin: 0 !important; width: 100% !important; }
           .print-input { background: transparent !important; border: 0 !important; padding: 0 !important; }
           input, textarea, select, button { color: #111 !important; }
-          body { background: #fff !important; color: #111 !important; font-size: 11px !important; }
+          body, html { background: #fff !important; color: #111 !important; font-size: 11px !important; }
 
           /* Force tables to fit printable letter width without cutoffs or overlapping */
           .overflow-x-auto {
@@ -1070,46 +1137,53 @@ function EstimateDetail() {
       `}</style>
       <div className="print-shell w-full px-4 sm:px-6 lg:px-10 py-6 space-y-6 min-w-0">
         {/* Dedicated Branded Print Header (Shown only on print / PDF print view) */}
-        <div className="hidden print:block border-b border-border/80 pb-5 mb-6">
-          <div className="flex items-start justify-between gap-6">
-            <div className="flex items-start gap-4">
+        <div className="hidden print:block border-b border-border/80 pb-4 mb-6">
+          <div className="flex items-start justify-between gap-8 pb-3 border-b border-border/60">
+            {/* Left Column: Brand Logo + Company Name & Subtitle */}
+            <div className="flex items-center gap-3.5 max-w-[55%]">
               <img
                 src={branding?.logoDataUrl || "/buildos-logo.png"}
                 alt="Logo"
-                className="h-10 w-auto object-contain shrink-0"
+                className="h-10 max-w-[120px] object-contain shrink-0"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
                 }}
               />
-              <div>
-                <h1 className="font-display font-bold text-lg text-foreground tracking-tight leading-tight">
+              <div className="min-w-0">
+                <h1 className="font-display font-bold text-lg text-foreground tracking-tight leading-snug truncate">
                   {branding?.name || "BUILDOS"}
                 </h1>
-                <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                <p className="text-xs text-muted-foreground font-mono mt-0.5 tracking-wider uppercase font-semibold">
                   {isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE"}
                   {branding?.license ? ` · ${branding.license}` : ""}
                 </p>
-                {branding?.contactLines && branding.contactLines.length > 0 && (
-                  <p className="text-[10px] text-muted-foreground font-mono mt-1">
-                    {branding.contactLines.join(" · ")}
-                  </p>
-                )}
               </div>
             </div>
-            <div className="text-right shrink-0">
-              <h2 className="font-display font-bold text-base text-foreground">
+
+            {/* Right Column: Estimate Name, Address, & Metadata */}
+            <div className="text-right shrink-0 max-w-[45%]">
+              <h2 className="font-display font-bold text-base text-foreground leading-snug line-clamp-1">
                 {estimate.name || "Estimate"}
               </h2>
               {attachedDeal?.address && (
-                <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                <p className="text-xs text-muted-foreground font-mono mt-0.5 truncate">
                   {attachedDeal.address}{attachedDeal.city ? `, ${attachedDeal.city}` : ""}
                 </p>
               )}
-              <p className="text-[10px] text-muted-foreground font-mono mt-1">
+              <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
                 Generated {new Date().toLocaleDateString("en-US")} · {localItems.length} line item{localItems.length === 1 ? "" : "s"}
               </p>
             </div>
           </div>
+
+          {/* Bottom Strip: Company Contact Info Lines */}
+          {branding?.contactLines && branding.contactLines.length > 0 && (
+            <div className="pt-2">
+              <p className="text-[10px] text-muted-foreground font-mono tracking-tight leading-relaxed">
+                {branding.contactLines.join("   ·   ")}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Metadata bar */}
@@ -1355,17 +1429,16 @@ function EstimateDetail() {
             <Button size="sm" variant="outline" onClick={toggleAll}>
               {allCollapsed ? "Expand all" : "Collapse all"}
             </Button>
-            <Button
-              size="sm"
-              variant={trackingOn ? "default" : "outline"}
-              onClick={() => {
-                setTrackingTouched(true);
-                setTrackingOn((v) => !v);
-              }}
-              className={trackingOn ? "bg-primary text-primary-foreground font-semibold" : "font-semibold"}
-            >
-              <Layers className="size-3.5 mr-1.5" /> Cost Tracking
-            </Button>
+            {isBudgetOrLocked && (
+              <Button
+                size="sm"
+                variant={trackingOn ? "default" : "outline"}
+                onClick={() => setTrackingOn((v) => !v)}
+                className={trackingOn ? "bg-primary text-primary-foreground font-semibold" : "font-semibold"}
+              >
+                <Layers className="size-3.5 mr-1.5" /> Cost Tracking
+              </Button>
+            )}
             <Popover>
               <PopoverTrigger asChild>
                 <Button size="sm" variant="outline">
@@ -1374,7 +1447,7 @@ function EstimateDetail() {
               </PopoverTrigger>
               <PopoverContent align="start" className="w-60 p-2 space-y-1">
                 {ALL_COLUMNS.filter(
-                  (c) => (!c.tracking || trackingOn),
+                  (c) => !c.tracking || (isBudgetOrLocked && trackingOn),
                 ).map((c) => (
                   <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer text-sm">
                     <Checkbox
@@ -1717,45 +1790,18 @@ function EstimateDetail() {
                                             {it.description}
                                           </span>
                                         ) : (
-                                          <input
-                                            key={"t" + it.description}
-                                            defaultValue={it.description}
-                                            list="estimate-activity-suggestions"
-                                            onChange={(e) => {
-                                              const val = e.currentTarget.value;
-                                              const match = costCodeSuggestions.find(
-                                                (s) => s.display === val || s.name.toLowerCase() === val.toLowerCase()
-                                              );
-                                              if (match) {
-                                                const catDef = SPINE_CATEGORIES[match.category];
-                                                updateItem(it.id, {
-                                                  description: match.display,
-                                                  category_name: `${catDef.code} · ${catDef.name}`,
-                                                  line_type: match.name,
-                                                });
-                                              }
+                                          <ActivityDescriptionAutocomplete
+                                            key={it.id}
+                                            initialValue={it.description}
+                                            suggestions={costCodeSuggestions}
+                                            onApply={({ description, category, subcategory }) => {
+                                              const catDef = SPINE_CATEGORIES[category] || SPINE_CATEGORIES.CON;
+                                              updateItem(it.id, {
+                                                description,
+                                                category_name: `${catDef.code} · ${catDef.name}`,
+                                                line_type: subcategory,
+                                              });
                                             }}
-                                            onBlur={(e) => {
-                                              const val = e.currentTarget.value.trim();
-                                              if (val !== it.description) {
-                                                const match = costCodeSuggestions.find(
-                                                  (s) => s.display === val || s.name.toLowerCase() === val.toLowerCase()
-                                                );
-                                                if (match) {
-                                                  const catDef = SPINE_CATEGORIES[match.category];
-                                                  updateItem(it.id, {
-                                                    description: match.display,
-                                                    category_name: `${catDef.code} · ${catDef.name}`,
-                                                    line_type: match.name,
-                                                  });
-                                                } else {
-                                                  updateItem(it.id, { description: val });
-                                                }
-                                              }
-                                            }}
-                                            className="print-input w-full bg-transparent text-foreground font-semibold text-xs focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1 py-0.5 rounded truncate"
-                                            placeholder="Description / activity name..."
-                                            title={it.description}
                                           />
                                         )}
                                         {itemBills.length > 0 ? (
@@ -2601,6 +2647,178 @@ function UnitPicker({
   );
 }
 
+interface ActivitySuggestion {
+  code: string;
+  name: string;
+  category: SpineCategory;
+  display: string;
+  description?: string;
+  isUploaded?: boolean;
+}
+
+function ActivityDescriptionAutocomplete({
+  initialValue,
+  suggestions,
+  onApply,
+}: {
+  initialValue: string;
+  suggestions: ActivitySuggestion[];
+  onApply: (item: { description: string; category: SpineCategory; subcategory: string }) => void;
+}) {
+  const [val, setVal] = useState(initialValue);
+  const [open, setOpen] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+
+  // Sync if initialValue changes externally
+  useEffect(() => {
+    setVal(initialValue);
+  }, [initialValue]);
+
+  // Filter matching suggestions
+  const filtered = useMemo(() => {
+    const q = val.trim().toLowerCase();
+    if (!q) return [];
+    return suggestions
+      .filter((s) => {
+        const nameMatch = s.name.toLowerCase().includes(q);
+        const descMatch = (s.description || "").toLowerCase().includes(q);
+        const codeMatch = s.code.toLowerCase().includes(q);
+        return nameMatch || descMatch || codeMatch;
+      })
+      .slice(0, 15);
+  }, [val, suggestions]);
+
+  const handleSelect = (s: ActivitySuggestion) => {
+    setVal(s.name);
+    setOpen(false);
+    onApply({
+      description: s.name,
+      category: s.category,
+      subcategory: s.name,
+    });
+  };
+
+  return (
+    <Popover open={open && filtered.length > 0} onOpenChange={(nextOpen) => {
+      if (!nextOpen) setOpen(false);
+    }}>
+      <PopoverAnchor asChild>
+        <div className="w-full relative">
+          <input
+            type="text"
+            list="estimate-activity-suggestions"
+            value={val}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setVal(nextVal);
+              setHighlightIdx(0);
+              // Check if exact match from datalist / suggestions was picked
+              const matched = suggestions.find((s) => s.name.toLowerCase() === nextVal.toLowerCase() || s.display.toLowerCase() === nextVal.toLowerCase());
+              if (matched) {
+                handleSelect(matched);
+              } else {
+                setOpen(Boolean(nextVal.trim()));
+              }
+            }}
+            onFocus={() => {
+              if (val.trim()) setOpen(true);
+            }}
+            onBlur={() => {
+              // Wait a tick so click on suggestion can execute
+              setTimeout(() => {
+                setOpen(false);
+                if (val.trim() && val !== initialValue) {
+                  onApply({
+                    description: val.trim(),
+                    category: "CON",
+                    subcategory: "General",
+                  });
+                }
+              }, 180);
+            }}
+            onKeyDown={(e) => {
+              if (!open || filtered.length === 0) {
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                }
+                return;
+              }
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setHighlightIdx((prev) => (prev + 1) % filtered.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setHighlightIdx((prev) => (prev - 1 + filtered.length) % filtered.length);
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                if (filtered[highlightIdx]) {
+                  handleSelect(filtered[highlightIdx]);
+                }
+              } else if (e.key === "Escape") {
+                setOpen(false);
+              }
+            }}
+            placeholder="Type activity or cost code name (e.g. driveway)..."
+            title={val}
+            className="print-input w-full bg-transparent text-foreground font-semibold text-xs focus:outline-none focus:bg-white/5 hover:bg-white/[0.03] px-1 py-0.5 rounded truncate"
+          />
+        </div>
+      </PopoverAnchor>
+      <PopoverContent
+        align="start"
+        side="bottom"
+        sideOffset={4}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        className="w-80 max-h-72 overflow-y-auto rounded-xl border border-border bg-popover/95 backdrop-blur-md shadow-2xl z-50 p-1 divide-y divide-border/30"
+      >
+        <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+          <span>Cost Codes & Scopes</span>
+          <span className="text-[9px] font-normal lowercase">{filtered.length} found</span>
+        </div>
+        <div className="pt-1 space-y-0.5">
+          {filtered.map((s, idx) => {
+            const catDef = SPINE_CATEGORIES[s.category] || SPINE_CATEGORIES.CON;
+            const isSelected = idx === highlightIdx;
+            return (
+              <button
+                key={`${s.category}-${s.code}-${s.name}-${idx}`}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault(); // prevent blur
+                  handleSelect(s);
+                }}
+                onMouseEnter={() => setHighlightIdx(idx)}
+                className={`w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs transition cursor-pointer ${
+                  isSelected
+                    ? "bg-primary/20 text-foreground"
+                    : "hover:bg-muted/60 text-foreground/90"
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium truncate text-xs text-foreground flex items-center gap-1.5">
+                    <span>{s.name}</span>
+                    {s.isUploaded && (
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono font-normal">
+                        Uploaded
+                      </span>
+                    )}
+                  </div>
+                  {s.description && (
+                    <p className="text-[10px] text-muted-foreground truncate">{s.description}</p>
+                  )}
+                </div>
+                <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${catDef.badgeClass}`}>
+                  {s.category}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function CategoryDropdown({
   currentSpine,
   onSelect,
@@ -2696,10 +2914,71 @@ function SubcategoryDropdown({
     (o) => o.name.toLowerCase() === currentSub.toLowerCase()
   );
 
+  const [isCustomMode, setIsCustomMode] = useState(false);
+  const [customInputVal, setCustomInputVal] = useState("");
+
+  if (isCustomMode) {
+    return (
+      <div className="flex items-center gap-1 min-w-[140px]">
+        <Input
+          size={1}
+          autoFocus
+          value={customInputVal}
+          onChange={(e) => setCustomInputVal(e.target.value)}
+          placeholder="Custom subcategory..."
+          className="h-7 text-xs px-2 py-0 bg-background border-border"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (customInputVal.trim()) {
+                onSelect(customInputVal.trim());
+              }
+              setIsCustomMode(false);
+            } else if (e.key === "Escape") {
+              setIsCustomMode(false);
+            }
+          }}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-7 px-1.5 text-xs text-primary hover:bg-primary/10"
+          onClick={() => {
+            if (customInputVal.trim()) {
+              onSelect(customInputVal.trim());
+            }
+            setIsCustomMode(false);
+          }}
+          title="Save custom subcategory"
+        >
+          ✓
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-7 px-1.5 text-xs text-muted-foreground hover:bg-muted"
+          onClick={() => setIsCustomMode(false)}
+          title="Cancel"
+        >
+          ✕
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <Select
       value={matched ? matched.name : currentSub || allOptions[0]?.name || ""}
-      onValueChange={(v) => onSelect(v)}
+      onValueChange={(v) => {
+        if (v === "__custom__") {
+          setCustomInputVal(currentSub || "");
+          setIsCustomMode(true);
+        } else {
+          onSelect(v);
+        }
+      }}
     >
       <SelectTrigger className="h-7 text-xs bg-transparent border-border/80 px-1.5 py-0 min-w-0">
         <span className="truncate text-foreground text-xs font-medium">
@@ -2710,9 +2989,11 @@ function SubcategoryDropdown({
         {allOptions.map((opt) => (
           <SelectItem key={opt.code + opt.name} value={opt.name} className="text-xs py-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
+              {/* NOTE: Client asked: where is system getting cost codes, should be removed. Kept commented out as requested:
               <span className="font-mono text-[10px] text-primary shrink-0 font-semibold">
                 [{opt.code}]
               </span>
+              */}
               <span className="truncate font-medium">{opt.name}</span>
             </div>
           </SelectItem>
@@ -2722,6 +3003,20 @@ function SubcategoryDropdown({
             <span className="truncate">{currentSub}</span>
           </SelectItem>
         )}
+        <div className="p-1 border-t border-border/60 mt-1">
+          <button
+            type="button"
+            className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs text-primary hover:bg-primary/10 rounded-md font-medium text-left transition"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCustomInputVal("");
+              setIsCustomMode(true);
+            }}
+          >
+            <Plus className="size-3 shrink-0" />
+            + Add Custom Subcategory
+          </button>
+        </div>
       </SelectContent>
     </Select>
   );
@@ -2737,6 +3032,8 @@ function AddItemDialog({
   const [selectedSpine, setSelectedSpine] = useState<SpineCategory>("CON");
   const [selectedSub, setSelectedSub] = useState<string>("");
   const [customDesc, setCustomDesc] = useState("");
+  const [isCustomSub, setIsCustomSub] = useState(false);
+  const [manualSub, setManualSub] = useState("");
 
   const currentCatDef = SPINE_CATEGORIES[selectedSpine];
   const canonicalSubs = currentCatDef?.subcategories || [];
@@ -2764,10 +3061,14 @@ function AddItemDialog({
   }, [selectedSpine, subcategories]);
 
   const submit = async () => {
-    const sub = selectedSub || subcategories[0]?.name || "General";
+    const sub = isCustomSub
+      ? manualSub.trim() || "General"
+      : selectedSub || subcategories[0]?.name || "General";
     await onAdd(selectedSpine, sub, customDesc.trim() || undefined);
     setOpen(false);
     setCustomDesc("");
+    setIsCustomSub(false);
+    setManualSub("");
   };
 
   return (
@@ -2819,20 +3120,45 @@ function AddItemDialog({
 
           {/* Subcategory Selector */}
           <div className="space-y-1.5">
-            <Label className="text-xs font-mono uppercase text-muted-foreground">Trade / Subcategory</Label>
-            <Select value={selectedSub} onValueChange={setSelectedSub}>
-              <SelectTrigger className="text-xs bg-muted/30 border-border">
-                <SelectValue placeholder="Select a subcategory" />
-              </SelectTrigger>
-              <SelectContent>
-                {subcategories.map((s) => (
-                  <SelectItem key={s.id || s.defaultCostCode + s.name} value={s.name} className="text-xs">
-                    <span className="font-mono text-primary mr-1.5">[{s.defaultCostCode}]</span>
-                    {s.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-mono uppercase text-muted-foreground">Trade / Subcategory</Label>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCustomSub(!isCustomSub);
+                  if (!isCustomSub) setManualSub("");
+                }}
+                className="text-[11px] text-primary hover:underline font-medium"
+              >
+                {isCustomSub ? "← Select from list" : "+ Enter custom subcategory"}
+              </button>
+            </div>
+
+            {isCustomSub ? (
+              <Input
+                autoFocus
+                value={manualSub}
+                onChange={(e) => setManualSub(e.target.value)}
+                placeholder="Enter custom subcategory name..."
+                className="text-xs bg-muted/30 border-border"
+              />
+            ) : (
+              <Select value={selectedSub} onValueChange={setSelectedSub}>
+                <SelectTrigger className="text-xs bg-muted/30 border-border">
+                  <SelectValue placeholder="Select a subcategory" />
+                </SelectTrigger>
+                <SelectContent>
+                  {subcategories.map((s) => (
+                    <SelectItem key={s.id || s.defaultCostCode + s.name} value={s.name} className="text-xs">
+                      {/* NOTE: Client asked: where is system getting cost codes, should be removed. Kept commented out as requested:
+                      <span className="font-mono text-primary mr-1.5">[{s.defaultCostCode}]</span>
+                      */}
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
 
           {/* Custom Description */}

@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { BrandLogo } from "@/components/brand-logo";
@@ -68,7 +69,7 @@ import {
   VendorDocumentItem,
   getExpiryStatus,
 } from "@/lib/vendor-onboarding";
-import { useVendorAssignments } from "@/hooks/use-vendor-detail";
+import { useVendorAssignments, useVendorBills, type VendorBillItem } from "@/hooks/use-vendor-detail";
 
 export const Route = createFileRoute("/vendor-onboard/$token")({
   head: () => ({
@@ -125,6 +126,13 @@ function VendorOnboardingPage() {
     recordData?.vendor_id,
     recordData?.vendor_name || (recordData as any)?.name,
   );
+
+  // Live vendor bills and invoices (estimate bills + orders)
+  const { data: billsData, isLoading: isLoadingBills } = useVendorBills(
+    recordData?.vendor_id,
+    recordData?.vendor_name || (recordData as any)?.name,
+  );
+  const [portalInvoiceFilter, setPortalInvoiceFilter] = useState<"all" | "paid" | "unpaid">("all");
 
   const displayedProjects = useMemo(() => {
     const list: Array<{ id: string; name: string; address?: string; trade_scope?: string }> = [];
@@ -2342,19 +2350,24 @@ function VendorOnboardingPage() {
               }}
               className="space-y-3"
             >
-              <TabsList className="grid grid-cols-4 w-full h-9 p-0.5 sm:p-1">
-                <TabsTrigger value="contact" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+              <TabsList className="grid grid-cols-5 w-full h-9 p-0.5 sm:p-1">
+                <TabsTrigger value="contact" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2">
                   <Briefcase className="size-3 sm:size-3.5 shrink-0" /> Contact
                 </TabsTrigger>
-                <TabsTrigger value="compliance" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                <TabsTrigger value="compliance" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2">
                   <ShieldCheck className="size-3 sm:size-3.5 shrink-0" /> Compliance
                 </TabsTrigger>
-                <TabsTrigger value="terms" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                <TabsTrigger value="terms" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2">
                   <DollarSign className="size-3 sm:size-3.5 shrink-0" />
                   <span className="sm:hidden">Terms</span>
-                  <span className="hidden sm:inline">Terms &amp; Jobs</span>
+                  <span className="hidden sm:inline">Terms</span>
                 </TabsTrigger>
-                <TabsTrigger value="security" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2.5">
+                <TabsTrigger value="invoices" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2">
+                  <Receipt className="size-3 sm:size-3.5 shrink-0" />
+                  <span className="sm:hidden">Bills</span>
+                  <span className="hidden sm:inline">Invoices</span>
+                </TabsTrigger>
+                <TabsTrigger value="security" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2">
                   <KeyRound className="size-3 sm:size-3.5 shrink-0" /> Security
                 </TabsTrigger>
               </TabsList>
@@ -2944,7 +2957,179 @@ function VendorOnboardingPage() {
                 </div>
               </TabsContent>
 
-              {/* Tab 4: Security & Credentials */}
+              {/* Tab: Invoices & Billing */}
+              <TabsContent value="invoices" className="space-y-3 pt-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
+                  <div>
+                    <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                      <Receipt className="size-3.5 text-emerald-500" />
+                      Invoices &amp; Payment Status ({billsData?.billsCount ?? 0})
+                    </span>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Your submitted bills, draws, and payment progress recorded by the builder.
+                    </p>
+                  </div>
+
+                  {/* Filter Pills */}
+                  <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setPortalInvoiceFilter("all")}
+                      className={cn(
+                        "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors",
+                        portalInvoiceFilter === "all"
+                          ? "bg-background text-foreground shadow-xs font-semibold"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      All ({billsData?.billsCount ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPortalInvoiceFilter("unpaid")}
+                      className={cn(
+                        "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1",
+                        portalInvoiceFilter === "unpaid"
+                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 font-semibold shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span className="size-1.5 rounded-full bg-amber-500" />
+                      Unpaid ({billsData?.bills.filter((b) => b.status.toLowerCase() !== "paid" && b.status.toLowerCase() !== "completed").length ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPortalInvoiceFilter("paid")}
+                      className={cn(
+                        "px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1",
+                        portalInvoiceFilter === "paid"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-semibold shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span className="size-1.5 rounded-full bg-emerald-500" />
+                      Paid ({billsData?.bills.filter((b) => b.status.toLowerCase() === "paid" || b.status.toLowerCase() === "completed").length ?? 0})
+                    </button>
+                  </div>
+                </div>
+
+                {/* Balance Summary Cards */}
+                {billsData && billsData.bills.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-muted/30 border border-border text-xs">
+                    <div>
+                      <span className="text-[10px] uppercase font-mono text-muted-foreground block">
+                        Total Invoiced
+                      </span>
+                      <span className="font-bold text-foreground text-sm mt-0.5 block">
+                        ${(billsData.totalBilled || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-mono text-emerald-600 dark:text-emerald-400 block">
+                        Paid to Date
+                      </span>
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 block">
+                        ${(billsData.paidAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-mono text-amber-600 dark:text-amber-400 block">
+                        Pending / Unpaid
+                      </span>
+                      <span className="font-bold text-amber-600 dark:text-amber-400 text-sm mt-0.5 block">
+                        ${(billsData.pendingAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {isLoadingBills ? (
+                  <div className="p-6 text-center text-xs text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin mx-auto mb-2" />
+                    Loading account invoices...
+                  </div>
+                ) : billsData && billsData.bills.length > 0 ? (
+                  (() => {
+                    const filtered = billsData.bills.filter((b: VendorBillItem) => {
+                      const isPaid =
+                        b.status.toLowerCase() === "paid" ||
+                        b.status.toLowerCase() === "completed";
+                      if (portalInvoiceFilter === "paid") return isPaid;
+                      if (portalInvoiceFilter === "unpaid") return !isPaid;
+                      return true;
+                    });
+
+                    if (filtered.length === 0) {
+                      return (
+                        <div className="p-6 text-center border border-dashed rounded-xl border-border bg-card">
+                          <p className="text-xs text-muted-foreground">
+                            No {portalInvoiceFilter} invoices found.
+                          </p>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="rounded-xl border border-border bg-card overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
+                              <tr>
+                                <th className="text-left px-3 py-2">Invoice / Ref #</th>
+                                <th className="text-left px-3 py-2">Project</th>
+                                <th className="text-left px-3 py-2">Date</th>
+                                <th className="text-right px-3 py-2">Amount</th>
+                                <th className="text-center px-3 py-2">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {filtered.map((b: VendorBillItem) => {
+                                const isPaid =
+                                  b.status.toLowerCase() === "paid" ||
+                                  b.status.toLowerCase() === "completed";
+
+                                return (
+                                  <tr key={b.id} className="hover:bg-muted/20">
+                                    <td className="px-3 py-2 font-mono font-medium text-foreground">
+                                      {b.reference || `INV-${b.id.slice(0, 6)}`}
+                                    </td>
+                                    <td className="px-3 py-2 text-muted-foreground truncate max-w-[160px]">
+                                      {b.project_title || "Project Direct"}
+                                    </td>
+                                    <td className="px-3 py-2 text-muted-foreground">
+                                      {b.bill_date ? new Date(b.bill_date).toLocaleDateString() : "—"}
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-semibold text-foreground">
+                                      ${b.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                    </td>
+                                    <td className="px-3 py-2 text-center">
+                                      <Badge
+                                        className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${
+                                          isPaid
+                                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                            : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                        }`}
+                                      >
+                                        {isPaid ? "Paid" : "Not Paid"}
+                                      </Badge>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="p-6 rounded-xl bg-muted/20 border border-dashed border-border text-center text-xs text-muted-foreground">
+                    No invoices recorded for your vendor account yet.
+                  </div>
+                )}
+              </TabsContent>
+
+              {/* Tab 5: Security & Credentials */}
               <TabsContent value="security" className="space-y-3 pt-1">
                 <div className="p-3.5 rounded-xl border border-border bg-card space-y-3 text-xs">
                   <div className="flex items-center justify-between">
