@@ -631,28 +631,28 @@ function VendorsPanel() {
             expiry. Assigned terms flow into cash-flow.
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
           <div className="relative">
-            <Search className="size-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             <Input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search vendors or trades…"
-              className="h-10 pl-8 w-full sm:w-56"
+              className="h-10 pl-9 pr-3 rounded-full border-border bg-card w-full sm:w-48 lg:w-56 text-sm shadow-xs focus-visible:ring-primary/20"
             />
           </div>
 
           <Button
             variant="outline"
             onClick={downloadVendorTemplate}
-            className="gap-1.5 min-h-[44px]"
+            className="gap-1.5 h-10 px-3.5 rounded-full border-border bg-card hover:bg-muted text-sm font-medium shrink-0 shadow-xs"
             title="Download an Excel template to fill in vendor information"
           >
             <Download className="size-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Excel Template</span>
+            <span className="whitespace-nowrap">Excel Template</span>
           </Button>
 
-          <label className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-md border border-border bg-card hover:bg-muted font-medium text-sm cursor-pointer shadow-2xs transition-colors">
+          <label className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full border border-border bg-card hover:bg-muted text-foreground font-medium text-sm cursor-pointer shadow-xs transition-colors shrink-0 whitespace-nowrap">
             <FileSpreadsheet className="size-4 text-primary" />
             <span>Import Excel</span>
             <input
@@ -667,7 +667,7 @@ function VendorsPanel() {
             />
           </label>
 
-          <Button onClick={addVendor} className="gap-1.5 min-h-[44px]">
+          <Button onClick={addVendor} className="gap-1.5 h-10 px-4 rounded-full shrink-0 whitespace-nowrap shadow-xs">
             <Plus className="size-4" /> Add vendor
           </Button>
         </div>
