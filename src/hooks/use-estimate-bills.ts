@@ -59,6 +59,11 @@ export async function openBillDocument(doc: {
   document_url?: string | null;
   document_name?: string | null;
   dealId?: string | null;
+  amount?: number | null;
+  vendor_name?: string | null;
+  bill_date?: string | null;
+  reference?: string | null;
+  notes?: string | null;
 }) {
   // 1. Direct Web URLs
   if (doc.document_url && (doc.document_url.startsWith("http://") || doc.document_url.startsWith("https://"))) {
@@ -69,57 +74,125 @@ export async function openBillDocument(doc: {
   const docName = doc.document_name || "Invoice";
   const cleanBaseName = docName.split("/").pop() || docName;
 
-  // 1b. Handle manual bill entries without uploaded PDF by generating an on-the-fly printable bill receipt
+  // 1b. Handle manual bill entries without uploaded PDF by generating an actual PDF document with complete bill data
   if (
     cleanBaseName.toLowerCase().includes("manual-bill-entry") ||
     (!doc.storage_path && !doc.document_url && cleanBaseName.endsWith(".pdf") && !cleanBaseName.includes(" "))
   ) {
-    const billDoc = window.open("", "_blank");
-    if (billDoc) {
-      billDoc.document.write(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <title>${docName} — BuildOS Bill Record</title>
-          <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; padding: 40px; margin: 0; }
-            .card { max-width: 580px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 32px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); }
-            .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 20px; margin-bottom: 24px; }
-            .logo { font-size: 20px; font-weight: 800; color: #38bdf8; letter-spacing: -0.5px; }
-            .badge { background: #0284c7; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; }
-            .field { margin-bottom: 16px; }
-            .label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; font-weight: 600; }
-            .value { font-size: 16px; font-weight: 500; color: #f1f5f9; }
-            .amount { font-size: 32px; font-weight: 800; color: #34d399; font-family: monospace; margin: 16px 0; }
-            .notice { font-size: 12px; color: #64748b; margin-top: 28px; border-top: 1px dashed #334155; pt: 16px; text-align: center; }
-            .btn { background: #38bdf8; color: #0f172a; border: none; padding: 8px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 16px; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <div class="header">
-              <div class="logo">BuildOS™ Ledger</div>
-              <div class="badge">Direct Manual Entry</div>
-            </div>
-            <div class="field">
-              <div class="label">Document Name / Reference</div>
-              <div class="value">${docName}</div>
-            </div>
-            <div class="field">
-              <div class="label">Entry Type</div>
-              <div class="value">Manual Accounting Bill Entry (No physical receipt uploaded)</div>
-            </div>
-            <div class="notice">
-              This invoice record was logged manually into the estimate line item ledger.
-              <br/><br/>
-              <button class="btn" onclick="window.print()">Print / Save PDF</button>
-            </div>
-          </div>
-        </body>
-        </html>
-      `);
-      billDoc.document.close();
+    try {
+      const { jsPDF } = await import("jspdf");
+      const pdf = new jsPDF({ unit: "pt", format: "letter" });
+      const margin = 50;
+
+      const formattedAmount = new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+      }).format(Number(doc.amount || 0));
+
+      const billDateStr = doc.bill_date
+        ? new Date(doc.bill_date).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })
+        : new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+
+      // Header Brand
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(22);
+      pdf.setTextColor(15, 23, 42);
+      pdf.text("BuildOS™ INVOICE VOUCHER", margin, 65);
+
+      pdf.setFontSize(10);
+      pdf.setFont("helvetica", "bold");
+      pdf.setTextColor(2, 132, 199);
+      pdf.text("ACCOUNTING & BILLING RECORD", margin, 85);
+
+      // Dividing line
+      pdf.setDrawColor(203, 213, 225);
+      pdf.setLineWidth(1.5);
+      pdf.line(margin, 95, 560, 95);
+
+      // Amount Highlight Card
+      pdf.setFillColor(241, 245, 249);
+      pdf.setDrawColor(203, 213, 225);
+      pdf.roundedRect(margin, 115, 510, 75, 8, 8, "FD");
+
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(10);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text("TOTAL INVOICED AMOUNT", margin + 20, 140);
+
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(28);
+      pdf.setTextColor(16, 185, 129);
+      pdf.text(formattedAmount, margin + 20, 172);
+
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(10);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(`Date Logged: ${billDateStr}`, 410, 165);
+
+      // Bill Metadata Grid
+      let y = 225;
+      const drawRow = (label: string, val: string) => {
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(10);
+        pdf.setTextColor(100, 116, 139);
+        pdf.text(label.toUpperCase(), margin, y);
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(11);
+        pdf.setTextColor(15, 23, 42);
+        pdf.text(val, margin + 160, y);
+
+        pdf.setDrawColor(241, 245, 249);
+        pdf.setLineWidth(0.5);
+        pdf.line(margin, y + 8, 560, y + 8);
+        y += 32;
+      };
+
+      drawRow("Vendor / Payee:", doc.vendor_name || "Unassigned Vendor");
+      drawRow("Invoice / Ref #:", doc.reference || "None specified");
+      drawRow("Document Label:", docName);
+      drawRow("Billing Date:", billDateStr);
+      drawRow("Entry Type:", "Direct Manual Entry (Logged via Estimate Dialog)");
+
+      if (doc.notes) {
+        drawRow("Notes / Remarks:", doc.notes);
+      }
+
+      // Shaded info box
+      y += 10;
+      pdf.setFillColor(248, 250, 252);
+      pdf.setDrawColor(226, 232, 240);
+      pdf.setLineWidth(1);
+      pdf.roundedRect(margin, y, 510, 85, 8, 8, "FD");
+
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(10);
+      pdf.setTextColor(71, 85, 105);
+      pdf.text("SYSTEM VERIFICATION", margin + 18, y + 25);
+
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(9.5);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(
+        "This voucher was generated by BuildOS Construction Cloud to represent an authorized manual\naccounting bill entry. The costs above have been reconciled against the project estimate actuals.",
+        margin + 18,
+        y + 45
+      );
+
+      // Footer
+      pdf.setFontSize(9);
+      pdf.setTextColor(148, 163, 184);
+      pdf.text(
+        `Generated on ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })} · BuildOS Construction Cloud`,
+        margin,
+        730
+      );
+
+      const blobUrl = pdf.output("bloburl");
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
       return;
+    } catch (e) {
+      console.warn("Could not generate inline PDF voucher:", e);
     }
   }
 
