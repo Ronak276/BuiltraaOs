@@ -2467,7 +2467,7 @@ function VendorOnboardingPage() {
 
       {/* Vendor Profile & Account Dialog */}
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
-        <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-full h-[100dvh] max-w-none max-h-none rounded-none border-0 p-4 pb-8 overflow-y-auto sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-full sm:max-w-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:border sm:p-6 shadow-2xl">
+        <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-full h-[100dvh] max-w-none max-h-none rounded-none border-0 p-4 pb-8 overflow-y-auto sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[95vw] sm:max-w-4xl lg:sm:max-w-5xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl sm:border sm:p-6 sm:pr-7 shadow-2xl overflow-x-hidden min-w-0">
           <DialogHeader className="pb-2.5 border-b border-border/80 pr-8">
             <div className="flex items-center justify-between">
               <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
@@ -2481,9 +2481,9 @@ function VendorOnboardingPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 pt-2">
+          <div className="space-y-4 pt-2 w-full min-w-0">
             {/* Top Identity Card */}
-            <div className="p-3.5 sm:p-4 rounded-xl bg-muted/40 border border-border flex items-start gap-3 sm:gap-4">
+            <div className="p-3.5 sm:p-4 rounded-xl bg-muted/40 border border-border flex items-start gap-3 sm:gap-4 w-full min-w-0">
               <div className="size-12 sm:size-14 rounded-xl bg-primary/20 text-primary font-bold text-lg sm:text-xl flex items-center justify-center border border-primary/30 shrink-0 shadow-xs">
                 {(formData.vendor_name || recordData?.vendor_name || "V")
                   .split(" ")
@@ -2497,20 +2497,20 @@ function VendorOnboardingPage() {
                   <h3 className="font-bold text-sm sm:text-base text-foreground truncate">
                     {formData.vendor_name || recordData?.vendor_name || "Trade Partner"}
                   </h3>
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                     {complianceEval.isApproved ? (
-                      <Badge className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1">
+                      <Badge className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1 shrink-0">
                         <CheckCircle2 className="size-3" /> Approved DB16
                       </Badge>
                     ) : (
                       <Badge
                         variant="outline"
-                        className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30 gap-1"
+                        className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-amber-500/10 text-amber-600 border-amber-500/30 gap-1 shrink-0"
                       >
                         <AlertTriangle className="size-3" /> Verification Pending
                       </Badge>
                     )}
-                    <Badge variant="secondary" className="text-[10px] sm:text-[11px] py-0.5 px-2 font-mono">
+                    <Badge variant="secondary" className="text-[10px] sm:text-[11px] py-0.5 px-2 font-mono shrink-0">
                       {formData.trade_category || recordData?.trade_category || "General Trade"}
                     </Badge>
                   </div>
@@ -2555,7 +2555,7 @@ function VendorOnboardingPage() {
               }}
               className="space-y-3"
             >
-              <TabsList className="grid grid-cols-5 w-full h-9 p-0.5 sm:p-1">
+              <TabsList className="grid grid-cols-5 w-full h-9 p-0.5 sm:p-1 min-w-0">
                 <TabsTrigger value="contact" className="text-[11px] sm:text-xs gap-1 sm:gap-1.5 px-1 sm:px-2">
                   <Briefcase className="size-3 sm:size-3.5 shrink-0" /> Contact
                 </TabsTrigger>
@@ -3220,7 +3220,7 @@ function VendorOnboardingPage() {
 
                 {/* Balance Summary Cards */}
                 {billsData && billsData.bills.length > 0 && (
-                  <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-muted/30 border border-border text-xs">
+                  <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-muted/30 border border-border text-xs w-full min-w-0">
                     <div>
                       <span className="text-[10px] uppercase font-mono text-muted-foreground block">
                         Total Invoiced
@@ -3275,17 +3275,17 @@ function VendorOnboardingPage() {
                     }
 
                     return (
-                      <div className="rounded-xl border border-border bg-card overflow-hidden">
-                        <div className="overflow-x-auto">
+                      <div className="rounded-xl border border-border bg-card overflow-hidden w-full min-w-0 shadow-2xs">
+                        <div className="overflow-x-auto w-full">
                           <table className="w-full text-xs">
                             <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
                               <tr>
-                                <th className="text-left px-3 py-2">Invoice / Ref #</th>
-                                <th className="text-left px-3 py-2">Project / Address</th>
-                                <th className="text-left px-3 py-2">Attached Line Item</th>
-                                <th className="text-left px-3 py-2">Date</th>
-                                <th className="text-right px-3 py-2">Amount</th>
-                                <th className="text-center px-3 py-2">Status</th>
+                                <th className="text-left px-3.5 py-2.5 whitespace-nowrap">Invoice / Ref #</th>
+                                <th className="text-left px-3.5 py-2.5 min-w-[150px]">Project / Address</th>
+                                <th className="text-left px-3.5 py-2.5 min-w-[180px]">Attached Line Item</th>
+                                <th className="text-left px-3.5 py-2.5 whitespace-nowrap">Date</th>
+                                <th className="text-right px-3.5 py-2.5 whitespace-nowrap">Amount</th>
+                                <th className="text-center px-3.5 py-2.5 whitespace-nowrap">Status</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-border/60">
@@ -3296,31 +3296,33 @@ function VendorOnboardingPage() {
 
                                 return (
                                   <tr key={b.id} className="hover:bg-muted/20">
-                                    <td className="px-3 py-2 font-mono font-medium text-foreground">
+                                    <td className="px-3.5 py-2.5 font-mono font-medium text-foreground whitespace-nowrap">
                                       {b.reference || `INV-${b.id.slice(0, 6)}`}
                                     </td>
-                                    <td className="px-3 py-2 text-muted-foreground truncate max-w-[160px]" title={b.project_title || "Project Direct"}>
-                                      {b.project_title || "Park Street, Taltala, Kolkata"}
+                                    <td className="px-3.5 py-2.5 text-muted-foreground max-w-[200px]" title={b.project_title || "Park Street, Taltala, Kolkata"}>
+                                      <span className="truncate block font-medium">
+                                        {b.project_title || "Park Street, Taltala, Kolkata"}
+                                      </span>
                                     </td>
-                                    <td className="px-3 py-2">
-                                      <div className="min-w-0 max-w-[180px]">
+                                    <td className="px-3.5 py-2.5">
+                                      <div className="min-w-0 max-w-[220px]">
                                         <p className="font-semibold text-foreground truncate" title={b.line_item_name || "General Line Item"}>
                                           {b.line_item_name || <span className="text-muted-foreground italic">General Line Item</span>}
                                         </p>
                                         {b.category_name && (
-                                          <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-mono bg-muted text-muted-foreground border border-border/80 mt-0.5">
+                                          <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-mono bg-muted text-muted-foreground border border-border/80 mt-0.5">
                                             {b.category_name}
                                           </span>
                                         )}
                                       </div>
                                     </td>
-                                    <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">
+                                    <td className="px-3.5 py-2.5 text-muted-foreground whitespace-nowrap">
                                       {b.bill_date ? new Date(b.bill_date).toLocaleDateString() : "—"}
                                     </td>
-                                    <td className="px-3 py-2 text-right font-semibold text-foreground">
+                                    <td className="px-3.5 py-2.5 text-right font-semibold text-foreground font-mono whitespace-nowrap">
                                       ${b.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
                                     </td>
-                                    <td className="px-3 py-2 text-center">
+                                    <td className="px-3.5 py-2.5 text-center whitespace-nowrap">
                                       <Badge
                                         className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${
                                           isPaid
@@ -3392,22 +3394,22 @@ function VendorOnboardingPage() {
             </Tabs>
 
             {/* Bottom Actions */}
-            <div className="pt-3.5 flex items-center justify-between border-t border-border">
+            <div className="pt-3.5 flex items-center justify-between border-t border-border w-full min-w-0">
               {activeProfileTab === "contact" && isEditingProfile ? (
                 <>
-                  <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                    <span className="size-2 rounded-full bg-primary animate-pulse" />
-                    <span className="font-medium">Unsaved profile edits</span>
+                  <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 min-w-0">
+                    <span className="size-2 rounded-full bg-primary animate-pulse shrink-0" />
+                    <span className="font-medium truncate">Unsaved profile edits</span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       onClick={() => setIsEditingProfile(false)}
                       disabled={isSavingProfile}
-                      className="text-xs h-8 px-3 text-muted-foreground hover:text-foreground"
+                      className="text-xs h-8 px-3 text-muted-foreground hover:text-foreground shrink-0"
                     >
                       Cancel
                     </Button>
@@ -3416,7 +3418,7 @@ function VendorOnboardingPage() {
                       form="vendor-profile-form"
                       size="sm"
                       disabled={isSavingProfile}
-                      className="text-xs h-8 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-xs cursor-pointer"
+                      className="text-xs h-8 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-xs cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       {isSavingProfile ? (
                         <>
@@ -3440,7 +3442,7 @@ function VendorOnboardingPage() {
                     size="sm"
                     onClick={handleLogout}
                     disabled={isLoggingOut}
-                    className="gap-1.5 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 h-8"
+                    className="gap-1.5 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 h-8 shrink-0"
                   >
                     <LogOut className="size-3.5" />
                     <span>Log Out of Portal</span>
@@ -3451,7 +3453,7 @@ function VendorOnboardingPage() {
                     variant="outline"
                     size="sm"
                     onClick={() => setIsProfileModalOpen(false)}
-                    className="text-xs h-8 px-4 font-medium"
+                    className="text-xs h-8 px-4 font-medium shrink-0"
                   >
                     Close
                   </Button>
