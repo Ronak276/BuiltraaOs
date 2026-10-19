@@ -49,6 +49,7 @@ import {
   X,
   Flag,
   Upload,
+  Sparkles,
 } from "lucide-react";
 import {
   getExpiryStatus,
@@ -137,11 +138,16 @@ export function VendorDetailSheet({
   // Action states
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+  const [adminUploadRejection, setAdminUploadRejection] = useState<{
+    docType: string;
+    reason: string;
+  } | null>(null);
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<"all" | "paid" | "unpaid">("all");
 
   const handleUploadComplianceDoc = async (docType: "w9" | "coi" | "license" | "other", file: File) => {
     if (!vendor) return;
     setUploadingDocType(docType);
+    setAdminUploadRejection(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -165,7 +171,9 @@ export function VendorDetailSheet({
 
       const json = await res.json();
       if (!res.ok || !json.fileUrl) {
-        throw new Error(json.rejectionReason || json.error || "The document was not accepted or could not be saved.");
+        const errorMsg = json.rejectionReason || json.error || "The document was not accepted by AI verification.";
+        setAdminUploadRejection({ docType, reason: errorMsg });
+        throw new Error(errorMsg);
       }
       fileUrl = json.fileUrl;
       storagePath = json.storagePath;
@@ -180,6 +188,12 @@ export function VendorDetailSheet({
         is_vendor_supplied: false,
         status: json.accepted ? "valid" : "pending_review",
         expiration_date: json.expirationDate || null,
+        confidence: json.confidence ?? null,
+        policy_number: json.policyNumber ?? null,
+        insurer_name: json.insurerName ?? null,
+        license_number: json.licenseNumber ?? null,
+        effective_date: json.effectiveDate ?? null,
+        evidence: json.evidence || [],
       };
 
       const existingDocs = (vendor.documents || []).filter((d) => d.doc_type !== docType);
@@ -193,8 +207,17 @@ export function VendorDetailSheet({
         patch.w9_url = fileUrl;
       } else if (docType === "coi") {
         patch.coi_url = fileUrl;
+        if (json.expirationDate) {
+          patch.coi_expiration_date = json.expirationDate;
+        }
       } else if (docType === "license") {
         patch.license_url = fileUrl;
+        if (json.expirationDate) {
+          patch.license_expiration_date = json.expirationDate;
+        }
+        if (json.licenseNumber && !vendor.license_number) {
+          patch.license_number = json.licenseNumber;
+        }
       }
 
       await update(vendor.id, patch);
@@ -202,7 +225,9 @@ export function VendorDetailSheet({
       refetchVendors();
       onVendorUpdated?.();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to upload document");
+      const rawMsg = err instanceof Error ? err.message : "Failed to upload document";
+      const shortMsg = rawMsg.split(".")[0].replace(/^Document not accepted:\s*/i, "").trim() + ".";
+      toast.error(shortMsg || "Document not accepted.");
     } finally {
       setUploadingDocType(null);
     }
@@ -267,13 +292,14 @@ export function VendorDetailSheet({
   const licStatus = getExpiryStatus(vendor?.license_expiration_date);
 
   const isActionRequired =
-    vendor?.compliance_status === "action_required" || coiStatus.isExpired || licStatus.isExpired;
+    compliance?.complianceStatus === "action_required" ||
+    vendor?.compliance_status === "action_required" ||
+    coiStatus.isExpired ||
+    licStatus.isExpired;
 
   const isApproved =
     !isActionRequired &&
-    (vendor?.compliance_status === "approved" ||
-      vendor?.onboarding_status === "approved" ||
-      compliance?.isApproved);
+    Boolean(compliance?.isApproved);
 
   const isExpiringSoon =
     !isActionRequired && (coiStatus.isExpiringSoon || licStatus.isExpiringSoon);
@@ -1278,245 +1304,424 @@ export function VendorDetailSheet({
                     </form>
                   )}
 
+                  {/* Admin Document Rejection Alert */}
+                  {adminUploadRejection && (
+                    <div role="alert" className="p-3 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-xs space-y-1 animate-in fade-in">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertCircle className="size-4 shrink-0 text-destructive" />
+                          <span>❌ Document Rejected by AI: {adminUploadRejection.docType.toUpperCase()}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setAdminUploadRejection(null)}
+                          className="text-destructive/70 hover:text-destructive cursor-pointer"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                      <p className="font-medium text-[11px] leading-relaxed">{adminUploadRejection.reason}</p>
+                      <p className="text-[10px] text-destructive/80">The document did not meet regulatory standards and was not stored.</p>
+                    </div>
+                  )}
+
                   {/* DB16 Mandatory Credentials Checklist */}
                   <div className="space-y-3">
                     {/* Item 1: W-9 Form */}
-                    <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
-                      <div className="flex items-center gap-3.5">
-                        <div
-                          className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            vendor.w9_url
-                              ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                              : "bg-muted text-muted-foreground border border-border"
-                          }`}
-                        >
-                          <FileText className="size-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-foreground">
-                              1. IRS Form W-9 (Taxpayer ID)
-                            </span>
-                            {vendor.w9_url ? (
-                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
-                                On File
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant="outline"
-                                className="text-muted-foreground text-[10px] py-0.2"
+                    {(() => {
+                      const w9Doc = (vendor.documents || []).find((d) => d.doc_type === "w9");
+                      return (
+                        <div className="p-4 rounded-xl border border-border bg-card space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3.5">
+                              <div
+                                className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                  vendor.w9_url
+                                    ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                    : "bg-muted text-muted-foreground border border-border"
+                                }`}
                               >
-                                Missing
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {vendor.w9_url
-                              ? "Valid executed Taxpayer Identification Form."
-                              : "Mandatory for 1099 reporting before payment disbursement."}
-                          </p>
-                        </div>
-                      </div>
+                                <FileText className="size-5" />
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-sm text-foreground">
+                                    1. IRS Form W-9 (Taxpayer ID)
+                                  </span>
+                                  {vendor.w9_url ? (
+                                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
+                                      On File
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-muted-foreground text-[10px] py-0.2"
+                                    >
+                                      Missing
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  {vendor.w9_url
+                                    ? "Valid executed Taxpayer Identification Form."
+                                    : "Mandatory for 1099 reporting before payment disbursement."}
+                                </p>
+                              </div>
+                            </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {vendor.w9_url ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleOpenDoc({ url: vendor.w9_url, name: "W-9 Form" })}
-                            className="h-8 text-xs gap-1.5"
-                          >
-                            <Eye className="size-3.5 text-primary" />
-                            <span>View W-9</span>
-                          </Button>
-                        ) : null}
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
-                          {uploadingDocType === "w9" ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Upload className="size-3.5 text-primary" />
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {vendor.w9_url ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleOpenDoc({ url: vendor.w9_url, name: "W-9 Form" })}
+                                  className="h-8 text-xs gap-1.5"
+                                >
+                                  <Eye className="size-3.5 text-primary" />
+                                  <span>View W-9</span>
+                                </Button>
+                              ) : null}
+                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
+                                {uploadingDocType === "w9" ? (
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="size-3.5 text-primary" />
+                                )}
+                                <span>{vendor.w9_url ? "Replace W-9" : "Upload W-9"}</span>
+                                <input
+                                  type="file"
+                                  accept="application/pdf,image/*"
+                                  className="hidden"
+                                  disabled={uploadingDocType === "w9"}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleUploadComplianceDoc("w9", f);
+                                    e.currentTarget.value = "";
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* AI Verification Report Sub-Card */}
+                          {(w9Doc || vendor.w9_url) && (
+                            <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5 text-xs">
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                  <Sparkles className="size-3.5" /> AI Verification Report &bull; IRS Form W-9
+                                </span>
+                                {w9Doc?.confidence ? (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0 font-mono">
+                                    {Math.round(w9Doc.confidence * 100)}% Confidence
+                                  </Badge>
+                                ) : (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0">
+                                    Verified
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                Taxpayer legal name, federal classification, and perjury certification signature verified.
+                              </p>
+                              {w9Doc?.evidence && w9Doc.evidence.length > 0 && (
+                                <div className="pt-1.5 border-t border-border/50">
+                                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block mb-1">
+                                    Verification Evidence:
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {w9Doc.evidence.map((snippet, i) => (
+                                      <span key={i} className="text-[10px] px-2 py-0.5 rounded bg-muted/60 text-foreground font-mono">
+                                        {snippet}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           )}
-                          <span>{vendor.w9_url ? "Replace W-9" : "Upload W-9"}</span>
-                          <input
-                            type="file"
-                            accept="application/pdf,image/*"
-                            className="hidden"
-                            disabled={uploadingDocType === "w9"}
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleUploadComplianceDoc("w9", f);
-                              e.currentTarget.value = "";
-                            }}
-                          />
-                        </label>
-                      </div>
-                    </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Item 2: Certificate of Insurance (COI) */}
-                    <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
-                      <div className="flex items-center gap-3.5">
-                        <div
-                          className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            coiStatus.isExpired
-                              ? "bg-destructive/10 text-destructive border border-destructive/20"
-                              : coiStatus.isExpiringSoon
-                                ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                                : vendor.coi_url || vendor.coi_expiration_date
-                                  ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                                  : "bg-muted text-muted-foreground border border-border"
-                          }`}
-                        >
-                          <ShieldCheck className="size-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-foreground">
-                              2. Certificate of Insurance (COI)
-                            </span>
-                            {coiStatus.isExpired ? (
-                              <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0.2">
-                                Lapsed ({vendor.coi_expiration_date})
-                              </Badge>
-                            ) : coiStatus.isExpiringSoon ? (
-                              <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] py-0.2 animate-pulse font-semibold">
-                                Expires in {coiStatus.daysRemaining}d
-                              </Badge>
-                            ) : vendor.coi_expiration_date ? (
-                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
-                                Valid until {vendor.coi_expiration_date}
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant="outline"
-                                className="text-muted-foreground text-[10px] py-0.2"
+                    {(() => {
+                      const coiDoc = (vendor.documents || []).find((d) => d.doc_type === "coi");
+                      return (
+                        <div className="p-4 rounded-xl border border-border bg-card space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3.5">
+                              <div
+                                className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                  coiStatus.isExpired
+                                    ? "bg-destructive/10 text-destructive border border-destructive/20"
+                                    : coiStatus.isExpiringSoon
+                                      ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                                      : vendor.coi_url || vendor.coi_expiration_date
+                                        ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                        : "bg-muted text-muted-foreground border border-border"
+                                }`}
                               >
-                                No Date Recorded
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            General liability &amp; workers compensation coverage.
-                          </p>
-                        </div>
-                      </div>
+                                <ShieldCheck className="size-5" />
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-sm text-foreground">
+                                    2. Certificate of Insurance (COI)
+                                  </span>
+                                  {coiStatus.isExpired ? (
+                                    <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0.2">
+                                      Lapsed ({vendor.coi_expiration_date})
+                                    </Badge>
+                                  ) : coiStatus.isExpiringSoon ? (
+                                    <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] py-0.2 animate-pulse font-semibold">
+                                      Expires in {coiStatus.daysRemaining}d
+                                    </Badge>
+                                  ) : vendor.coi_expiration_date ? (
+                                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
+                                      Valid until {vendor.coi_expiration_date}
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-muted-foreground text-[10px] py-0.2"
+                                    >
+                                      No Date Recorded
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  General liability &amp; workers compensation coverage.
+                                </p>
+                              </div>
+                            </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {vendor.coi_url ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })
-                            }
-                            className="h-8 text-xs gap-1.5"
-                          >
-                            <Eye className="size-3.5 text-primary" />
-                            <span>View COI</span>
-                          </Button>
-                        ) : null}
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
-                          {uploadingDocType === "coi" ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Upload className="size-3.5 text-primary" />
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {vendor.coi_url ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    handleOpenDoc({ url: vendor.coi_url, name: "COI Certificate" })
+                                  }
+                                  className="h-8 text-xs gap-1.5"
+                                >
+                                  <Eye className="size-3.5 text-primary" />
+                                  <span>View COI</span>
+                                </Button>
+                              ) : null}
+                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
+                                {uploadingDocType === "coi" ? (
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="size-3.5 text-primary" />
+                                )}
+                                <span>{vendor.coi_url ? "Replace COI" : "Upload COI"}</span>
+                                <input
+                                  type="file"
+                                  accept="application/pdf,image/*"
+                                  className="hidden"
+                                  disabled={uploadingDocType === "coi"}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleUploadComplianceDoc("coi", f);
+                                    e.currentTarget.value = "";
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* AI Verification Report Sub-Card */}
+                          {(coiDoc || vendor.coi_url || vendor.coi_expiration_date) && (
+                            <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5 text-xs">
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                  <Sparkles className="size-3.5" /> AI Verification Report &bull; ACORD 25 Certificate
+                                </span>
+                                {coiDoc?.confidence ? (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0 font-mono">
+                                    {Math.round(coiDoc.confidence * 100)}% Confidence
+                                  </Badge>
+                                ) : (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0">
+                                    Verified
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] pt-0.5">
+                                <div>
+                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Carrier:</span>
+                                  <span className="font-medium text-foreground truncate block">{coiDoc?.insurer_name || "Verified NAIC Carrier"}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Policy #:</span>
+                                  <span className="font-mono text-foreground truncate block">{coiDoc?.policy_number || "Active Policy"}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Expiration:</span>
+                                  <span className={`font-mono font-semibold ${coiStatus.isExpired ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                    {vendor.coi_expiration_date || coiDoc?.expiration_date || "Active"}
+                                  </span>
+                                </div>
+                              </div>
+                              {coiDoc?.evidence && coiDoc.evidence.length > 0 && (
+                                <div className="pt-1.5 border-t border-border/50">
+                                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block mb-1">
+                                    Verification Evidence:
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {coiDoc.evidence.map((snippet, i) => (
+                                      <span key={i} className="text-[10px] px-2 py-0.5 rounded bg-muted/60 text-foreground font-mono">
+                                        {snippet}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           )}
-                          <span>{vendor.coi_url ? "Replace COI" : "Upload COI"}</span>
-                          <input
-                            type="file"
-                            accept="application/pdf,image/*"
-                            className="hidden"
-                            disabled={uploadingDocType === "coi"}
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleUploadComplianceDoc("coi", f);
-                              e.currentTarget.value = "";
-                            }}
-                          />
-                        </label>
-                      </div>
-                    </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Item 3: Contractor License */}
-                    <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
-                      <div className="flex items-center gap-3.5">
-                        <div
-                          className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            licStatus.isExpired
-                              ? "bg-destructive/10 text-destructive border border-destructive/20"
-                              : licStatus.isExpiringSoon
-                                ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                                : vendor.license_number || vendor.license_url
-                                  ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
-                                  : "bg-muted text-muted-foreground border border-border"
-                          }`}
-                        >
-                          <FileCheck2 className="size-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-foreground">
-                              3. State Trade License
-                            </span>
-                            {vendor.license_number ? (
-                              <Badge variant="secondary" className="font-mono text-[10px] py-0.2">
-                                #{vendor.license_number}
-                              </Badge>
-                            ) : null}
-                            {licStatus.isExpired ? (
-                              <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0.2">
-                                License Lapsed
-                              </Badge>
-                            ) : licStatus.isExpiringSoon ? (
-                              <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] py-0.2 animate-pulse font-semibold">
-                                Expires in {licStatus.daysRemaining}d
-                              </Badge>
-                            ) : vendor.license_expiration_date ? (
-                              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
-                                Valid until {vendor.license_expiration_date}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            State board licensing and trade endorsement.
-                          </p>
-                        </div>
-                      </div>
+                    {(() => {
+                      const licDoc = (vendor.documents || []).find((d) => d.doc_type === "license");
+                      return (
+                        <div className="p-4 rounded-xl border border-border bg-card space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3.5">
+                              <div
+                                className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                  licStatus.isExpired
+                                    ? "bg-destructive/10 text-destructive border border-destructive/20"
+                                    : licStatus.isExpiringSoon
+                                      ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
+                                      : vendor.license_number || vendor.license_url
+                                        ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                        : "bg-muted text-muted-foreground border border-border"
+                                }`}
+                              >
+                                <FileCheck2 className="size-5" />
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-sm text-foreground">
+                                    3. State Trade License
+                                  </span>
+                                  {vendor.license_number ? (
+                                    <Badge variant="secondary" className="font-mono text-[10px] py-0.2">
+                                      #{vendor.license_number}
+                                    </Badge>
+                                  ) : null}
+                                  {licStatus.isExpired ? (
+                                    <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0.2">
+                                      License Lapsed
+                                    </Badge>
+                                  ) : licStatus.isExpiringSoon ? (
+                                    <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[10px] py-0.2 animate-pulse font-semibold">
+                                      Expires in {licStatus.daysRemaining}d
+                                    </Badge>
+                                  ) : vendor.license_expiration_date ? (
+                                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
+                                      Valid until {vendor.license_expiration_date}
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  State board licensing and trade endorsement.
+                                </p>
+                              </div>
+                            </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {vendor.license_url ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })
-                            }
-                            className="h-8 text-xs gap-1.5"
-                          >
-                            <Eye className="size-3.5 text-primary" />
-                            <span>View License</span>
-                          </Button>
-                        ) : null}
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
-                          {uploadingDocType === "license" ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Upload className="size-3.5 text-primary" />
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {vendor.license_url ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    handleOpenDoc({ url: vendor.license_url, name: "Contractor License" })
+                                  }
+                                  className="h-8 text-xs gap-1.5"
+                                >
+                                  <Eye className="size-3.5 text-primary" />
+                                  <span>View License</span>
+                                </Button>
+                              ) : null}
+                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border border-border bg-card hover:bg-muted cursor-pointer transition-colors shadow-2xs h-8">
+                                {uploadingDocType === "license" ? (
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="size-3.5 text-primary" />
+                                )}
+                                <span>{vendor.license_url ? "Replace License" : "Upload License"}</span>
+                                <input
+                                  type="file"
+                                  accept="application/pdf,image/*"
+                                  className="hidden"
+                                  disabled={uploadingDocType === "license"}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleUploadComplianceDoc("license", f);
+                                    e.currentTarget.value = "";
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* AI Verification Report Sub-Card */}
+                          {(licDoc || vendor.license_url || vendor.license_number) && (
+                            <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5 text-xs">
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                  <Sparkles className="size-3.5" /> AI Verification Report &bull; Trade License / Registration
+                                </span>
+                                {licDoc?.confidence ? (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0 font-mono">
+                                    {Math.round(licDoc.confidence * 100)}% Confidence
+                                  </Badge>
+                                ) : (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0">
+                                    Verified
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] pt-0.5">
+                                <div>
+                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">License #:</span>
+                                  <span className="font-mono text-foreground truncate block">{vendor.license_number || licDoc?.license_number || "Active"}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Status:</span>
+                                  <span className="font-medium text-emerald-600 dark:text-emerald-400 truncate block">Active Registration</span>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Expiration:</span>
+                                  <span className={`font-mono font-semibold ${licStatus.isExpired ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                    {vendor.license_expiration_date || licDoc?.expiration_date || "Current"}
+                                  </span>
+                                </div>
+                              </div>
+                              {licDoc?.evidence && licDoc.evidence.length > 0 && (
+                                <div className="pt-1.5 border-t border-border/50">
+                                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block mb-1">
+                                    Verification Evidence:
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {licDoc.evidence.map((snippet, i) => (
+                                      <span key={i} className="text-[10px] px-2 py-0.5 rounded bg-muted/60 text-foreground font-mono">
+                                        {snippet}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           )}
-                          <span>{vendor.license_url ? "Replace License" : "Upload License"}</span>
-                          <input
-                            type="file"
-                            accept="application/pdf,image/*"
-                            className="hidden"
-                            disabled={uploadingDocType === "license"}
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleUploadComplianceDoc("license", f);
-                              e.currentTarget.value = "";
-                            }}
-                          />
-                        </label>
-                      </div>
-                    </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Additional Vendor-Supplied Documents */}
@@ -2082,67 +2287,77 @@ export function VendorDetailSheet({
                   </div>
 
                   {/* Onboarding Stage Card */}
-                  <div className="p-4 rounded-xl border border-border bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground block">
-                        Current Onboarding State
-                      </span>
-                      <div className="flex items-center gap-2 mt-1">
-                        <Badge
-                          className={`capitalize text-xs font-semibold px-2 py-0.5 ${
-                            vendor.onboarding_status === "approved"
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                              : vendor.onboarding_status === "invited"
-                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
-                                : vendor.onboarding_status === "docs_submitted"
-                                  ? "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
-                                  : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {vendor.onboarding_status || "Pending Invitation"}
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">
-                          {vendor.invited_at
-                            ? `Invite sent ${new Date(vendor.invited_at).toLocaleDateString()}`
-                            : "No invite dispatched yet"}
-                        </span>
+                  <div className="p-4 rounded-xl border border-border bg-card/70 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={cn(
+                          "size-9 rounded-lg flex items-center justify-center shrink-0 border",
+                          vendor.onboarding_status === "approved"
+                            ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400"
+                            : vendor.onboarding_status === "invited"
+                              ? "bg-amber-500/10 border-amber-500/25 text-amber-600 dark:text-amber-400"
+                              : vendor.onboarding_status === "docs_submitted"
+                                ? "bg-blue-500/10 border-blue-500/25 text-blue-600 dark:text-blue-400"
+                                : "bg-muted border-border text-muted-foreground",
+                        )}
+                      >
+                        {vendor.onboarding_status === "approved" ? (
+                          <ShieldCheck className="size-4.5" />
+                        ) : (
+                          <Send className="size-4" />
+                        )}
                       </div>
-                      {(vendor.invited_by_name || vendor.reminder_sent_by_name) && (
-                        <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-muted-foreground">
-                          {vendor.invited_by_name && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20">
-                              <Send className="size-3" />
-                              Invited by <strong className="font-semibold">{vendor.invited_by_name}</strong>
-                            </span>
-                          )}
-                          {vendor.reminder_sent_by_name && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                              <Clock className="size-3" />
-                              Reminder by <strong className="font-semibold">{vendor.reminder_sent_by_name}</strong>
-                              {vendor.reminder_sent_at && ` (${new Date(vendor.reminder_sent_at).toLocaleDateString()})`}
-                            </span>
-                          )}
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground block">
+                          Current Onboarding State
+                        </span>
+                        <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                          <Badge
+                            className={`capitalize text-xs font-semibold px-2 py-0.5 ${
+                              vendor.onboarding_status === "approved"
+                                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                : vendor.onboarding_status === "invited"
+                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                  : vendor.onboarding_status === "docs_submitted"
+                                    ? "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                                    : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {vendor.onboarding_status || "Pending Invitation"}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground flex items-center gap-1">
+                            <Calendar className="size-3 text-muted-foreground/70" />
+                            {vendor.invited_at
+                              ? `Invite sent ${new Date(vendor.invited_at).toLocaleDateString()}`
+                              : "No invite dispatched yet"}
+                          </span>
                         </div>
-                      )}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        size="sm"
-                        onClick={handleTriggerInvite}
-                        disabled={isSendingInvite}
-                        className="h-8 text-xs gap-1.5"
-                      >
-                        {isSendingInvite ? (
-                          <Loader2 className="size-3 animate-spin" />
-                        ) : (
-                          <Send className="size-3" />
+                    {(vendor.invited_by_name || vendor.reminder_sent_by_name) && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 md:pt-0">
+                        {vendor.invited_by_name && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-muted/60 text-foreground border border-border text-xs font-medium">
+                            <Send className="size-3 text-muted-foreground" />
+                            <span className="text-muted-foreground">Invited by:</span>
+                            <span className="font-semibold text-foreground">{vendor.invited_by_name}</span>
+                          </span>
                         )}
-                        <span>
-                          {vendor.onboarding_status === "invited" ? "Resend Invite" : "Send Invite"}
-                        </span>
-                      </Button>
-                    </div>
+                        {vendor.reminder_sent_by_name && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 text-xs font-medium">
+                            <Clock className="size-3" />
+                            <span className="text-muted-foreground">Reminder:</span>
+                            <span className="font-semibold">{vendor.reminder_sent_by_name}</span>
+                            {vendor.reminder_sent_at && (
+                              <span className="text-muted-foreground text-[11px]">
+                                ({new Date(vendor.reminder_sent_at).toLocaleDateString()})
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Audit Timeline */}

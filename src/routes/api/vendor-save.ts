@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { CompanyVendor } from "@/hooks/use-company-vendors";
+import { evaluateVendorCompliance } from "@/lib/vendor-onboarding";
 
 const ALLOWED_DB_CATEGORIES = ["survey", "surveyor", "geotech", "environmental", "general"];
 
@@ -106,20 +107,6 @@ export const Route = createFileRoute("/api/vendor-save")({
               is_active: comp.is_active !== undefined ? comp.is_active : (v.is_active ?? true),
               created_at: v.created_at,
               updated_at: comp.updated_at || v.updated_at,
-              onboarding_status:
-                (comp.coi_expiration_date && new Date(comp.coi_expiration_date) < new Date()) ||
-                (comp.license_expiration_date &&
-                  new Date(comp.license_expiration_date) < new Date())
-                  ? comp.onboarding_status === "approved"
-                    ? "action_required"
-                    : comp.onboarding_status || "pending"
-                  : comp.onboarding_status || "pending",
-              compliance_status:
-                (comp.coi_expiration_date && new Date(comp.coi_expiration_date) < new Date()) ||
-                (comp.license_expiration_date &&
-                  new Date(comp.license_expiration_date) < new Date())
-                  ? "action_required"
-                  : comp.compliance_status || "pending_docs",
               coi_expiration_date: comp.coi_expiration_date || null,
               license_expiration_date: comp.license_expiration_date || null,
               deposit_policy_note: comp.deposit_policy_note || null,
@@ -133,6 +120,25 @@ export const Route = createFileRoute("/api/vendor-save")({
               reminder_sent_by: comp.reminder_sent_by || null,
               reminder_sent_by_name: comp.reminder_sent_by_name || null,
               documents: comp.documents || [],
+              ...(() => {
+                const evalResult = evaluateVendorCompliance({
+                  w9_url: comp.w9_url,
+                  coi_url: comp.coi_url,
+                  coi_expiration_date: comp.coi_expiration_date,
+                  license_url: comp.license_url,
+                  license_number: comp.license_number,
+                  license_expiration_date: comp.license_expiration_date,
+                  documents: comp.documents || [],
+                });
+                return {
+                  compliance_status: evalResult.complianceStatus,
+                  onboarding_status: evalResult.isApproved
+                    ? "approved"
+                    : comp.onboarding_status === "approved"
+                      ? "action_required"
+                      : comp.onboarding_status || "pending",
+                };
+              })(),
             };
           });
 
@@ -264,6 +270,10 @@ export const Route = createFileRoute("/api/vendor-save")({
               updated_at: new Date().toISOString(),
             };
 
+            const createEval = evaluateVendorCompliance(fullRecord);
+            fullRecord.compliance_status = createEval.complianceStatus;
+            fullRecord.onboarding_status = createEval.isApproved ? "approved" : "pending";
+
             await (supabaseAdmin as any).from("app_settings").upsert(
               {
                 key: `vendor_compliance:${insertedId}`,
@@ -329,6 +339,22 @@ export const Route = createFileRoute("/api/vendor-save")({
                   : (existing as any).trade_category || existing.category || "general",
               updated_at: new Date().toISOString(),
             };
+
+            const updateEval = evaluateVendorCompliance({
+              w9_url: merged.w9_url,
+              coi_url: merged.coi_url,
+              coi_expiration_date: merged.coi_expiration_date,
+              license_url: merged.license_url,
+              license_number: merged.license_number,
+              license_expiration_date: merged.license_expiration_date,
+              documents: merged.documents || [],
+            });
+            merged.compliance_status = updateEval.complianceStatus;
+            merged.onboarding_status = updateEval.isApproved
+              ? "approved"
+              : (merged as any).onboarding_status === "approved"
+                ? "action_required"
+                : (merged as any).onboarding_status || "pending";
 
             await (supabaseAdmin as any).from("app_settings").upsert(
               {

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import {
   listAllVendorCompliance,
+  evaluateVendorCompliance,
   VendorComplianceStatus,
   VendorOnboardingStatus,
   VendorDocumentItem,
@@ -139,42 +140,58 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
         const complianceMap = await listAllVendorCompliance();
         vendorList = vendorList.map((v) => {
           const comp = complianceMap[v.id] as any;
-          if (comp) {
-            return {
-              ...v,
-              name: comp.name || comp.vendor_name || v.name,
-              category: comp.category || comp.trade_category || v.category,
-              email: comp.email || v.email || null,
-              phone: comp.phone || v.phone || null,
-              contact_name: comp.contact_name || v.contact_name || null,
-              license_number: comp.license_number || v.license_number || null,
-              city: comp.city || v.city || null,
-              state: comp.state || v.state || null,
-              address: comp.address || v.address || null,
-              onboarding_status: comp.onboarding_status || v.onboarding_status || "pending",
-              compliance_status: comp.compliance_status || v.compliance_status || "pending_docs",
-              coi_expiration_date: comp.coi_expiration_date || v.coi_expiration_date || null,
-              license_expiration_date: comp.license_expiration_date || (v as any).license_expiration_date || null,
-              deposit_policy_note: comp.deposit_policy_note || (v as any).deposit_policy_note || null,
-              payment_terms: comp.payment_terms !== undefined ? comp.payment_terms : v.payment_terms,
-              deposit_pct: comp.deposit_pct !== undefined ? comp.deposit_pct : v.deposit_pct,
-              net_days: comp.net_days !== undefined ? comp.net_days : v.net_days,
-              w9_url: comp.w9_url || v.w9_url || null,
-              coi_url: comp.coi_url || v.coi_url || null,
-              license_url: comp.license_url || v.license_url || null,
-              invited_at: comp.invited_at || v.invited_at || null,
-              invited_by: comp.invited_by || (v as any).invited_by || null,
-              invited_by_name: comp.invited_by_name || (v as any).invited_by_name || null,
-              reminder_sent_at: comp.reminder_sent_at || (v as any).reminder_sent_at || null,
-              reminder_sent_by: comp.reminder_sent_by || (v as any).reminder_sent_by || null,
-              reminder_sent_by_name: comp.reminder_sent_by_name || (v as any).reminder_sent_by_name || null,
-              documents: comp.documents || v.documents || [],
-            };
-          }
+          const merged: CompanyVendor = comp
+            ? {
+                ...v,
+                name: comp.name || comp.vendor_name || v.name,
+                category: comp.category || comp.trade_category || v.category,
+                email: comp.email || v.email || null,
+                phone: comp.phone || v.phone || null,
+                contact_name: comp.contact_name || v.contact_name || null,
+                license_number: comp.license_number || v.license_number || null,
+                city: comp.city || v.city || null,
+                state: comp.state || v.state || null,
+                address: comp.address || v.address || null,
+                coi_expiration_date: comp.coi_expiration_date || v.coi_expiration_date || null,
+                license_expiration_date: comp.license_expiration_date || (v as any).license_expiration_date || null,
+                deposit_policy_note: comp.deposit_policy_note || (v as any).deposit_policy_note || null,
+                payment_terms: comp.payment_terms !== undefined ? comp.payment_terms : v.payment_terms,
+                deposit_pct: comp.deposit_pct !== undefined ? comp.deposit_pct : v.deposit_pct,
+                net_days: comp.net_days !== undefined ? comp.net_days : v.net_days,
+                w9_url: comp.w9_url || v.w9_url || null,
+                coi_url: comp.coi_url || v.coi_url || null,
+                license_url: comp.license_url || v.license_url || null,
+                invited_at: comp.invited_at || v.invited_at || null,
+                invited_by: comp.invited_by || (v as any).invited_by || null,
+                invited_by_name: comp.invited_by_name || (v as any).invited_by_name || null,
+                reminder_sent_at: comp.reminder_sent_at || (v as any).reminder_sent_at || null,
+                reminder_sent_by: comp.reminder_sent_by || (v as any).reminder_sent_by || null,
+                reminder_sent_by_name: comp.reminder_sent_by_name || (v as any).reminder_sent_by_name || null,
+                documents: comp.documents || v.documents || [],
+              }
+            : {
+                ...v,
+                documents: v.documents || [],
+              };
+
+          const liveEval = evaluateVendorCompliance({
+            w9_url: merged.w9_url,
+            coi_url: merged.coi_url,
+            coi_expiration_date: merged.coi_expiration_date,
+            license_url: merged.license_url,
+            license_number: merged.license_number || undefined,
+            license_expiration_date: merged.license_expiration_date,
+            documents: merged.documents || [],
+          });
+
           return {
-            ...v,
-            compliance_status: v.compliance_status || "pending_docs",
-            onboarding_status: v.onboarding_status || "pending",
+            ...merged,
+            compliance_status: liveEval.complianceStatus,
+            onboarding_status: liveEval.isApproved
+              ? "approved"
+              : comp?.onboarding_status === "approved"
+                ? "action_required"
+                : comp?.onboarding_status || v.onboarding_status || (merged.w9_url || merged.coi_url || merged.license_url ? "docs_submitted" : "pending"),
           };
         });
       } catch (err) {

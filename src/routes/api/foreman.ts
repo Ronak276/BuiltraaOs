@@ -1226,7 +1226,7 @@ export const Route = createFileRoute("/api/foreman")({
                       recipientEmail: input.email,
                       inviteUrl,
                       companyName: record.company_name || "Apex Construction",
-                      companyEmail: record.company_email,
+                      companyEmail: record.company_email || undefined,
                       contactName: input.contact_name,
                     });
                     onboardingInviteSent = emailResult.success;

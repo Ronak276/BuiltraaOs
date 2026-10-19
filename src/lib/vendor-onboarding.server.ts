@@ -294,8 +294,9 @@ export async function createVendorInviteRecord(params: {
     initialRecord.license_name = existingCompliance.license_name;
     initialRecord.license_number = existingCompliance.license_number;
     initialRecord.license_is_vendor_supplied = true;
-    initialRecord.compliance_status = existingCompliance.compliance_status || "approved";
-    initialRecord.onboarding_status = existingCompliance.onboarding_status || "approved";
+    const evalResult = evaluateVendorCompliance(initialRecord);
+    initialRecord.compliance_status = evalResult.complianceStatus;
+    initialRecord.onboarding_status = evalResult.isApproved ? "approved" : "docs_submitted";
   }
 
   try {
@@ -475,7 +476,7 @@ export async function getVendorOnboardingByToken(token: string): Promise<VendorO
 
         const complianceRecord = await getVendorComplianceRecord(inviteRecord.vendor_id);
         if (complianceRecord && (complianceRecord.documents?.length || complianceRecord.w9_url)) {
-          return {
+          const merged = {
             ...complianceRecord,
             ...inviteRecord,
             documents: (inviteRecord.documents && inviteRecord.documents.length > 0)
@@ -492,9 +493,11 @@ export async function getVendorOnboardingByToken(token: string): Promise<VendorO
             license_name: inviteRecord.license_name || complianceRecord.license_name,
             license_number: inviteRecord.license_number || complianceRecord.license_number,
             license_is_vendor_supplied: true,
-            compliance_status: inviteRecord.compliance_status === "approved" ? "approved" : (complianceRecord.compliance_status || inviteRecord.compliance_status),
-            onboarding_status: inviteRecord.onboarding_status === "approved" ? "approved" : (complianceRecord.onboarding_status || inviteRecord.onboarding_status),
           };
+          const liveEval = evaluateVendorCompliance(merged);
+          merged.compliance_status = liveEval.complianceStatus;
+          merged.onboarding_status = liveEval.isApproved ? "approved" : "docs_submitted";
+          return merged;
         }
       }
       return inviteRecord;
@@ -570,7 +573,7 @@ export async function updateVendorOnboardingSubmission(
     license_name: verifiedByType.get("license")?.name || current.license_name,
     license_expiration_date: verifiedByType.get("license")?.expiration_date || current.license_expiration_date,
     license_is_vendor_supplied: true,
-    license_number: current.license_number,
+    license_number: updates.license_number || current.license_number,
     completed_at: new Date().toISOString(),
   };
 

@@ -24,25 +24,32 @@ export interface VendorDocumentItem {
   uploaded_at: string;
   is_vendor_supplied: boolean;
   status?: "valid" | "expired" | "pending_review";
+  confidence?: number | null;
+  policy_number?: string | null;
+  insurer_name?: string | null;
+  license_number?: string | null;
+  effective_date?: string | null;
+  evidence?: string[];
+  rejection_reason?: string | null;
 }
 
 export interface VendorOnboardingRecord {
   token: string;
   vendor_id: string;
   vendor_name: string;
-  name?: string;
+  name?: string | null;
   trade_category: string;
-  category?: string;
-  contact_name?: string;
+  category?: string | null;
+  contact_name?: string | null;
   email: string;
-  phone?: string;
-  address?: string;
-  city?: string;
-  state?: string;
-  zip?: string;
-  license_number?: string;
-  payment_terms?: string;
-  updated_at?: string;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  license_number?: string | null;
+  payment_terms?: string | null;
+  updated_at?: string | null;
   onboarding_status: VendorOnboardingStatus;
   compliance_status: VendorComplianceStatus;
   invited_at: string;
@@ -51,11 +58,11 @@ export interface VendorOnboardingRecord {
   reminder_sent_at?: string | null;
   reminder_sent_by?: string | null;
   reminder_sent_by_name?: string | null;
-  completed_at?: string;
-  company_id?: string;
-  company_name?: string;
-  company_email?: string;
-  company_phone?: string;
+  completed_at?: string | null;
+  company_id?: string | null;
+  company_name?: string | null;
+  company_email?: string | null;
+  company_phone?: string | null;
   // DB16 Mandatory documents
   w9_url?: string | null;
   w9_name?: string | null;
@@ -136,6 +143,17 @@ export function getExpiryStatus(dateStr?: string | null): ExpiryStatus {
   };
 }
 
+export interface VendorComplianceRecord {
+  w9_url?: string | null;
+  coi_url?: string | null;
+  coi_expiration_date?: string | null;
+  license_url?: string | null;
+  license_number?: string | null;
+  license_expiration_date?: string | null;
+  documents?: VendorDocumentItem[] | null;
+  [key: string]: any;
+}
+
 /**
  * DB16 & S8 Mandatory Compliance Check:
  * A vendor counts as "Approved" if and only if:
@@ -144,7 +162,7 @@ export function getExpiryStatus(dateStr?: string | null): ExpiryStatus {
  * 3. Contractor License is supplied (or valid license number).
  * Expiring insurance or licenses flag before they lapse.
  */
-export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): {
+export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   isApproved: boolean;
   complianceStatus: VendorComplianceStatus;
   missing: string[];
@@ -155,14 +173,16 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
   const expired: string[] = [];
   const expiringSoon: string[] = [];
 
+  const docs: VendorDocumentItem[] = Array.isArray(rec.documents) ? rec.documents : [];
+
   // 1. W-9
-  const hasW9 = !!(rec.w9_url || rec.documents?.some((d) => d.doc_type === "w9" && d.file_url));
+  const hasW9 = !!(rec.w9_url || docs.some((d: VendorDocumentItem) => d.doc_type === "w9" && d.file_url));
   if (!hasW9) {
     missing.push("W-9 Form");
   }
 
   // 2. Certificate of Insurance (COI) + Future expiration date
-  const coiDoc = rec.documents?.find((d) => d.doc_type === "coi");
+  const coiDoc = docs.find((d: VendorDocumentItem) => d.doc_type === "coi");
   const hasCoi = !!(rec.coi_url || coiDoc?.file_url);
   const coiExp = rec.coi_expiration_date || coiDoc?.expiration_date;
 
@@ -180,7 +200,7 @@ export function evaluateVendorCompliance(rec: Partial<VendorOnboardingRecord>): 
   }
 
   // 3. Contractor License + Expiration Check
-  const licDoc = rec.documents?.find((d) => d.doc_type === "license");
+  const licDoc = docs.find((d: VendorDocumentItem) => d.doc_type === "license");
   const hasLicenseDoc = !!(rec.license_url || licDoc?.file_url);
   const hasLicenseNum = !!rec.license_number?.trim();
   const licExp = rec.license_expiration_date || licDoc?.expiration_date;

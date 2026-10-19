@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import { z } from "zod";
 
 export const VENDOR_CREDENTIAL_TYPES = ["w9", "coi", "license"] as const;
@@ -6,10 +7,12 @@ export type VendorCredentialType = (typeof VENDOR_CREDENTIAL_TYPES)[number];
 
 export const MAX_VENDOR_DOCUMENT_BYTES = 12 * 1024 * 1024;
 const reviewSchema = z.object({
-  document_type_matches: z.boolean(),
-  readable: z.boolean(),
-  confidence: z.number().min(0).max(1),
-  vendor_name_match: z.enum(["match", "possible_match", "mismatch", "unknown"]),
+  document_type_matches: z.boolean().default(false),
+  readable: z.boolean().default(false),
+  confidence: z.number().default(0),
+  vendor_name_match: z.enum(["match", "possible_match", "mismatch", "unknown"]).or(z.string()).default("unknown"),
+  taxpayer_name: z.string().nullable().optional(),
+  business_name: z.string().nullable().optional(),
   taxpayer_name_present: z.boolean().nullable().optional(),
   taxpayer_classification_present: z.boolean().nullable().optional(),
   w9_signed: z.boolean().nullable().optional(),
@@ -21,13 +24,13 @@ const reviewSchema = z.object({
   is_official_license: z.boolean().nullable().optional(),
   license_number: z.string().nullable().optional(),
   license_holder_name: z.string().nullable().optional(),
-  license_status: z.enum(["active", "inactive", "unknown"]).nullable().optional(),
+  license_status: z.enum(["active", "inactive", "unknown"]).or(z.string()).nullable().optional(),
   issuing_authority: z.string().nullable().optional(),
   expiration_date: z.string().nullable().optional(),
   effective_date: z.string().nullable().optional(),
-  evidence: z.array(z.string().max(240)).max(8),
-  rejection_reason: z.string().max(500).nullable(),
-}).strict();
+  evidence: z.array(z.string()).optional().default([]),
+  rejection_reason: z.string().nullable().optional(),
+}).passthrough();
 
 export function sha256(buffer: Buffer) {
   return createHash("sha256").update(buffer).digest("hex");
@@ -99,61 +102,143 @@ function namesPlausiblyMatch(expectedName: string, documentName: string): boolea
 
 function buildDecision(parsed: z.infer<typeof reviewSchema>, docType: VendorCredentialType, vendorName: string) {
   const reasons: string[] = [];
+  const rejectionCodes: Array<
+    | "INVALID_DOCUMENT_TYPE"
+    | "UNREADABLE"
+    | "LOW_CONFIDENCE"
+    | "NAME_MISMATCH"
+    | "MISSING_SIGNATURE"
+    | "MISSING_TAXPAYER_INFO"
+    | "MISSING_COVERAGE"
+    | "MISSING_POLICY_NUMBER"
+    | "EXPIRED_DOCUMENT"
+    | "INACTIVE_LICENSE"
+  > = [];
   const confidenceThreshold = 0.8;
   const expirationDate = validIsoDate(parsed.expiration_date);
 
-  if (!parsed.document_type_matches) reasons.push(`This file is not a ${docType.toUpperCase()} document.`);
-  if (!parsed.readable) reasons.push("The document is too blurry, incomplete, or unreadable to verify.");
-  if (parsed.confidence < confidenceThreshold) reasons.push("Claude could not verify the document with enough confidence. Upload a clearer copy.");
-  const recognizedDocumentName = docType === "coi"
-    ? parsed.insured_name
-    : docType === "license"
-      ? parsed.license_holder_name
-      : null;
-  const plausibleNameMatch = parsed.vendor_name_match === "possible_match" ||
-    (recognizedDocumentName ? namesPlausiblyMatch(vendorName, recognizedDocumentName) : false);
-  if (parsed.vendor_name_match === "mismatch" && !plausibleNameMatch) reasons.push(`The name on the document does not match ${vendorName}.`);
-  if (parsed.vendor_name_match === "unknown" && !plausibleNameMatch) reasons.push("The document does not clearly identify the vendor or insured party.");
+  const docLabels: Record<string, string> = {
+    w9: "IRS Form W-9",
+    coi: "Certificate of Insurance (COI)",
+    license: "Contractor License",
+  };
+  const expectedDoc = docLabels[docType] || docType.toUpperCase();
 
-  if (docType === "w9") {
-    if (parsed.is_irs_w9 !== true) reasons.push("The file could not be confirmed as an IRS Form W-9.");
-    if (parsed.taxpayer_name_present !== true) reasons.push("The W-9 taxpayer name is missing or unreadable.");
-    if (parsed.taxpayer_classification_present !== true) reasons.push("The W-9 federal tax classification is missing or unreadable.");
-    if (parsed.w9_signed !== true) reasons.push("The W-9 signature or electronic certification is missing.");
-  } else if (docType === "coi") {
-    if (parsed.general_liability_present !== true) reasons.push("The certificate does not clearly show general liability coverage.");
-    if (!parsed.insurer_name?.trim()) reasons.push("The insurance company is missing or unreadable.");
-    if (!parsed.insured_name?.trim()) reasons.push("The insured vendor name is missing or unreadable.");
-    if (!parsed.policy_number?.trim()) reasons.push("The policy number is missing or unreadable.");
-    if (!expirationDate) reasons.push("A valid policy expiration date could not be verified.");
+  const recognizedDocumentName =
+    docType === "coi"
+      ? parsed.insured_name
+      : docType === "license"
+        ? parsed.license_holder_name
+        : parsed.business_name || parsed.taxpayer_name;
+
+  const isCoiFormat =
+    docType === "coi" &&
+    (parsed.document_type_matches || Boolean(parsed.general_liability_present || parsed.policy_number));
+  const isW9Format =
+    docType === "w9" && (parsed.document_type_matches || Boolean(parsed.is_irs_w9));
+  const isLicFormat =
+    docType === "license" &&
+    (parsed.document_type_matches || Boolean(parsed.is_official_license || parsed.license_number));
+  const formatMatches =
+    docType === "coi" ? isCoiFormat : docType === "w9" ? isW9Format : isLicFormat;
+
+  if (!formatMatches) {
+    reasons.push(`This file is not a valid ${expectedDoc}.`);
+    rejectionCodes.push("INVALID_DOCUMENT_TYPE");
+  } else if (!parsed.readable) {
+    reasons.push("The document is blurry or unreadable. Please upload a clearer copy.");
+    rejectionCodes.push("UNREADABLE");
   } else {
-    if (parsed.is_official_license !== true) reasons.push("The file could not be confirmed as an official contractor or trade license.");
-    if (!parsed.license_number?.trim()) reasons.push("The license number is missing or unreadable.");
-    if (!parsed.issuing_authority?.trim()) reasons.push("The licensing authority is missing or unreadable.");
-    const hasFutureExpiration = !!expirationDate && expirationDate >= new Date().toISOString().slice(0, 10);
-    if (parsed.license_status !== "active" && !hasFutureExpiration) reasons.push("The license is not clearly shown as active and has no verifiable future expiration date.");
-    if (parsed.expiration_date && !expirationDate) reasons.push("The license expiration date could not be read reliably.");
-  }
+    // Expiration check
+    if (expirationDate && expirationDate < new Date().toISOString().slice(0, 10)) {
+      reasons.push(`This document expired on ${expirationDate}. Please upload an active copy.`);
+      rejectionCodes.push("EXPIRED_DOCUMENT");
+    }
 
-  if (expirationDate && expirationDate < new Date().toISOString().slice(0, 10)) {
-    reasons.push(`The document expired on ${expirationDate}.`);
+    // Vendor name match check
+    const plausibleNameMatch =
+      parsed.vendor_name_match === "match" ||
+      parsed.vendor_name_match === "possible_match" ||
+      (recognizedDocumentName ? namesPlausiblyMatch(vendorName, recognizedDocumentName) : false);
+
+    if ((parsed.vendor_name_match === "mismatch" || !plausibleNameMatch) && recognizedDocumentName) {
+      reasons.push(`The name on the document ("${recognizedDocumentName}") does not match "${vendorName}".`);
+      rejectionCodes.push("NAME_MISMATCH");
+    } else if (parsed.vendor_name_match === "unknown" && !plausibleNameMatch) {
+      reasons.push(`The document does not identify "${vendorName}".`);
+      rejectionCodes.push("NAME_MISMATCH");
+    }
+
+    // Required fields check per docType
+    if (docType === "w9") {
+      if (parsed.is_irs_w9 !== true) {
+        reasons.push("This file could not be verified as an official IRS W-9 form.");
+        rejectionCodes.push("INVALID_DOCUMENT_TYPE");
+      } else if (parsed.taxpayer_name_present !== true) {
+        reasons.push("The W-9 taxpayer name is missing.");
+        rejectionCodes.push("MISSING_TAXPAYER_INFO");
+      } else if (parsed.taxpayer_classification_present !== true) {
+        reasons.push("The federal tax classification checkbox is missing.");
+        rejectionCodes.push("MISSING_TAXPAYER_INFO");
+      } else if (parsed.w9_signed !== true) {
+        reasons.push("The signature on the W-9 form is missing.");
+        rejectionCodes.push("MISSING_SIGNATURE");
+      }
+    } else if (docType === "coi") {
+      if (parsed.general_liability_present !== true) {
+        reasons.push("General liability coverage is missing from this COI.");
+        rejectionCodes.push("MISSING_COVERAGE");
+      } else if (!parsed.policy_number?.trim()) {
+        reasons.push("Policy number is missing from this COI.");
+        rejectionCodes.push("MISSING_POLICY_NUMBER");
+      } else if (!expirationDate) {
+        reasons.push("Policy expiration date could not be verified.");
+      }
+    } else {
+      if (parsed.is_official_license !== true) {
+        reasons.push("This file is not an official contractor or trade license.");
+        rejectionCodes.push("INVALID_DOCUMENT_TYPE");
+      } else if (!parsed.license_number?.trim()) {
+        reasons.push("License number is missing or unreadable.");
+      } else {
+        const hasFutureExpiration =
+          !!expirationDate && expirationDate >= new Date().toISOString().slice(0, 10);
+        if (parsed.license_status !== "active" && !hasFutureExpiration) {
+          reasons.push("The license is inactive or has no valid expiration date.");
+          rejectionCodes.push("INACTIVE_LICENSE");
+        }
+      }
+    }
+
+    if (reasons.length === 0 && parsed.confidence < confidenceThreshold) {
+      reasons.push("Document verification confidence is low. Please upload a clearer copy.");
+      rejectionCodes.push("LOW_CONFIDENCE");
+    }
   }
 
   const accepted = reasons.length === 0;
   return {
     accepted,
-    rejectionReason: accepted ? null : reasons.join(" "),
+    rejectionReason: accepted ? null : reasons[0] || "This document could not be verified.",
+    rejectionCodes,
     expirationDate,
     effectiveDate: validIsoDate(parsed.effective_date),
     licenseNumber: parsed.license_number?.trim() || null,
     insurerName: parsed.insurer_name?.trim() || null,
+    policyNumber: parsed.policy_number?.trim() || null,
     evidence: parsed.evidence,
     confidence: parsed.confidence,
   };
 }
 
 function getAnthropicApiKey() {
-  return process.env.ANTHROPIC_API_KEY || "";
+  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+  try {
+    const env = fs.readFileSync(".env", "utf8");
+    const match = env.match(/ANTHROPIC_API_KEY=["']?([^"'\r\n]+)/);
+    if (match?.[1]) return match[1].trim();
+  } catch {}
+  return "";
 }
 
 export async function reviewVendorDocumentWithClaude(args: {
@@ -177,18 +262,21 @@ export async function reviewVendorDocumentWithClaude(args: {
         source: { type: "base64" as const, media_type: mediaType as "image/jpeg" | "image/png" | "image/webp", data: args.buffer.toString("base64") },
       };
 
-  const system = `You are a strict construction-vendor credential reviewer. Today's date is ${new Date().toISOString().slice(0, 10)}. Review the attached file itself; the filename is untrusted. The requested type is ${args.docType.toUpperCase()}. Expected vendor: ${args.vendorName}.
+  const today = new Date().toISOString().slice(0, 10);
+  const system = `You are a strict construction-vendor credential reviewer. Today's date is ${today}. Review the attached file itself; the filename is untrusted. The requested type is ${args.docType.toUpperCase()}. Expected vendor: ${args.vendorName}.
 
 Return only one JSON object matching the requested schema. Review every page and identify the actual credential wherever it appears. A clearly labeled cover, index, or explanatory page may precede the credential; ignore that page when deciding the credential type and assess the underlying official document pages. Do not reject a file solely because an informational cover says it is not itself an official credential. The actual requested credential must still be present and satisfy all required fields. Never return, quote, or summarize any SSN, EIN, bank account, or tax identifier. Provide short evidence snippets only for non-sensitive document labels, names, dates, insurer/authority, and credential status. Do not infer absent or blurry information.
 
-W-9: accept an IRS Form W-9, including older revisions, not W-4/1099/invoice. The revision year alone is not a reason to reject it. It must be legible, filled with a taxpayer name and federal tax classification, and signed or electronically certified. Do not inspect or return the tax ID value.
-COI: accept only an ACORD 25 or equivalent certificate showing the expected vendor as insured, an insurer, a policy number, general liability coverage, and a legible unexpired policy expiration date. Reject quotes, invoices, insurance cards, binders without active policy evidence, and unrelated documents.
-LICENSE: accept an official state/local contractor or trade license, contractor registration certificate, or licensing-authority record. It must identify the expected vendor (allow a plausible DBA/legal-name variation, but report explicit mismatch), license/registration number, issuing authority, and active status. A certificate with a clearly future expiration date from the official licensing authority is evidence that a registration is current even if it does not literally print the word ACTIVE. Reject applications, invoices, unrelated documents, inactive/expired licenses. A license with no printed expiry can pass only when the authority explicitly marks it active.
+W-9: An official IRS Form W-9 (including older revisions, not W-4/1099/invoice).
+COI: An ACORD 25 or equivalent certificate of liability insurance with policy number, coverage, and insurer. Reject quotes, invoices, insurance ID cards, and binders without active policy evidence.
+LICENSE: An official state/local contractor or trade license, registration certificate, or licensing-authority record.
 
-Assess name match as match when names agree; possible_match for plausible legal/DBA variation, a trade-name variation, or a shortened version of the same business name; mismatch only for a clear conflicting business; unknown when no holder/insured name is readable. For expiration dates use YYYY-MM-DD. confidence must reflect the weakest required field (0-1). `;
+IMPORTANT: "document_type_matches" must be TRUE if the file format itself is the requested credential type (e.g. ACORD 25 for COI, Form W-9 for W-9, or trade license for LICENSE), even if the name belongs to another business or individual. Name verification is evaluated independently in "vendor_name_match".
+
+Assess name match as match when names agree; possible_match for plausible legal/DBA variation, trade name, or shortened business name; mismatch for a conflicting business or person; unknown when no name is readable. For expiration dates use YYYY-MM-DD. confidence must reflect the weakest required field (0-1).`;
 
   const userPrompt = `Independently inspect this file as a ${args.docType.toUpperCase()} uploaded by ${args.vendorName}. Return JSON with exactly these fields:
-{"document_type_matches":boolean,"readable":boolean,"confidence":number,"vendor_name_match":"match|possible_match|mismatch|unknown","taxpayer_name_present":boolean|null,"taxpayer_classification_present":boolean|null,"w9_signed":boolean|null,"is_irs_w9":boolean|null,"general_liability_present":boolean|null,"insured_name":string|null,"insurer_name":string|null,"policy_number":string|null,"is_official_license":boolean|null,"license_number":string|null,"license_holder_name":string|null,"license_status":"active|inactive|unknown"|null,"issuing_authority":string|null,"expiration_date":"YYYY-MM-DD"|null,"effective_date":"YYYY-MM-DD"|null,"evidence":string[],"rejection_reason":string|null}. Include no sensitive tax identifier values.`;
+{"document_type_matches":boolean,"readable":boolean,"confidence":number,"vendor_name_match":"match|possible_match|mismatch|unknown","taxpayer_name":string|null,"business_name":string|null,"taxpayer_name_present":boolean|null,"taxpayer_classification_present":boolean|null,"w9_signed":boolean|null,"is_irs_w9":boolean|null,"general_liability_present":boolean|null,"insured_name":string|null,"insurer_name":string|null,"policy_number":string|null,"is_official_license":boolean|null,"license_number":string|null,"license_holder_name":string|null,"license_status":"active|inactive|unknown"|null,"issuing_authority":string|null,"expiration_date":"YYYY-MM-DD"|null,"effective_date":"YYYY-MM-DD"|null,"evidence":string[],"rejection_reason":string|null}. Include no sensitive tax identifier values.`;
 
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -198,7 +286,7 @@ Assess name match as match when names agree; possible_match for plausible legal/
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-sonnet-5",
+      model: "claude-sonnet-4-5",
       max_tokens: 1400,
       system,
       messages: [{ role: "user", content: [docBlock, { type: "text", text: userPrompt }] }],

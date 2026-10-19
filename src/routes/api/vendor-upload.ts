@@ -106,7 +106,16 @@ export const Route = createFileRoute("/api/vendor-upload")({
               return Response.json({ error: error instanceof Error ? error.message : "Claude review failed. The document was not accepted." }, { status: 503 });
             }
             if (!review.accepted) {
-              return Response.json({ accepted: false, rejectionReason: review.rejectionReason, confidence: review.confidence, evidence: review.evidence }, { status: 422 });
+              return Response.json(
+                {
+                  accepted: false,
+                  rejectionReason: review.rejectionReason,
+                  rejectionCodes: review.rejectionCodes,
+                  confidence: review.confidence,
+                  evidence: review.evidence,
+                },
+                { status: 422 }
+              );
             }
           }
 
@@ -144,6 +153,12 @@ export const Route = createFileRoute("/api/vendor-upload")({
               uploaded_at: new Date().toISOString(),
               is_vendor_supplied: true,
               status: "valid" as const,
+              confidence: review.confidence,
+              policy_number: review.policyNumber,
+              insurer_name: review.insurerName,
+              license_number: review.licenseNumber,
+              effective_date: review.effectiveDate,
+              evidence: review.evidence,
             };
             const documents = [...currentDocs.filter((item) => item.doc_type !== docType), nextDoc];
             const updates: Record<string, unknown> = { documents };
@@ -155,6 +170,59 @@ export const Route = createFileRoute("/api/vendor-upload")({
               await (supabaseAdmin as any).storage.from("deal-files").remove([path]);
               return Response.json({ error: "The reviewed document could not be recorded. Please try again." }, { status: 500 });
             }
+          } else if (!inviteRecord && review) {
+            try {
+              const { data: compRow } = await (supabaseAdmin as any)
+                .from("app_settings")
+                .select("value")
+                .eq("key", `vendor_compliance:${vendorId}`)
+                .maybeSingle();
+              let compRecord: any = {};
+              if (compRow?.value) {
+                try { compRecord = JSON.parse(compRow.value); } catch {}
+              }
+              const currentDocs = compRecord.documents || [];
+              const nextDoc = {
+                id: `vdoc_${crypto.randomUUID()}`,
+                name: file.name,
+                doc_type: docType as "w9" | "coi" | "license",
+                file_url: fileUrl,
+                storage_path: path,
+                expiration_date: review.expirationDate,
+                uploaded_at: new Date().toISOString(),
+                is_vendor_supplied: false,
+                status: "valid" as const,
+                confidence: review.confidence,
+                policy_number: review.policyNumber,
+                insurer_name: review.insurerName,
+                license_number: review.licenseNumber,
+                effective_date: review.effectiveDate,
+                evidence: review.evidence,
+              };
+              const documents = [...currentDocs.filter((item: any) => item.doc_type !== docType), nextDoc];
+              const updates: Record<string, unknown> = {
+                ...compRecord,
+                id: vendorId,
+                vendor_id: vendorId,
+                documents,
+                updated_at: new Date().toISOString(),
+              };
+              if (docType === "w9") Object.assign(updates, { w9_url: fileUrl, w9_name: file.name });
+              if (docType === "coi") Object.assign(updates, { coi_url: fileUrl, coi_name: file.name, coi_expiration_date: review.expirationDate });
+              if (docType === "license") Object.assign(updates, { license_url: fileUrl, license_name: file.name, license_expiration_date: review.expirationDate, license_number: review.licenseNumber || compRecord.license_number });
+
+              await (supabaseAdmin as any).from("app_settings").upsert(
+                {
+                  key: `vendor_compliance:${vendorId}`,
+                  value: JSON.stringify(updates),
+                  description: `Active compliance status for vendor ${vendorId}`,
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "key" }
+              );
+            } catch (err) {
+              console.warn("[api/vendor-upload] Admin record sync error:", err);
+            }
           }
 
           return Response.json({
@@ -164,10 +232,11 @@ export const Route = createFileRoute("/api/vendor-upload")({
             storagePath: path,
             accepted: review?.accepted ?? true,
             rejectionReason: null,
+            rejectionCodes: [],
             confidence: review?.confidence ?? null,
             expirationDate: review?.expirationDate ?? null,
             effectiveDate: review?.effectiveDate ?? null,
-            policyNumber: (review as any)?.policyNumber ?? null,
+            policyNumber: review?.policyNumber ?? null,
             licenseNumber: review?.licenseNumber ?? null,
             insurerName: review?.insurerName ?? null,
             vendorName: review ? vendorName : null,

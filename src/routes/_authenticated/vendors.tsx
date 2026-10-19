@@ -982,9 +982,16 @@ function VendorsPanel() {
                 const licStatus = getExpiryStatus(effectiveLicDate);
                 const hasExpiredDoc = flagInfo.isExpired;
                 const hasExpiringSoonDoc = flagInfo.isExpiringSoon;
-                const isApproved =
-                  !hasExpiredDoc &&
-                  (v.compliance_status === "approved" || v.onboarding_status === "approved");
+                const compEval = evaluateVendorCompliance({
+                  w9_url: v.w9_url,
+                  coi_url: v.coi_url,
+                  coi_expiration_date: effectiveCoiDate,
+                  license_url: v.license_url,
+                  license_number: v.license_number,
+                  license_expiration_date: effectiveLicDate,
+                  documents: v.documents || [],
+                });
+                const isApproved = !hasExpiredDoc && compEval.isApproved;
                 const isDocsSubmitted = v.onboarding_status === "docs_submitted";
                 const isInvited = v.onboarding_status === "invited";
 
@@ -1374,22 +1381,40 @@ function VendorsPanel() {
                   </DialogDescription>
                 </div>
                 <div className="flex items-center gap-2">
-                  {selectedVendorDocs.compliance_status === "approved" ? (
-                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1">
-                      <CheckCircle2 className="size-3" /> Approved
-                    </Badge>
-                  ) : selectedVendorDocs.compliance_status === "action_required" ? (
-                    <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1">
-                      <AlertTriangle className="size-3" /> Action Required
-                    </Badge>
-                  ) : (
-                    <Badge
-                      variant="outline"
-                      className="text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1"
-                    >
-                      <Clock className="size-3" /> Pending Verification
-                    </Badge>
-                  )}
+                  {(() => {
+                    const modalCompEval = evaluateVendorCompliance({
+                      w9_url: selectedVendorDocs.w9_url,
+                      coi_url: selectedVendorDocs.coi_url,
+                      coi_expiration_date: selectedVendorDocs.coi_expiration_date,
+                      license_url: selectedVendorDocs.license_url,
+                      license_number: selectedVendorDocs.license_number,
+                      license_expiration_date: selectedVendorDocs.license_expiration_date,
+                      documents: selectedVendorDocs.documents || [],
+                    });
+
+                    if (modalCompEval.isApproved) {
+                      return (
+                        <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1">
+                          <CheckCircle2 className="size-3" /> Approved DB16
+                        </Badge>
+                      );
+                    }
+                    if (modalCompEval.complianceStatus === "action_required") {
+                      return (
+                        <Badge className="bg-destructive/15 text-destructive border-destructive/30 gap-1">
+                          <AlertTriangle className="size-3" /> Action Required (Expired)
+                        </Badge>
+                      );
+                    }
+                    return (
+                      <Badge
+                        variant="outline"
+                        className="text-amber-600 dark:text-amber-400 border-amber-500/30 gap-1"
+                      >
+                        <Clock className="size-3" /> Pending Verification ({3 - modalCompEval.missing.length}/3)
+                      </Badge>
+                    );
+                  })()}
                 </div>
               </div>
             </DialogHeader>
