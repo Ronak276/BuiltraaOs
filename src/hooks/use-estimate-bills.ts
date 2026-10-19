@@ -69,6 +69,60 @@ export async function openBillDocument(doc: {
   const docName = doc.document_name || "Invoice";
   const cleanBaseName = docName.split("/").pop() || docName;
 
+  // 1b. Handle manual bill entries without uploaded PDF by generating an on-the-fly printable bill receipt
+  if (
+    cleanBaseName.toLowerCase().includes("manual-bill-entry") ||
+    (!doc.storage_path && !doc.document_url && cleanBaseName.endsWith(".pdf") && !cleanBaseName.includes(" "))
+  ) {
+    const billDoc = window.open("", "_blank");
+    if (billDoc) {
+      billDoc.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>${docName} — BuildOS Bill Record</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; padding: 40px; margin: 0; }
+            .card { max-width: 580px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 32px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); }
+            .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 20px; margin-bottom: 24px; }
+            .logo { font-size: 20px; font-weight: 800; color: #38bdf8; letter-spacing: -0.5px; }
+            .badge { background: #0284c7; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 9999px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; }
+            .field { margin-bottom: 16px; }
+            .label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; font-weight: 600; }
+            .value { font-size: 16px; font-weight: 500; color: #f1f5f9; }
+            .amount { font-size: 32px; font-weight: 800; color: #34d399; font-family: monospace; margin: 16px 0; }
+            .notice { font-size: 12px; color: #64748b; margin-top: 28px; border-top: 1px dashed #334155; pt: 16px; text-align: center; }
+            .btn { background: #38bdf8; color: #0f172a; border: none; padding: 8px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 16px; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="header">
+              <div class="logo">BuildOS™ Ledger</div>
+              <div class="badge">Direct Manual Entry</div>
+            </div>
+            <div class="field">
+              <div class="label">Document Name / Reference</div>
+              <div class="value">${docName}</div>
+            </div>
+            <div class="field">
+              <div class="label">Entry Type</div>
+              <div class="value">Manual Accounting Bill Entry (No physical receipt uploaded)</div>
+            </div>
+            <div class="notice">
+              This invoice record was logged manually into the estimate line item ledger.
+              <br/><br/>
+              <button class="btn" onclick="window.print()">Print / Save PDF</button>
+            </div>
+          </div>
+        </body>
+        </html>
+      `);
+      billDoc.document.close();
+      return;
+    }
+  }
+
   // 2. Bundled Sample Documents fallback
   const sampleFiles = [
     "ALTA_Settlement_Statement_Sample.jpg",
