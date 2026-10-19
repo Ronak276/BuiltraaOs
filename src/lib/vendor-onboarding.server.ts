@@ -451,6 +451,28 @@ export async function getVendorOnboardingByToken(token: string): Promise<VendorO
     if (data?.value) {
       const inviteRecord = JSON.parse(data.value) as VendorOnboardingRecord;
       if (inviteRecord.vendor_id) {
+        // Verify vendor still exists in vendors table
+        const { data: vendorExists } = await (supabaseAdmin as any)
+          .from("vendors")
+          .select("id")
+          .eq("id", inviteRecord.vendor_id)
+          .maybeSingle();
+
+        if (!vendorExists) {
+          console.warn(
+            `[getVendorOnboardingByToken] Vendor ${inviteRecord.vendor_id} no longer exists. Purging stale token vendor_invite:${token}`
+          );
+          try {
+            await (supabaseAdmin as any)
+              .from("app_settings")
+              .delete()
+              .eq("key", `vendor_invite:${token}`);
+          } catch (delErr) {
+            console.error("[getVendorOnboardingByToken] Failed to delete stale token:", delErr);
+          }
+          return null;
+        }
+
         const complianceRecord = await getVendorComplianceRecord(inviteRecord.vendor_id);
         if (complianceRecord && (complianceRecord.documents?.length || complianceRecord.w9_url)) {
           return {

@@ -1803,6 +1803,7 @@ export function VendorDetailSheet({
                                   <tr>
                                     <th className="text-left px-3.5 py-2.5">Invoice / Ref #</th>
                                     <th className="text-left px-3.5 py-2.5">Project / Address</th>
+                                    <th className="text-left px-3.5 py-2.5">Attached Line Item</th>
                                     <th className="text-left px-3.5 py-2.5">Bill Date</th>
                                     <th className="text-right px-3.5 py-2.5">Amount</th>
                                     <th className="text-center px-3.5 py-2.5">Payment Status</th>
@@ -1820,10 +1821,20 @@ export function VendorDetailSheet({
                                         <td className="px-3.5 py-2.5 font-mono font-medium text-foreground">
                                           {b.reference || `INV-${b.id.slice(0, 6)}`}
                                         </td>
-                                        <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]">
+                                        <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]" title={b.project_title || "Direct Project Cost"}>
                                           {b.project_title || "Direct Project Cost"}
                                         </td>
-                                        <td className="px-3.5 py-2.5 text-muted-foreground">
+                                        <td className="px-3.5 py-2.5 max-w-[220px]">
+                                          <span className="font-medium text-foreground truncate block" title={b.line_item_name || "General Line Item"}>
+                                            {b.line_item_name || <span className="text-muted-foreground italic">General Line</span>}
+                                          </span>
+                                          {b.category_name && (
+                                            <span className="text-[10px] font-mono text-muted-foreground truncate block" title={b.category_name}>
+                                              {b.category_name}
+                                            </span>
+                                          )}
+                                        </td>
+                                        <td className="px-3.5 py-2.5 text-muted-foreground whitespace-nowrap">
                                           {b.bill_date
                                             ? new Date(b.bill_date).toLocaleDateString()
                                             : "—"}

@@ -167,7 +167,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
             confidence: review?.confidence ?? null,
             expirationDate: review?.expirationDate ?? null,
             effectiveDate: review?.effectiveDate ?? null,
-            policyNumber: review?.policyNumber ?? null,
+            policyNumber: (review as any)?.policyNumber ?? null,
             licenseNumber: review?.licenseNumber ?? null,
             insurerName: review?.insurerName ?? null,
             vendorName: review ? vendorName : null,

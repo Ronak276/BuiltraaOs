@@ -38,6 +38,8 @@ export interface VendorBillItem {
   estimate_id?: string | null;
   deal_id?: string | null;
   project_title?: string | null;
+  line_item_name?: string | null;
+  category_name?: string | null;
   document_file_name?: string | null;
   document_storage_path?: string | null;
   document_url?: string | null;
@@ -314,6 +316,27 @@ export function useVendorBills(vendorId?: string | null, vendorName?: string | n
           pendingAmount: 0,
           billsCount: 0,
         };
+      }
+
+      // Try server endpoint first (bypasses RLS and enriches with deal addresses & line item scopes)
+      try {
+        const queryParams = new URLSearchParams({ vendorId });
+        if (vendorName) queryParams.set("vendorName", vendorName);
+        const res = await fetch(`/api/vendor-bills?${queryParams.toString()}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.bills)) {
+            return {
+              bills: json.bills as VendorBillItem[],
+              totalBilled: Number(json.totalBilled) || 0,
+              paidAmount: Number(json.paidAmount) || 0,
+              pendingAmount: Number(json.pendingAmount) || 0,
+              billsCount: Number(json.billsCount) || 0,
+            };
+          }
+        }
+      } catch (apiErr) {
+        console.warn("[useVendorBills] Server API notice, falling back to direct query:", apiErr);
       }
 
       const allBills: VendorBillItem[] = [];

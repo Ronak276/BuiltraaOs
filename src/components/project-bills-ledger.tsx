@@ -241,48 +241,48 @@ export function ProjectBillsLedger({
   };
 
   return (
-    <div className={`space-y-4 ${className}`}>
+    <div className={`space-y-4 w-full min-w-0 ${className}`}>
       {/* Top action row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+        <div className="min-w-0 flex-1">
           <h3 className="font-display font-bold text-base flex items-center gap-2 text-foreground">
-            <Receipt className="size-5 text-primary" />
-            <span>Bills & Invoices Ledger</span>
-            <Badge variant="outline" className="font-mono text-xs">
+            <Receipt className="size-5 text-primary shrink-0" />
+            <span className="truncate">Bills & Invoices Ledger</span>
+            <Badge variant="outline" className="font-mono text-xs shrink-0">
               {bills.length} {bills.length === 1 ? "Bill" : "Bills"}
             </Badge>
           </h3>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5 truncate">
             Consolidated record of all vendor invoices, material receipts, and closing costs.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <Button
             size="sm"
             variant="outline"
             onClick={handleExport}
             disabled={bills.length === 0}
-            className="font-mono text-xs gap-1.5 h-8 border-border hover:bg-muted/40 font-semibold"
+            className="font-mono text-xs gap-1.5 h-8 border-border hover:bg-muted/40 font-semibold shrink-0"
             title="Download CSV spreadsheet of all bills for Excel/accounting"
           >
-            <FileSpreadsheet className="size-3.5 text-emerald-500" />
+            <FileSpreadsheet className="size-3.5 text-emerald-500 shrink-0" />
             <span>Export to Excel (CSV)</span>
           </Button>
 
           <Button
             size="sm"
             onClick={() => setUploadDialogOpen(true)}
-            className="bg-primary text-primary-foreground font-display font-semibold text-xs gap-1.5 h-8 shadow-xs"
+            className="bg-primary text-primary-foreground font-display font-semibold text-xs gap-1.5 h-8 shadow-xs shrink-0 whitespace-nowrap"
           >
-            <Plus className="size-3.5" />
+            <Plus className="size-3.5 shrink-0" />
             <span>Upload Bill</span>
           </Button>
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full min-w-0">
         <div className="border border-border/70 bg-card rounded-xl p-3 shadow-2xs">
           <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">Total Incurred</div>
           <div className="text-lg font-display font-bold text-foreground mt-0.5 tabular-nums">
@@ -331,7 +331,7 @@ export function ProjectBillsLedger({
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1 w-full min-w-0">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
           <Input
@@ -352,7 +352,7 @@ export function ProjectBillsLedger({
         </div>
 
         <Select value={statusFilter} onValueChange={(val: any) => setStatusFilter(val)}>
-          <SelectTrigger className="h-8 text-xs font-mono w-[130px] bg-card">
+          <SelectTrigger className="h-8 text-xs font-mono w-[130px] bg-card shrink-0">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
@@ -364,7 +364,7 @@ export function ProjectBillsLedger({
 
         {uniqueVendors.length > 0 && (
           <Select value={vendorFilter} onValueChange={setVendorFilter}>
-            <SelectTrigger className="h-8 text-xs font-mono w-[160px] bg-card">
+            <SelectTrigger className="h-8 text-xs font-mono w-[160px] bg-card shrink-0">
               <SelectValue placeholder="Filter Vendor" />
             </SelectTrigger>
             <SelectContent>
@@ -387,20 +387,20 @@ export function ProjectBillsLedger({
               setStatusFilter("all");
               setVendorFilter("all");
             }}
-            className="h-8 px-2 text-xs font-mono text-muted-foreground hover:text-foreground"
+            className="h-8 px-2 text-xs font-mono text-muted-foreground hover:text-foreground shrink-0"
           >
             Clear filters
           </Button>
         )}
 
-        <div className="ml-auto text-xs font-mono text-muted-foreground">
+        <div className="ml-auto text-xs font-mono text-muted-foreground whitespace-nowrap shrink-0">
           Showing {filteredBills.length} of {bills.length}
         </div>
       </div>
 
       {/* Bills Table */}
-      <div className="border border-border rounded-xl overflow-hidden bg-card shadow-2xs">
-        <div className="overflow-x-auto">
+      <div className="border border-border rounded-xl overflow-hidden bg-card shadow-2xs w-full min-w-0">
+        <div className="overflow-x-auto w-full">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
@@ -593,18 +593,18 @@ export function ProjectBillsLedgerDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto p-6 sm:p-7">
-        <DialogHeader className="pb-2 border-b border-border/60">
-          <DialogTitle className="font-display font-bold text-lg flex items-center gap-2">
-            <Receipt className="size-5 text-primary" />
-            <span>{projectName} — Bills & Invoices</span>
+      <DialogContent className="w-[96vw] max-w-5xl lg:max-w-6xl max-h-[90vh] overflow-y-auto overflow-x-hidden p-5 sm:p-6 sm:pr-8 flex flex-col gap-4 min-w-0">
+        <DialogHeader className="pb-2 border-b border-border/60 shrink-0 pr-6">
+          <DialogTitle className="font-display font-bold text-lg flex items-center gap-2 truncate">
+            <Receipt className="size-5 text-primary shrink-0" />
+            <span className="truncate">{projectName} — Bills & Invoices</span>
           </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
+          <DialogDescription className="text-xs text-muted-foreground truncate">
             Complete list of all uploaded receipts, subcontractor invoices, and closing costs.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="pt-2">
+        <div className="pt-1 w-full min-w-0 flex-1">
           <ProjectBillsLedger
             estimateId={estimateId}
             dealId={dealId}

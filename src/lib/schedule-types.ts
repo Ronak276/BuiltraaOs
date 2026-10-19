@@ -17,7 +17,7 @@ export type ScheduleCategory = Tables<"schedule_categories">;
 export type ScheduleTemplate = Tables<"schedule_templates">;
 
 export function isScheduleTaskComplete(
-  task: Pick<ScheduleTask, "status" | "percent_complete"> | null | undefined,
+  task: { status?: string | null; percent_complete?: number | null } | null | undefined,
 ): boolean {
   if (!task) return false;
   const status = (task.status ?? "").trim().toLowerCase();

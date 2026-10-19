@@ -682,15 +682,32 @@ function VendorOnboardingPage() {
   if (error || !recordData) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
-        <div className="max-w-md w-full p-8 rounded-2xl bg-card border border-border shadow-lg space-y-4">
+        <div className="max-w-md w-full p-8 rounded-2xl bg-card border border-border shadow-xl space-y-5">
+          <div className="flex justify-center mb-2">
+            <BrandLogo height={36} />
+          </div>
           <div className="size-14 rounded-full bg-destructive/10 text-destructive flex items-center justify-center mx-auto">
             <AlertCircle className="size-8" />
           </div>
-          <h2 className="text-xl font-bold">Invitation Not Found</h2>
-          <p className="text-sm text-muted-foreground">
-            This vendor onboarding invitation link is invalid or has expired. Please reach out to
-            your project manager to receive a new link.
-          </p>
+          <div className="space-y-2">
+            <h2 className="text-xl font-bold tracking-tight text-foreground">
+              Invitation Expired or Inactive
+            </h2>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              This onboarding link is no longer valid or this vendor profile has been removed by the company administrator.
+            </p>
+          </div>
+          <div className="pt-2">
+            <Button
+              variant="outline"
+              className="w-full text-xs font-medium"
+              onClick={() => {
+                window.location.href = "/";
+              }}
+            >
+              Return to BuildOS Home
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -1866,7 +1883,228 @@ function VendorOnboardingPage() {
               )}
             </div>
 
-            {/* Section 4: Main Submit Bar */}
+            {/* Section 4: Invoices & Payment Status */}
+            <div className="p-4 sm:p-6 rounded-2xl bg-card border border-border shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+                <div className="flex items-center gap-3">
+                  <div className="size-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-sm shrink-0">
+                    4
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm sm:text-base flex items-center gap-2 truncate">
+                      <Receipt className="size-4 text-emerald-500 shrink-0" />
+                      <span>Invoices &amp; Payment Status</span>
+                      <Badge variant="secondary" className="text-[10px] font-mono py-0 px-1.5 ml-1">
+                        {billsData?.billsCount ?? 0} Recorded
+                      </Badge>
+                    </h3>
+                    <p className="text-[11px] sm:text-xs text-muted-foreground">
+                      Submitted bills, progress draws, and disbursements recorded by{" "}
+                      {recordData?.company_name || "the general contractor"}.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Filter Pills */}
+                <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs self-start sm:self-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPortalInvoiceFilter("all")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                      portalInvoiceFilter === "all"
+                        ? "bg-background text-foreground shadow-xs font-semibold"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    All ({billsData?.billsCount ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortalInvoiceFilter("unpaid")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1.5 cursor-pointer",
+                      portalInvoiceFilter === "unpaid"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 font-semibold shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span className="size-1.5 rounded-full bg-amber-500" />
+                    Unpaid ({billsData?.bills.filter((b) => b.status.toLowerCase() !== "paid" && b.status.toLowerCase() !== "completed").length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortalInvoiceFilter("paid")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1.5 cursor-pointer",
+                      portalInvoiceFilter === "paid"
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-semibold shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    Paid ({billsData?.bills.filter((b) => b.status.toLowerCase() === "paid" || b.status.toLowerCase() === "completed").length ?? 0})
+                  </button>
+                </div>
+              </div>
+
+              {/* Balance Summary Cards */}
+              {billsData && billsData.bills.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-xl bg-muted/20 border border-border space-y-0.5">
+                    <span className="text-[10px] uppercase font-mono text-muted-foreground block">
+                      Total Invoiced
+                    </span>
+                    <span className="font-bold text-foreground text-base">
+                      ${(billsData.totalBilled || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-0.5">
+                    <span className="text-[10px] uppercase font-mono text-emerald-600 dark:text-emerald-400 block">
+                      Paid to Date
+                    </span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 text-base">
+                      ${(billsData.paidAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/20 space-y-0.5">
+                    <span className="text-[10px] uppercase font-mono text-amber-600 dark:text-amber-400 block">
+                      Pending / Unpaid
+                    </span>
+                    <span className="font-bold text-amber-600 dark:text-amber-400 text-base">
+                      ${(billsData.pendingAmount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Invoices List / Table */}
+              {isLoadingBills ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">
+                  <Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
+                  Loading account invoices...
+                </div>
+              ) : billsData && billsData.bills.length > 0 ? (
+                (() => {
+                  const filtered = billsData.bills.filter((b: VendorBillItem) => {
+                    const isPaid =
+                      b.status.toLowerCase() === "paid" ||
+                      b.status.toLowerCase() === "completed";
+                    if (portalInvoiceFilter === "paid") return isPaid;
+                    if (portalInvoiceFilter === "unpaid") return !isPaid;
+                    return true;
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="p-6 text-center border border-dashed rounded-xl border-border bg-muted/10">
+                        <p className="text-xs text-muted-foreground">
+                          No {portalInvoiceFilter} invoices found.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="rounded-xl border border-border bg-card overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
+                            <tr>
+                              <th className="text-left px-3.5 py-2.5">Invoice / Ref #</th>
+                              <th className="text-left px-3.5 py-2.5">Project / Address</th>
+                              <th className="text-left px-3.5 py-2.5">Attached Line Item</th>
+                              <th className="text-left px-3.5 py-2.5">Date</th>
+                              <th className="text-right px-3.5 py-2.5">Amount</th>
+                              <th className="text-center px-3.5 py-2.5">Status</th>
+                              <th className="text-right px-3.5 py-2.5">Document</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border/60">
+                            {filtered.map((b: VendorBillItem) => {
+                              const isPaid =
+                                b.status.toLowerCase() === "paid" ||
+                                b.status.toLowerCase() === "completed";
+
+                              const docLink = b.document_url || (b.document_storage_path ? supabase.storage.from("deal_documents").getPublicUrl(b.document_storage_path).data.publicUrl : null);
+
+                              return (
+                                <tr key={b.id} className="hover:bg-muted/20 transition-colors">
+                                  <td className="px-3.5 py-2.5 font-mono font-medium text-foreground">
+                                    {b.reference || `INV-${b.id.slice(0, 6)}`}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-muted-foreground truncate max-w-[200px]" title={b.project_title || "Project Direct"}>
+                                    {b.project_title || "Park Street, Taltala, Kolkata"}
+                                  </td>
+                                  <td className="px-3.5 py-2.5">
+                                    <div className="min-w-0 max-w-[220px]">
+                                      <p className="font-semibold text-foreground truncate" title={b.line_item_name || "General Line Item"}>
+                                        {b.line_item_name || <span className="text-muted-foreground italic">General Line Item</span>}
+                                      </p>
+                                      {b.category_name && (
+                                        <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-mono bg-muted text-muted-foreground border border-border/80 mt-0.5">
+                                          {b.category_name}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-muted-foreground whitespace-nowrap">
+                                    {b.bill_date ? new Date(b.bill_date).toLocaleDateString() : "—"}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
+                                    ${b.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-center">
+                                    <Badge
+                                      className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${
+                                        isPaid
+                                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                          : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                                      }`}
+                                    >
+                                      {isPaid ? "Paid" : "Pending Payment"}
+                                    </Badge>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right">
+                                    {docLink ? (
+                                      <a
+                                        href={docLink}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium"
+                                      >
+                                        <FileText className="size-3" />
+                                        <span>View</span>
+                                      </a>
+                                    ) : (
+                                      <span className="text-[11px] text-muted-foreground">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="p-8 rounded-xl bg-muted/20 border border-dashed border-border text-center space-y-2">
+                  <div className="size-10 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
+                    <Receipt className="size-5" />
+                  </div>
+                  <p className="text-xs font-semibold text-foreground">
+                    No Invoices or Bills Recorded Yet
+                  </p>
+                  <p className="text-[11px] text-muted-foreground max-w-md mx-auto">
+                    When your general contractor attaches invoices, purchase orders, or payment draws to your trade items, they will appear here with live payment status tracking.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Main Submit Bar */}
             <div
               className={`p-4 sm:p-6 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 transition-all ${
                 complianceEval.isApproved
@@ -2181,6 +2419,18 @@ function VendorOnboardingPage() {
                 {recordData?.deposit_policy_note ||
                   "Agreed terms automatically govern estimate payments and project draw disbursement cycles."}
               </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setActiveProfileTab("invoices");
+                  setIsProfileModalOpen(true);
+                }}
+                className="w-full text-xs h-8 gap-1.5 cursor-pointer mt-1"
+              >
+                <Receipt className="size-3.5 text-emerald-500" /> View Billing Breakdown ({billsData?.billsCount ?? 0})
+              </Button>
             </div>
 
             {/* Widget 4: Inviting General Contractor Support */}
@@ -3031,7 +3281,8 @@ function VendorOnboardingPage() {
                             <thead className="bg-muted/40 text-[10px] uppercase font-semibold text-muted-foreground tracking-wider border-b border-border">
                               <tr>
                                 <th className="text-left px-3 py-2">Invoice / Ref #</th>
-                                <th className="text-left px-3 py-2">Project</th>
+                                <th className="text-left px-3 py-2">Project / Address</th>
+                                <th className="text-left px-3 py-2">Attached Line Item</th>
                                 <th className="text-left px-3 py-2">Date</th>
                                 <th className="text-right px-3 py-2">Amount</th>
                                 <th className="text-center px-3 py-2">Status</th>
@@ -3048,10 +3299,22 @@ function VendorOnboardingPage() {
                                     <td className="px-3 py-2 font-mono font-medium text-foreground">
                                       {b.reference || `INV-${b.id.slice(0, 6)}`}
                                     </td>
-                                    <td className="px-3 py-2 text-muted-foreground truncate max-w-[160px]">
-                                      {b.project_title || "Project Direct"}
+                                    <td className="px-3 py-2 text-muted-foreground truncate max-w-[160px]" title={b.project_title || "Project Direct"}>
+                                      {b.project_title || "Park Street, Taltala, Kolkata"}
                                     </td>
-                                    <td className="px-3 py-2 text-muted-foreground">
+                                    <td className="px-3 py-2">
+                                      <div className="min-w-0 max-w-[180px]">
+                                        <p className="font-semibold text-foreground truncate" title={b.line_item_name || "General Line Item"}>
+                                          {b.line_item_name || <span className="text-muted-foreground italic">General Line Item</span>}
+                                        </p>
+                                        {b.category_name && (
+                                          <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-mono bg-muted text-muted-foreground border border-border/80 mt-0.5">
+                                            {b.category_name}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">
                                       {b.bill_date ? new Date(b.bill_date).toLocaleDateString() : "—"}
                                     </td>
                                     <td className="px-3 py-2 text-right font-semibold text-foreground">

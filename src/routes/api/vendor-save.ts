@@ -369,6 +369,28 @@ export const Route = createFileRoute("/api/vendor-save")({
                 .eq("key", `vendor_compliance:${id}`);
             } catch {}
 
+            // Cascade delete all associated vendor_invite tokens from app_settings
+            try {
+              const { data: inviteRows } = await (supabaseAdmin as any)
+                .from("app_settings")
+                .select("key, value")
+                .like("key", "vendor_invite:%");
+
+              if (inviteRows && Array.isArray(inviteRows)) {
+                for (const row of inviteRows) {
+                  try {
+                    const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
+                    if (parsed?.vendor_id === id || parsed?.id === id) {
+                      await (supabaseAdmin as any)
+                        .from("app_settings")
+                        .delete()
+                        .eq("key", row.key);
+                    }
+                  } catch {}
+                }
+              }
+            } catch {}
+
             return Response.json({ success: true, id });
           }
 

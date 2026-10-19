@@ -172,7 +172,7 @@ export function EstimateBillsDialog({
       storage_path: doc.storage_path,
       document_url: doc.url,
       document_name: doc.name,
-      deal_id: dealId,
+      dealId,
     });
   };
 
@@ -182,6 +182,15 @@ export function EstimateBillsDialog({
     setSelectedDocUrl(doc.url || null);
     setSelectedStoragePath(doc.storage_path || null);
     setSelectedFile(null);
+
+    // Auto prefill vendor if match found in doc name
+    const docLower = doc.name.toLowerCase();
+    const matchedVendor = vendors.find(
+      (v) => v.name && v.name.trim().length > 2 && docLower.includes(v.name.trim().toLowerCase()),
+    );
+    if (matchedVendor) {
+      setVendorId(matchedVendor.id);
+    }
 
     // Auto prefill reference
     if (!reference) {
@@ -196,6 +205,15 @@ export function EstimateBillsDialog({
     setSelectedDocName(file.name);
     setSelectedDocUrl(null);
     setSelectedStoragePath(null);
+
+    // Auto prefill vendor if match found in file name
+    const fileLower = file.name.toLowerCase();
+    const matchedVendor = vendors.find(
+      (v) => v.name && v.name.trim().length > 2 && fileLower.includes(v.name.trim().toLowerCase()),
+    );
+    if (matchedVendor) {
+      setVendorId(matchedVendor.id);
+    }
 
     if (!reference) {
       const clean = file.name.replace(/\.[^/.]+$/, "");
@@ -286,12 +304,20 @@ export function EstimateBillsDialog({
       }
     }
 
+    let finalVendorName = vendors.find((v) => v.id === vendorId)?.name ?? null;
+    if (!finalVendorName && vendorId) {
+      try {
+        const { data: vRow } = await supabase.from("vendors").select("name").eq("id", vendorId).maybeSingle();
+        if (vRow?.name) finalVendorName = vRow.name;
+      } catch {}
+    }
+
     const ok = await create({
       itemId,
       amount: value,
       billDate,
       vendorId,
-      vendorName: vendors.find((v) => v.id === vendorId)?.name ?? null,
+      vendorName: finalVendorName,
       reference: reference.trim() || null,
       documentName: finalDocName,
       documentUrl: finalDocUrl,
@@ -300,6 +326,7 @@ export function EstimateBillsDialog({
 
     setSaving(false);
     if (ok) {
+      setVendorId(null);
       setAmount("");
       setReference("");
       setSelectedFile(null);

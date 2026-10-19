@@ -99,14 +99,14 @@ export async function openBillDocument(doc: {
     try {
       const { data } = await supabase
         .from("deal_documents")
-        .select("storage_path, url")
+        .select("storage_path")
         .or(`name.ilike.%${cleanBaseName}%,storage_path.ilike.%${cleanBaseName}%`)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
 
-      if (data?.url) {
-        window.open(data.url, "_blank", "noopener,noreferrer");
+      if ((data as any)?.url) {
+        window.open((data as any).url, "_blank", "noopener,noreferrer");
         return;
       }
       if (data?.storage_path) {
@@ -229,6 +229,24 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
           const parsed = typeof dData.value === "string" ? JSON.parse(dData.value) : dData.value;
           if (Array.isArray(parsed)) {
             for (const did of parsed) dismissedBillIds.add(did);
+          }
+        }
+      } catch {}
+
+      // Resolve vendor_name from vendors table if vendor_id is present but vendor_name is missing
+      try {
+        const { data: vRows } = await supabase.from("vendors").select("id, name");
+        if (vRows && Array.isArray(vRows)) {
+          const vMap = new Map(vRows.map((v) => [v.id, v.name]));
+          for (const b of localBills) {
+            if (!b.vendor_name && b.vendor_id && vMap.has(b.vendor_id)) {
+              b.vendor_name = vMap.get(b.vendor_id) || null;
+            }
+          }
+          for (const b of remoteBills) {
+            if (!b.vendor_name && b.vendor_id && vMap.has(b.vendor_id)) {
+              b.vendor_name = vMap.get(b.vendor_id) || null;
+            }
           }
         }
       } catch {}
@@ -532,13 +550,18 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       return true;
     },
 
-    async remove(id: string, docNameOrPath?: string | null) {
+    async remove(id: string, docNameOrPath?: string | { name?: string | null; storagePath?: string | null } | null) {
       // 1. Record ID and doc identifier in dismissed set so it never auto-resurfaces
       try {
         const rawDismissed = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills-dismissed:${estimateId}`) : null;
         const dismissedList: string[] = rawDismissed ? JSON.parse(rawDismissed) : [];
         if (!dismissedList.includes(id)) dismissedList.push(id);
-        if (docNameOrPath && !dismissedList.includes(docNameOrPath)) dismissedList.push(docNameOrPath);
+        if (typeof docNameOrPath === "string") {
+          if (docNameOrPath && !dismissedList.includes(docNameOrPath)) dismissedList.push(docNameOrPath);
+        } else if (docNameOrPath && typeof docNameOrPath === "object") {
+          if (docNameOrPath.name && !dismissedList.includes(docNameOrPath.name)) dismissedList.push(docNameOrPath.name);
+          if (docNameOrPath.storagePath && !dismissedList.includes(docNameOrPath.storagePath)) dismissedList.push(docNameOrPath.storagePath);
+        }
         if (typeof window !== "undefined") {
           localStorage.setItem(`estimate-bills-dismissed:${estimateId}`, JSON.stringify(dismissedList));
         }

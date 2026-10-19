@@ -24,6 +24,7 @@ export function VendorPicker({
   className,
   placeholder = "Unassigned",
   size = "sm",
+  modal = true,
 }: {
   value: string | null | undefined;
   fallbackName?: string | null;
@@ -31,6 +32,7 @@ export function VendorPicker({
   className?: string;
   placeholder?: string;
   size?: "sm" | "md";
+  modal?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -41,12 +43,16 @@ export function VendorPicker({
   const term = search.trim();
   const exactExists = vendors.some((v) => v.name.toLowerCase() === term.toLowerCase());
 
+  const handleSelectVendor = (id: string) => {
+    onChange(id);
+    setOpen(false);
+    setSearch("");
+  };
+
   const createVendor = async () => {
     try {
       const v = await create({ name: term });
-      onChange(v.id);
-      setOpen(false);
-      setSearch("");
+      handleSelectVendor(v.id);
       toast.success(`Vendor "${v.name}" added`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not add vendor");
@@ -54,7 +60,7 @@ export function VendorPicker({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen} modal={modal}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -112,12 +118,9 @@ export function VendorPicker({
                 <CommandItem
                   key={v.id}
                   value={`${v.name} ${v.category ?? ""} ${v.city ?? ""}`}
-                  onSelect={() => {
-                    onChange(v.id);
-                    setOpen(false);
-                    setSearch("");
-                  }}
-                  className="text-xs"
+                  onSelect={() => handleSelectVendor(v.id)}
+                  onClick={() => handleSelectVendor(v.id)}
+                  className="text-xs cursor-pointer"
                 >
                   <Check className={cn("mr-2 size-3", value === v.id ? "opacity-100" : "opacity-0")} />
                   <div className="flex-1 flex items-center justify-between gap-2 truncate">
@@ -138,7 +141,12 @@ export function VendorPicker({
                 </CommandItem>
               ))}
               {term && !exactExists && (
-                <CommandItem value={`__create_${term}`} onSelect={createVendor} className="text-xs">
+                <CommandItem
+                  value={`__create_${term}`}
+                  onSelect={createVendor}
+                  onClick={createVendor}
+                  className="text-xs cursor-pointer"
+                >
                   <Plus className="mr-2 size-3" />
                   Add vendor “{term}”
                 </CommandItem>
