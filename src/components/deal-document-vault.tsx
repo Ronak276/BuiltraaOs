@@ -145,19 +145,33 @@ export function DealDocumentVault({
           .eq("id", dealId)
           .maybeSingle();
         if (deal && Array.isArray(deal.documents)) {
-          dealJsonDocs = (deal.documents as any[]).map((d: any) => ({
-            id: d.id || crypto.randomUUID(),
-            deal_id: dealId,
-            parent_id: d.parent_id ?? null,
-            kind: d.kind ?? (d.type === "folder" ? "folder" : "file"),
-            name: d.name || "Untitled",
-            storage_path: d.storage_path || d.path || null,
-            mime_type: d.mime_type || d.type || null,
-            size_bytes: d.size_bytes || d.size || null,
-            created_at: d.created_at || d.added_at || new Date().toISOString(),
-            url: d.url || null,
-            extracted_data: d.extracted_data || null,
-          }));
+          // Identify any explicit folders first to link files
+          const rawDocs = deal.documents as any[];
+          const foremanFolder = rawDocs.find(
+            (d) => (d.name?.toLowerCase() === "foreman" || d.name?.toLowerCase() === "foreman deliverables") && (d.kind === "folder" || d.type === "folder")
+          );
+          const foremanFolderId = foremanFolder?.id || null;
+
+          dealJsonDocs = rawDocs.map((d: any) => {
+            const kind = d.kind ?? (d.type === "folder" ? "folder" : "file");
+            let parent_id = d.parent_id ?? null;
+            if (!parent_id && kind === "file" && (d.folder?.toLowerCase() === "foreman" || d.folder?.toLowerCase() === "foreman deliverables")) {
+              parent_id = foremanFolderId;
+            }
+            return {
+              id: d.id || crypto.randomUUID(),
+              deal_id: dealId,
+              parent_id,
+              kind,
+              name: d.name || "Untitled",
+              storage_path: d.storage_path || d.path || null,
+              mime_type: d.mime_type || d.type || null,
+              size_bytes: d.size_bytes || d.size || null,
+              created_at: d.created_at || d.added_at || new Date().toISOString(),
+              url: d.url || null,
+              extracted_data: d.extracted_data || null,
+            };
+          });
         }
       } catch {}
 
@@ -269,11 +283,13 @@ export function DealDocumentVault({
     if (initialFolderId) {
       setCwd(initialFolderId);
     } else if (initialFolderName && rows.length > 0) {
+      const target = initialFolderName.toLowerCase().trim();
       const match = rows.find(
         (r) =>
           r.kind === "folder" &&
           !r.parent_id &&
-          r.name.toLowerCase() === initialFolderName.toLowerCase(),
+          (r.name.toLowerCase() === target ||
+            (target === "foreman" && r.name.toLowerCase().includes("foreman"))),
       );
       if (match) {
         setCwd(match.id);

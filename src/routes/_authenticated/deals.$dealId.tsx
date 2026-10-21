@@ -52,6 +52,7 @@ import {
   Pencil,
   BarChart3,
   CircleDollarSign,
+  Bot,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -102,6 +103,7 @@ import { runArvAndDeliver, FOREMAN_FOLDER_NAME } from "@/lib/arv-run";
 import { deliverFeasibilityReport } from "@/lib/feasibility-report";
 import { deriveBuildableEnvelope } from "@/lib/foreman-feasibility";
 import { DesignRequestStatusCard } from "@/components/design-request-status";
+import { ForemanFeasibilityView } from "@/components/foreman-feasibility-view";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { HoldingDocumentsPanel } from "@/components/holding-documents-panel";
 import { FinancingDocumentsPanel } from "@/components/financing-documents-panel";
@@ -574,10 +576,39 @@ function DealDetail() {
     if (drivingRef.current === deal.id) return;
     drivingRef.current = deal.id;
 
-    void runFeasibilityStream(deal.id).finally(() => {
-      drivingRef.current = null;
-      qc.invalidateQueries({ queryKey: ["deal", dealId] });
-    });
+    void runFeasibilityStream(deal.id)
+      .then(async (result) => {
+        if (result?.type === "complete") {
+          try {
+            const { data: updatedDeal } = await supabase
+              .from("deals")
+              .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
+              .eq("id", deal.id)
+              .maybeSingle();
+
+            if (updatedDeal) {
+              const { fileName } = await deliverFeasibilityReport({
+                dealId: deal.id,
+                address: updatedDeal.address,
+                city: updatedDeal.city,
+                state: updatedDeal.state,
+                lotSizeSf: updatedDeal.lot_size_sf,
+                zoningCode: updatedDeal.zoning_code,
+                maxBuildableSf: updatedDeal.max_buildable_sf,
+                feasibilityData: (updatedDeal.feasibility_data as Record<string, unknown>) || {},
+              });
+              toast.success(`Feasibility report saved to Foreman folder as ${fileName}`);
+            }
+          } catch (deliverErr) {
+            console.warn("Could not generate/deliver feasibility PDF report:", deliverErr);
+          }
+        }
+      })
+      .finally(() => {
+        drivingRef.current = null;
+        qc.invalidateQueries({ queryKey: ["deal", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
+      });
   }, [deal, dealId, qc]);
 
   // Handle Stripe Checkout return
@@ -1463,6 +1494,9 @@ function DealDetail() {
                 <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <FolderOpen className="size-3.5" /> Documents
                 </TabsTrigger>
+                <TabsTrigger value="foreman-vault" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
+                  <Bot className="size-3.5" /> Foreman
+                </TabsTrigger>
                 <TabsTrigger value="activity" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ActivityIcon className="size-3.5" /> Activity
                 </TabsTrigger>
@@ -1741,6 +1775,14 @@ function DealDetail() {
                   dealId={dealId}
                   legacyDocuments={deal.documents}
                   initialFolderName={vaultInitialFolder}
+                />
+              </TabsContent>
+
+              {/* FOREMAN FOLDER & FEASIBILITY DOCUMENTS */}
+              <TabsContent value="foreman-vault" className="mt-5">
+                <ForemanFeasibilityView
+                  deal={deal}
+                  onRerun={() => rerunFeasibility(dealId)}
                 />
               </TabsContent>
 
