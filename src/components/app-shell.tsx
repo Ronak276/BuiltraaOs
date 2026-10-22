@@ -1,4 +1,24 @@
+import { motion } from "framer-motion";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+// Animation variants for groups and items
+const groupVariant = {
+  hidden: { opacity: 0, y: -10 },
+  visible: (i: number) => ({
+    opacity: 1,
+    y: 0,
+    transition: { delay: i * 0.05, type: "spring", stiffness: 100 },
+  }),
+};
+
+const itemVariant = {
+  hidden: { opacity: 0, x: -10 },
+  visible: (i: number) => ({
+    opacity: 1,
+    x: 0,
+    transition: { delay: i * 0.03, type: "tween", ease: "easeOut" },
+  }),
+  hover: { scale: 1.03, backgroundColor: "rgba(var(--primary),0.08)" },
+};
 import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag, Receipt, Building2, Contact } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,36 +33,75 @@ import { useSessionTracker } from "@/hooks/use-session-tracker";
 import { useAccountAccess } from "@/hooks/use-account-access";
 import { AccountHold, PastDueBanner } from "@/components/account-hold";
 
-function useNav() {
+type NavItem = {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+};
+
+type NavGroup = {
+  title: string;
+  items: NavItem[];
+};
+
+function useNavGroups(): NavGroup[] {
   const isHomeowner = useIsHomeowner();
-  return [
-    { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    isHomeowner
-      ? { to: "/deals", label: "My Property", icon: Home }
-      : { to: "/deals", label: "Portfolio", icon: Target },
-    { to: "/projects", label: "Projects", icon: Building2 },
-    { to: "/finance", label: "Finance", icon: Receipt },
-    { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
-    ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList } as const]),
-    { to: "/cost-codes", label: "Cost Codes", icon: Tag },
-    { to: "/estimates", label: "Estimates & Budgets", icon: Calculator },
-    ...(isHomeowner ? [] : [{ to: "/vendors", label: "Vendors", icon: Truck } as const]),
-    { to: "/contacts", label: "Contacts", icon: Contact },
-    isHomeowner
-      ? { to: "/marketplace", label: "Services", icon: Store }
-      : { to: "/marketplace", label: "Marketplace", icon: Store },
-    isHomeowner
-      ? { to: "/chat", label: "Your Building Guide", icon: MessageSquare }
-      : { to: "/chat", label: "Foreman", icon: MessageSquare },
-    { to: "/settings", label: "Settings", icon: Settings },
-  ] as const;
+
+  const groups: NavGroup[] = [
+    {
+      title: "Overview",
+      items: [
+        { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+        isHomeowner
+          ? { to: "/deals", label: "My Property", icon: Home }
+          : { to: "/deals", label: "Portfolio", icon: Target },
+        { to: "/projects", label: "Projects", icon: Building2 },
+      ],
+    },
+    {
+      title: "Operations",
+      items: [
+        { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
+        ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList }]),
+      ],
+    },
+    {
+      title: "Financials",
+      items: [
+        { to: "/finance", label: "Finance", icon: Receipt },
+        { to: "/estimates", label: "Estimates & Budgets", icon: Calculator },
+        { to: "/cost-codes", label: "Cost Codes", icon: Tag },
+      ],
+    },
+    {
+      title: "Network",
+      items: [
+        ...(isHomeowner ? [] : [{ to: "/vendors", label: "Vendors", icon: Truck }]),
+        { to: "/contacts", label: "Contacts", icon: Contact },
+        isHomeowner
+          ? { to: "/marketplace", label: "Services", icon: Store }
+          : { to: "/marketplace", label: "Marketplace", icon: Store },
+      ],
+    },
+    {
+      title: "General",
+      items: [
+        isHomeowner
+          ? { to: "/chat", label: "Your Building Guide", icon: MessageSquare }
+          : { to: "/chat", label: "Foreman", icon: MessageSquare },
+        { to: "/settings", label: "Settings", icon: Settings },
+      ],
+    },
+  ];
+
+  return groups.filter((g) => g.items.length > 0);
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const nav = useNav();
+  const navGroups = useNavGroups();
   const [mobileOpen, setMobileOpen] = useState(false);
   const access = useAccountAccess();
 
@@ -130,30 +189,57 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const NavList = (
     <>
-      <nav className="flex-1 px-4 space-y-1">
-        {nav.map((item) => {
-          const active = pathname.startsWith(item.to);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.to}
-              to={item.to}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors min-h-[44px] ${
-                active
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent/60"
-              }`}
-            >
-              <Icon className="size-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
-            </Link>
-          );
-        })}
+      <nav className="flex-1 px-3 py-2 space-y-4 overflow-y-auto">
+        {navGroups.map((group, idx) => (
+          <motion.div
+            key={group.title}
+            variants={groupVariant}
+            custom={idx}
+            initial="hidden"
+            animate="visible"
+            className={`space-y-1 ${idx > 0 ? "pt-2" : ""}`}
+          >
+            <div className="flex items-center gap-2 px-2.5 py-1">
+              <span className="text-[11px] font-bold tracking-wider uppercase text-foreground/80 bg-accent/70 px-2 py-0.5 rounded border border-border/80">
+                {group.title}
+              </span>
+              <div className="flex-1 h-px bg-border/60" />
+            </div>
+            <div className="space-y-0.5 pt-0.5">
+              {group.items.map((item, itemIdx) => {
+                const active = pathname.startsWith(item.to);
+                const Icon = item.icon;
+                return (
+                  <motion.div
+                    key={item.to}
+                    variants={itemVariant}
+                    custom={itemIdx}
+                    initial="hidden"
+                    animate="visible"
+                    whileHover="hover"
+                  >
+                    <Link
+                      to={item.to}
+                      className={`flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors min-h-[38px] ${
+                        active
+                          ? "bg-primary/10 text-primary font-semibold shadow-xs"
+                          : "text-muted-foreground hover:text-foreground hover:bg-accent/60"
+                      }`}
+                    >
+                      <Icon className="size-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  </motion.div>
+                );
+              })}
+            </div>
+          </motion.div>
+        ))}
       </nav>
-      <div className="p-4 border-t border-border">
+      <div className="p-3 border-t border-border shrink-0">
         <button
           onClick={signOut}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm text-muted-foreground hover:text-foreground hover:bg-accent/60 min-h-[44px]"
+          className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm text-muted-foreground hover:text-foreground hover:bg-accent/60 min-h-[40px] transition-colors"
         >
           <LogOut className="size-4 shrink-0" />
           Sign out
