@@ -315,7 +315,7 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
         // Supabase table may not exist yet
       }
 
-      // Merge with database app_settings
+      // Merge with database app_settings (stored on Supabase server)
       let localBills: EstimateBill[] = [];
       try {
         const { data: bData } = await (supabase as any)
@@ -325,31 +325,12 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
           .maybeSingle();
         if (bData?.value) {
           localBills = typeof bData.value === "string" ? JSON.parse(bData.value) : bData.value;
-        } else if (typeof window !== "undefined") {
-          const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
-          if (raw) {
-            localBills = JSON.parse(raw);
-            fetch("/api/vendor-save", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                action: "save_estimate_bills",
-                estimateId,
-                bills: localBills,
-              }),
-            }).catch(() => {});
-          }
         }
       } catch {/* noop */}
 
-      // Load dismissed bill IDs (so removed synth bills and deleted bills do not resurface)
+      // Load dismissed bill IDs from Supabase app_settings
       const dismissedBillIds = new Set<string>();
       try {
-        const rawDismissed = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills-dismissed:${estimateId}`) : null;
-        if (rawDismissed) {
-          const list: string[] = JSON.parse(rawDismissed);
-          for (const did of list) dismissedBillIds.add(did);
-        }
         const { data: dData } = await (supabase as any)
           .from("app_settings")
           .select("value")
@@ -639,15 +620,20 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         storage_path: input.storagePath ?? null,
       };
 
-      // Persist directly to database and mirror locally
+      // Persist directly to database (app_settings)
       try {
-        const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
-        const list: EstimateBill[] = raw ? JSON.parse(raw) : [];
-        list.unshift(newBill);
-        if (typeof window !== "undefined") {
-          localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
-        }
-        await persistBillsToDb(estimateId, list);
+        const { data: bData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills:${estimateId}`)
+          .maybeSingle();
+        const existing: EstimateBill[] = bData?.value
+          ? typeof bData.value === "string"
+            ? JSON.parse(bData.value)
+            : bData.value
+          : [];
+        existing.unshift(newBill);
+        await persistBillsToDb(estimateId, existing);
       } catch {/* noop */}
 
       if (user) {
@@ -676,15 +662,16 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
 
     async update(id: string, patch: Partial<Omit<EstimateBill, "id" | "estimate_id">>) {
       try {
-        const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
-        if (raw) {
-          const list: EstimateBill[] = JSON.parse(raw);
+        const { data: bData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills:${estimateId}`)
+          .maybeSingle();
+        if (bData?.value) {
+          const list: EstimateBill[] = typeof bData.value === "string" ? JSON.parse(bData.value) : bData.value;
           const idx = list.findIndex((b) => b.id === id);
           if (idx >= 0) {
             list[idx] = { ...list[idx], ...patch };
-            if (typeof window !== "undefined") {
-              localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
-            }
             await persistBillsToDb(estimateId, list);
           }
         }
@@ -699,19 +686,24 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
     },
 
     async remove(id: string, docNameOrPath?: string | { name?: string | null; storagePath?: string | null } | null) {
-      // 1. Record ID and doc identifier in dismissed set so it never auto-resurfaces
+      // 1. Record ID and doc identifier in dismissed set in Supabase app_settings
       try {
-        const rawDismissed = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills-dismissed:${estimateId}`) : null;
-        const dismissedList: string[] = rawDismissed ? JSON.parse(rawDismissed) : [];
+        const { data: dData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills_dismissed:${estimateId}`)
+          .maybeSingle();
+        const dismissedList: string[] = dData?.value
+          ? typeof dData.value === "string"
+            ? JSON.parse(dData.value)
+            : dData.value
+          : [];
         if (!dismissedList.includes(id)) dismissedList.push(id);
         if (typeof docNameOrPath === "string") {
           if (docNameOrPath && !dismissedList.includes(docNameOrPath)) dismissedList.push(docNameOrPath);
         } else if (docNameOrPath && typeof docNameOrPath === "object") {
           if (docNameOrPath.name && !dismissedList.includes(docNameOrPath.name)) dismissedList.push(docNameOrPath.name);
           if (docNameOrPath.storagePath && !dismissedList.includes(docNameOrPath.storagePath)) dismissedList.push(docNameOrPath.storagePath);
-        }
-        if (typeof window !== "undefined") {
-          localStorage.setItem(`estimate-bills-dismissed:${estimateId}`, JSON.stringify(dismissedList));
         }
 
         // Persist dismissed list to database
@@ -726,15 +718,16 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         }).catch(() => {});
       } catch {}
 
-      // 2. Remove from local list & app_settings
+      // 2. Remove from app_settings
       try {
-        const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
-        if (raw) {
-          const list: EstimateBill[] = JSON.parse(raw);
+        const { data: bData } = await (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills:${estimateId}`)
+          .maybeSingle();
+        if (bData?.value) {
+          const list: EstimateBill[] = typeof bData.value === "string" ? JSON.parse(bData.value) : bData.value;
           const filtered = list.filter((b) => b.id !== id && (docNameOrPath ? b.document_name !== docNameOrPath && b.storage_path !== docNameOrPath : true));
-          if (typeof window !== "undefined") {
-            localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(filtered));
-          }
           await persistBillsToDb(estimateId, filtered);
         }
       } catch {/* noop */}

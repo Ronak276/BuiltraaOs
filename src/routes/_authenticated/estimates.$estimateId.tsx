@@ -231,6 +231,7 @@ export const Route = createFileRoute("/_authenticated/estimates/$estimateId")({
 
 // In-memory cache for fast synchronous rendering
 const estimateVendorsCache: Record<string, Record<string, string | null>> = {};
+const EMPTY_ITEMS_CONST: any[] = [];
 
 function saveLocalItemVendor(estimateId: string, itemId: string, vendorId: string | null) {
   try {
@@ -276,7 +277,7 @@ function EstimateDetail() {
     (estimate as any)?.status === "budget"
   );
 
-  const { data: items = [] } = useQuery({
+  const { data: items = EMPTY_ITEMS_CONST } = useQuery({
     queryKey: ["estimate_items", estimateId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -311,7 +312,17 @@ function EstimateDetail() {
 
   // Local mirror so drag-and-drop can reorder optimistically.
   const [localItems, setLocalItems] = useState<typeof items>(items);
-  useEffect(() => { setLocalItems(items); }, [items]);
+  const itemsKey = useMemo(() => {
+    return items.map((i: any) => `${i.id}_${i.sort_order}_${i.unit_cost}_${i.quantity}_${i.vendor_id}`).join("|");
+  }, [items]);
+  const prevItemsKeyRef = useRef<string>(itemsKey);
+
+  useEffect(() => {
+    if (prevItemsKeyRef.current !== itemsKey) {
+      prevItemsKeyRef.current = itemsKey;
+      setLocalItems(items);
+    }
+  }, [itemsKey, items]);
 
   const { data: creator } = useQuery({
     queryKey: ["profile", (estimate as any)?.owner_id],
@@ -1465,11 +1476,57 @@ function EstimateDetail() {
                   <SlidersHorizontal className="size-3.5 mr-1.5" /> Columns
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-60 p-2 space-y-1">
+              <PopoverContent align="start" className="w-64 p-2 space-y-1.5">
+                {isBudgetOrLocked && (
+                  <div className="pb-2 mb-1 border-b border-border/60 flex items-center justify-between gap-1.5 px-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-6 px-2 text-[10px] font-mono font-semibold"
+                      onClick={() => {
+                        setVisibleCols((prev) => ({
+                          ...prev,
+                          category: false,
+                          subcategory: false,
+                          unit: false,
+                          unit_cost: false,
+                          markup: false,
+                          description: true,
+                          vendor: true,
+                          qty: true,
+                          cost_total: true,
+                          total: true,
+                          bills: true,
+                          actual_cost: true,
+                          variance: true,
+                          actual_remaining: true,
+                          cost_to_complete: false,
+                          complete: true,
+                          projected_cost: true,
+                          projected_remaining: true,
+                        }));
+                      }}
+                    >
+                      Budget Focus
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[10px] font-mono text-muted-foreground"
+                      onClick={() => {
+                        const allOn: any = {};
+                        ALL_COLUMNS.forEach((c) => { allOn[c.key] = true; });
+                        setVisibleCols(allOn);
+                      }}
+                    >
+                      Show All
+                    </Button>
+                  </div>
+                )}
                 {ALL_COLUMNS.filter(
                   (c) => !c.tracking || (isBudgetOrLocked && trackingOn),
                 ).map((c) => (
-                  <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer text-sm">
+                  <label key={c.key} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-muted cursor-pointer text-xs">
                     <Checkbox
                       checked={visibleCols[c.key]}
                       onCheckedChange={(v) => setVisibleCols((s) => ({ ...s, [c.key]: !!v }))}
@@ -1692,7 +1749,33 @@ function EstimateDetail() {
                 </div>
               </div>
               {(isOpen || true) && (
-                <div className={`overflow-x-auto custom-scrollbar ${isOpen ? "" : "hidden print-open"}`}>
+                <div className={`space-y-0 ${isOpen ? "" : "hidden print-open"}`}>
+                  {/* Top Synchronized Scrollbar so user can scroll left/right directly from the top */}
+                  <div
+                    id={`top-scroll-${grp.code}`}
+                    className="no-print overflow-x-auto custom-scrollbar border-b border-border/40 bg-muted/30 py-0.5 px-1"
+                    onScroll={(e) => {
+                      const target = e.currentTarget;
+                      const bottom = document.getElementById(`table-scroll-${grp.code}`);
+                      if (bottom && Math.abs(bottom.scrollLeft - target.scrollLeft) > 1) {
+                        bottom.scrollLeft = target.scrollLeft;
+                      }
+                    }}
+                  >
+                    <div style={{ width: trackingOn ? "1550px" : "1150px", height: "1px" }} />
+                  </div>
+
+                  <div
+                    id={`table-scroll-${grp.code}`}
+                    className="overflow-x-auto custom-scrollbar relative"
+                    onScroll={(e) => {
+                      const target = e.currentTarget;
+                      const top = document.getElementById(`top-scroll-${grp.code}`);
+                      if (top && Math.abs(top.scrollLeft - target.scrollLeft) > 1) {
+                        top.scrollLeft = target.scrollLeft;
+                      }
+                    }}
+                  >
                   <table className={`w-full text-left text-xs table-fixed ${trackingOn ? "min-w-[1550px]" : "min-w-[1150px]"}`}>
                     <colgroup>
                       <col className="w-8 no-print" style={{ width: "32px" }} />
@@ -1720,7 +1803,7 @@ function EstimateDetail() {
 
                     <thead className="text-muted-foreground font-mono text-[10px] uppercase tracking-wider bg-muted/20 border-b border-border/60">
                       <tr>
-                        <th className="px-1 py-1.5 no-print text-center w-8" style={{ width: "32px", minWidth: "32px" }}>
+                        <th className="sticky left-0 z-30 bg-card/95 backdrop-blur px-1 py-1.5 no-print text-center w-8" style={{ width: "32px", minWidth: "32px" }}>
                           <Checkbox
                             checked={
                               grp.items.length > 0 &&
@@ -1740,8 +1823,12 @@ function EstimateDetail() {
                             aria-label={`Select all in ${grp.def.name}`}
                           />
                         </th>
-                        <th className="px-1 py-1.5 no-print w-8" style={{ width: "32px", minWidth: "32px" }}></th>
-                        {isVisible("description") && <th className="px-2 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "320px", minWidth: "220px" }}>Description</th>}
+                        <th className="sticky left-8 z-30 bg-card/95 backdrop-blur px-1 py-1.5 no-print w-8" style={{ width: "32px", minWidth: "32px" }}></th>
+                        {isVisible("description") && (
+                          <th className="sticky left-16 z-30 bg-card/95 backdrop-blur px-2 py-1.5 font-medium text-left whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)] border-r border-border/40" style={{ width: "320px", minWidth: "220px" }}>
+                            Description
+                          </th>
+                        )}
                         {isVisible("category") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "120px", minWidth: "120px" }}>Category</th>}
                         {isVisible("subcategory") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "135px", minWidth: "135px" }}>Subcategory</th>}
                         {isVisible("vendor") && <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "120px", minWidth: "120px" }}>Vendor</th>}
@@ -1776,7 +1863,7 @@ function EstimateDetail() {
                           <SortableRow key={it.id} id={it.id}>
                             {(handle) => (
                               <>
-                                <td className="px-1 py-1.5 align-middle no-print text-center">
+                                <td className="sticky left-0 z-20 bg-card px-1 py-1.5 align-middle no-print text-center">
                                   <Checkbox
                                     checked={selectedIds.has(it.id)}
                                     onCheckedChange={(checked) => {
@@ -1790,7 +1877,7 @@ function EstimateDetail() {
                                     aria-label={`Select ${it.description}`}
                                   />
                                 </td>
-                                <td className="px-1 py-1.5 align-middle no-print">
+                                <td className="sticky left-8 z-20 bg-card px-1 py-1.5 align-middle no-print">
                                   <button
                                     {...handle.attributes}
                                     {...handle.listeners}
@@ -1801,7 +1888,7 @@ function EstimateDetail() {
                                   </button>
                                 </td>
                                 {isVisible("description") && (
-                                  <td className="px-2 py-1.5 align-middle">
+                                  <td className="sticky left-16 z-20 bg-card px-2 py-1.5 align-middle shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)] border-r border-border/40">
                                     <div className="flex items-center gap-1.5 min-w-0">
                                       <BenchmarkDot flag={(it as any).benchmark_flag} basis={(it as any).benchmark_basis} />
                                       <div className="flex-1 min-w-0 flex items-center gap-1.5">
@@ -2175,12 +2262,14 @@ function EstimateDetail() {
                       </DroppableTbody>
                     </SortableContext>
                   </table>
+                  </div>
                 </div>
               )}
             </div>
           );
-        }))}
-        </DndContext>
+        })
+      )}
+      </DndContext>
 
         {!isBudgetOrLocked && (
           <div className="no-print flex items-center justify-between p-4 rounded-xl border border-dashed border-border bg-card/40">
@@ -2353,6 +2442,25 @@ type SortableRowHandle = {
 
 function SortableRow({ id, children }: { id: string; children: (handle: SortableRowHandle) => React.ReactNode }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const [highlighted, setHighlighted] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const targetHash = `#item-${id}`;
+      if (window.location.hash === targetHash) {
+        setHighlighted(true);
+        setTimeout(() => {
+          const el = document.getElementById(`item-${id}`);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        }, 150);
+        const timer = setTimeout(() => setHighlighted(false), 3500);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [id]);
+
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -2361,7 +2469,14 @@ function SortableRow({ id, children }: { id: string; children: (handle: Sortable
     zIndex: isDragging ? 10 : undefined,
   };
   return (
-    <tr ref={setNodeRef} style={style} className="align-top border-b border-border last:border-0 bg-card">
+    <tr
+      id={`item-${id}`}
+      ref={setNodeRef}
+      style={style}
+      className={`align-top border-b border-border last:border-0 bg-card transition-colors duration-700 ${
+        highlighted ? "ring-2 ring-primary bg-primary/10 shadow-md" : ""
+      }`}
+    >
       {children({ attributes: attributes as never, listeners: listeners as never })}
     </tr>
   );

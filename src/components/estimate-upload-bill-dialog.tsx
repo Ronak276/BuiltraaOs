@@ -313,13 +313,31 @@ export function EstimateUploadBillDialog({
         }
 
         if (data.isRelevant !== false) {
-          // Amount
-          const extractedAmount = data.grandTotal ?? data.subtotal;
+          // Amount parsing helper
+          const parseMoney = (val: unknown): number | null => {
+            if (typeof val === "number" && !isNaN(val)) return val;
+            if (typeof val === "string") {
+              const cleaned = val.replace(/[^0-9.-]/g, "");
+              const n = parseFloat(cleaned);
+              return isNaN(n) ? null : n;
+            }
+            return null;
+          };
+
+          const rawTotal = parseMoney(data.grandTotal);
+          const rawSubtotal = parseMoney(data.subtotal);
+          const rawTax = parseMoney(data.taxAmount);
+
+          let extractedAmount = rawTotal ?? rawSubtotal;
+          if (rawTax !== null && extractedAmount !== null && Math.abs(extractedAmount - rawTax) < 1 && rawSubtotal && rawSubtotal > rawTax) {
+            extractedAmount = rawSubtotal + rawTax;
+          }
+
           if (typeof extractedAmount === "number" && extractedAmount > 0) {
             setAmount(extractedAmount.toFixed(2));
           }
 
-          // Reference #
+          // Reference # (e.g. INV0161)
           if (data.docNumber) {
             setReference(String(data.docNumber));
           }
@@ -331,19 +349,20 @@ export function EstimateUploadBillDialog({
 
           // Vendor
           if (data.vendor) {
-            setVendorName(data.vendor);
+            const cleanVendor = String(data.vendor).replace(/\.pdf$/i, "").trim();
+            setVendorName(cleanVendor);
             const foundV = companyVendors.find(
-              (v) => v.name.toLowerCase() === data.vendor.toLowerCase()
+              (v) => v.name.toLowerCase() === cleanVendor.toLowerCase()
             );
             if (foundV) setVendorId(foundV.id);
           }
 
-          // Cost Line Item Match
+          // Cost Line Item Match (HVAC, Mechanical, etc.)
           matchCostLine(data, cleanName);
 
           const summaryParts = [];
-          if (data.vendor) summaryParts.push(data.vendor);
-          if (extractedAmount) summaryParts.push(`$${extractedAmount.toLocaleString()}`);
+          if (data.vendor) summaryParts.push(String(data.vendor).replace(/\.pdf$/i, ""));
+          if (extractedAmount) summaryParts.push(`$${extractedAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
           if (data.docNumber) summaryParts.push(`#${data.docNumber}`);
 
           setExtractedSummary(summaryParts.join(" · ") || "Invoice data extracted");
@@ -439,9 +458,13 @@ export function EstimateUploadBillDialog({
   };
 
   const submit = async () => {
-    if (!selectedItemId) {
-      toast.error("Please select an estimate line item for this bill.");
-      return;
+    let activeItemId = selectedItemId;
+    if (!activeItemId) {
+      if (normalizedItems.length > 0) {
+        activeItemId = normalizedItems[0].id;
+      } else {
+        activeItemId = "NEW";
+      }
     }
     const val = Number(amount);
     if (!Number.isFinite(val) || val < 0) {
@@ -505,7 +528,7 @@ export function EstimateUploadBillDialog({
       const parsedDate = parseDateFlexible(billDate);
       const normalizedDate = parsedDate ? formatDateToIso(parsedDate) : (billDate.trim() || today());
 
-      let finalItemId = selectedItemId;
+      let finalItemId = activeItemId;
       if (finalItemId === "NEW" || !finalItemId) {
         if (!effectiveEstimateId) {
           throw new Error("No active estimate found for this deal. Please create or link an estimate first.");

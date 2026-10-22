@@ -586,10 +586,10 @@ function ProjectDetail() {
                 </Button>
               </Link>
             )}
-            {project.estimate_id && (
-              <Link to="/estimates/$estimateId" params={{ estimateId: project.estimate_id }}>
+            {(liveEstimateId || effectiveEstimateId || project.estimate_id) && (
+              <Link to="/estimates/$estimateId" params={{ estimateId: (liveEstimateId || effectiveEstimateId || project.estimate_id)! }}>
                 <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5">
-                  <FileText className="size-3.5" /> Estimate
+                  <FileText className="size-3.5" /> Budget / Estimate →
                 </Button>
               </Link>
             )}

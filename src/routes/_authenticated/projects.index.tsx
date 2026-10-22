@@ -1,12 +1,27 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar, PrimaryButton } from "@/components/app-shell";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { formatUSD } from "@/lib/formatters";
-import { Layers, MoreVertical, Trash2, AlertTriangle, Loader2 } from "lucide-react";
+import {
+  Layers,
+  MoreVertical,
+  Trash2,
+  AlertTriangle,
+  Loader2,
+  Search,
+  LayoutList,
+  LayoutGrid,
+  X,
+  ExternalLink,
+  Building2,
+  ArrowUpDown,
+  Eye,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,14 +45,19 @@ export const Route = createFileRoute("/_authenticated/projects/")({
   component: ProjectsIndex,
 });
 
-
 function ProjectsIndex() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<{ id: string; name: string } | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const { data: projects = [] } = useQuery({
+  // Search, filter, and view toggles
+  const [searchQuery, setSearchQuery] = useState("");
+  const [phaseFilter, setPhaseFilter] = useState("all");
+  const [viewMode, setViewMode] = useState<"table" | "grid">("table");
+
+  const { data: projects = [], isLoading } = useQuery({
     queryKey: ["projects"],
     queryFn: async () => {
       const { data, error } = await supabase.from("projects").select("*").order("created_at", { ascending: false });
@@ -45,6 +65,37 @@ function ProjectsIndex() {
       return data;
     },
   });
+
+  // Standard phases list plus any custom ones in DB
+  const STANDARD_PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
+  const availablePhases = useMemo(() => {
+    const set = new Set<string>(STANDARD_PHASES);
+    projects.forEach((p) => {
+      if (p.phase) set.add(p.phase);
+    });
+    return Array.from(set);
+  }, [projects]);
+
+  // Filtered projects
+  const filteredProjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return projects.filter((p) => {
+      const effectivePhase = p.phase || "Pre-Construction";
+      const matchesSearch =
+        !q ||
+        (p.name && p.name.toLowerCase().includes(q)) ||
+        (p.description && p.description.toLowerCase().includes(q)) ||
+        (effectivePhase && effectivePhase.toLowerCase().includes(q)) ||
+        (p.status && p.status.toLowerCase().includes(q)) ||
+        ((p as any).lot_number && String((p as any).lot_number).toLowerCase().includes(q));
+
+      const matchesPhase =
+        phaseFilter === "all" ||
+        effectivePhase.toLowerCase() === phaseFilter.toLowerCase();
+
+      return matchesSearch && matchesPhase;
+    });
+  }, [projects, searchQuery, phaseFilter]);
 
   const handleDeleteProject = async () => {
     if (!projectToDelete) return;
@@ -118,99 +169,339 @@ function ProjectsIndex() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className="w-full px-6 lg:px-8 py-6 max-w-[1600px]">
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {projects.map((p) => {
-            const dealId = (p as any).deal_id ?? (p as any).source_deal_id ?? null;
-            return (
-              <div
-                key={p.id}
-                className="bg-card border border-border rounded-2xl p-6 hover:border-accent-yellow/40 transition flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex justify-between items-start mb-2 gap-2">
-                    <Link to="/projects/$projectId" params={{ projectId: p.id }} className="hover:underline flex-1 min-w-0">
-                      <h3 className="font-display font-bold text-lg truncate">{p.name}</h3>
-                    </Link>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[10px] font-mono uppercase text-accent-yellow">{p.status}</span>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-7 text-muted-foreground hover:text-foreground -mr-1"
-                            title="Project options"
-                          >
-                            <MoreVertical className="size-4" />
-                            <span className="sr-only">Project options</span>
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-40">
-                          <DropdownMenuItem
-                            onClick={() => setProjectToDelete({ id: p.id, name: p.name })}
-                            className="text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer gap-2"
-                          >
-                            <Trash2 className="size-4" />
-                            <span>Delete Project</span>
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 mb-3 flex-wrap">
-                    <span className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                      {p.phase ?? "Pre-Construction"}
-                    </span>
-                    {(p as any).is_parent && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-semibold">
-                        <Layers className="size-3" /> Master Subdivision
-                      </span>
-                    )}
-                    {(p as any).parent_project_id && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                        {(p as any).lot_number || "Lot Child"}
-                      </span>
-                    )}
-                    {dealId && (
-                      <Link
-                        to="/deals/$dealId"
-                        params={{ dealId }}
-                        className="text-[10px] font-mono uppercase tracking-wider text-primary/80 hover:text-primary hover:underline"
-                      >
-                        Deal Hub →
-                      </Link>
-                    )}
-                  </div>
-                  <p className="text-sm text-muted-foreground line-clamp-2 mb-4">{p.description || "No description."}</p>
-                </div>
-                <div>
-                  <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                    <div className="h-full bg-accent-yellow" style={{ width: `${p.progress_pct}%` }} />
-                  </div>
-                  <div className="mt-2 flex justify-between text-[10px] font-mono text-muted-foreground items-center">
-                    <span>{p.progress_pct}%</span>
-                    <div className="flex items-center gap-3">
-                      <span>{formatUSD(Number(p.budget_allocated), { decimals: 0 })}</span>
-                      <Link
-                        to="/projects/$projectId"
-                        params={{ projectId: p.id }}
-                        className="text-xs font-display font-bold text-foreground hover:text-primary transition"
-                      >
-                        Open Project →
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-          {projects.length === 0 && (
-            <div className="col-span-full text-center py-16 text-muted-foreground text-sm">
-              No projects yet. Create your first one.
+      <div className="w-full px-6 lg:px-8 py-6 max-w-[1600px] space-y-4">
+        {/* Search, Filter & View Controls Bar (Houzz Pro Style) */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card border border-border rounded-xl p-3 shadow-xs">
+          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+            {/* Search Bar */}
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+              <Input
+                placeholder="Search all projects by name, phase, lot..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-9 pr-8 h-9 text-xs bg-background/50 border-border focus-visible:ring-1"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
             </div>
-          )}
+
+            {/* Phase / Status Filter */}
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Filter by Phase"
+                value={phaseFilter}
+                onChange={(e) => setPhaseFilter(e.target.value)}
+                className="h-9 rounded-md border border-border bg-background px-3 py-1 text-xs text-foreground font-medium focus:outline-none focus:ring-1 focus:ring-ring cursor-pointer shadow-xs hover:border-foreground/30 transition-colors"
+              >
+                <option value="all">Phase: All</option>
+                {availablePhases.map((phase) => (
+                  <option key={phase} value={phase}>
+                    {phase}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Counts & View Switcher */}
+          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+            <span className="text-xs text-muted-foreground font-mono">
+              {filteredProjects.length} of {projects.length} project{projects.length === 1 ? "" : "s"}
+            </span>
+
+            <div className="flex items-center border border-border rounded-lg p-0.5 bg-muted/30">
+              <Button
+                variant={viewMode === "table" ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setViewMode("table")}
+                className="h-7 px-2.5 text-xs gap-1.5 font-medium shadow-none"
+                title="List / Table View"
+              >
+                <LayoutList className="size-3.5" />
+                <span>List</span>
+              </Button>
+              <Button
+                variant={viewMode === "grid" ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setViewMode("grid")}
+                className="h-7 px-2.5 text-xs gap-1.5 font-medium shadow-none"
+                title="Grid / Tiles View"
+              >
+                <LayoutGrid className="size-3.5" />
+                <span>Tiles</span>
+              </Button>
+            </div>
+          </div>
         </div>
+
+        {/* View Content: Table/List View or Grid/Tiles View */}
+        {viewMode === "table" ? (
+          <div className="bg-card border border-border rounded-xl overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                    <th className="py-3 px-4 font-semibold">Project Name</th>
+                    <th className="py-3 px-4 font-semibold">Phase</th>
+                    <th className="py-3 px-4 font-semibold">Status</th>
+                    <th className="py-3 px-4 font-semibold">Budget</th>
+                    <th className="py-3 px-4 font-semibold w-40">Progress</th>
+                    <th className="py-3 px-4 font-semibold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border text-xs">
+                  {filteredProjects.map((p) => {
+                    const dealId = (p as any).deal_id ?? (p as any).source_deal_id ?? null;
+                    const effectivePhase = p.phase || "Pre-Construction";
+                    return (
+                      <tr
+                        key={p.id}
+                        onClick={() => navigate({ to: "/projects/$projectId", params: { projectId: p.id } })}
+                        className="hover:bg-muted/50 transition-colors group cursor-pointer"
+                      >
+                        {/* Project Name & Subtitle */}
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-3">
+                            <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                              <Building2 className="size-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-display font-semibold text-sm text-foreground group-hover:text-primary transition truncate block">
+                                {p.name}
+                              </span>
+                              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
+                                {(p as any).is_parent && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-500 font-semibold border border-amber-500/30">
+                                    <Layers className="size-2.5" /> Master Subdivision
+                                  </span>
+                                )}
+                                {(p as any).lot_number && (
+                                  <span className="text-muted-foreground font-mono">
+                                    Lot: {(p as any).lot_number}
+                                  </span>
+                                )}
+                                {p.description && (
+                                  <span className="truncate max-w-sm text-muted-foreground">{p.description}</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Phase */}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-medium">
+                            {effectivePhase}
+                          </span>
+                        </td>
+
+                        {/* Status */}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center text-[10px] font-mono uppercase px-2 py-0.5 rounded font-semibold text-amber-500 bg-amber-500/10 border border-amber-500/20">
+                            {p.status || "active"}
+                          </span>
+                        </td>
+
+                        {/* Budget */}
+                        <td className="py-3 px-4 whitespace-nowrap font-mono text-xs font-semibold text-foreground">
+                          {formatUSD(Number(p.budget_allocated), { decimals: 0 })}
+                        </td>
+
+                        {/* Progress */}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[10px] font-mono text-muted-foreground">
+                              <span>Progress</span>
+                              <span className="font-semibold text-foreground">{p.progress_pct}%</span>
+                            </div>
+                            <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
+                              <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${p.progress_pct}%` }} />
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Actions */}
+                        <td className="py-3 px-4 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center justify-end gap-2">
+                            {dealId && (
+                              <Link
+                                to="/deals/$dealId"
+                                params={{ dealId }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-[11px] font-mono text-muted-foreground hover:text-primary transition flex items-center gap-1 px-2 py-1 rounded hover:bg-muted"
+                                title="View Deal Hub"
+                              >
+                                Deal Hub <ExternalLink className="size-3" />
+                              </Link>
+                            )}
+
+                            {/* Open button commented out: click anywhere on row or 3-dot view option */}
+                            {/*
+                            <Link
+                              to="/projects/$projectId"
+                              params={{ projectId: p.id }}
+                              className="text-xs font-medium px-2.5 py-1 rounded-md bg-secondary hover:bg-secondary/80 text-foreground transition inline-flex items-center gap-1 border border-border"
+                            >
+                              Open →
+                            </Link>
+                            */}
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="size-7 text-muted-foreground hover:text-foreground hover:bg-muted"
+                                  title="Project options"
+                                >
+                                  <MoreVertical className="size-4" />
+                                  <span className="sr-only">Project options</span>
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-40">
+                                <DropdownMenuItem
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate({ to: "/projects/$projectId", params: { projectId: p.id } });
+                                  }}
+                                  className="cursor-pointer gap-2"
+                                >
+                                  <Eye className="size-4" />
+                                  <span>View Project</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setProjectToDelete({ id: p.id, name: p.name });
+                                  }}
+                                  className="text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer gap-2"
+                                >
+                                  <Trash2 className="size-4" />
+                                  <span>Delete Project</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {filteredProjects.length === 0 && (
+              <div className="text-center py-16 text-muted-foreground text-sm">
+                {projects.length === 0 ? "No projects yet. Create your first one." : "No projects match your search or filter."}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Grid / Tiles View */
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {filteredProjects.map((p) => {
+              const dealId = (p as any).deal_id ?? (p as any).source_deal_id ?? null;
+              return (
+                <div
+                  key={p.id}
+                  className="bg-card border border-border rounded-2xl p-6 hover:border-accent-yellow/40 transition flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex justify-between items-start mb-2 gap-2">
+                      <Link to="/projects/$projectId" params={{ projectId: p.id }} className="hover:underline flex-1 min-w-0">
+                        <h3 className="font-display font-bold text-lg truncate">{p.name}</h3>
+                      </Link>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-mono uppercase text-accent-yellow">{p.status}</span>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 text-muted-foreground hover:text-foreground -mr-1"
+                              title="Project options"
+                            >
+                              <MoreVertical className="size-4" />
+                              <span className="sr-only">Project options</span>
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-40">
+                            <DropdownMenuItem
+                              onClick={() => setProjectToDelete({ id: p.id, name: p.name })}
+                              className="text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer gap-2"
+                            >
+                              <Trash2 className="size-4" />
+                              <span>Delete Project</span>
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 mb-3 flex-wrap">
+                      <span className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                        {p.phase ?? "Pre-Construction"}
+                      </span>
+                      {(p as any).is_parent && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-semibold">
+                          <Layers className="size-3" /> Master Subdivision
+                        </span>
+                      )}
+                      {(p as any).parent_project_id && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                          {(p as any).lot_number || "Lot Child"}
+                        </span>
+                      )}
+                      {dealId && (
+                        <Link
+                          to="/deals/$dealId"
+                          params={{ dealId }}
+                          className="text-[10px] font-mono uppercase tracking-wider text-primary/80 hover:text-primary hover:underline"
+                        >
+                          Deal Hub →
+                        </Link>
+                      )}
+                    </div>
+                    <p className="text-sm text-muted-foreground line-clamp-2 mb-4">{p.description || "No description."}</p>
+                  </div>
+                  <div>
+                    <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                      <div className="h-full bg-accent-yellow" style={{ width: `${p.progress_pct}%` }} />
+                    </div>
+                    <div className="mt-2 flex justify-between text-[10px] font-mono text-muted-foreground items-center">
+                      <span>{p.progress_pct}%</span>
+                      <div className="flex items-center gap-3">
+                        <span>{formatUSD(Number(p.budget_allocated), { decimals: 0 })}</span>
+                        <Link
+                          to="/projects/$projectId"
+                          params={{ projectId: p.id }}
+                          className="text-xs font-display font-bold text-foreground hover:text-primary transition"
+                        >
+                          Open Project →
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {filteredProjects.length === 0 && (
+              <div className="col-span-full text-center py-16 text-muted-foreground text-sm">
+                {projects.length === 0 ? "No projects yet. Create your first one." : "No projects match your search or filter."}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </>
   );

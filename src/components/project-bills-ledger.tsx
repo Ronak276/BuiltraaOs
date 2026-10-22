@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Receipt,
   FileSpreadsheet,
@@ -20,6 +21,7 @@ import {
   Ban,
   PieChart,
   ChevronDown,
+  Calculator,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -73,6 +75,7 @@ export interface ProjectBillsLedgerProps {
   }>;
   isBudgetOrLocked?: boolean;
   className?: string;
+  onNavigate?: () => void;
 }
 
 function escapeCsv(val: any): string {
@@ -166,6 +169,7 @@ export function ProjectBillsLedger({
   items = [],
   isBudgetOrLocked = false,
   className = "",
+  onNavigate,
 }: ProjectBillsLedgerProps) {
   const { bills, isLoading, refetch } = useEstimateBills(estimateId, dealId);
   const { remove, update } = useBillActions(estimateId, dealId);
@@ -330,6 +334,19 @@ export function ProjectBillsLedger({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {estimateId && (
+            <Link
+              to="/estimates/$estimateId"
+              params={{ estimateId }}
+              onClick={() => onNavigate?.()}
+              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-md border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary font-mono text-xs font-semibold shadow-2xs transition"
+              title="Jump directly to this project's Budget & Estimate"
+            >
+              <Calculator className="size-3.5" />
+              <span>View Budget & Estimate →</span>
+            </Link>
+          )}
+
           <Button
             size="sm"
             variant="outline"
@@ -561,9 +578,25 @@ export function ProjectBillsLedger({
                       {/* Attached Line Item / Category */}
                       <td className="py-2.5 px-3">
                         <div className="min-w-0 max-w-[220px]">
-                          <p className="font-medium text-foreground truncate" title={item?.description || "General Line Item"}>
-                            {item?.description || <span className="text-muted-foreground italic">Line Item</span>}
-                          </p>
+                          {b.item_id ? (
+                            <Link
+                              to="/estimates/$estimateId"
+                              params={{ estimateId }}
+                              hash={`item-${b.item_id}`}
+                              onClick={() => onNavigate?.()}
+                              className="font-medium text-foreground hover:text-primary transition group inline-flex items-center gap-1 max-w-full"
+                              title="Click to view and highlight this line item in the project budget"
+                            >
+                              <span className="truncate group-hover:underline">
+                                {item?.description || "Line Item"}
+                              </span>
+                              <ExternalLink className="size-2.5 opacity-50 group-hover:opacity-100 group-hover:text-primary shrink-0 transition" />
+                            </Link>
+                          ) : (
+                            <p className="font-medium text-foreground truncate" title={item?.description || "General Line Item"}>
+                              {item?.description || <span className="text-muted-foreground italic">Line Item</span>}
+                            </p>
+                          )}
                           {item?.category_name && (
                             <p className="text-[10px] font-mono text-muted-foreground truncate" title={item.category_name}>
                               {item.category_name}
@@ -791,6 +824,7 @@ export function ProjectBillsLedgerDialog({
             projectName={projectName}
             items={items}
             isBudgetOrLocked={isBudgetOrLocked}
+            onNavigate={() => onOpenChange(false)}
           />
         </div>
       </DialogContent>
