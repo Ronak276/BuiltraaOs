@@ -118,8 +118,8 @@ function ProjectsIndex() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className="p-8 max-w-7xl">
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="w-full px-6 lg:px-8 py-6 max-w-[1600px]">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {projects.map((p) => {
             const dealId = (p as any).deal_id ?? (p as any).source_deal_id ?? null;
             return (

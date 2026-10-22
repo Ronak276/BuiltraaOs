@@ -579,8 +579,8 @@ function ProjectDetail() {
                 </Button>
               </Link>
             )}
-            {dealId && (
-              <Link to="/deals/$dealId" params={{ dealId }}>
+            {(linkedDeal?.id || dealId) && (
+              <Link to="/deals/$dealId" params={{ dealId: (linkedDeal?.id || dealId)! }}>
                 <Button variant="outline" size="sm" className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5 shadow-2xs">
                   <MapPin className="size-3.5" /> Deal Hub →
                 </Button>

@@ -20,6 +20,7 @@ function useNav() {
     isHomeowner
       ? { to: "/deals", label: "My Property", icon: Home }
       : { to: "/deals", label: "Portfolio", icon: Target },
+    { to: "/projects", label: "Projects", icon: Building2 },
     { to: "/finance", label: "Finance", icon: Receipt },
     { to: "/schedules", label: "Build Schedule", icon: CalendarDays },
     ...(isHomeowner ? [] : [{ to: "/daily-logs", label: "Daily Logs", icon: ClipboardList } as const]),
