@@ -198,6 +198,8 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
 
     for (const b of bills) {
       if (!b.item_id) continue;
+      const st = String(b.status || "").toLowerCase();
+      if (st === "void") continue;
       const cur = billsIndex[b.item_id] ?? { total: 0, count: 0 };
       billsIndex[b.item_id] = { total: cur.total + b.amount, count: cur.count + 1 };
     }

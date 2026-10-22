@@ -16,10 +16,21 @@ import {
   Download,
   AlertCircle,
   RefreshCw,
+  Pencil,
+  Ban,
+  PieChart,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -41,6 +52,7 @@ import {
   type EstimateBill,
 } from "@/hooks/use-estimate-bills";
 import { EstimateUploadBillDialog } from "@/components/estimate-upload-bill-dialog";
+import { EstimateEditBillDialog } from "@/components/estimate-edit-bill-dialog";
 import { formatUSD, formatDateUS } from "@/lib/formatters";
 import { toast } from "sonner";
 import { confirm } from "@/components/confirm-dialog";
@@ -92,7 +104,8 @@ export function exportBillsToCsv({
     "Category / Trade",
     "Line Item Attached",
     "Cost Code",
-    "Amount (USD)",
+    "Total Amount (USD)",
+    "Paid Amount (USD)",
     "Payment Status",
     "Document Filename",
     "Notes / Source",
@@ -100,6 +113,14 @@ export function exportBillsToCsv({
 
   const rows = bills.map((b) => {
     const item = itemsMap.get(b.item_id);
+    const st = (b.status || "unpaid").toLowerCase();
+    const paidAmt =
+      st === "paid"
+        ? Number(b.amount || 0)
+        : st === "partial"
+        ? Number(b.paid_amount || 0)
+        : 0;
+
     return [
       b.bill_date ? formatDateUS(b.bill_date, "short") : "",
       b.vendor_name || "Unassigned Vendor",
@@ -108,6 +129,7 @@ export function exportBillsToCsv({
       item?.description || "General Item",
       item?.cost_code || "",
       Number(b.amount || 0).toFixed(2),
+      paidAmt.toFixed(2),
       b.status ? b.status.toUpperCase() : "UNPAID",
       b.document_name || "",
       b.notes || "",
@@ -149,9 +171,10 @@ export function ProjectBillsLedger({
   const { remove, update } = useBillActions(estimateId, dealId);
 
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid" | "partial" | "void">("all");
   const [vendorFilter, setVendorFilter] = useState<string>("all");
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [selectedBillForEdit, setSelectedBillForEdit] = useState<EstimateBill | null>(null);
 
   const itemsMap = useMemo(() => {
     const map = new Map<string, { description: string; category_name?: string | null; cost_code?: string | null }>();
@@ -177,9 +200,10 @@ export function ProjectBillsLedger({
   // Filtered bills
   const filteredBills = useMemo(() => {
     return bills.filter((b) => {
+      const st = (b.status || "unpaid").toLowerCase();
+
       // Status filter
-      if (statusFilter === "paid" && (b.status || "").toLowerCase() !== "paid") return false;
-      if (statusFilter === "unpaid" && (b.status || "").toLowerCase() === "paid") return false;
+      if (statusFilter !== "all" && st !== statusFilter) return false;
 
       // Vendor filter
       if (vendorFilter !== "all" && (b.vendor_name?.trim() || "") !== vendorFilter) return false;
@@ -203,12 +227,51 @@ export function ProjectBillsLedger({
     });
   }, [bills, statusFilter, vendorFilter, search, itemsMap]);
 
-  // Totals
-  const totalAmount = useMemo(() => bills.reduce((acc, b) => acc + (Number(b.amount) || 0), 0), [bills]);
-  const paidBills = useMemo(() => bills.filter((b) => (b.status || "").toLowerCase() === "paid"), [bills]);
-  const paidAmount = useMemo(() => paidBills.reduce((acc, b) => acc + (Number(b.amount) || 0), 0), [paidBills]);
-  const unpaidBills = useMemo(() => bills.filter((b) => (b.status || "").toLowerCase() !== "paid"), [bills]);
-  const unpaidAmount = useMemo(() => unpaidBills.reduce((acc, b) => acc + (Number(b.amount) || 0), 0), [unpaidBills]);
+  // Financial totals linked to budget
+  const { totalIncurred, paidAmount, unpaidAmount, paidCount, unpaidCount, partialCount, voidCount } = useMemo(() => {
+    let incurred = 0;
+    let paid = 0;
+    let unpaid = 0;
+    let pCount = 0;
+    let uCount = 0;
+    let partials = 0;
+    let voids = 0;
+
+    for (const b of bills) {
+      const st = (b.status || "unpaid").toLowerCase();
+      const amt = Number(b.amount || 0);
+
+      if (st === "void") {
+        voids += 1;
+        continue; // Void bills do not count toward budget actuals
+      }
+
+      incurred += amt;
+
+      if (st === "paid") {
+        paid += amt;
+        pCount += 1;
+      } else if (st === "partial") {
+        const partialPaid = Math.min(amt, Math.max(0, Number(b.paid_amount || 0)));
+        paid += partialPaid;
+        unpaid += Math.max(0, amt - partialPaid);
+        partials += 1;
+      } else {
+        unpaid += amt;
+        uCount += 1;
+      }
+    }
+
+    return {
+      totalIncurred: incurred,
+      paidAmount: paid,
+      unpaidAmount: unpaid,
+      paidCount: pCount,
+      unpaidCount: uCount,
+      partialCount: partials,
+      voidCount: voids,
+    };
+  }, [bills]);
 
   const handleExport = () => {
     exportBillsToCsv({
@@ -218,11 +281,20 @@ export function ProjectBillsLedger({
     });
   };
 
-  const handleToggleStatus = (bill: EstimateBill) => {
-    const isPaid = (bill.status || "").toLowerCase() === "paid";
-    const nextStatus = isPaid ? "unpaid" : "paid";
-    void update(bill.id, { status: nextStatus });
-    toast.success(`Marked bill as ${nextStatus.toUpperCase()}`);
+  const handleSetStatus = (bill: EstimateBill, newStatus: string) => {
+    if (newStatus === "partial") {
+      // Open edit modal directly so user can specify the paid amount
+      setSelectedBillForEdit({ ...bill, status: "partial" });
+      return;
+    }
+    const updatePayload: any = { status: newStatus };
+    if (newStatus === "paid") {
+      updatePayload.paid_amount = Number(bill.amount || 0);
+    } else if (newStatus === "unpaid" || newStatus === "void") {
+      updatePayload.paid_amount = 0;
+    }
+    void update(bill.id, updatePayload);
+    toast.success(`Bill marked as ${newStatus.toUpperCase()}`);
   };
 
   const handleDelete = async (bill: EstimateBill) => {
@@ -284,12 +356,19 @@ export function ProjectBillsLedger({
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full min-w-0">
         <div className="border border-border/70 bg-card rounded-xl p-3 shadow-2xs">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">Total Incurred</div>
+          <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+            <span>Total Incurred</span>
+            {voidCount > 0 && (
+              <span className="text-[9px] text-muted-foreground/70 lowercase font-mono">
+                ({voidCount} void excluded)
+              </span>
+            )}
+          </div>
           <div className="text-lg font-display font-bold text-foreground mt-0.5 tabular-nums">
-            {formatUSD(totalAmount, { decimals: 0 })}
+            {formatUSD(totalIncurred, { decimals: 0 })}
           </div>
           <div className="text-[11px] font-mono text-muted-foreground mt-0.5">
-            {bills.length} recorded {bills.length === 1 ? "item" : "items"}
+            {bills.length - voidCount} active {bills.length - voidCount === 1 ? "bill" : "bills"}
           </div>
         </div>
 
@@ -301,7 +380,7 @@ export function ProjectBillsLedger({
             {formatUSD(paidAmount, { decimals: 0 })}
           </div>
           <div className="text-[11px] font-mono text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">
-            {paidBills.length} completed
+            {paidCount} paid{partialCount > 0 ? ` + ${partialCount} partial` : ""}
           </div>
         </div>
 
@@ -313,7 +392,7 @@ export function ProjectBillsLedger({
             {formatUSD(unpaidAmount, { decimals: 0 })}
           </div>
           <div className="text-[11px] font-mono text-amber-700/80 dark:text-amber-400/80 mt-0.5">
-            {unpaidBills.length} outstanding
+            {unpaidCount} unpaid{partialCount > 0 ? ` + balance on partial` : ""}
           </div>
         </div>
 
@@ -352,13 +431,15 @@ export function ProjectBillsLedger({
         </div>
 
         <Select value={statusFilter} onValueChange={(val: any) => setStatusFilter(val)}>
-          <SelectTrigger className="h-8 text-xs font-mono w-[130px] bg-card shrink-0">
+          <SelectTrigger className="h-8 text-xs font-mono w-[140px] bg-card shrink-0">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Statuses</SelectItem>
-            <SelectItem value="unpaid">Unpaid Only</SelectItem>
-            <SelectItem value="paid">Paid Only</SelectItem>
+            <SelectItem value="all">All Statuses ({bills.length})</SelectItem>
+            <SelectItem value="unpaid">Unpaid Only ({unpaidCount})</SelectItem>
+            <SelectItem value="partial">Partial Only ({partialCount})</SelectItem>
+            <SelectItem value="paid">Paid Only ({paidCount})</SelectItem>
+            <SelectItem value="void">Void Only ({voidCount})</SelectItem>
           </SelectContent>
         </Select>
 
@@ -445,11 +526,16 @@ export function ProjectBillsLedger({
               ) : (
                 filteredBills.map((b) => {
                   const item = itemsMap.get(b.item_id);
-                  const isPaid = (b.status || "").toLowerCase() === "paid";
+                  const isVoid = (b.status || "").toLowerCase() === "void";
                   const hasDoc = Boolean(b.document_name || b.document_url || b.storage_path);
 
                   return (
-                    <tr key={b.id} className="hover:bg-muted/25 transition">
+                    <tr
+                      key={b.id}
+                      className={`hover:bg-muted/25 transition ${
+                        isVoid ? "opacity-60 bg-muted/10 hover:opacity-80" : ""
+                      }`}
+                    >
                       {/* Date */}
                       <td className="py-2.5 px-3 font-mono text-muted-foreground whitespace-nowrap">
                         {b.bill_date ? formatDateUS(b.bill_date, "short") : "—"}
@@ -491,21 +577,89 @@ export function ProjectBillsLedger({
                         {formatUSD(Number(b.amount || 0))}
                       </td>
 
-                      {/* Status Toggle */}
+                      {/* Status Dropdown Menu */}
                       <td className="py-2.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStatus(b)}
-                          title={`Click to mark as ${isPaid ? "Unpaid" : "Paid"}`}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold transition cursor-pointer ${
-                            isPaid
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25"
-                              : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25"
-                          }`}
-                        >
-                          {isPaid ? <CheckCircle2 className="size-2.5" /> : <Clock className="size-2.5" />}
-                          <span>{isPaid ? "PAID" : "UNPAID"}</span>
-                        </button>
+                        {(() => {
+                          const st = (b.status || "unpaid").toLowerCase();
+                          const isPaid = st === "paid";
+                          const isPartial = st === "partial";
+                          const isVoid = st === "void";
+
+                          return (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  title="Change payment status (Paid, Partial, Unpaid, Void)"
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold transition cursor-pointer border ${
+                                    isPaid
+                                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25"
+                                      : isPartial
+                                      ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30 hover:bg-sky-500/25"
+                                      : isVoid
+                                      ? "bg-muted/80 text-muted-foreground border-border/80 hover:bg-muted line-through"
+                                      : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
+                                  }`}
+                                >
+                                  {isPaid ? (
+                                    <CheckCircle2 className="size-2.5" />
+                                  ) : isPartial ? (
+                                    <PieChart className="size-2.5" />
+                                  ) : isVoid ? (
+                                    <Ban className="size-2.5" />
+                                  ) : (
+                                    <Clock className="size-2.5" />
+                                  )}
+                                  <span>
+                                    {isPaid
+                                      ? "PAID"
+                                      : isPartial
+                                      ? `PARTIAL (${formatUSD(Number(b.paid_amount || 0), { decimals: 0 })})`
+                                      : isVoid
+                                      ? "VOID"
+                                      : "UNPAID"}
+                                  </span>
+                                  <ChevronDown className="size-2 opacity-60 ml-0.5" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="center" className="min-w-[170px] text-xs font-mono">
+                                <DropdownMenuItem
+                                  onClick={() => handleSetStatus(b, "paid")}
+                                  className="gap-2 cursor-pointer"
+                                >
+                                  <CheckCircle2 className="size-3.5 text-emerald-500" />
+                                  <span>Paid in Full</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  onClick={() => handleSetStatus(b, "partial")}
+                                  className="gap-2 cursor-pointer"
+                                >
+                                  <PieChart className="size-3.5 text-sky-500" />
+                                  <span>Partial Payment…</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  onClick={() => handleSetStatus(b, "unpaid")}
+                                  className="gap-2 cursor-pointer"
+                                >
+                                  <Clock className="size-3.5 text-amber-500" />
+                                  <span>Unpaid / Outstanding</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuSeparator />
+
+                                <DropdownMenuItem
+                                  onClick={() => handleSetStatus(b, "void")}
+                                  className="gap-2 text-rose-500 focus:text-rose-500 cursor-pointer"
+                                >
+                                  <Ban className="size-3.5 text-rose-500" />
+                                  <span>Void (Exclude from Budget)</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          );
+                        })()}
                       </td>
 
                       {/* Attachment */}
@@ -528,14 +682,24 @@ export function ProjectBillsLedger({
 
                       {/* Actions */}
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(b)}
-                          title="Delete / Unlink bill"
-                          className="inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBillForEdit(b)}
+                            title="Edit bill details (amount, vendor, reference, date, cost line)"
+                            className="inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition cursor-pointer"
+                          >
+                            <Pencil className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(b)}
+                            title="Delete / Unlink bill"
+                            className="inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -554,6 +718,21 @@ export function ProjectBillsLedger({
         dealId={dealId}
         items={items}
         onUploaded={() => {
+          refetch();
+        }}
+      />
+
+      {/* Edit Bill Modal */}
+      <EstimateEditBillDialog
+        bill={selectedBillForEdit}
+        open={!!selectedBillForEdit}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setSelectedBillForEdit(null);
+        }}
+        estimateId={estimateId}
+        dealId={dealId}
+        items={items as any}
+        onUpdated={() => {
           refetch();
         }}
       />

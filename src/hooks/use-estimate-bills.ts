@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { BillsIndex } from "@/lib/estimate-costing";
 
+export type BillPaymentStatus = "paid" | "unpaid" | "partial" | "void";
+
 export type EstimateBill = {
   id: string;
   estimate_id: string;
@@ -12,8 +14,9 @@ export type EstimateBill = {
   vendor_name: string | null;
   reference: string | null;
   amount: number;
+  paid_amount?: number | null;
   bill_date: string;
-  status: string;
+  status: BillPaymentStatus | string;
   notes: string | null;
   created_at: string;
   document_name?: string | null;
@@ -380,12 +383,12 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
 
       const byId = new Map<string, EstimateBill>();
       for (const b of localBills) {
-        if (!dismissedBillIds.has(b.id) && !dismissedBillIds.has(b.document_name || "")) {
+        if (!dismissedBillIds.has(b.id)) {
           byId.set(b.id, b);
         }
       }
       for (const b of remoteBills) {
-        if (!dismissedBillIds.has(b.id) && !dismissedBillIds.has(b.document_name || "")) {
+        if (!dismissedBillIds.has(b.id)) {
           byId.set(b.id, { ...byId.get(b.id), ...b });
         }
       }
@@ -537,9 +540,25 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
   const index = useMemo<BillsIndex>(() => {
     const map: BillsIndex = {};
     for (const b of bills) {
-      const entry = (map[b.item_id] ??= { total: 0, count: 0 });
-      entry.total += Number(b.amount ?? 0);
+      const st = (b.status || "unpaid").toLowerCase();
+      const entry = (map[b.item_id] ??= { total: 0, paidTotal: 0, unpaidTotal: 0, count: 0, voidCount: 0 });
+      if (st === "void") {
+        entry.voidCount = (entry.voidCount ?? 0) + 1;
+        continue;
+      }
+      const billAmt = Number(b.amount ?? 0);
+      entry.total += billAmt;
       entry.count += 1;
+
+      if (st === "paid") {
+        entry.paidTotal = (entry.paidTotal ?? 0) + billAmt;
+      } else if (st === "partial") {
+        const paid = Math.min(billAmt, Math.max(0, Number(b.paid_amount ?? 0)));
+        entry.paidTotal = (entry.paidTotal ?? 0) + paid;
+        entry.unpaidTotal = (entry.unpaidTotal ?? 0) + Math.max(0, billAmt - paid);
+      } else {
+        entry.unpaidTotal = (entry.unpaidTotal ?? 0) + billAmt;
+      }
     }
     return map;
   }, [bills]);
@@ -578,11 +597,12 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
     async create(input: {
       itemId: string;
       amount: number;
+      paidAmount?: number | null;
       billDate: string;
       vendorId?: string | null;
       vendorName?: string | null;
       reference?: string | null;
-      status?: string;
+      status?: BillPaymentStatus | string;
       notes?: string | null;
       documentName?: string | null;
       documentUrl?: string | null;
@@ -609,6 +629,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         vendor_name: input.vendorName ?? null,
         reference: input.reference ?? null,
         amount: input.amount,
+        paid_amount: input.paidAmount ?? null,
         bill_date: input.billDate,
         status: input.status ?? "unpaid",
         notes: input.notes ?? null,
@@ -653,7 +674,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       return true;
     },
 
-    async update(id: string, patch: Partial<Omit<EstimateBill, "id" | "estimate_id" | "item_id">>) {
+    async update(id: string, patch: Partial<Omit<EstimateBill, "id" | "estimate_id">>) {
       try {
         const raw = typeof window !== "undefined" ? localStorage.getItem(`estimate-bills:${estimateId}`) : null;
         if (raw) {

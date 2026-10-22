@@ -1939,29 +1939,45 @@ function EstimateDetail() {
                                         return (
                                           <div className="flex flex-col items-center justify-center gap-1 w-full max-w-full">
                                             <div className="flex items-center justify-center gap-1 flex-wrap w-full max-w-full">
-                                              {itemBills.slice(0, 2).map((b) => (
-                                                <button
-                                                  key={b.id}
-                                                  type="button"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    void openBillDocument({ ...b, dealId: (estimate as any)?.deal_id });
-                                                  }}
-                                                  title={`Open source bill: ${b.document_name || b.reference || "Invoice"} — ${money(Number(b.amount || 0))}`}
-                                                  className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition cursor-pointer max-w-full group shadow-2xs"
-                                                >
-                                                  <FileText className="size-3 text-emerald-500 shrink-0" />
-                                                  <span className="max-w-[70px] sm:max-w-[85px] truncate text-left">
-                                                    {b.document_name || b.reference || b.vendor_name || "Invoice"}
-                                                  </span>
-                                                  {Number(b.amount || 0) > 0 && (
-                                                    <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                                                      {money(Number(b.amount))}
-                                                    </span>
-                                                  )}
-                                                  <ExternalLink className="size-2.5 opacity-60 group-hover:opacity-100 shrink-0" />
-                                                </button>
-                                              ))}
+                                              {itemBills.slice(0, 2).map((b) => {
+                                                  const st = (b.status || "unpaid").toLowerCase();
+                                                  const isPartial = st === "partial";
+                                                  const isVoid = st === "void";
+                                                  const isPaid = st === "paid";
+                                                  const pillClass = isVoid
+                                                    ? "bg-muted/70 border-border/80 text-muted-foreground/75 line-through opacity-70"
+                                                    : isPartial
+                                                    ? "bg-sky-500/15 border-sky-500/35 text-sky-600 dark:text-sky-400 hover:bg-sky-500/25"
+                                                    : isPaid
+                                                    ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25"
+                                                    : "bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25";
+
+                                                  return (
+                                                    <button
+                                                      key={b.id}
+                                                      type="button"
+                                                      onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        void openBillDocument({ ...b, dealId: (estimate as any)?.deal_id });
+                                                      }}
+                                                      title={`Open source bill: ${b.document_name || b.reference || "Invoice"} — ${money(Number(b.amount || 0))} [${st.toUpperCase()}]${isPartial ? ` (Paid: ${money(Number(b.paid_amount || 0))})` : ""}`}
+                                                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition cursor-pointer max-w-full group shadow-2xs ${pillClass}`}
+                                                    >
+                                                      <FileText className="size-3 shrink-0" />
+                                                      <span className="max-w-[70px] sm:max-w-[85px] truncate text-left">
+                                                        {b.document_name || b.reference || b.vendor_name || "Invoice"}
+                                                      </span>
+                                                      {Number(b.amount || 0) > 0 && (
+                                                        <span className="tabular-nums font-bold shrink-0">
+                                                          {isPartial
+                                                            ? `${money(Number(b.paid_amount || 0))}/${money(Number(b.amount))}`
+                                                            : money(Number(b.amount))}
+                                                        </span>
+                                                      )}
+                                                      <ExternalLink className="size-2.5 opacity-60 group-hover:opacity-100 shrink-0" />
+                                                    </button>
+                                                  );
+                                                })}
                                               {itemBills.length > 2 && (
                                                 <span className="text-[10px] font-mono text-muted-foreground shrink-0">
                                                   +{itemBills.length - 2}
@@ -2033,16 +2049,23 @@ function EstimateDetail() {
                                 {isVisible("actual_cost") && (
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap">
                                     {costing(it).actualFromBills || costing(it).actualFromCompletion ? (
-                                      <span
-                                        className="block px-1 py-0.5 text-accent-yellow whitespace-nowrap"
+                                      <div
+                                        className="inline-block text-right"
                                         title={
                                           costing(it).actualFromBills
-                                            ? "Rolled up from the bills on this line"
-                                            : "Assumed from the estimate because this line is marked complete — enter a bill or type an actual to override"
+                                            ? `Total Incurred: ${money(costing(it).actual)} | Paid: ${money(costing(it).paidTotal)} | Pending: ${money(costing(it).unpaidTotal)}`
+                                            : "Assumed from the estimate because this line is marked complete"
                                         }
                                       >
-                                        {money(costing(it).actual)}
-                                      </span>
+                                        <span className="block px-1 py-0.5 text-accent-yellow whitespace-nowrap font-bold">
+                                          {money(costing(it).actual)}
+                                        </span>
+                                        {costing(it).actualFromBills && costing(it).paidTotal > 0 && costing(it).unpaidTotal > 0 && (
+                                          <span className="block text-[9.5px] font-mono text-emerald-500/90 dark:text-emerald-400/90 leading-tight pr-1">
+                                            paid {money(costing(it).paidTotal)}
+                                          </span>
+                                        )}
+                                      </div>
                                     ) : (
                                       <Cell
                                         value={String((it as any).actual_cost ?? 0)}

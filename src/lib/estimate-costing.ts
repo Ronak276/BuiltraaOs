@@ -27,6 +27,8 @@ export type LineCosting = {
   estimated: number;
   billsTotal: number;
   billsCount: number;
+  paidTotal: number;
+  unpaidTotal: number;
   actual: number;
   actualRemaining: number;
   variance: number;
@@ -47,7 +49,16 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-export type BillsIndex = Record<string, { total: number; count: number }>;
+export type BillsIndex = Record<
+  string,
+  {
+    total: number;
+    paidTotal?: number;
+    unpaidTotal?: number;
+    count: number;
+    voidCount?: number;
+  }
+>;
 
 export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCosting {
   const estimated = num(item.quantity) * num(item.unit_cost);
@@ -74,10 +85,15 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
   const projectedRemaining = estimated - projectedCost;
   const projectedVariance = projectedRemaining;
 
+  const paidTotal = bill?.paidTotal ?? (isComplete ? estimated : typedActual);
+  const unpaidTotal = bill?.unpaidTotal ?? Math.max(0, actual - paidTotal);
+
   return {
     estimated,
     billsTotal,
     billsCount,
+    paidTotal,
+    unpaidTotal,
     actual,
     actualRemaining: estimated - actual,
     variance,
