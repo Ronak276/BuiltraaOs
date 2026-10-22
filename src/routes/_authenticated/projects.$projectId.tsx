@@ -95,7 +95,7 @@ type ScheduleTask = {
   end_date: string | null;
 };
 
-export const DEFAULT_PHASES = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"];
+export const DEFAULT_PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
 const STATUSES = ["Active", "On Hold", "Complete"] as const;
 
 // ---------- utils ----------
@@ -278,25 +278,40 @@ function ProjectDetail() {
   // Linked estimate
   // Linked deal (deal_id preferred, fallback source_deal_id)
   const { data: linkedDeal } = useQuery({
-    queryKey: ["project", projectId, "deal", dealId],
-    enabled: !!dealId,
+    queryKey: ["project", projectId, "deal", dealId, project?.name, project?.address],
+    enabled: !!project,
     queryFn: async () => {
-      const { data } = await supabase
+      // 1. By dealId (deal_id or source_deal_id)
+      if (dealId) {
+        const { data } = await supabase
+          .from("deals")
+          .select("id, address, city, state, arv_estimate, max_buildable_sf, strategy, feasibility_data")
+          .eq("id", dealId)
+          .maybeSingle();
+        if (data) return data;
+      }
+
+      // 2. By deals.project_id
+      const { data: byProj } = await supabase
         .from("deals")
-        .select("id, address, city, state, arv_estimate, max_buildable_sf, strategy, property_type, feasibility_data")
-        .eq("id", dealId!)
+        .select("id, address, city, state, arv_estimate, max_buildable_sf, strategy, feasibility_data")
+        .eq("project_id", projectId)
         .maybeSingle();
-      return data as {
-        id: string;
-        address: string | null;
-        city: string | null;
-        state: string | null;
-        arv_estimate: number | null;
-        max_buildable_sf: number | null;
-        strategy: string | null;
-        property_type: string | null;
-        feasibility_data: unknown;
-      } | null;
+      if (byProj) return byProj;
+
+      // 3. Fallback by matching address/name
+      const searchTarget = (project?.address || project?.name || "").trim().toLowerCase();
+      if (searchTarget) {
+        const { data: byAddr } = await supabase
+          .from("deals")
+          .select("id, address, city, state, arv_estimate, max_buildable_sf, strategy, feasibility_data")
+          .ilike("address", `%${searchTarget}%`)
+          .limit(1)
+          .maybeSingle();
+        if (byAddr) return byAddr;
+      }
+
+      return null;
     },
   });
 
@@ -796,18 +811,23 @@ function SectionA({
     if (error) return toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["project", project.id] });
     qc.invalidateQueries({ queryKey: ["projects"] });
-    if (deal?.id && patch.current_phase) {
+    if (patch.current_phase) {
       const phaseToLifecycle: Record<string, string> = {
         "Pre-Construction": "preconstruction",
+        "Permitting": "permitting",
         "Under Construction": "construction",
         "Horizontal": "construction",
         "Vertical": "construction",
         "Closeout": "disposition",
       };
       const nextLifecycle = phaseToLifecycle[patch.current_phase] ?? "construction";
-      await supabase.from("deals").update({ lifecycle: nextLifecycle }).eq("id", deal.id);
-      qc.invalidateQueries({ queryKey: ["deal", deal.id] });
+      if (deal?.id) {
+        await supabase.from("deals").update({ lifecycle: nextLifecycle }).eq("id", deal.id);
+      } else {
+        await supabase.from("deals").update({ lifecycle: nextLifecycle }).eq("project_id", project.id);
+      }
       qc.invalidateQueries({ queryKey: ["deals"] });
+      if (deal?.id) qc.invalidateQueries({ queryKey: ["deal", deal.id] });
     }
   };
 
@@ -916,7 +936,7 @@ function SectionA({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {[...new Set([...phases, "Under Construction"])].map((p) => (
+                  {[...new Set(["Pre-Construction", "Permitting", ...phases, "Horizontal", "Vertical", "Closeout", "Under Construction"])].map((p) => (
                     <SelectItem key={p} value={p}>{p}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1102,6 +1122,7 @@ function SectionB({
 function normalizePhase(raw: string | null): typeof DEFAULT_PHASES[number] | null {
   if (!raw) return null;
   const r = raw.toLowerCase();
+  if (r.includes("permit")) return "Permitting";
   if (r.includes("pre")) return "Pre-Construction";
   if (r.includes("horiz") || r.includes("site")) return "Horizontal";
   if (r.includes("vert") || r.includes("build")) return "Vertical";

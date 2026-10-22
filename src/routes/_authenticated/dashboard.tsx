@@ -6,7 +6,7 @@ import { DocumentUploadModal } from "@/components/document-upload-modal";
 import { openForeman } from "@/components/floating-chat";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useCallback } from "react";
 import { toast } from "sonner";
 import {
   Briefcase,
@@ -52,6 +52,8 @@ type DealRow = {
   decision: string | null;
   arv_estimate: number | null;
   converted_to_project: boolean | null;
+  project_id?: string | null;
+  lifecycle?: string | null;
   updated_at: string;
   created_at: string;
 };
@@ -172,7 +174,7 @@ function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("deals")
-        .select("id, address, city, status, decision, arv_estimate, converted_to_project, updated_at, created_at")
+        .select("id, address, city, status, decision, arv_estimate, converted_to_project, project_id, lifecycle, updated_at, created_at")
         .order("updated_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as DealRow[];
@@ -323,6 +325,18 @@ function Dashboard() {
     },
   });
 
+  // Consistent lifecycle resolver exactly matching Portfolio (deals.index.tsx)
+  const lifecycleOfDeal = useCallback((d: DealRow): string => {
+    const raw = (d.lifecycle ?? "pipeline") as string;
+    if (["preconstruction", "permitting", "construction", "disposition", "completed"].includes(raw)) {
+      return raw;
+    }
+    if (Boolean(d.converted_to_project) || Boolean(d.project_id)) {
+      return "construction";
+    }
+    return "pipeline";
+  }, []);
+
   // Projects under construction = any project with a schedule tied to it
   const constructionProjects = useMemo(() => {
     const ids = new Set(scheduledProjectIds);
@@ -331,14 +345,23 @@ function Dashboard() {
 
   // ============= KPIs =============
   const kpis = useMemo(() => {
-    const inPipeline = deals.filter((d) => !(d.status === "Decision" && d.decision != null)).length;
-    const readyForDecision = deals.filter((d) => d.status === "Decision" && d.decision == null).length;
-    const activeProjects = constructionProjects.length;
+    // Pipeline deals: lifecycle is 'pipeline' and decision is not Pass or Hold
+    const pipelineDeals = deals.filter((d) => lifecycleOfDeal(d) === "pipeline");
+    const activePipelineDeals = pipelineDeals.filter((d) => d.decision !== "Hold" && d.decision !== "Pass");
+    const inPipeline = activePipelineDeals.length;
+
+    // Ready for Decision: pipeline deals at stage 'Decision' with no decision yet
+    const readyForDecision = pipelineDeals.filter((d) => d.status === "Decision" && !d.decision).length;
+    
+    // Under Construction: exactly matches Portfolio's UNDER CONSTRUCTION count
+    const constructionDeals = deals.filter((d) => lifecycleOfDeal(d) === "construction");
+    const activeProjects = constructionDeals.length;
+
     const openEstimates = estimates.filter((e) => e.status !== "approved" && e.status !== "archived").length;
-    const pipelineValue = deals.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
+    const pipelineValue = activePipelineDeals.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
     const ordersInProgress = orders.filter((o) => o.status === "in_progress" || o.status === "processing" || o.status === "paid").length;
     return { inPipeline, readyForDecision, activeProjects, openEstimates, pipelineValue, ordersInProgress };
-  }, [deals, constructionProjects, estimates, orders]);
+  }, [deals, estimates, orders, lifecycleOfDeal]);
 
   // ============= Reporting metrics =============
   const estimateTotals = useMemo(() => {
@@ -509,22 +532,22 @@ function Dashboard() {
   // ============ Section blocks (rendered in persona order) ============
   const pipelineKpis = (
     <>
-      <KpiCard label="Deals in Pipeline" value={kpis.inPipeline} icon={Briefcase} />
-      <KpiCard label="Ready for Decision" value={kpis.readyForDecision} icon={CheckCircle2} accent />
+      <KpiCard label="Deals in Pipeline" value={kpis.inPipeline} icon={Briefcase} to="/deals" />
+      <KpiCard label="Ready for Decision" value={kpis.readyForDecision} icon={CheckCircle2} accent to="/deals" />
       {isPro && (
-        <KpiCard label="Pipeline Value" value={moneyCompact(kpis.pipelineValue)} icon={DollarSign} mono accent />
+        <KpiCard label="Pipeline Value" value={moneyCompact(kpis.pipelineValue)} icon={DollarSign} mono accent to="/deals" />
       )}
     </>
   );
   const executionKpis = (
     <>
-      <KpiCard label="Projects Under Construction" value={kpis.activeProjects} icon={Hammer} accent />
+      <KpiCard label="Projects Under Construction" value={kpis.activeProjects} icon={Hammer} accent to="/deals" />
       <KpiCard label="Open Tasks" value={allTasks.length} icon={ClipboardList} />
-      <KpiCard label="Orders In Progress" value={kpis.ordersInProgress} icon={ShoppingBag} />
+      <KpiCard label="Orders In Progress" value={kpis.ordersInProgress} icon={ShoppingBag} to="/marketplace" />
     </>
   );
   const sharedKpis = (
-    <KpiCard label="Open Estimates" value={kpis.openEstimates} icon={FileText} />
+    <KpiCard label="Open Estimates" value={kpis.openEstimates} icon={FileText} to="/estimates" />
   );
 
   const reportingSection = (
@@ -998,12 +1021,14 @@ function KpiCard({
   icon: Icon,
   accent,
   mono,
+  to,
 }: {
   label: string;
   value: string | number;
   icon: React.ComponentType<{ className?: string }>;
   accent?: boolean;
   mono?: boolean;
+  to?: string;
 }) {
   const isZero =
     (typeof value === "number" && value === 0) ||
@@ -1023,14 +1048,16 @@ function KpiCard({
 
   const valueSize = mono ? "text-lg sm:text-xl xl:text-2xl" : "text-2xl sm:text-3xl";
 
-  return (
+  const content = (
     <div
-      className={`bg-card border rounded-2xl p-3.5 sm:p-4 transition min-w-0 h-full flex flex-col justify-between shadow-sm hover:border-primary/30 ${
+      className={`bg-card border rounded-2xl p-3.5 sm:p-4 transition min-w-0 h-full flex flex-col justify-between shadow-sm hover:border-primary/40 group ${
+        to ? "cursor-pointer hover:shadow-md" : ""
+      } ${
         isZero ? "border-border/60 bg-card/60" : "border-border"
       }`}
     >
       <div className="flex items-start justify-between gap-2 mb-3">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground leading-tight break-words min-w-0">
+        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground leading-tight break-words min-w-0 group-hover:text-foreground transition-colors">
           {label}
         </span>
         <div className={`size-8 grid place-items-center rounded-lg shrink-0 ${iconTone}`}>
@@ -1051,6 +1078,16 @@ function KpiCard({
       </div>
     </div>
   );
+
+  if (to) {
+    return (
+      <Link to={to} className="block h-full">
+        {content}
+      </Link>
+    );
+  }
+
+  return content;
 }
 
 /* ============ SECTION HEADER ============ */

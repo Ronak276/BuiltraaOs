@@ -1028,7 +1028,7 @@ function CompanyTaxonomyAndTermsCard({ companyId }: { companyId: string }) {
   };
 
   const handleResetPhases = () => {
-    const standard = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"];
+    const standard = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
     setPhases(standard);
     updateConfig.mutate({
       companyId,

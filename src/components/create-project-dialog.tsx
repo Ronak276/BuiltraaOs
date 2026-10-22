@@ -31,7 +31,7 @@ export interface CreateProjectDialogProps {
   onCreated?: (projectId: string) => void;
 }
 
-const PHASES = ["Pre-Construction", "Horizontal", "Vertical", "Closeout"] as const;
+const PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"] as const;
 
 export function CreateProjectDialog({
   open,
