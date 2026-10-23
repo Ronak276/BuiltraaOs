@@ -33,7 +33,7 @@ import {
   addDays, cascadeFrom, daysBetween, fmtDate, todayISO, parseISO, toISO,
 } from "@/lib/schedule-graph";
 import {
-  DEFAULT_FILTERS, isScheduleTaskComplete, TASK_TYPE_META, TASK_TYPES,
+  DEFAULT_FILTERS, isScheduleTaskComplete, TASK_TYPE_META, TASK_TYPES, CATEGORY_COLORS,
   type ScheduleTask, type TaskLink, type ScheduleCategory, type ScheduleFilters, type TaskType,
 } from "@/lib/schedule-types";
 import { type ProjectModelContext } from "@/lib/schedule-validation";
@@ -272,6 +272,7 @@ function SchedulePage() {
     qc.invalidateQueries({ queryKey: ["schedule_tasks", scheduleId] });
     qc.invalidateQueries({ queryKey: ["schedule_task_links", scheduleId] });
     qc.invalidateQueries({ queryKey: ["schedule_task_files_map", scheduleId] });
+    qc.invalidateQueries({ queryKey: ["schedule_categories", scheduleId] });
   };
 
   /* ---------------- mutations ---------------- */
@@ -430,6 +431,200 @@ function SchedulePage() {
   }, [tasks]);
 
   const openTask = tasks.find((t) => t.id === openTaskId) ?? null;
+
+  /* ---------------- reordering (tasks & categories) ---------------- */
+
+  const moveTaskStep = async (taskId: string, direction: "up" | "down") => {
+    const group = groups.find((g) => g.items.some((t) => t.id === taskId));
+    if (!group) return;
+    const items = [...group.items];
+    const idx = items.findIndex((t) => t.id === taskId);
+    if (idx === -1) return;
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= items.length) return;
+
+    const currentTask = items[idx];
+    const targetTask = items[targetIdx];
+
+    items[idx] = targetTask;
+    items[targetIdx] = currentTask;
+
+    const updatedTaskMap = new Map<string, number>();
+    const currentOrder = currentTask.sort_order ?? idx;
+    const targetOrder = targetTask.sort_order ?? targetIdx;
+
+    if (currentOrder !== targetOrder) {
+      updatedTaskMap.set(currentTask.id, targetOrder);
+      updatedTaskMap.set(targetTask.id, currentOrder);
+    } else {
+      items.forEach((item, i) => {
+        updatedTaskMap.set(item.id, i * 10);
+      });
+    }
+
+    // Optimistic cache update
+    qc.setQueryData<ScheduleTask[]>(["schedule_tasks", scheduleId], (old) => {
+      if (!old) return old;
+      return old
+        .map((t) => {
+          if (updatedTaskMap.has(t.id)) {
+            return { ...t, sort_order: updatedTaskMap.get(t.id)! };
+          }
+          return t;
+        })
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    });
+
+    const updates: PromiseLike<unknown>[] = [];
+    for (const [id, order] of updatedTaskMap.entries()) {
+      updates.push(
+        supabase.from("schedule_tasks").update({ sort_order: order } as never).eq("id", id)
+      );
+    }
+    await Promise.all(updates);
+    invalidate();
+  };
+
+  const reorderTasks = async (sourceTaskId: string, targetTaskId: string, targetGroupKey: string) => {
+    const sourceTask = tasks.find((t) => t.id === sourceTaskId);
+    if (!sourceTask) return;
+
+    const targetGroup = groups.find((g) => g.key === targetGroupKey);
+    const targetItems = targetGroup ? [...targetGroup.items] : [];
+
+    const filteredTargetItems = targetItems.filter((t) => t.id !== sourceTaskId);
+
+    let insertIdx = filteredTargetItems.length;
+    if (targetTaskId && targetTaskId !== sourceTaskId) {
+      const foundIdx = filteredTargetItems.findIndex((t) => t.id === targetTaskId);
+      if (foundIdx !== -1) insertIdx = foundIdx;
+    }
+
+    filteredTargetItems.splice(insertIdx, 0, sourceTask);
+
+    let newCategoryId = sourceTask.category_id;
+    let newPhase = sourceTask.phase;
+
+    if (targetGroupKey.startsWith("phase:")) {
+      newCategoryId = null;
+      newPhase = targetGroupKey.slice(6);
+    } else if (categories.some((c) => c.id === targetGroupKey)) {
+      newCategoryId = targetGroupKey;
+      const cat = categories.find((c) => c.id === targetGroupKey);
+      if (cat) newPhase = cat.name;
+    }
+
+    const updates: { id: string; sort_order: number; category_id?: string | null; phase?: string }[] = [];
+    filteredTargetItems.forEach((item, i) => {
+      const isSource = item.id === sourceTaskId;
+      updates.push({
+        id: item.id,
+        sort_order: (i + 1) * 10,
+        ...(isSource ? { category_id: newCategoryId, phase: newPhase } : {}),
+      });
+    });
+
+    qc.setQueryData<ScheduleTask[]>(["schedule_tasks", scheduleId], (old) => {
+      if (!old) return old;
+      const updateMap = new Map(updates.map((u) => [u.id, u]));
+      return old
+        .map((t) => {
+          const u = updateMap.get(t.id);
+          if (u) {
+            return {
+              ...t,
+              sort_order: u.sort_order,
+              ...(u.category_id !== undefined ? { category_id: u.category_id } : {}),
+              ...(u.phase !== undefined ? { phase: u.phase } : {}),
+            };
+          }
+          return t;
+        })
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    });
+
+    await Promise.all(
+      updates.map((u) => supabase.from("schedule_tasks").update(u as never).eq("id", u.id))
+    );
+    invalidate();
+    toast.success("Task order updated");
+  };
+
+  const reorderCategories = async (sourceGroupKey: string, targetGroupKey: string) => {
+    if (sourceGroupKey === targetGroupKey) return;
+    const sourceIdx = groups.findIndex((g) => g.key === sourceGroupKey);
+    const targetIdx = groups.findIndex((g) => g.key === targetGroupKey);
+    if (sourceIdx === -1 || targetIdx === -1) return;
+
+    const newGroups = [...groups];
+    const [removed] = newGroups.splice(sourceIdx, 1);
+    newGroups.splice(targetIdx, 0, removed);
+
+    const catUpdates: PromiseLike<unknown>[] = [];
+    const taskUpdates: PromiseLike<unknown>[] = [];
+    let globalTaskIndex = 0;
+
+    for (let i = 0; i < newGroups.length; i++) {
+      const grp = newGroups[i];
+      const cat = categories.find((c) => c.id === grp.key);
+      const newPosition = (i + 1) * 10;
+
+      if (cat) {
+        catUpdates.push(
+          supabase.from("schedule_categories").update({ position: newPosition } as never).eq("id", cat.id)
+        );
+      } else if (schedule?.owner_id) {
+        const { data: createdCat } = await supabase.from("schedule_categories").insert({
+          schedule_id: scheduleId,
+          owner_id: schedule.owner_id,
+          name: grp.label,
+          position: newPosition,
+          color: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
+        } as never).select("id").single();
+
+        if (createdCat) {
+          const taskIds = grp.items.map((t) => t.id);
+          if (taskIds.length > 0) {
+            taskUpdates.push(
+              supabase.from("schedule_tasks").update({ category_id: (createdCat as { id: string }).id } as never).in("id", taskIds)
+            );
+          }
+        }
+      }
+
+      for (const item of grp.items) {
+        globalTaskIndex++;
+        taskUpdates.push(
+          supabase.from("schedule_tasks").update({ sort_order: globalTaskIndex * 10 } as never).eq("id", item.id)
+        );
+      }
+    }
+
+    qc.setQueryData<ScheduleCategory[]>(["schedule_categories", scheduleId], (old) => {
+      if (!old) return old;
+      const catMap = new Map(newGroups.map((g, i) => [g.key, (i + 1) * 10]));
+      return old
+        .map((c) => ({
+          ...c,
+          position: catMap.get(c.id) ?? c.position,
+        }))
+        .sort((a, b) => a.position - b.position);
+    });
+
+    await Promise.all([...catUpdates, ...taskUpdates]);
+    invalidate();
+    toast.success("Category order updated");
+  };
+
+  const moveCategoryStep = async (groupKey: string, direction: "up" | "down") => {
+    const currentIdx = groups.findIndex((g) => g.key === groupKey);
+    if (currentIdx === -1) return;
+    const targetIdx = direction === "up" ? currentIdx - 1 : currentIdx + 1;
+    if (targetIdx < 0 || targetIdx >= groups.length) return;
+
+    const targetGroupKey = groups[targetIdx].key;
+    await reorderCategories(groupKey, targetGroupKey);
+  };
 
   const activeFilterCount =
     (filters.status !== "all" ? 1 : 0) +
@@ -827,6 +1022,10 @@ function SchedulePage() {
                 onAddTask={(groupKey) =>
                   addTask(groupKey.startsWith("phase:") ? null : groupKey)
                 }
+                onMoveTaskStep={moveTaskStep}
+                onReorderTasks={reorderTasks}
+                onMoveCategoryStep={moveCategoryStep}
+                onReorderCategories={reorderCategories}
               />
             ) : view === "gantt" ? (
               <GanttView

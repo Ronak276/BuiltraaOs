@@ -784,6 +784,28 @@ export function BuildSheet({
                               </Button>
                             </div>
 
+                            {code === "FIN" && (
+                              <div className="p-3.5 rounded-xl border border-primary/20 bg-primary/5 flex items-center justify-between flex-wrap gap-2 text-xs">
+                                <div className="flex items-center gap-2">
+                                  <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30 text-[10px] font-mono">
+                                    FINANCE DRAWS
+                                  </Badge>
+                                  <span className="text-muted-foreground">
+                                    Looking for incoming lender draws and loan funding setup?
+                                  </span>
+                                </div>
+                                {(project as any)?.deal_id && (
+                                  <Link
+                                    to="/finance"
+                                    search={{ project: (project as any).deal_id, view: "funding" }}
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline font-mono"
+                                  >
+                                    Open Finance Draws Setup →
+                                  </Link>
+                                )}
+                              </div>
+                            )}
+
                             {itemsInCat.length === 0 ? (
                               <div className="py-6 text-center text-xs text-muted-foreground border border-dashed border-border/80 rounded-xl">
                                 No costs posted in {catDef.name} yet. Upload an invoice or add a manual expense.

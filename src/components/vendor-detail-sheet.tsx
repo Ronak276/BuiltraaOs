@@ -467,7 +467,7 @@ export function VendorDetailSheet({
     if (doc.storage_path) {
       try {
         const { data, error } = await supabase.storage
-          .from("deal-files")
+          .from("vendor-compliance")
           .createSignedUrl(doc.storage_path, 3600);
         if (!error && data?.signedUrl) {
           window.open(data.signedUrl, "_blank", "noopener,noreferrer");

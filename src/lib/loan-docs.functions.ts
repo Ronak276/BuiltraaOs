@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import * as XLSX from "xlsx";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { MODEL } from "@/lib/ai-model";
 import { reportAiError } from "@/lib/ai-error";
@@ -167,7 +168,34 @@ async function callClaude(b64: string, system: string, tool: unknown, toolName: 
   if (!res.ok) throw new Error(reportAiError("anthropic", res.status, await res.text(), "Loan documents"));
   const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };
   const toolUse = json.content.find((c) => c.type === "tool_use" && c.name === toolName);
-  if (!toolUse?.input) throw new Error("Foreman could not read that document — try a clearer PDF.");
+  if (!toolUse?.input) throw new Error("Foreman could not read that document — try a clearer PDF or spreadsheet.");
+  return toolUse.input;
+}
+
+async function callClaudeWithText(system: string, tool: unknown, toolName: string, ask: string) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
+  const res = await fetch(ANTHROPIC_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 8192,
+      system,
+      tools: [tool],
+      tool_choice: { type: "tool", name: toolName },
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: ask }],
+        },
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(reportAiError("anthropic", res.status, await res.text(), "Loan documents"));
+  const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };
+  const toolUse = json.content.find((c) => c.type === "tool_use" && c.name === toolName);
+  if (!toolUse?.input) throw new Error("Foreman could not read that spreadsheet — check the format.");
   return toolUse.input;
 }
 
@@ -176,14 +204,46 @@ export const extractLoanTerms = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
-    const b64 = await readPdf(context.supabase as never, data.storagePath);
-    const extracted = (await callClaude(
-      b64,
-      LOAN_SYSTEM,
-      LOAN_TOOL,
-      LOAN_TOOL.name,
-      "Read this lender document and pull the loan terms for the project funding setup.",
-    )) as LoanTermsExtraction;
+    const isExcel =
+      data.fileName.toLowerCase().endsWith(".xlsx") ||
+      data.fileName.toLowerCase().endsWith(".xls") ||
+      data.fileName.toLowerCase().endsWith(".csv");
+
+    let extracted: LoanTermsExtraction;
+
+    if (isExcel) {
+      const { data: file, error } = await (context.supabase as any).storage
+        .from("deal-files")
+        .download(data.storagePath);
+      if (error || !file) throw new Error(error?.message || "Could not download that spreadsheet");
+      const buf = Buffer.from(await file.arrayBuffer());
+      const wb = XLSX.read(buf, { type: "buffer" });
+      let spreadsheetCsv = "";
+      for (const name of wb.SheetNames) {
+        const ws = wb.Sheets[name];
+        if (!ws) continue;
+        const csv = XLSX.utils.sheet_to_csv(ws);
+        if (csv.trim()) {
+          spreadsheetCsv += `\n--- Sheet: ${name} ---\n${csv}\n`;
+        }
+      }
+      extracted = (await callClaudeWithText(
+        LOAN_SYSTEM,
+        LOAN_TOOL,
+        LOAN_TOOL.name,
+        `Read this lender spreadsheet (${data.fileName}) and pull the loan terms for the project funding setup:\n\n${spreadsheetCsv}`,
+      )) as LoanTermsExtraction;
+    } else {
+      const b64 = await readPdf(context.supabase as never, data.storagePath);
+      extracted = (await callClaude(
+        b64,
+        LOAN_SYSTEM,
+        LOAN_TOOL,
+        LOAN_TOOL.name,
+        "Read this lender document and pull the loan terms for the project funding setup.",
+      )) as LoanTermsExtraction;
+    }
+
     return { extracted, fileName: data.fileName };
   });
 
@@ -192,14 +252,46 @@ export const extractLenderBudget = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
-    const b64 = await readPdf(context.supabase as never, data.storagePath);
-    const extracted = (await callClaude(
-      b64,
-      BUDGET_SYSTEM,
-      BUDGET_TOOL,
-      BUDGET_TOOL.name,
-      "Transcribe this lender-approved budget line by line.",
-    )) as LenderBudgetExtraction;
+    const isExcel =
+      data.fileName.toLowerCase().endsWith(".xlsx") ||
+      data.fileName.toLowerCase().endsWith(".xls") ||
+      data.fileName.toLowerCase().endsWith(".csv");
+
+    let extracted: LenderBudgetExtraction;
+
+    if (isExcel) {
+      const { data: file, error } = await (context.supabase as any).storage
+        .from("deal-files")
+        .download(data.storagePath);
+      if (error || !file) throw new Error(error?.message || "Could not download that spreadsheet");
+      const buf = Buffer.from(await file.arrayBuffer());
+      const wb = XLSX.read(buf, { type: "buffer" });
+      let spreadsheetCsv = "";
+      for (const name of wb.SheetNames) {
+        const ws = wb.Sheets[name];
+        if (!ws) continue;
+        const csv = XLSX.utils.sheet_to_csv(ws);
+        if (csv.trim()) {
+          spreadsheetCsv += `\n--- Sheet: ${name} ---\n${csv}\n`;
+        }
+      }
+      extracted = (await callClaudeWithText(
+        BUDGET_SYSTEM,
+        BUDGET_TOOL,
+        BUDGET_TOOL.name,
+        `Transcribe this lender-approved budget line by line from this spreadsheet data (${data.fileName}):\n\n${spreadsheetCsv}`,
+      )) as LenderBudgetExtraction;
+    } else {
+      const b64 = await readPdf(context.supabase as never, data.storagePath);
+      extracted = (await callClaude(
+        b64,
+        BUDGET_SYSTEM,
+        BUDGET_TOOL,
+        BUDGET_TOOL.name,
+        "Transcribe this lender-approved budget line by line.",
+      )) as LenderBudgetExtraction;
+    }
+
     const lines = (extracted.lines ?? []).filter((l) => l && l.label).map((l) => ({ label: String(l.label), amount: Number(l.amount) || 0 }));
     const total = extracted.budget_total ?? lines.reduce((s, l) => s + l.amount, 0);
     return { extracted: { ...extracted, lines, budget_total: total }, fileName: data.fileName };

@@ -124,7 +124,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
           const path = `vendors/${safeVendorId}/${docType}-${crypto.randomUUID()}-${safeName}`;
 
           const { error: upErr } = await (supabaseAdmin as any).storage
-            .from("deal-files")
+            .from("vendor-compliance")
             .upload(path, buffer, {
               contentType: file.type || "application/pdf",
               upsert: false,
@@ -136,7 +136,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
           }
 
           const { data: pub } = (supabaseAdmin as any).storage
-            .from("deal-files")
+            .from("vendor-compliance")
             .getPublicUrl(path);
 
           const fileUrl = pub?.publicUrl || "";
@@ -167,7 +167,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
             if (docType === "license") Object.assign(updates, { license_url: fileUrl, license_name: file.name, license_expiration_date: review.expirationDate, license_number: review.licenseNumber || inviteRecord.license_number, license_is_vendor_supplied: true });
             const saved = await updateVendorProfile(token, updates as any);
             if (!saved.success) {
-              await (supabaseAdmin as any).storage.from("deal-files").remove([path]);
+              await (supabaseAdmin as any).storage.from("vendor-compliance").remove([path]);
               return Response.json({ error: "The reviewed document could not be recorded. Please try again." }, { status: 500 });
             }
           } else if (!inviteRecord && review) {

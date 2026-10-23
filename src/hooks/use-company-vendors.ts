@@ -78,9 +78,17 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
   return useQuery({
     queryKey: [...VENDORS_QUERY_KEY, { activeOnly }],
     queryFn: async () => {
-      // 0. Primary: Fetch via /api/vendor-save (server admin, full RLS bypass & hydration)
+      const { data: { user } } = await supabase.auth.getUser();
+      const companyId = await resolveCompanyId();
+
+      // 0. Primary: Fetch via /api/vendor-save with user & company isolation
       try {
-        const res = await fetch(`/api/vendor-save?activeOnly=${activeOnly}`);
+        const queryParams = new URLSearchParams();
+        if (activeOnly) queryParams.set("activeOnly", "true");
+        if (companyId) queryParams.set("companyId", companyId);
+        if (user?.id) queryParams.set("userId", user.id);
+
+        const res = await fetch(`/api/vendor-save?${queryParams.toString()}`);
         if (res.ok) {
           const json = await res.json();
           if (json.vendors && Array.isArray(json.vendors)) {
@@ -209,10 +217,18 @@ export function useVendorActions() {
 
   const create = async (patch: Partial<CompanyVendor> & { name: string }) => {
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+      const companyId = patch.company_id || (await resolveCompanyId());
+      const fullPatch = {
+        ...patch,
+        company_id: companyId,
+        owner_id: patch.owner_id || user?.id || null,
+      };
+
       const res = await fetch("/api/vendor-save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "create", patch }),
+        body: JSON.stringify({ action: "create", patch: fullPatch }),
       });
       if (res.ok) {
         const json = await res.json();

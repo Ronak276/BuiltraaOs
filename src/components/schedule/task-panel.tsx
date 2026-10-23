@@ -117,11 +117,12 @@ export function TaskPanel({
   const [overrideInputRule, setOverrideInputRule] = useState<ValidationRuleId | null>(null);
   const [overrideReason, setOverrideReason] = useState<string>("");
 
+  const [pendingAssigneeKind, setPendingAssigneeKind] = useState<string | null>(null);
+
+  // Reset local kind when task changes
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user?.email) setCurrentUserEmail(data.user.email);
-    });
-  }, []);
+    setPendingAssigneeKind(null);
+  }, [t?.id]);
 
   const overrides = useMemo(() => {
     if (!t?.id) return [];
@@ -562,19 +563,20 @@ export function TaskPanel({
 
           {/* ---------------- Assignee ---------------- */}
           {(() => {
-            const kind = t.assignee_kind || (t.vendor_id ? "vendor" : (t.assignee ? "member" : "unassigned"));
+            const kind = pendingAssigneeKind ?? (t.assignee_kind || (t.vendor_id ? "vendor" : (t.assignee ? "member" : "unassigned")));
             return (
               <Group title="Assigned to">
                 <Select
                   value={kind}
-                  onValueChange={(v) =>
+                  onValueChange={(v) => {
+                    setPendingAssigneeKind(v);
                     onPatch(t.id, {
                       assignee_kind: v,
                       ...(v === "vendor" ? { assignee: null } : { vendor_id: null }),
-                    })
-                  }
+                    });
+                  }}
                 >
-                  <SelectTrigger className="h-9 text-xs w-[200px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-9 text-xs w-[220px]"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="unassigned">Unassigned</SelectItem>
                     <SelectItem value="member">Company team member</SelectItem>
@@ -583,11 +585,15 @@ export function TaskPanel({
                 </Select>
 
                 {kind === "vendor" ? (
-                  <div className="space-y-2">
-                    <VendorPicker
-                      value={t.vendor_id ?? null}
-                      onChange={(id) => onPatch(t.id, { vendor_id: id, assignee_kind: "vendor" })}
-                    />
+                  <div className="space-y-2 pt-1">
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-muted-foreground">Select Vendor / Subcontractor</div>
+                      <VendorPicker
+                        value={t.vendor_id ?? null}
+                        placeholder="Search & choose vendor…"
+                        onChange={(id) => onPatch(t.id, { vendor_id: id, assignee_kind: "vendor" })}
+                      />
+                    </div>
                     <div className="space-y-1 pt-1">
                       <div className="text-[11px] font-medium text-muted-foreground">Contract / Task Amount ($)</div>
                       <Input
@@ -603,13 +609,16 @@ export function TaskPanel({
                     </div>
                   </div>
                 ) : kind === "member" ? (
-                  <Select value={t.assignee ?? ""} onValueChange={(v) => onPatch(t.id, { assignee: v, assignee_kind: "member" })}>
-                    <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Pick a team member" /></SelectTrigger>
-                    <SelectContent>
-                      {team.length === 0 && <SelectItem value="__none" disabled>No team members yet</SelectItem>}
-                      {team.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <div className="space-y-1 pt-1">
+                    <div className="text-[11px] font-medium text-muted-foreground">Select Team Member</div>
+                    <Select value={t.assignee ?? ""} onValueChange={(v) => onPatch(t.id, { assignee: v, assignee_kind: "member" })}>
+                      <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Pick a team member" /></SelectTrigger>
+                      <SelectContent>
+                        {team.length === 0 && <SelectItem value="__none" disabled>No team members yet</SelectItem>}
+                        {team.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 ) : null}
 
                 {kind === "vendor" && t.vendor_id && (

@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { Plus, Trash2, FolderPlus, Layers } from "lucide-react";
+import { Plus, Trash2, FolderPlus, Layers, ChevronUp, ChevronDown } from "lucide-react";
 import { CATEGORY_COLORS, CATEGORY_COLOR_CLASS, type ScheduleCategory } from "@/lib/schedule-types";
 
 /**
@@ -28,6 +28,32 @@ export function CategoryRail({
   const [name, setName] = useState("");
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["schedule_categories", scheduleId] });
+
+  const moveStep = async (idx: number, direction: "up" | "down") => {
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= categories.length) return;
+    const catA = categories[idx];
+    const catB = categories[targetIdx];
+    const posA = catA.position ?? idx;
+    const posB = catB.position ?? targetIdx;
+
+    if (posA !== posB) {
+      await Promise.all([
+        supabase.from("schedule_categories").update({ position: posB } as never).eq("id", catA.id),
+        supabase.from("schedule_categories").update({ position: posA } as never).eq("id", catB.id),
+      ]);
+    } else {
+      const reordered = [...categories];
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(targetIdx, 0, moved);
+      await Promise.all(
+        reordered.map((c, i) =>
+          supabase.from("schedule_categories").update({ position: i * 10 } as never).eq("id", c.id)
+        )
+      );
+    }
+    refresh();
+  };
 
   const create = async () => {
     const n = name.trim();
@@ -75,7 +101,7 @@ export function CategoryRail({
             <span className="font-mono tabular-nums text-muted-foreground">{total}</span>
           </button>
 
-          {categories.map((c) => (
+          {categories.map((c, idx) => (
             <div
               key={c.id}
               className={cn(
@@ -88,6 +114,26 @@ export function CategoryRail({
                 {c.name}
               </button>
               <span className="font-mono tabular-nums text-muted-foreground">{counts[c.id] ?? 0}</span>
+              <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => moveStep(idx, "up")}
+                  className="text-muted-foreground hover:text-foreground disabled:opacity-20 p-0.5"
+                  title="Move category up"
+                >
+                  <ChevronUp className="size-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === categories.length - 1}
+                  onClick={() => moveStep(idx, "down")}
+                  className="text-muted-foreground hover:text-foreground disabled:opacity-20 p-0.5"
+                  title="Move category down"
+                >
+                  <ChevronDown className="size-3" />
+                </button>
+              </div>
               <button
                 onClick={() => onAddTask(c.id)}
                 className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-accent-yellow"

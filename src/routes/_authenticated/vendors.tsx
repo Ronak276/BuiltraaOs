@@ -1350,7 +1350,7 @@ function VendorsPanel() {
                           : "Add the subs and suppliers you work with — they'll show up when you assign work on an estimate or schedule."}
                     </p>
                     {activeTabFilter === "all" && (
-                      <Button onClick={addVendor} className="mt-4 gap-1.5">
+                      <Button onClick={() => setIsCreateDialogOpen(true)} className="mt-4 gap-1.5 cursor-pointer">
                         <Plus className="size-4" /> Add your first vendor
                       </Button>
                     )}

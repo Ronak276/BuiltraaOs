@@ -21,6 +21,7 @@ import {
   Camera,
   Upload,
   Trash2,
+  Loader2,
   AlertTriangle,
   CheckCircle2,
   ExternalLink,
@@ -33,7 +34,9 @@ import {
   Building2,
   FolderKanban,
   Receipt,
+  DollarSign,
 } from "lucide-react";
+import { ProjectDrawsCard } from "@/components/projects/ProjectDrawsCard";
 import { ProjectBillsLedger, ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
 import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
@@ -93,6 +96,7 @@ type ScheduleTask = {
   status: string | null;
   start_date: string | null;
   end_date: string | null;
+  amount?: number | null;
 };
 
 export const DEFAULT_PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
@@ -267,7 +271,7 @@ function ProjectDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("schedule_tasks")
-        .select("id, schedule_id, name, phase, task_type, status, start_date, end_date")
+        .select("id, schedule_id, name, phase, task_type, status, start_date, end_date, amount")
         .eq("schedule_id", schedule!.id)
         .order("start_date", { ascending: true });
       if (error) throw error;
@@ -323,7 +327,7 @@ function ProjectDetail() {
       if (project?.estimate_id) {
         const { data } = await supabase
           .from("estimates")
-          .select("id, name, params, tax_pct, margin_pct")
+          .select("id, name, params, tax_pct, margin_pct, draw_schedule")
           .eq("id", project.estimate_id)
           .maybeSingle();
         if (data) return data;
@@ -331,7 +335,7 @@ function ProjectDetail() {
       if (dealId) {
         const { data } = await supabase
           .from("estimates")
-          .select("id, name, params, tax_pct, margin_pct")
+          .select("id, name, params, tax_pct, margin_pct, draw_schedule")
           .eq("deal_id", dealId)
           .order("created_at", { ascending: false })
           .limit(1)
@@ -666,6 +670,14 @@ function ProjectDetail() {
           estimateItems={estimateItems}
           dealId={dealId}
         />
+        <ProjectDrawsCard
+          projectId={projectId}
+          dealId={dealId ?? (project as any).deal_id ?? null}
+          estimateId={project.estimate_id ?? linkedEstimate?.id ?? null}
+          scheduleId={schedule?.id ?? null}
+          estimate={linkedEstimate}
+          tasks={scheduleTasks}
+        />
         <BuildSheet
           project={project}
           projectId={projectId}
@@ -722,6 +734,8 @@ function SectionA({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const estParams = (estimate?.params as Record<string, unknown>) ?? {};
   const fd = ((deal?.feasibility_data ?? {}) as Record<string, unknown>) || {};
@@ -848,14 +862,64 @@ function SectionA({
     }
   };
 
+  const deletePhoto = async () => {
+    if (!project.photo_url) return;
+    setDeleting(true);
+    try {
+      const match = project.photo_url.match(/deal-files\/([^?]+)/);
+      if (match && match[1]) {
+        try {
+          await supabase.storage.from("deal-files").remove([decodeURIComponent(match[1])]);
+        } catch {
+          // Ignore storage cleanup failure if already expired/deleted
+        }
+      }
+      await update({ photo_url: null });
+      toast.success("Photo deleted");
+      setDeleteConfirmOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to delete photo");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <section className="bg-card border border-border rounded-2xl shadow-xs">
       <div className="p-6 flex flex-col lg:flex-row gap-6">
         {/* Photo */}
         <div className="shrink-0">
-          <div className="relative size-32 bg-muted/40 border border-border flex items-center justify-center overflow-hidden">
+          <div className="relative size-32 bg-muted/40 border border-border flex items-center justify-center overflow-hidden rounded-xl group shadow-xs">
             {project.photo_url ? (
-              <img src={project.photo_url} alt={project.name} className="size-full object-cover" />
+              <>
+                <img
+                  src={project.photo_url}
+                  alt={project.name}
+                  className="size-full object-cover transition-transform duration-200 group-hover:scale-105"
+                />
+                <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={uploading || deleting}
+                    className="size-8 rounded-full bg-background/90 text-foreground hover:bg-background flex items-center justify-center shadow-md transition hover:scale-110"
+                    title="Change photo"
+                    aria-label="Change photo"
+                  >
+                    <Upload className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmOpen(true)}
+                    disabled={uploading || deleting}
+                    className="size-8 rounded-full bg-destructive text-destructive-foreground hover:bg-destructive/90 flex items-center justify-center shadow-md transition hover:scale-110"
+                    title="Delete photo"
+                    aria-label="Delete photo"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+              </>
             ) : (
               <Camera className="size-8 text-muted-foreground" />
             )}
@@ -871,16 +935,45 @@ function SectionA({
               e.target.value = "";
             }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-2 w-full text-[10px] font-mono uppercase"
-            disabled={uploading}
-            onClick={() => fileRef.current?.click()}
-          >
-            <Upload className="size-3 mr-1" /> {uploading ? "Uploading…" : "Upload photo"}
-          </Button>
+          {project.photo_url ? (
+            <div className="mt-2 flex items-center gap-1.5 w-32">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="flex-1 text-[10px] font-mono uppercase px-1.5 h-8 truncate"
+                disabled={uploading || deleting}
+                onClick={() => fileRef.current?.click()}
+                title="Change photo"
+              >
+                <Upload className="size-3 mr-1 shrink-0" />
+                <span className="truncate">{uploading ? "…" : "Change"}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-[10px] font-mono uppercase px-2 h-8 text-destructive hover:text-destructive hover:bg-destructive/10 border-border shrink-0"
+                disabled={uploading || deleting}
+                onClick={() => setDeleteConfirmOpen(true)}
+                title="Delete photo"
+                aria-label="Delete photo"
+              >
+                {deleting ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />}
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2 w-full text-[10px] font-mono uppercase h-8"
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload className="size-3 mr-1" /> {uploading ? "Uploading…" : "Upload photo"}
+            </Button>
+          )}
         </div>
 
         {/* Header content */}
@@ -989,6 +1082,42 @@ function SectionA({
           </div>
         </div>
       </div>
+
+      {/* Delete Photo Confirmation Modal */}
+      <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <AlertDialogContent className="max-w-md rounded-2xl border-border bg-card">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-display font-bold text-lg text-foreground flex items-center gap-2">
+              <AlertTriangle className="size-5 text-destructive shrink-0" />
+              Delete Project Photo
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-muted-foreground pt-1 leading-relaxed">
+              Are you sure you want to remove the cover photo for this project? This will remove the photo display and you can upload a new one at any time.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 pt-2">
+            <AlertDialogCancel disabled={deleting} className="text-xs">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void deletePhoto();
+              }}
+              disabled={deleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 text-xs font-semibold gap-1.5"
+            >
+              {deleting ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" /> Deleting…
+                </>
+              ) : (
+                "Delete Photo"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
@@ -1166,13 +1295,29 @@ function SectionC({
       : asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
 
   const variance = effectiveBuildCost != null ? effectiveBuildCost - actuals : null;
+  const estDraws = Array.isArray((estimate as any)?.draw_schedule?.draws)
+    ? (estimate as any).draw_schedule.draws
+    : [];
+  const scheduledDrawsTotal = estDraws.reduce((sum: number, d: any) => sum + (Number(d.amount) || 0), 0);
 
   return (
     <section className="bg-card border border-border p-6 rounded-2xl space-y-4">
       <SectionHeader
         title="Budget & Finance"
         right={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {dealId && (
+              <Link to="/finance" search={{ project: dealId, view: "funding" }}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-xs font-mono font-semibold h-7 px-2.5 gap-1.5 border-primary/40 text-primary hover:bg-primary/10 shadow-2xs"
+                  title="Open Finance funding and lender draw setup"
+                >
+                  <DollarSign className="size-3.5" /> Finance Draws Setup →
+                </Button>
+              </Link>
+            )}
             {effectiveEstimateId && (
               <Button
                 size="sm"
@@ -1196,9 +1341,19 @@ function SectionC({
           </div>
         }
       />
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-6">
         <Stat label="Contract Value (ARV)" value={<span className="font-mono text-emerald-400 font-bold">{money(contractVal)}</span>} />
         <Stat label="Construction Budget" value={<span className="font-mono text-foreground font-bold">{money(effectiveBuildCost)}</span>} />
+        <Stat
+          label="Scheduled Draws"
+          value={
+            scheduledDrawsTotal > 0 ? (
+              <span className="font-mono text-emerald-400 font-bold">{money(scheduledDrawsTotal)}</span>
+            ) : (
+              <span className="font-mono text-muted-foreground">—</span>
+            )
+          }
+        />
         <Stat label="Actual Bills Incurred" value={<span className="font-mono text-sky-400 font-bold">{money(actuals)}</span>} />
         <Stat
           label="Projected Margin"

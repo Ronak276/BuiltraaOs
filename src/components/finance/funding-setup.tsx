@@ -22,11 +22,13 @@ function DocButton({
   label,
   busy,
   disabled,
+  accept = "application/pdf,.pdf",
   onFile,
 }: {
   label: string;
   busy: boolean;
   disabled: boolean;
+  accept?: string;
   onFile: (file: File) => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -35,7 +37,7 @@ function DocButton({
       <input
         ref={ref}
         type="file"
-        accept="application/pdf"
+        accept={accept}
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -76,18 +78,35 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
    * saves the funding setup, so every extracted figure stays editable.
    */
   const readDoc = async (file: File, kind: "loan" | "budget", index: number) => {
-    if (!file.type.includes("pdf") && !file.name.toLowerCase().endsWith(".pdf")) {
-      toast.error("Upload the document as a PDF");
+    const isPdf = file.type.includes("pdf") || file.name.toLowerCase().endsWith(".pdf");
+    const isExcel =
+      file.name.toLowerCase().endsWith(".xlsx") ||
+      file.name.toLowerCase().endsWith(".xls") ||
+      file.name.toLowerCase().endsWith(".csv") ||
+      file.type.includes("spreadsheet") ||
+      file.type.includes("excel") ||
+      file.type.includes("csv");
+
+    if (!isPdf && !isExcel) {
+      toast.error("Upload the document as a PDF or Excel spreadsheet (.xlsx, .xls, .csv)");
       return;
     }
     setReading(`${kind}-${index}`);
     try {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) throw new Error("Not signed in");
-      const path = `${u.user.id}/${f.deal.id}/funding/${Date.now()}-${file.name}`;
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const path = `${u.user.id}/${f.deal.id}/funding/${Date.now()}-${safeName}`;
+
+      let contentType = file.type || "application/octet-stream";
+      if (isPdf) contentType = "application/pdf";
+      else if (file.name.toLowerCase().endsWith(".xlsx")) contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      else if (file.name.toLowerCase().endsWith(".xls")) contentType = "application/vnd.ms-excel";
+      else if (file.name.toLowerCase().endsWith(".csv")) contentType = "text/csv";
+
       const { error: upErr } = await supabase.storage
         .from("deal-files")
-        .upload(path, file, { contentType: "application/pdf" });
+        .upload(path, file, { contentType, upsert: true });
       if (upErr) throw upErr;
       toast.message("Uploaded — Foreman is reading it…");
 
@@ -197,7 +216,12 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
         },
       });
 
-      await qc.invalidateQueries({ queryKey: ["finance-deal", f.deal.id] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["finance-deal", f.deal.id] }),
+        qc.invalidateQueries({ queryKey: ["project"] }),
+        qc.invalidateQueries({ queryKey: ["estimates"] }),
+        qc.invalidateQueries({ queryKey: ["schedule_tasks"] }),
+      ]);
       toast.success("Funding saved");
       onDone();
     } catch (e) {
@@ -276,17 +300,19 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
               <div className="sm:col-span-3 space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
                 <p className="text-xs text-muted-foreground">
                   Upload the mortgage or promissory note and Foreman fills the terms above. Upload the lender-approved
-                  budget and draw requests are matched against those approved lines.
+                  budget (PDF or Excel spreadsheet) and draw requests are matched against those approved lines.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <DocButton
                     label="Mortgage / promissory note"
+                    accept=".pdf,application/pdf,.xlsx,.xls,.csv"
                     busy={reading === `loan-${i}`}
                     disabled={!!reading}
                     onFile={(file) => readDoc(file, "loan", i)}
                   />
                   <DocButton
-                    label="Lender-approved budget"
+                    label="Lender-approved budget (PDF / Excel)"
+                    accept=".pdf,.xlsx,.xls,.csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                     busy={reading === `budget-${i}`}
                     disabled={!!reading}
                     onFile={(file) => readDoc(file, "budget", i)}

@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { addDays, daysBetween, fmtDate, parseISO, todayISO, toISO } from "@/lib/schedule-graph";
 import { isScheduleTaskComplete, TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule-types";
-import { ChevronDown, ChevronRight, Flag, Plus, Truck, AlertTriangle, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, GripVertical, Flag, Plus, Truck, AlertTriangle, ShieldCheck } from "lucide-react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import {
   validateScheduleTask,
@@ -123,6 +123,10 @@ export function ListView({
   onOpen,
   onToggleDone,
   onAddTask,
+  onMoveTaskStep,
+  onReorderTasks,
+  onMoveCategoryStep,
+  onReorderCategories,
 }: {
   groups: Grouped[];
   tasks?: ScheduleTask[];
@@ -134,39 +138,218 @@ export function ListView({
   onOpen: (t: ScheduleTask) => void;
   onToggleDone: (t: ScheduleTask, done: boolean) => void;
   onAddTask: (groupKey: string) => void;
+  onMoveTaskStep?: (taskId: string, direction: "up" | "down") => void;
+  onReorderTasks?: (sourceTaskId: string, targetTaskId: string, targetGroupKey: string) => void;
+  onMoveCategoryStep?: (groupKey: string, direction: "up" | "down") => void;
+  onReorderCategories?: (sourceGroupKey: string, targetGroupKey: string) => void;
 }) {
   const { data: vendors = [] } = useCompanyVendors();
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
+  const [dragOverGroupKey, setDragOverGroupKey] = useState<string | null>(null);
+
+  const [draggingGroupKey, setDraggingGroupKey] = useState<string | null>(null);
+  const [dragOverCategoryHeaderKey, setDragOverCategoryHeaderKey] = useState<string | null>(null);
+
   return (
     <div className="space-y-3">
-      {groups.map((g) => {
+      {groups.map((g, groupIdx) => {
         const open = !collapsed[g.key];
         const start = g.items.reduce((a, b) => (a < b.start_date ? a : b.start_date), g.items[0]?.start_date ?? "");
         const end = g.items.reduce((a, b) => (a > b.end_date ? a : b.end_date), g.items[0]?.end_date ?? "");
+        const isCatOver = dragOverCategoryHeaderKey === g.key && draggingGroupKey && draggingGroupKey !== g.key;
+
         return (
-          <div key={g.key} className="border border-border bg-card rounded-lg overflow-hidden">
-            <div className="w-full px-4 py-3 flex items-center justify-between hover:bg-muted/20">
-              <button onClick={() => toggleGroup(g.key)} className="flex items-center gap-2 min-w-0">
-                {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                <span className="font-display font-bold text-sm uppercase tracking-widest truncate">{g.label}</span>
-                <span className="text-[10px] font-mono uppercase text-muted-foreground ml-2 hidden sm:inline">
-                  {g.items.length} tasks{start ? ` · ${fmtDate(start)} – ${fmtDate(end)}` : ""}
-                </span>
-              </button>
+          <div
+            key={g.key}
+            onDragOver={(e) => {
+              if (draggingGroupKey && draggingGroupKey !== g.key) {
+                e.preventDefault();
+                setDragOverCategoryHeaderKey(g.key);
+              }
+            }}
+            onDragLeave={() => {
+              if (dragOverCategoryHeaderKey === g.key) setDragOverCategoryHeaderKey(null);
+            }}
+            onDrop={(e) => {
+              if (draggingGroupKey && draggingGroupKey !== g.key) {
+                e.preventDefault();
+                onReorderCategories?.(draggingGroupKey, g.key);
+                setDraggingGroupKey(null);
+                setDragOverCategoryHeaderKey(null);
+              }
+            }}
+            className={cn(
+              "border border-border bg-card rounded-lg overflow-hidden transition-all",
+              isCatOver && "border-primary ring-2 ring-primary/20",
+              draggingGroupKey === g.key && "opacity-50",
+            )}
+          >
+            {/* Category Header */}
+            <div className="w-full px-3 py-2.5 flex items-center justify-between hover:bg-muted/20 group select-none">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                {/* Category Drag Handle */}
+                <div
+                  draggable
+                  onDragStart={(e) => {
+                    e.stopPropagation();
+                    setDraggingGroupKey(g.key);
+                    e.dataTransfer.setData("text/category-key", g.key);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingGroupKey(null);
+                    setDragOverCategoryHeaderKey(null);
+                  }}
+                  className="cursor-grab active:cursor-grabbing p-1 -ml-1 text-slate-800 dark:text-slate-200 hover:text-black dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-700/60 rounded transition-all"
+                  title="Drag category up/down"
+                >
+                  <GripVertical className="size-4 stroke-[2.2]" />
+                </div>
+
+                {/* Category Quick Move Buttons */}
+                <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    disabled={groupIdx === 0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveCategoryStep?.(g.key, "up");
+                    }}
+                    className="p-1 text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white disabled:opacity-20 rounded hover:bg-muted/60 transition-colors"
+                    title="Move category up"
+                  >
+                    <ChevronUp className="size-3 stroke-[2.5]" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={groupIdx === groups.length - 1}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveCategoryStep?.(g.key, "down");
+                    }}
+                    className="p-1 text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white disabled:opacity-20 rounded hover:bg-muted/60 transition-colors"
+                    title="Move category down"
+                  >
+                    <ChevronDown className="size-3 stroke-[2.5]" />
+                  </button>
+                </div>
+
+                {/* Toggle Group Button */}
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(g.key)}
+                  className="flex items-center gap-2 min-w-0 text-left hover:text-primary transition-colors flex-1"
+                >
+                  {open ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0" />}
+                  <span className="font-display font-bold text-sm uppercase tracking-widest truncate">{g.label}</span>
+                  <span className="text-[10px] font-mono uppercase text-muted-foreground ml-2 hidden sm:inline shrink-0">
+                    {g.items.length} tasks{start ? ` · ${fmtDate(start)} – ${fmtDate(end)}` : ""}
+                  </span>
+                </button>
+              </div>
+
               <button
+                type="button"
                 onClick={() => onAddTask(g.key)}
-                className="text-[10px] font-mono uppercase text-accent-yellow hover:underline inline-flex items-center gap-1"
+                className="text-[10px] font-mono uppercase text-accent-yellow hover:underline inline-flex items-center gap-1 shrink-0 ml-2"
               >
                 <Plus className="size-3" /> Add task
               </button>
             </div>
 
             {open && (
-              <div className="divide-y divide-border">
-                {g.items.map((t) => {
+              <div
+                className="divide-y divide-border"
+                onDragOver={(e) => {
+                  if (draggingTaskId) {
+                    e.preventDefault();
+                    setDragOverGroupKey(g.key);
+                  }
+                }}
+              >
+                {g.items.map((t, itemIdx) => {
                   const m = TASK_TYPE_META[t.task_type as keyof typeof TASK_TYPE_META];
                   const done = isScheduleTaskComplete(t);
+                  const isTaskOver = dragOverTaskId === t.id && draggingTaskId !== t.id;
+                  const isThisDragging = draggingTaskId === t.id;
+
                   return (
-                    <div key={t.id} className="px-4 py-2.5 flex items-center gap-3 text-sm hover:bg-muted/10">
+                    <div
+                      key={t.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        setDraggingTaskId(t.id);
+                        e.dataTransfer.setData("text/task-id", t.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (draggingTaskId && draggingTaskId !== t.id) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDragOverTaskId(t.id);
+                          setDragOverGroupKey(g.key);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverTaskId === t.id) setDragOverTaskId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (draggingTaskId && draggingTaskId !== t.id) {
+                          onReorderTasks?.(draggingTaskId, t.id, g.key);
+                        }
+                        setDraggingTaskId(null);
+                        setDragOverTaskId(null);
+                        setDragOverGroupKey(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingTaskId(null);
+                        setDragOverTaskId(null);
+                        setDragOverGroupKey(null);
+                      }}
+                      className={cn(
+                        "px-3 py-2 flex items-center gap-2.5 text-sm hover:bg-muted/10 group transition-all relative",
+                        isThisDragging && "opacity-40 bg-muted/40",
+                        isTaskOver && "border-t-2 border-t-primary bg-primary/5",
+                      )}
+                    >
+                      {/* Task Drag Handle & Step Buttons */}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <div
+                          className="cursor-grab active:cursor-grabbing text-slate-800 dark:text-slate-200 hover:text-black dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-700/60 p-1 rounded transition-all"
+                          title="Drag to reorder task"
+                        >
+                          <GripVertical className="size-3.5 stroke-[2.2]" />
+                        </div>
+                        <div className="flex flex-col -my-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            disabled={itemIdx === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveTaskStep?.(t.id, "up");
+                            }}
+                            className="p-0.5 text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white disabled:opacity-20 rounded hover:bg-muted/60 transition-colors"
+                            title="Move task up"
+                          >
+                            <ChevronUp className="size-2.5 stroke-[2.5]" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={itemIdx === g.items.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveTaskStep?.(t.id, "down");
+                            }}
+                            className="p-0.5 text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white disabled:opacity-20 rounded hover:bg-muted/60 transition-colors"
+                            title="Move task down"
+                          >
+                            <ChevronDown className="size-2.5 stroke-[2.5]" />
+                          </button>
+                        </div>
+                      </div>
+
                       <Checkbox checked={done} onCheckedChange={(v) => onToggleDone(t, !!v)} />
                       <span className={cn("size-2 rounded-full shrink-0", m?.dotClass)} />
                       <button
@@ -225,7 +408,29 @@ export function ListView({
                   );
                 })}
                 {g.items.length === 0 && (
-                  <div className="px-4 py-6 text-xs text-muted-foreground">No tasks in this category yet.</div>
+                  <div
+                    onDragOver={(e) => {
+                      if (draggingTaskId) {
+                        e.preventDefault();
+                        setDragOverGroupKey(g.key);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (draggingTaskId) {
+                        onReorderTasks?.(draggingTaskId, "", g.key);
+                      }
+                      setDraggingTaskId(null);
+                      setDragOverTaskId(null);
+                      setDragOverGroupKey(null);
+                    }}
+                    className={cn(
+                      "px-4 py-6 text-xs text-muted-foreground text-center border-dashed transition-colors",
+                      dragOverGroupKey === g.key && "bg-primary/10 border-primary text-primary font-medium",
+                    )}
+                  >
+                    Drop task here to add to this category
+                  </div>
                 )}
               </div>
             )}

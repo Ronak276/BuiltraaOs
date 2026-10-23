@@ -18,6 +18,8 @@ export const Route = createFileRoute("/api/vendor-save")({
         try {
           const url = new URL(request.url);
           const activeOnly = url.searchParams.get("activeOnly") === "true";
+          const companyIdParam = url.searchParams.get("companyId");
+          const userIdParam = url.searchParams.get("userId");
 
           // 1. Fetch from vendors table with admin client (bypasses RLS)
           let q = (supabaseAdmin as any)
@@ -29,6 +31,17 @@ export const Route = createFileRoute("/api/vendor-save")({
 
           if (verror) {
             console.warn("[api/vendor-save GET] vendors query warning:", verror);
+          }
+
+          // 1b. Fetch from company_vendors table
+          const { data: cvData } = await (supabaseAdmin as any)
+            .from("company_vendors")
+            .select("*");
+          const cvMapByVendorId: Record<string, any> = {};
+          if (cvData && Array.isArray(cvData)) {
+            for (const cv of cvData) {
+              cvMapByVendorId[cv.id] = cv;
+            }
           }
 
           // 2. Fetch extended payloads from app_settings with admin client
@@ -76,10 +89,13 @@ export const Route = createFileRoute("/api/vendor-save")({
 
           const vendors: CompanyVendor[] = (vdata || []).map((v: any) => {
             const comp = complianceMap[v.id] || {};
-            // Also check invite map directly for company_id
-            const companyId = comp.company_id || inviteByVendorId[v.id]?.company_id || null;
+            const cv = cvMapByVendorId[v.id] || {};
+            // Check company_vendors table, compliance map, and invite map for company_id and owner_id
+            const companyId = cv.company_id || comp.company_id || inviteByVendorId[v.id]?.company_id || null;
+            const ownerId = cv.owner_id || comp.owner_id || comp.invited_by || inviteByVendorId[v.id]?.invited_by || null;
             return {
               id: v.id,
+              owner_id: ownerId,
               company_id: companyId,
               name: comp.name || comp.vendor_name || v.name,
               category: comp.category || comp.trade_category || v.category,
@@ -142,7 +158,17 @@ export const Route = createFileRoute("/api/vendor-save")({
             };
           });
 
-          return Response.json({ success: true, vendors });
+          // Strictly filter vendors: Only show vendors belonging to this user or company
+          let filteredVendors = vendors;
+          if (userIdParam || companyIdParam) {
+            filteredVendors = vendors.filter((v) => {
+              if (userIdParam && v.owner_id === userIdParam) return true;
+              if (companyIdParam && v.company_id === companyIdParam) return true;
+              return false;
+            });
+          }
+
+          return Response.json({ success: true, vendors: filteredVendors });
         } catch (err) {
           console.error("[api/vendor-save GET] Error:", err);
           return Response.json({ error: "Failed to list vendors" }, { status: 500 });
@@ -257,6 +283,31 @@ export const Route = createFileRoute("/api/vendor-save")({
               if (vdata?.id) insertedId = vdata.id;
             } catch (err) {
               console.warn("[api/vendor-save create] vendors insert notice:", err);
+            }
+
+            // Also insert into company_vendors if company_id or owner_id is present
+            if (patch?.company_id || patch?.owner_id) {
+              try {
+                await (supabaseAdmin as any).from("company_vendors").insert({
+                  id: insertedId,
+                  name,
+                  category: dbCat,
+                  company_id: patch.company_id || null,
+                  owner_id: patch.owner_id || null,
+                  contact_name: patch.contact_name || null,
+                  email: patch.email || null,
+                  phone: patch.phone || null,
+                  address: patch.address || null,
+                  city: patch.city || null,
+                  state: patch.state || null,
+                  website: patch.website || null,
+                  license_number: patch.license_number || null,
+                  notes: patch.notes || null,
+                  is_active: patch.is_active ?? true,
+                });
+              } catch (cvErr) {
+                console.warn("[api/vendor-save create] company_vendors insert notice:", cvErr);
+              }
             }
 
             // 2. Persist full extended payload to app_settings

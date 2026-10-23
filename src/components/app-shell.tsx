@@ -1,7 +1,8 @@
-import { motion } from "framer-motion";
+import { motion, type Variants } from "framer-motion";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+
 // Animation variants for groups and items
-const groupVariant = {
+const groupVariant: Variants = {
   hidden: { opacity: 0, y: -10 },
   visible: (i: number) => ({
     opacity: 1,
@@ -10,7 +11,7 @@ const groupVariant = {
   }),
 };
 
-const itemVariant = {
+const itemVariant: Variants = {
   hidden: { opacity: 0, x: -10 },
   visible: (i: number) => ({
     opacity: 1,
