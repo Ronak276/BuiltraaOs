@@ -77,6 +77,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ContactsTab } from "@/components/contacts-tab";
 import { VendorDetailSheet } from "@/components/vendor-detail-sheet";
+import { VendorImportDialog } from "@/components/vendors/vendor-import-dialog";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated/vendors")({
@@ -251,7 +252,7 @@ const FIELDS: {
   width?: string;
   numeric?: boolean;
 }[] = [
-  { key: "name", label: "Name", placeholder: "Vendor name *", width: "w-56 min-w-[220px]" },
+  { key: "name", label: "Vendor Name", placeholder: "Vendor name *", width: "w-64 min-w-[250px]" },
   {
     key: "category",
     label: "Trade / Category",
@@ -331,9 +332,17 @@ function VendorsPanel() {
   const [copiedToken, setCopiedToken] = useState(false);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
 
+  // Interactive Vendor Excel Import Dialog State
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+
+  // Multi-select bulk vendor deletion state
+  const [selectedVendorIds, setSelectedVendorIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+
   // S8 & Expiry: Filter Tabs & Edit Terms Dialog State
   const [activeTabFilter, setActiveTabFilter] = useState<
-    "all" | "active" | "expired" | "expiring" | "missing_terms"
+    "all" | "active" | "expired" | "expiring" | "missing_terms" | "duplicates"
   >("all");
   const [editingTermsVendor, setEditingTermsVendor] = useState<CompanyVendor | null>(null);
   const [formTermsNetDays, setFormTermsNetDays] = useState<number>(14);
@@ -343,6 +352,41 @@ function VendorsPanel() {
   const [formTermsLicExpiry, setFormTermsLicExpiry] = useState<string>("");
   const [formTermsLicNumber, setFormTermsLicNumber] = useState<string>("");
   const [isSavingTerms, setIsSavingTerms] = useState(false);
+
+  // Track existing duplicates in directory by contact phone and email
+  const duplicateVendorIdSet = useMemo(() => {
+    const phoneMap = new Map<string, string[]>();
+    const emailMap = new Map<string, string[]>();
+    const duplicateIds = new Set<string>();
+
+    for (const v of vendors) {
+      const rawPhone = (v.phone || "").replace(/\D/g, "");
+      const cleanPhone = rawPhone.length >= 10 ? rawPhone.slice(-10) : "";
+      if (cleanPhone) {
+        const list = phoneMap.get(cleanPhone) || [];
+        list.push(v.id);
+        phoneMap.set(cleanPhone, list);
+      }
+      const cleanEmail = (v.email || "").trim().toLowerCase();
+      if (cleanEmail) {
+        const list = emailMap.get(cleanEmail) || [];
+        list.push(v.id);
+        emailMap.set(cleanEmail, list);
+      }
+    }
+
+    for (const ids of phoneMap.values()) {
+      if (ids.length > 1) {
+        ids.forEach((id) => duplicateIds.add(id));
+      }
+    }
+    for (const ids of emailMap.values()) {
+      if (ids.length > 1) {
+        ids.forEach((id) => duplicateIds.add(id));
+      }
+    }
+    return duplicateIds;
+  }, [vendors]);
 
   const { expiredCount, expiringSoonCount, missingTermsCount, activeCount } = useMemo(() => {
     let expired = 0;
@@ -386,6 +430,9 @@ function VendorsPanel() {
           }
           if (activeTabFilter === "missing_terms") {
             if (v.deposit_pct != null || v.net_days != null || v.payment_terms) return false;
+          }
+          if (activeTabFilter === "duplicates") {
+            if (!duplicateVendorIdSet.has(v.id)) return false;
           }
           if (q.trim()) {
             return [
@@ -489,14 +536,75 @@ function VendorsPanel() {
     }
   };
 
-  const deleteVendor = async (id: string) => {
-    if (!(await confirm({ title: "Remove vendor?", confirmLabel: "Remove", destructive: true })))
+  const deleteVendor = async (id: string, vendorName?: string) => {
+    const title = vendorName ? `Remove "${vendorName}"?` : "Remove vendor?";
+    const description = `Are you sure you want to remove ${vendorName || "this vendor"} from your directory? This action cannot be undone.`;
+    if (
+      !(await confirm({
+        title,
+        description,
+        confirmLabel: "Remove Vendor",
+        destructive: true,
+      }))
+    )
       return;
     try {
       await remove(id);
-      toast.success("Vendor removed");
+      toast.success(vendorName ? `Vendor "${vendorName}" removed` : "Vendor removed");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not remove vendor");
+    }
+  };
+
+  const toggleSelectVendor = (id: string) => {
+    setSelectedVendorIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    setSelectedVendorIds(new Set(merged.map((v) => v.id)));
+  };
+
+  const deselectAll = () => {
+    setSelectedVendorIds(new Set());
+  };
+
+  const selectAllDuplicates = () => {
+    setSelectedVendorIds(new Set(duplicateVendorIdSet));
+  };
+
+  const handleBulkDelete = async () => {
+    const count = selectedVendorIds.size;
+    if (count === 0) return;
+
+    const confirmed = await confirm({
+      title: `Delete ${count} selected vendor(s)?`,
+      description: `Are you sure you want to permanently remove these ${count} vendors from your directory? This action cannot be undone.`,
+      confirmLabel: `Delete ${count} Vendors`,
+      destructive: true,
+    });
+
+    if (!confirmed) return;
+
+    setIsBulkDeleting(true);
+    try {
+      const idsToDelete = Array.from(selectedVendorIds);
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < idsToDelete.length; i += BATCH_SIZE) {
+        const batch = idsToDelete.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map((id) => remove(id)));
+      }
+      setSelectedVendorIds(new Set());
+      await refetch();
+      toast.success(`Successfully removed ${count} vendor(s) from directory!`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delete vendors");
+    } finally {
+      setIsBulkDeleting(false);
     }
   };
 
@@ -670,116 +778,9 @@ function VendorsPanel() {
     toast.success("Excel vendor template downloaded");
   };
 
-  const handleImportExcel = async (file: File) => {
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      const wb = XLSX.read(arrayBuffer, { type: "array" });
-      const firstSheetName = wb.SheetNames[0];
-      if (!firstSheetName) throw new Error("Empty spreadsheet");
-
-      const ws = wb.Sheets[firstSheetName];
-      const rows: Record<string, any>[] = XLSX.utils.sheet_to_json(ws, { defval: "" });
-
-      if (rows.length === 0) {
-        toast.error("Spreadsheet contains no rows to import");
-        return;
-      }
-
-      const normalizeKey = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-      let importedCount = 0;
-      for (const row of rows) {
-        const rowNorm: Record<string, any> = {};
-        for (const [k, v] of Object.entries(row)) {
-          rowNorm[normalizeKey(k)] = v;
-        }
-
-        const name = (
-          rowNorm["vendorname"] ||
-          rowNorm["name"] ||
-          rowNorm["companyname"] ||
-          rowNorm["vendor"] ||
-          rowNorm["company"] ||
-          ""
-        ).toString().trim();
-
-        if (!name) continue;
-
-        const category = (
-          rowNorm["tradecategory"] ||
-          rowNorm["category"] ||
-          rowNorm["trade"] ||
-          "general"
-        ).toString().trim();
-
-        const contactName = (
-          rowNorm["primarycontact"] ||
-          rowNorm["contactname"] ||
-          rowNorm["contact"] ||
-          ""
-        ).toString().trim();
-
-        const phone = (rowNorm["phone"] || rowNorm["phonenumber"] || "").toString().trim();
-        const email = (rowNorm["email"] || rowNorm["emailaddress"] || "").toString().trim();
-        const city = (rowNorm["city"] || "").toString().trim();
-        const state = (rowNorm["state"] || "").toString().trim();
-        const licenseNumber = (
-          rowNorm["contractorlicense"] ||
-          rowNorm["licensenumber"] ||
-          rowNorm["license"] ||
-          ""
-        ).toString().trim();
-
-        const licExp = (
-          rowNorm["licenseexpirationyyyymmdd"] ||
-          rowNorm["licenseexpiration"] ||
-          rowNorm["licexpiration"] ||
-          ""
-        ).toString().trim();
-
-        const coiExp = (
-          rowNorm["coiexpirationyyyymmdd"] ||
-          rowNorm["coiexpiration"] ||
-          rowNorm["insuranceexpiration"] ||
-          ""
-        ).toString().trim();
-
-        const rawDeposit = rowNorm["deposit"] || rowNorm["depositpct"] || "";
-        const depositPct = rawDeposit !== "" ? Number(rawDeposit) : null;
-
-        const rawNetDays = rowNorm["netdays"] || rowNorm["termsdays"] || "";
-        const netDays = rawNetDays !== "" ? Number(rawNetDays) : null;
-
-        const paymentTerms = (
-          rowNorm["paymentterms"] ||
-          (netDays != null ? `Net ${netDays}` : "")
-        ).toString().trim();
-
-        await create({
-          name,
-          category: category || "general",
-          contact_name: contactName || null,
-          phone: phone || null,
-          email: email || null,
-          city: city || null,
-          state: state || null,
-          license_number: licenseNumber || null,
-          license_expiration_date: licExp || null,
-          coi_expiration_date: coiExp || null,
-          deposit_pct: Number.isFinite(depositPct) ? depositPct : null,
-          net_days: Number.isFinite(netDays) ? netDays : null,
-          payment_terms: paymentTerms || (netDays != null ? `Net ${netDays}` : null),
-          is_active: true,
-        });
-
-        importedCount++;
-      }
-
-      await refetch();
-      toast.success(`Successfully imported ${importedCount} vendor(s) into directory!`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to import Excel file");
-    }
+  const handleOpenImport = (file: File) => {
+    setImportFile(file);
+    setIsImportModalOpen(true);
   };
 
   return (
@@ -824,7 +825,7 @@ function VendorsPanel() {
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) handleImportExcel(f);
+                if (f) handleOpenImport(f);
                 e.currentTarget.value = "";
               }}
             />
@@ -920,21 +921,129 @@ function VendorsPanel() {
             </span>
           )}
         </button>
+
+        {/* ⚠️ Duplicates Filter Tab */}
+        {duplicateVendorIdSet.size > 0 && (
+          <button
+            onClick={() => setActiveTabFilter("duplicates")}
+            className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
+              activeTabFilter === "duplicates"
+                ? "bg-amber-600 text-white shadow-sm"
+                : "bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+            }`}
+          >
+            <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" />
+            <span>Duplicates</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500 text-white font-bold">
+              {duplicateVendorIdSet.size}
+            </span>
+          </button>
+        )}
       </div>
+
+      {/* S8: Bulk Actions Floating Bar */}
+      {selectedVendorIds.size > 0 && (
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-destructive/10 border border-destructive/30 text-foreground shadow-sm animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="flex size-6 items-center justify-center rounded-full bg-destructive text-destructive-foreground text-xs font-bold shadow-xs">
+                {selectedVendorIds.size}
+              </span>
+              <span className="text-sm font-bold text-foreground">
+                {selectedVendorIds.size} vendor(s) selected
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <button
+                type="button"
+                onClick={selectAllVisible}
+                className="text-primary hover:underline font-semibold cursor-pointer"
+              >
+                Select All Visible ({merged.length})
+              </button>
+              <span className="text-muted-foreground">·</span>
+              <button
+                type="button"
+                onClick={deselectAll}
+                className="text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                Deselect All
+              </button>
+              {duplicateVendorIdSet.size > 0 && (
+                <>
+                  <span className="text-muted-foreground">·</span>
+                  <button
+                    type="button"
+                    onClick={selectAllDuplicates}
+                    className="text-amber-700 dark:text-amber-400 font-bold hover:underline flex items-center gap-1 cursor-pointer bg-amber-500/10 px-2 py-0.5 rounded-md"
+                    title="Select all vendors flagged with duplicate phone/email"
+                  >
+                    <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" />
+                    <span>Select All Duplicates ({duplicateVendorIdSet.size})</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={handleBulkDelete}
+            disabled={isBulkDeleting}
+            className="gap-1.5 h-8 px-4 rounded-lg font-bold shadow-xs cursor-pointer shrink-0"
+          >
+            {isBulkDeleting ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="size-3.5" />
+            )}
+            <span>Delete Selected ({selectedVendorIds.size})</span>
+          </Button>
+        </div>
+      )}
 
       <div className="rounded-2xl border border-border bg-card shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1720px] text-sm">
             <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground border-b border-border">
               <tr>
-                {FIELDS.map((f) => (
-                  <th
-                    key={String(f.key)}
-                    className={`text-left px-2 py-3 font-semibold whitespace-nowrap ${f.width ?? ""}`}
-                  >
-                    {f.label}
-                  </th>
-                ))}
+                {FIELDS.map((f, idx) => {
+                  const isFirstCol = idx === 0;
+                  return (
+                    <th
+                      key={String(f.key)}
+                      className={cn(
+                        "text-left px-2 py-3 font-semibold whitespace-nowrap",
+                        f.width ?? "",
+                        isFirstCol &&
+                          "sticky left-0 z-20 bg-muted/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
+                      )}
+                    >
+                      {isFirstCol ? (
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={
+                              merged.length > 0 &&
+                              merged.every((v) => selectedVendorIds.has(v.id))
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) selectAllVisible();
+                              else deselectAll();
+                            }}
+                            className="rounded border-input text-primary cursor-pointer size-4 shrink-0"
+                            title="Select all visible vendors"
+                          />
+                          <span>{f.label}</span>
+                        </div>
+                      ) : (
+                        f.label
+                      )}
+                    </th>
+                  );
+                })}
                 {/* S8: Payment Terms & Deposit Policy Column */}
                 <th className="text-left px-2 py-3 font-semibold whitespace-nowrap w-48 min-w-[190px]">
                   Payment Terms &amp; Deposit
@@ -946,7 +1055,8 @@ function VendorsPanel() {
                 <th className="text-center px-2 py-3 font-semibold whitespace-nowrap w-24 min-w-[90px]">
                   Active
                 </th>
-                <th className="text-right px-3 py-3 font-semibold whitespace-nowrap w-24 min-w-[90px]">
+                {/* 📌 Pinned Sticky Actions Column: Always visible on right without scrolling */}
+                <th className="sticky right-0 z-20 bg-muted/95 backdrop-blur-xs text-right px-3 py-3 font-semibold whitespace-nowrap w-28 min-w-[110px] shadow-[-6px_0_10px_-4px_rgba(0,0,0,0.06)] border-l border-border/40">
                   Actions
                 </th>
               </tr>
@@ -1002,11 +1112,13 @@ function VendorsPanel() {
                     key={v.id}
                     className={cn(
                       "border-t border-border/60 transition-colors",
-                      hasExpiredDoc
-                        ? "bg-rose-500/5 hover:bg-rose-500/10 border-l-4 border-l-rose-500"
-                        : hasExpiringSoonDoc
-                          ? "bg-amber-500/5 hover:bg-amber-500/10 border-l-4 border-l-amber-500"
-                          : "hover:bg-muted/20",
+                      selectedVendorIds.has(v.id)
+                        ? "bg-primary/5 hover:bg-primary/10 border-l-4 border-l-primary"
+                        : hasExpiredDoc
+                          ? "bg-rose-500/5 hover:bg-rose-500/10 border-l-4 border-l-rose-500"
+                          : hasExpiringSoonDoc
+                            ? "bg-amber-500/5 hover:bg-amber-500/10 border-l-4 border-l-amber-500"
+                            : "hover:bg-muted/20",
                     )}
                   >
                     {FIELDS.map((f) => {
@@ -1041,9 +1153,24 @@ function VendorsPanel() {
                       return (
                         <td
                           key={String(f.key)}
-                          className={`px-2 py-1.5 align-middle ${f.width ?? ""}`}
+                          className={cn(
+                            "px-2 py-1.5 align-middle",
+                            f.width ?? "",
+                            isNameCol &&
+                              "sticky left-0 z-10 bg-card/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
+                          )}
                         >
-                          <div className="relative flex items-center">
+                          <div className="flex items-center gap-2">
+                            {isNameCol && (
+                              <input
+                                type="checkbox"
+                                checked={selectedVendorIds.has(v.id)}
+                                onChange={() => toggleSelectVendor(v.id)}
+                                className="rounded border-input text-primary cursor-pointer size-4 shrink-0"
+                                title={`Select ${v.name}`}
+                              />
+                            )}
+                            <div className="relative flex items-center flex-1 min-w-0">
                             <Input
                               type={f.numeric ? "number" : "text"}
                               value={val}
@@ -1065,7 +1192,8 @@ function VendorsPanel() {
                               }}
                               className={cn(
                                 "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal",
-                                isNameCol && (hasExpiredDoc || hasExpiringSoonDoc) && "pr-8 font-medium",
+                                isNameCol && (hasExpiredDoc || hasExpiringSoonDoc || duplicateVendorIdSet.has(v.id)) && "pr-8 font-medium",
+                                (f.key === "phone" || f.key === "email") && duplicateVendorIdSet.has(v.id) && "border-amber-500/50 bg-amber-500/5",
                                 "bg-background/80 hover:bg-background focus:bg-background",
                                 "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
                                 "placeholder:text-muted-foreground/60 placeholder:font-normal",
@@ -1094,6 +1222,15 @@ function VendorsPanel() {
                                 <AlertTriangle className="size-4 text-amber-500 fill-amber-500/20 drop-shadow-xs" />
                               </button>
                             )}
+                            {isNameCol && !hasExpiredDoc && !hasExpiringSoonDoc && duplicateVendorIdSet.has(v.id) && (
+                              <div
+                                title="Duplicate contact: shares phone number or email with another vendor"
+                                className="absolute right-2.5 z-10 flex items-center justify-center text-amber-600 dark:text-amber-400 pointer-events-none"
+                              >
+                                <AlertTriangle className="size-3.5 text-amber-500" />
+                              </div>
+                            )}
+                            </div>
                           </div>
                         </td>
                       );
@@ -1261,9 +1398,9 @@ function VendorsPanel() {
                       </div>
                     </td>
 
-                    {/* Actions Cell: 3-Dots Dropdown Menu & Quick Save */}
-                    <td className="px-3 py-1.5 align-middle text-right whitespace-nowrap w-24 min-w-[90px]">
-                      <div className="flex items-center justify-end gap-1.5">
+                    {/* 📌 Actions Cell: Pinned Sticky right-0 with Quick Delete & 3-Dots Menu */}
+                    <td className="sticky right-0 z-10 bg-card/95 backdrop-blur-xs px-2.5 py-1.5 align-middle text-right whitespace-nowrap w-28 min-w-[110px] shadow-[-6px_0_10px_-4px_rgba(0,0,0,0.06)] border-l border-border/40">
+                      <div className="flex items-center justify-end gap-1">
                         {drafts[v.id] && (
                           <Button
                             size="sm"
@@ -1280,15 +1417,27 @@ function VendorsPanel() {
                           </Button>
                         )}
 
+                        {/* Direct Quick Delete button on every row without scrolling */}
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => deleteVendor(v.id, v.name)}
+                          className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                          title={`Delete "${v.name}"`}
+                        >
+                          <Trash2 className="size-3.5" />
+                          <span className="sr-only">Delete {v.name}</span>
+                        </Button>
+
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
                               size="icon"
                               variant="ghost"
-                              className="size-8 text-muted-foreground hover:text-foreground hover:bg-muted"
+                              className="size-7 text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
                               title="Vendor actions"
                             >
-                              <MoreHorizontal className="size-4" />
+                              <MoreHorizontal className="size-3.5" />
                               <span className="sr-only">Open options</span>
                             </Button>
                           </DropdownMenuTrigger>
@@ -1325,11 +1474,11 @@ function VendorsPanel() {
                             )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              onClick={() => deleteVendor(v.id)}
+                              onClick={() => deleteVendor(v.id, v.name)}
                               className="gap-2 text-destructive focus:text-destructive cursor-pointer"
                             >
                               <Trash2 className="size-4" />
-                              <span>Remove Vendor</span>
+                              <span>Remove {v.name}</span>
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -2111,7 +2260,7 @@ function VendorsPanel() {
         onOpenChange={setIsCreateDialogOpen}
         onDownloadTemplate={downloadVendorTemplate}
         onImportExcel={(file) => {
-          handleImportExcel(file);
+          handleOpenImport(file);
           setIsCreateDialogOpen(false);
         }}
         onSubmit={async (vendorData, shouldStayOpen) => {
@@ -2137,6 +2286,19 @@ function VendorsPanel() {
         }}
         onVendorUpdated={() => void refetch()}
         onOpenInviteModal={(vendorToInvite) => triggerInvite(vendorToInvite)}
+      />
+
+      {/* Interactive Vendor Bulk Import & Deduplication Dialog */}
+      <VendorImportDialog
+        open={isImportModalOpen}
+        onOpenChange={setIsImportModalOpen}
+        file={importFile}
+        existingVendors={vendors}
+        onSuccess={async () => {
+          await refetch();
+        }}
+        onCreateVendor={create}
+        onUpdateVendor={update}
       />
     </div>
   );
