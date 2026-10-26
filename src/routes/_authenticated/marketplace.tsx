@@ -381,60 +381,55 @@ function MarketplacePage() {
             </section>
 
             {/* Design Models */}
-            <section className="space-y-4">
-              <div className="flex items-center gap-3">
+            {(plansLoading || planModels.length > 0) && (
+              <section className="space-y-4">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="font-display text-2xl font-bold">Design Models</h2>
-                    <Badge variant="outline" className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-xs font-semibold">
-                      Coming Soon
-                    </Badge>
-                  </div>
+                  <h2 className="font-display text-2xl font-bold">Design Models</h2>
                   <p className="text-sm text-muted-foreground mt-1">
                     Pre-stamped plan sets — fast path to permit-ready drawings.
                   </p>
                 </div>
-              </div>
-              <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-                {plansLoading && planModels.length === 0
-                  ? Array.from({ length: 3 }).map((_, i) => <PlanModelCardSkeleton key={i} />)
-                  : planModels.map((m) => (
-                  <Card key={m.id} className="flex flex-col overflow-hidden">
-                    {m.image_url && (
-                      <div className="aspect-[4/3] bg-muted">
-                        <img src={m.image_url} alt={m.name} className="w-full h-full object-cover" />
-                      </div>
-                    )}
-                    <CardHeader>
-                      <CardTitle className="text-base font-display">{m.name}</CardTitle>
-                      <div className="flex items-center gap-4 text-sm text-muted-foreground mt-1">
-                        <span className="flex items-center gap-1">
-                          <BedDouble className="size-4" />
-                          {m.beds}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <Bath className="size-4" />
-                          {m.baths}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <Ruler className="size-4" />
-                          {m.sqft.toLocaleString()} SF
-                        </span>
-                      </div>
-                      <div className="text-2xl font-display font-bold text-primary mt-2">
-                        {money(m.flat_price)}
-                      </div>
-                    </CardHeader>
-                    <CardContent className="flex-1 flex flex-col justify-between gap-4">
-                      {m.description && (
-                        <p className="text-sm text-muted-foreground leading-relaxed">{m.description}</p>
+                <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+                  {plansLoading && planModels.length === 0
+                    ? Array.from({ length: 3 }).map((_, i) => <PlanModelCardSkeleton key={i} />)
+                    : planModels.map((m) => (
+                    <Card key={m.id} className="flex flex-col overflow-hidden">
+                      {m.image_url && (
+                        <div className="aspect-[4/3] bg-muted">
+                          <img src={m.image_url} alt={m.name} className="w-full h-full object-cover" />
+                        </div>
                       )}
-                      <DisabledButton label="Use this model" tip="Select from a deal" />
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            </section>
+                      <CardHeader>
+                        <CardTitle className="text-base font-display">{m.name}</CardTitle>
+                        <div className="flex items-center gap-4 text-sm text-muted-foreground mt-1">
+                          <span className="flex items-center gap-1">
+                            <BedDouble className="size-4" />
+                            {m.beds}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <Bath className="size-4" />
+                            {m.baths}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <Ruler className="size-4" />
+                            {m.sqft.toLocaleString()} SF
+                          </span>
+                        </div>
+                        <div className="text-2xl font-display font-bold text-primary mt-2">
+                          {money(m.flat_price)}
+                        </div>
+                      </CardHeader>
+                      <CardContent className="flex-1 flex flex-col justify-between gap-4">
+                        {m.description && (
+                          <p className="text-sm text-muted-foreground leading-relaxed">{m.description}</p>
+                        )}
+                        <DisabledButton label="Use this model" tip="Select from a deal" />
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Vendor Marketplace */}
             <section className="space-y-6">

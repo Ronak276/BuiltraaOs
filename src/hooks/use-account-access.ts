@@ -26,19 +26,8 @@ export function useAccountAccess() {
         .eq("owner_id", user.id)
         .maybeSingle();
 
-      let row = own;
-      if (!row) {
-        const { data: sub } = await supabase
-          .from("account_subscriptions")
-          .select("owner_id, past_due_since, suspended_at")
-          .neq("owner_id", user.id)
-          .limit(1)
-          .maybeSingle();
-        row = sub;
-      }
-
-      const state = pastDueState(row);
-      return { isOwner: row?.owner_id === user.id, ...state };
+      const state = pastDueState(own);
+      return { isOwner: true, ...state };
     },
   });
 
