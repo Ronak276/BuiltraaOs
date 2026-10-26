@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { FileText, Play, Receipt, Settings2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -57,6 +57,16 @@ function FinancePage() {
     template: "cost-statement",
     params: {},
   });
+
+  useEffect(() => {
+    if (search.project) {
+      setDealId(search.project);
+      setScope("project");
+    }
+    if (search.view === "funding") {
+      setShowFunding(true);
+    }
+  }, [search.project, search.view]);
 
   const deals = useFinanceDeals();
   const branding = useCompanyBranding();

@@ -1,13 +1,17 @@
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   DollarSign, Calendar, ExternalLink, ArrowRight,
-  Clock, CheckCircle2, AlertCircle, FileSpreadsheet, Landmark
+  Clock, CheckCircle2, AlertCircle, FileSpreadsheet, Landmark, Loader2
 } from "lucide-react";
+import { toast } from "sonner";
+import { extractLenderBudget } from "@/lib/loan-docs.functions";
+import { saveFundingSetup } from "@/lib/finance-funding.functions";
 import { cn } from "@/lib/utils";
 import type { ScheduleTask } from "@/lib/schedule-types";
 
@@ -52,6 +56,156 @@ export function ProjectDrawsCard({
   estimate,
   tasks,
 }: ProjectDrawsCardProps) {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const budgetFn = useServerFn(extractLenderBudget);
+  const saveFundingFn = useServerFn(saveFundingSetup);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!dealId) {
+      toast.error("No linked deal/project found to attach funding.");
+      return;
+    }
+
+    const isPdf = file.type.includes("pdf") || file.name.toLowerCase().endsWith(".pdf");
+    const isExcel =
+      file.name.toLowerCase().endsWith(".xlsx") ||
+      file.name.toLowerCase().endsWith(".xls") ||
+      file.name.toLowerCase().endsWith(".csv") ||
+      file.type.includes("spreadsheet") ||
+      file.type.includes("excel") ||
+      file.type.includes("csv");
+
+    if (!isPdf && !isExcel) {
+      toast.error("Please upload an Excel spreadsheet (.xlsx, .xls, .csv) or PDF budget file");
+      return;
+    }
+
+    setUploading(true);
+    const toastId = toast.loading("Uploading and extracting lender budget lines with Foreman…");
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) throw new Error("Please sign in to upload budget files");
+
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const path = `${authData.user.id}/${dealId}/funding/${Date.now()}-${safeName}`;
+
+      let contentType = file.type || "application/octet-stream";
+      if (isPdf) contentType = "application/pdf";
+      else if (file.name.toLowerCase().endsWith(".xlsx")) {
+        contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      } else if (file.name.toLowerCase().endsWith(".xls")) {
+        contentType = "application/vnd.ms-excel";
+      } else if (file.name.toLowerCase().endsWith(".csv")) {
+        contentType = "text/csv";
+      }
+
+      const { error: upErr } = await supabase.storage
+        .from("deal-files")
+        .upload(path, file, { contentType, upsert: true });
+      if (upErr) throw upErr;
+
+      // Extract lender budget lines via server function
+      const { extracted } = await budgetFn({ data: { storagePath: path, fileName: file.name } });
+
+      const lines = extracted.lines ?? [];
+      const budgetTotal = extracted.budget_total ?? lines.reduce((acc, l) => acc + (Number(l.amount) || 0), 0);
+      const holdbackAmount = extracted.holdback_amount ?? 0;
+
+      // Convert extracted lines into draws if needed, or save loan with budget lines
+      const existingLoans = funding?.funding_loans ?? [];
+      const primaryLoan = existingLoans[0];
+
+      const loansPayload = [
+        {
+          id: primaryLoan?.id,
+          lenderName: extracted.lender_name || primaryLoan?.lender_name || "Lender",
+          label: primaryLoan?.label || "Construction Loan",
+          budgetTotal: budgetTotal || primaryLoan?.budget_total || 0,
+          budgetLines: lines,
+          holdbackAmount: holdbackAmount || primaryLoan?.holdback_amount || 0,
+          drawCadence: primaryLoan?.draw_cadence || "Milestone",
+          reimbursementPct: primaryLoan?.reimbursement_pct ?? 100,
+          daysToFund: primaryLoan?.days_to_fund ?? 10,
+          status: primaryLoan?.status || "active",
+        },
+      ];
+
+      // Build planned draws from existing draws or extracted lines
+      const existingDraws = funding?.funding_draws ?? [];
+      let drawsPayload: any[] = [];
+
+      if (existingDraws.length > 0) {
+        drawsPayload = existingDraws.map((d: any, idx: number) => ({
+          id: d.id,
+          scheduleTaskId: d.schedule_task_id ?? null,
+          loanId: d.loan_id ?? null,
+          drawNumber: Number(d.draw_number) || idx + 1,
+          description: d.description ?? null,
+          triggerLabel: d.trigger_label ?? null,
+          amountRequested: Number(d.amount_requested) || 0,
+          amountApproved: d.amount_approved != null ? Number(d.amount_approved) : null,
+          amountFunded: d.amount_funded != null ? Number(d.amount_funded) : null,
+          dateExpected: d.date_expected || null,
+          dateRequested: d.date_requested || null,
+          dateFunded: d.date_funded || null,
+          status: (d.status as any) || "future",
+          note: d.note ?? null,
+        }));
+      } else if (lines.length > 0) {
+        // Group or convert budget lines to milestone draws
+        drawsPayload = lines.slice(0, 10).map((l, idx) => ({
+          drawNumber: idx + 1,
+          description: l.label,
+          triggerLabel: l.label,
+          amountRequested: Number(l.amount) || 0,
+          amountApproved: Number(l.amount) || 0,
+          amountFunded: null,
+          dateExpected: null,
+          dateRequested: null,
+          dateFunded: null,
+          status: idx === 0 ? "next" : "future",
+          note: `Extracted from ${file.name}`,
+        }));
+      }
+
+      await saveFundingFn({
+        data: {
+          dealId,
+          estimateId: estimateId || null,
+          scheduleId: scheduleId || null,
+          mode: "loan",
+          daysToFund: 10,
+          notes: `Uploaded lender budget file: ${file.name}`,
+          loans: loansPayload,
+          draws: drawsPayload,
+        },
+      });
+
+      // Invalidate queries so card refreshes immediately
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["project", projectId, "funding_draws_card", dealId] }),
+        queryClient.invalidateQueries({ queryKey: ["finance-deal", dealId] }),
+        queryClient.invalidateQueries({ queryKey: ["project", projectId] }),
+      ]);
+
+      toast.success(
+        `Lender budget uploaded! ${lines.length} approved lines extracted ($${Math.round(budgetTotal).toLocaleString()})`,
+        { id: toastId },
+      );
+      (extracted.warnings ?? []).forEach((w) => toast.warning(w));
+    } catch (err) {
+      console.error("[ProjectDrawsCard] Upload error:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to extract lender budget file", { id: toastId });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
   // Query project_funding and funding_draws for this deal/project
   const { data: funding } = useQuery({
     queryKey: ["project", projectId, "funding_draws_card", dealId],
@@ -240,6 +394,32 @@ export function ProjectDrawsCard({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/pdf"
+            className="hidden"
+            onChange={handleFileUpload}
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            className="h-8 text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10 gap-1.5 shadow-2xs"
+          >
+            {uploading ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" />
+                Reading Excel…
+              </>
+            ) : (
+              <>
+                <FileSpreadsheet className="size-3.5 text-emerald-500" />
+                Upload Excel
+              </>
+            )}
+          </Button>
           {dealId && (
             <Link to="/finance" search={{ project: dealId, view: "funding" }}>
               <Button
