@@ -939,6 +939,7 @@ function SchedulePage() {
             activeId={filters.categoryId}
             onSelect={(id) => setFilters((f) => ({ ...f, categoryId: id }))}
             onAddTask={addTask}
+            totalTasks={tasks.length}
           />
 
           <div className="flex-1 min-w-0 w-full space-y-5">

@@ -1143,13 +1143,84 @@ function SectionB({
     const map = new Map<string, { total: number; done: number }>();
     for (const p of phases) map.set(p, { total: 0, done: 0 });
     for (const t of tasks) {
-      const rawPhase = t.phase?.trim() || "";
+      const rawPhase = (t.phase?.trim() || t.name?.trim() || "").toLowerCase();
       if (!rawPhase) continue;
-      const matched = phases.find((p) => p.toLowerCase() === rawPhase.toLowerCase());
-      if (matched) {
+
+      // 1. Direct exact or substring match with defined phases
+      let matched = phases.find((p) => p.toLowerCase() === rawPhase || rawPhase.includes(p.toLowerCase()));
+
+      // 2. Intelligent fallback mapping for standard construction categories
+      if (!matched) {
+        if (
+          rawPhase.includes("permit") ||
+          rawPhase.includes("survey") ||
+          rawPhase.includes("plan") ||
+          rawPhase.includes("architect") ||
+          rawPhase.includes("pre") ||
+          rawPhase.includes("deposit") ||
+          rawPhase.includes("insurance")
+        ) {
+          matched = phases.find((p) => p.toLowerCase().includes("pre")) || phases[0];
+        } else if (
+          rawPhase.includes("horiz") ||
+          rawPhase.includes("site") ||
+          rawPhase.includes("clear") ||
+          rawPhase.includes("dirt") ||
+          rawPhase.includes("pad") ||
+          rawPhase.includes("earth") ||
+          rawPhase.includes("excavat") ||
+          rawPhase.includes("grading") ||
+          rawPhase.includes("foundat") ||
+          rawPhase.includes("concrete") ||
+          rawPhase.includes("footing") ||
+          rawPhase.includes("utility") ||
+          rawPhase.includes("utilities") ||
+          rawPhase.includes("sewer") ||
+          rawPhase.includes("civil")
+        ) {
+          matched = phases.find((p) => p.toLowerCase().includes("horiz") || p.toLowerCase().includes("site")) || phases[1];
+        } else if (
+          rawPhase.includes("vert") ||
+          rawPhase.includes("frame") ||
+          rawPhase.includes("framing") ||
+          rawPhase.includes("roof") ||
+          rawPhase.includes("truss") ||
+          rawPhase.includes("drywall") ||
+          rawPhase.includes("mep") ||
+          rawPhase.includes("plumb") ||
+          rawPhase.includes("electr") ||
+          rawPhase.includes("hvac") ||
+          rawPhase.includes("insulat") ||
+          rawPhase.includes("siding") ||
+          rawPhase.includes("window") ||
+          rawPhase.includes("door") ||
+          rawPhase.includes("cabinet")
+        ) {
+          matched = phases.find((p) => p.toLowerCase().includes("vert") || p.toLowerCase().includes("build")) || phases[2];
+        } else if (
+          rawPhase.includes("close") ||
+          rawPhase.includes("finish") ||
+          rawPhase.includes("paint") ||
+          rawPhase.includes("floor") ||
+          rawPhase.includes("tile") ||
+          rawPhase.includes("trim") ||
+          rawPhase.includes("punch") ||
+          rawPhase.includes("final") ||
+          rawPhase.includes("clean") ||
+          rawPhase.includes("landscap") ||
+          rawPhase.includes("inspect")
+        ) {
+          matched = phases.find((p) => p.toLowerCase().includes("close") || p.toLowerCase().includes("finish")) || phases[phases.length - 1];
+        }
+      }
+
+      if (matched && map.has(matched)) {
         const s = map.get(matched)!;
         s.total += 1;
-        if ((t.status ?? "").toLowerCase() === "done" || (t.status ?? "").toLowerCase() === "complete") s.done += 1;
+        const st = (t.status ?? "").toLowerCase();
+        if (st === "done" || st === "complete" || st === "completed") {
+          s.done += 1;
+        }
       }
     }
     return map;

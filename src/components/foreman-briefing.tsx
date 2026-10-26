@@ -402,6 +402,9 @@ export function ForemanBriefingSection() {
 
 function StatStrip({ stats }: { stats: Record<string, number> }) {
   const cells: { label: string; value: string }[] = [
+    ...(stats.projects != null && stats.projects > 0
+      ? [{ label: "Projects", value: String(stats.projects) }]
+      : []),
     { label: "Deals", value: String(stats.deals ?? 0) },
     { label: "Schedules", value: String(stats.schedules ?? 0) },
     { label: "Estimates", value: String(stats.estimates ?? 0) },
@@ -409,7 +412,7 @@ function StatStrip({ stats }: { stats: Record<string, number> }) {
     { label: "Open items", value: String((stats.open_checklist_items ?? 0) + (stats.open_project_tasks ?? 0)) },
   ];
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
       {cells.map((c) => (
         <div key={c.label} className="rounded-xl border border-border/60 bg-background px-3 py-2">
           <div className="font-mono text-lg font-bold leading-none">{c.value}</div>

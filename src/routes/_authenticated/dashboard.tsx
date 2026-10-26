@@ -332,10 +332,15 @@ function Dashboard() {
       return raw;
     }
     if (Boolean(d.converted_to_project) || Boolean(d.project_id)) {
-      return "construction";
+      // Find linked project's actual phase if available
+      const linked = projects.find((p) => p.id === d.project_id || (p as any).deal_id === d.id);
+      if (linked?.phase?.toLowerCase().includes("construction") && !linked?.phase?.toLowerCase().includes("pre")) {
+        return "construction";
+      }
+      return "preconstruction";
     }
     return "pipeline";
-  }, []);
+  }, [projects]);
 
   // Projects under construction = any project with a schedule tied to it
   const constructionProjects = useMemo(() => {
@@ -353,15 +358,30 @@ function Dashboard() {
     // Ready for Decision: pipeline deals at stage 'Decision' with no decision yet
     const readyForDecision = pipelineDeals.filter((d) => d.status === "Decision" && !d.decision).length;
     
-    // Under Construction: exactly matches Portfolio's UNDER CONSTRUCTION count
-    const constructionDeals = deals.filter((d) => lifecycleOfDeal(d) === "construction");
-    const activeProjects = constructionDeals.length;
+    // Active Projects: all projects that have converted to projects or are in active development phases
+    const activeProjectCount = projects.length > 0
+      ? projects.length
+      : deals.filter((d) => ["preconstruction", "permitting", "construction", "disposition", "completed"].includes(lifecycleOfDeal(d))).length;
+
+    // Strictly under active vertical construction
+    const underConstructionCount = projects.filter((p) => {
+      const ph = (p.phase || "").toLowerCase();
+      return ph === "construction" || (ph.includes("construction") && !ph.includes("pre"));
+    }).length;
 
     const openEstimates = estimates.filter((e) => e.status !== "approved" && e.status !== "archived").length;
     const pipelineValue = activePipelineDeals.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
     const ordersInProgress = orders.filter((o) => o.status === "in_progress" || o.status === "processing" || o.status === "paid").length;
-    return { inPipeline, readyForDecision, activeProjects, openEstimates, pipelineValue, ordersInProgress };
-  }, [deals, estimates, orders, lifecycleOfDeal]);
+    return {
+      inPipeline,
+      readyForDecision,
+      activeProjects: activeProjectCount,
+      underConstruction: underConstructionCount,
+      openEstimates,
+      pipelineValue,
+      ordersInProgress,
+    };
+  }, [deals, projects, estimates, orders, lifecycleOfDeal]);
 
   // ============= Reporting metrics =============
   const estimateTotals = useMemo(() => {
@@ -541,7 +561,13 @@ function Dashboard() {
   );
   const executionKpis = (
     <>
-      <KpiCard label="Projects Under Construction" value={kpis.activeProjects} icon={Hammer} accent to="/deals" />
+      <KpiCard
+        label={kpis.underConstruction > 0 ? "Under Construction" : "Active Projects"}
+        value={kpis.underConstruction > 0 ? kpis.underConstruction : kpis.activeProjects}
+        icon={Hammer}
+        accent
+        to="/projects"
+      />
       <KpiCard label="Open Tasks" value={allTasks.length} icon={ClipboardList} />
       <KpiCard label="Orders In Progress" value={kpis.ordersInProgress} icon={ShoppingBag} to="/marketplace" />
     </>

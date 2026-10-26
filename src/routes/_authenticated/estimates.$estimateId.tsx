@@ -1983,12 +1983,11 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle">
                                     {isBudgetOrLocked ? (
                                       <span className="text-xs font-mono text-muted-foreground truncate block px-1">
-                                        {itemBills[0]?.vendor_name || (it as any).vendor_name || "Unassigned"}
+                                        {(it as any).vendor_name || "Unassigned"}
                                       </span>
                                     ) : (
                                       <VendorPicker
                                         value={(it as any).vendor_id ?? null}
-                                        fallbackName={itemBills[0]?.vendor_name || (it as any).vendor_name || null}
                                         onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
                                       />
                                     )}

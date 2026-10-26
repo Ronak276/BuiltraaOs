@@ -13,7 +13,7 @@ import { CATEGORY_COLORS, CATEGORY_COLOR_CLASS, type ScheduleCategory } from "@/
  * can create their own categories and drop tasks into them at any time.
  */
 export function CategoryRail({
-  categories, counts, scheduleId, ownerId, activeId, onSelect, onAddTask,
+  categories, counts, scheduleId, ownerId, activeId, onSelect, onAddTask, totalTasks,
 }: {
   categories: ScheduleCategory[];
   counts: Record<string, number>;
@@ -22,6 +22,7 @@ export function CategoryRail({
   activeId: string | "all";
   onSelect: (id: string | "all") => void;
   onAddTask: (categoryId: string | null) => void;
+  totalTasks?: number;
 }) {
   const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
@@ -79,7 +80,7 @@ export function CategoryRail({
     qc.invalidateQueries({ queryKey: ["schedule_tasks", scheduleId] });
   };
 
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const total = totalTasks ?? Object.values(counts).reduce((a, b) => a + b, 0);
 
   return (
     <aside className="lg:sticky lg:top-20 lg:self-start w-full lg:w-[230px] shrink-0">
