@@ -1,8 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState, useEffect } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { DemoBanner, DemoBadge } from "@/components/demo-banner";
 import { AuthDialog } from "@/components/auth-dialog";
+import { supabase } from "@/integrations/supabase/client";
 import {
   Bot,
   Building2,
@@ -17,6 +18,7 @@ import {
   Sparkles,
   Store,
   Wallet,
+  ArrowRight,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -40,28 +42,32 @@ export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-type Feature = { title: string; body: string; icon: LucideIcon };
+type Feature = { title: string; body: string; icon: LucideIcon; href?: string };
 
 const developFeatures: Feature[] = [
   {
     title: "AI Deal Desk",
     body: "Hand the AI an address. It returns zoning, setbacks, the buildable envelope, ARV, and risk flags — prefilled into a deal card that's report-ready.",
     icon: Sparkles,
+    href: "/deals",
   },
   {
     title: "Entitlement strategy",
     body: "Toggle paths — standard rebuild, +10% bonus, ADU, SB 9, lot split — and watch units, buildable SF, and returns update live before you commit a dollar.",
     icon: GitBranch,
+    href: "/deals",
   },
   {
     title: "Underwriting & calculators",
     body: "Development underwriting and the lot analyzer model your costs, soft costs, and projected ROI on real cost data.",
     icon: LineChart,
+    href: "/deals",
   },
   {
     title: "Deal pipeline",
     body: "A developer's CRM: every deal moves through feasibility, strategy, underwriting, and a clean Go / Pass / Hold decision.",
     icon: FileSearch,
+    href: "/deals",
   },
 ];
 
@@ -70,48 +76,71 @@ const buildFeatures: Feature[] = [
     title: "Project management",
     body: "Budgets, schedules, phases, photo reporting, and a document vault — one source of truth per project.",
     icon: LayoutDashboard,
+    href: "/projects",
   },
   {
     title: "AI estimating",
     body: "Turn plans and scope into categorized estimates with live totals in a fraction of the usual time.",
     icon: Hammer,
+    href: "/estimates",
   },
   {
     title: "Bid coordination",
     body: "Run structured multi-bid procurement per line item, organized and tracked — not buried in your inbox.",
     icon: ClipboardCheck,
+    href: "/vendors",
   },
   {
     title: "Permits & pre-construction",
     body: "Track the permit path and pre-con checklist from submittal to issuance, so nothing stalls the start.",
     icon: Map,
+    href: "/projects",
   },
   {
     title: "Construction finance",
     body: "Generate the draw schedule so you never front cash, with a WIP calculator and margin checker protecting your margin.",
     icon: Wallet,
+    href: "/finance",
   },
 ];
 
 const capabilityStrip = [
-  "Feasibility",
-  "Underwriting",
-  "Deal pipeline",
-  "AI estimating",
-  "Bid coordination",
-  "Permitting",
-  "Draw schedules",
-  "Project management",
-  "Investor reporting",
+  { label: "Feasibility", href: "/deals" },
+  { label: "Underwriting", href: "/deals" },
+  { label: "Deal pipeline", href: "/deals" },
+  { label: "AI estimating", href: "/estimates" },
+  { label: "Bid coordination", href: "/vendors" },
+  { label: "Permitting", href: "/projects" },
+  { label: "Draw schedules", href: "/projects" },
+  { label: "Project management", href: "/projects" },
+  { label: "Investor reporting", href: "/finance" },
 ];
 
 function Landing() {
+  const navigate = useNavigate();
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      setIsAuthenticated(!!data.session);
+    });
+  }, []);
+
   const openAuth = (mode: "signin" | "signup") => {
     setAuthMode(mode);
     setAuthOpen(true);
   };
+
+  const handleFeatureClick = (href?: string) => {
+    if (isAuthenticated && href) {
+      navigate({ to: href as any });
+    } else {
+      openAuth("signup");
+    }
+  };
+
   return (
     <div className="min-h-screen blueprint-grid">
       <DemoBanner />
@@ -120,12 +149,29 @@ function Landing() {
           <BrandLogo height={40} />
           <DemoBadge />
         </div>
-        <button
-          onClick={() => openAuth("signin")}
-          className="text-sm font-medium text-foreground hover:text-primary transition"
-        >
-          Sign in
-        </button>
+        <div className="flex items-center gap-6">
+          <Link
+            to="/plans"
+            className="text-sm font-medium text-muted-foreground hover:text-foreground transition hidden sm:inline-block"
+          >
+            Plans &amp; Pricing
+          </Link>
+          {isAuthenticated ? (
+            <Link
+              to="/dashboard"
+              className="text-sm font-semibold text-primary hover:underline transition"
+            >
+              Go to Dashboard →
+            </Link>
+          ) : (
+            <button
+              onClick={() => openAuth("signin")}
+              className="text-sm font-medium text-foreground hover:text-primary transition"
+            >
+              Sign in
+            </button>
+          )}
+        </div>
       </header>
 
       {/* HERO */}
@@ -154,21 +200,26 @@ function Landing() {
           >
             Get started
           </button>
-          <button
-            onClick={() => openAuth("signin")}
-            className="border border-border bg-card text-foreground font-display font-semibold text-sm px-6 py-3 rounded-md hover:border-primary/40 transition"
+          <Link
+            to="/plans"
+            className="border border-border bg-card text-foreground font-display font-semibold text-sm px-6 py-3 rounded-md hover:border-primary/40 transition inline-flex items-center"
           >
-            Sign in
-          </button>
+            View Plans &amp; Pricing
+          </Link>
         </div>
       <AuthDialog open={authOpen} onOpenChange={setAuthOpen} initialMode={authMode} />
 
 
         <div className="mt-12 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[11px] font-mono uppercase tracking-[0.14em] text-muted-foreground">
           {capabilityStrip.map((item, i) => (
-            <span key={item} className="flex items-center gap-3">
+            <span key={item.label} className="flex items-center gap-3">
               {i > 0 && <span className="text-border">·</span>}
-              <span>{item}</span>
+              <button
+                onClick={() => handleFeatureClick(item.href)}
+                className="hover:text-primary transition underline-offset-4 hover:underline"
+              >
+                {item.label}
+              </button>
             </span>
           ))}
         </div>
@@ -191,7 +242,7 @@ function Landing() {
         <GroupLabel>Develop — turn a lead into a fundable deal</GroupLabel>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-20">
           {developFeatures.map((f) => (
-            <FeatureCard key={f.title} {...f} />
+            <FeatureCard key={f.title} {...f} onClick={() => handleFeatureClick(f.href)} />
           ))}
         </div>
 
@@ -199,7 +250,7 @@ function Landing() {
         <GroupLabel>Build — carry the deal straight into construction</GroupLabel>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 mb-20">
           {buildFeatures.map((f) => (
-            <FeatureCard key={f.title} {...f} />
+            <FeatureCard key={f.title} {...f} onClick={() => handleFeatureClick(f.href)} />
           ))}
         </div>
 
@@ -210,18 +261,27 @@ function Landing() {
             icon={Bot}
             title="Foreman, your AI agent"
             body="One agent works the whole platform with you — add deals by just talking to it, run feasibility, pull reports, automate the repetitive steps, and ask anything about codes, costs, schedule, or strategy."
+            onClick={() => handleFeatureClick("/deals")}
           />
           <PlatformBand
             icon={Store}
             title="The marketplace"
-            badge="Coming soon"
+            badge="Available"
             body="Access vetted third-party development and construction tools without leaving BuildOS — one platform, one bill."
+            onClick={() => handleFeatureClick("/marketplace")}
           />
         </div>
       </section>
 
-      <footer className="border-t border-border py-8 text-center text-xs text-muted-foreground">
-        © {new Date().getFullYear()} BuildOS™ · Modern Development
+      <footer className="border-t border-border py-8 text-center text-xs text-muted-foreground space-y-2">
+        <div className="flex items-center justify-center gap-6">
+          <Link to="/plans" className="hover:text-foreground transition">Plans &amp; Pricing</Link>
+          <button onClick={() => handleFeatureClick("/marketplace")} className="hover:text-foreground transition">Marketplace</button>
+          <button onClick={() => openAuth("signin")} className="hover:text-foreground transition">Sign In</button>
+        </div>
+        <div>
+          © {new Date().getFullYear()} BuildOS™ · Modern Development
+        </div>
       </footer>
     </div>
   );
@@ -238,14 +298,23 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function FeatureCard({ title, body, icon: Icon }: Feature) {
+function FeatureCard({ title, body, icon: Icon, onClick }: Feature & { onClick?: () => void }) {
   return (
-    <div className="bg-card border border-border p-6 rounded-xl hover:border-primary/40 hover:shadow-elegant transition">
-      <div className="size-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center mb-4">
-        <Icon className="size-5" />
+    <div
+      onClick={onClick}
+      className="bg-card border border-border p-6 rounded-xl hover:border-primary/40 hover:shadow-elegant transition cursor-pointer group flex flex-col justify-between"
+    >
+      <div>
+        <div className="size-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+          <Icon className="size-5" />
+        </div>
+        <h3 className="font-display font-bold text-base mb-2 leading-tight group-hover:text-primary transition-colors">{title}</h3>
+        <p className="text-sm text-muted-foreground leading-relaxed">{body}</p>
       </div>
-      <h3 className="font-display font-bold text-base mb-2 leading-tight">{title}</h3>
-      <p className="text-sm text-muted-foreground leading-relaxed">{body}</p>
+      <div className="mt-4 flex items-center gap-1 text-xs font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity">
+        <span>Explore</span>
+        <ArrowRight className="size-3" />
+      </div>
     </div>
   );
 }
@@ -255,14 +324,19 @@ function PlatformBand({
   title,
   body,
   badge,
+  onClick,
 }: {
   icon: LucideIcon;
   title: string;
   body: string;
   badge?: string;
+  onClick?: () => void;
 }) {
   return (
-    <div className="relative overflow-hidden rounded-2xl brand-gradient text-white p-8 md:p-10 shadow-elegant">
+    <div
+      onClick={onClick}
+      className="relative overflow-hidden rounded-2xl brand-gradient text-white p-8 md:p-10 shadow-elegant cursor-pointer group"
+    >
       <div
         className="absolute inset-0 opacity-[0.08] pointer-events-none"
         style={{

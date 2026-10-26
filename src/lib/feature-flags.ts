@@ -30,7 +30,7 @@ export function isFeatureEnabled(feature: LaunchFeature): boolean {
 }
 
 /**
- * Plans & pricing marketing route flag (flagged off for initial closed release)
+ * Plans & pricing marketing route flag
  */
-export const PLANS_ENABLED = false;
+export const PLANS_ENABLED = true;
 

@@ -815,7 +815,7 @@ function SchedulePage() {
             )}
           </div>
 
-          {filters.search && (
+          {(filters.search || activeFilterCount > 0) && (
             <span className="text-xs font-mono text-muted-foreground bg-muted/60 px-2.5 py-1.5 rounded border border-border/60 shrink-0">
               {filtered.length} of {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
             </span>

@@ -98,6 +98,8 @@ interface BuildSheetProps {
     budget_by_category?: Record<string, number> | null;
   };
   projectId: string;
+  estimateId?: string | null;
+  dealId?: string | null;
   canViewVendorPricing?: boolean;
   canViewMargins?: boolean;
 }
@@ -105,10 +107,13 @@ interface BuildSheetProps {
 export function BuildSheet({
   project,
   projectId,
+  estimateId: propEstimateId,
+  dealId,
   canViewVendorPricing = true,
   canViewMargins = true,
 }: BuildSheetProps) {
   const qc = useQueryClient();
+  const effectiveEstimateId = propEstimateId || project.estimate_id || null;
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({
     CON: true,
     ACQ: true,
@@ -152,16 +157,16 @@ export function BuildSheet({
     },
   });
 
-  // 2. Fetch linked Estimate Items for category baseline budgets
+  // 2. Fetch linked Estimate Items for category baseline budgets & drill-down
   const { data: estimateItems = [] } = useQuery({
-    queryKey: ["project_estimate_items", project.estimate_id],
-    enabled: !!project.estimate_id,
+    queryKey: ["project_estimate_items", effectiveEstimateId],
+    enabled: !!effectiveEstimateId,
     queryFn: async () => {
       const { data } = await supabase
         .from("estimate_items")
-        .select("quantity, unit_cost, markup_pct, category, category_name")
-        .eq("estimate_id", project.estimate_id!);
-      return data ?? [];
+        .select("id, description, category, category_name, cost_code, unit, unit_cost, quantity, markup_pct")
+        .eq("estimate_id", effectiveEstimateId!);
+      return (data ?? []) as any[];
     },
   });
 
@@ -256,7 +261,9 @@ export function BuildSheet({
   );
   const netVariance = totalBudget > 0 ? totalBudget - totalActuals : totalActuals > 0 ? -totalActuals : 0;
   const netVariancePct = totalBudget > 0 ? ((totalActuals - totalBudget) / totalBudget) * 100 : 0;
-  const grossMargin = revenue > 0 ? revenue - totalActuals : 0;
+  // Bug 6 Fix: Gross margin must reflect committed costs (totalBudget when actuals are 0, or actuals if they exceed budget)
+  const committedCosts = totalActuals > 0 ? Math.max(totalActuals, totalBudget) : totalBudget;
+  const grossMargin = revenue > 0 ? Math.max(0, revenue - committedCosts) : 0;
   const grossMarginPct = revenue > 0 ? (grossMargin / revenue) * 100 : 0;
   const budgetPerSf = livingSf > 0 ? Math.round(totalBudget / livingSf) : 0;
   const actualPerSf = livingSf > 0 ? Math.round(totalActuals / livingSf) : 0;
@@ -656,7 +663,9 @@ export function BuildSheet({
               <div className={`text-xl font-bold font-mono mt-1 ${grossMarginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>
                 {fmtMoney(grossMargin)} <span className="text-xs">({fmtPct(grossMarginPct)})</span>
               </div>
-              <span className="text-[10px] text-muted-foreground mt-1">Target: 18–25%</span>
+              <span className="text-[10px] text-muted-foreground mt-1">
+                {totalActuals > 0 ? "Committed margin" : "Projected from budget"} · Target: 18–25%
+              </span>
             </>
           ) : (
             <>
@@ -707,6 +716,35 @@ export function BuildSheet({
                 const isOver = actual > budget;
                 const isExpanded = !!expandedCategories[code];
                 const itemsInCat = costItems.filter((it) => it.spine_category === code && !it.is_excluded);
+                const budgetLinesInCat = estimateItems.filter((it: any) => {
+                  const catStr = String(it.category || it.category_name || "").toUpperCase();
+                  if (code === "ACQ") return catStr.includes("ACQ") || catStr.includes("LAND") || catStr.includes("TITLE");
+                  if (code === "PRE") return catStr.includes("PRE") || catStr.includes("PERMIT") || catStr.includes("ARCH");
+                  if (code === "FIN") return catStr.includes("FIN") || catStr.includes("LOAN") || catStr.includes("INTEREST");
+                  if (code === "HOLD") return catStr.includes("HOLD") || catStr.includes("TAX") || catStr.includes("INSUR");
+                  if (code === "DIS") return catStr.includes("DIS") || catStr.includes("SALE") || catStr.includes("COMMISSION");
+                  if (code === "CON") {
+                    return (
+                      !catStr.includes("ACQ") &&
+                      !catStr.includes("LAND") &&
+                      !catStr.includes("TITLE") &&
+                      !catStr.includes("PRE") &&
+                      !catStr.includes("PERMIT") &&
+                      !catStr.includes("ARCH") &&
+                      !catStr.includes("FIN") &&
+                      !catStr.includes("LOAN") &&
+                      !catStr.includes("INTEREST") &&
+                      !catStr.includes("HOLD") &&
+                      !catStr.includes("TAX") &&
+                      !catStr.includes("INSUR") &&
+                      !catStr.includes("DIS") &&
+                      !catStr.includes("SALE") &&
+                      !catStr.includes("COMMISSION")
+                    );
+                  }
+                  return false;
+                });
+                const totalItemCount = itemsInCat.length > 0 ? itemsInCat.length : budgetLinesInCat.length;
 
                 return (
                   <React.Fragment key={code}>
@@ -756,7 +794,7 @@ export function BuildSheet({
                       </td>
                       <td className="py-3.5 px-4 text-center font-mono">
                         <span className="px-2 py-0.5 rounded-full bg-muted/60 text-foreground text-[10px]">
-                          {itemsInCat.length}
+                          {totalItemCount}
                         </span>
                       </td>
                     </tr>
@@ -768,7 +806,11 @@ export function BuildSheet({
                           <div className="px-6 py-4 space-y-3">
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
-                                Line Items in {catDef.name} ({itemsInCat.length})
+                                {itemsInCat.length > 0
+                                  ? `Line Items in ${catDef.name} (${itemsInCat.length} Incurred)`
+                                  : budgetLinesInCat.length > 0
+                                  ? `Baseline Budget Items in ${catDef.name} (${budgetLinesInCat.length} Planned)`
+                                  : `Line Items in ${catDef.name} (0)`}
                               </span>
                               <Button
                                 variant="ghost"
@@ -806,9 +848,56 @@ export function BuildSheet({
                               </div>
                             )}
 
-                            {itemsInCat.length === 0 ? (
+                            {itemsInCat.length === 0 && budgetLinesInCat.length === 0 ? (
                               <div className="py-6 text-center text-xs text-muted-foreground border border-dashed border-border/80 rounded-xl">
-                                No costs posted in {catDef.name} yet. Upload an invoice or add a manual expense.
+                                No costs or budget lines posted in {catDef.name} yet. Upload an invoice or add a manual expense.
+                              </div>
+                            ) : itemsInCat.length === 0 && budgetLinesInCat.length > 0 ? (
+                              <div className="border border-border/70 rounded-xl overflow-hidden overflow-x-auto custom-scrollbar bg-card/60">
+                                <table className="w-full text-left text-xs">
+                                  <thead className="bg-muted/30 border-b border-border/60 text-[10px] font-mono text-muted-foreground uppercase">
+                                    <tr>
+                                      <th className="py-2 px-3">Cost Code</th>
+                                      <th className="py-2 px-3">Description / Line Item</th>
+                                      <th className="py-2 px-3">Category / Trade</th>
+                                      <th className="py-2 px-3 text-right">Qty × Unit</th>
+                                      <th className="py-2 px-3 text-right">Baseline Budget ($)</th>
+                                      <th className="py-2 px-3 text-center">Status</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-border/40 font-sans text-xs">
+                                    {budgetLinesInCat.map((item: any) => {
+                                      const qty = Number(item.quantity) || 1;
+                                      const uc = Number(item.unit_cost) || 0;
+                                      const markup = 1 + ((Number(item.markup_pct) || 0) / 100);
+                                      const lineBudget = qty * uc * markup;
+                                      return (
+                                        <tr key={item.id} className="hover:bg-muted/20 transition">
+                                          <td className="py-2.5 px-3 font-mono font-semibold text-primary">
+                                            {item.cost_code || catDef.code}
+                                          </td>
+                                          <td className="py-2.5 px-3 font-medium text-foreground">
+                                            {item.description || "General Construction Item"}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-muted-foreground">
+                                            {item.category_name || item.category || catDef.name}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-right font-mono text-muted-foreground tabular-nums">
+                                            {qty} {item.unit || "ea"} @ {fmtMoney(uc)}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-right font-mono font-bold text-foreground tabular-nums">
+                                            {fmtMoney(lineBudget)}
+                                          </td>
+                                          <td className="py-2.5 px-3 text-center">
+                                            <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                                              Planned Budget
+                                            </span>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
                               </div>
                             ) : (
                               <div className="border border-border/70 rounded-xl overflow-hidden overflow-x-auto custom-scrollbar bg-card/60">
@@ -825,7 +914,7 @@ export function BuildSheet({
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-border/40 font-sans text-xs">
-                                    {itemsInCat.map((item) => (
+                                    {itemsInCat.map((item: ProjectCostItem) => (
                                       <tr key={item.id} className="hover:bg-muted/20 transition">
                                         <td className="py-2.5 px-3 font-mono text-muted-foreground whitespace-nowrap">
                                           {item.doc_date || "—"}
@@ -950,7 +1039,7 @@ export function BuildSheet({
                                                 <SelectValue placeholder="Subcategory" />
                                               </SelectTrigger>
                                               <SelectContent>
-                                                {SPINE_CATEGORIES[item.spine_category]?.subcategories.map((sub) => (
+                                                {SPINE_CATEGORIES[item.spine_category as SpineCategory]?.subcategories.map((sub: any) => (
                                                   <SelectItem key={sub.id} value={sub.name} className="text-xs">
                                                     <span className="font-mono text-primary text-[10px] mr-1.5">[{sub.defaultCostCode}]</span>
                                                     {sub.name}

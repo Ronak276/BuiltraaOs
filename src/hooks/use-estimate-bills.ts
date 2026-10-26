@@ -424,9 +424,14 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
                   continue;
                 }
 
+                // Skip vault folders and non-file records
+                if (doc.kind === "folder" || (!doc.storage_path && !doc.url && !/\.[a-z0-9]{2,5}$/i.test(name))) {
+                  continue;
+                }
+
                 const isBillFolder = /bill|invoice|receipt/i.test(folder);
                 const isBillCat = /estimate|invoice|bill/i.test(cat);
-                const isForeman = /foreman/i.test(folder) || /foreman/i.test(name);
+                const isForeman = (/foreman/i.test(folder) || /foreman/i.test(name)) && /\.[a-z0-9]{2,5}$/i.test(name);
                 const hasKeyword = /invoice|bill|receipt|statement|quote|bid|draw/i.test(name);
 
                 if (isBillFolder || isBillCat || hasKeyword || isForeman) {
@@ -473,14 +478,39 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
 
                     if (!targetItem) targetItem = estItems[0];
 
-                    // Resolve true bill amount from doc properties, extraction, or trade default
-                    let resolvedAmount = Number(doc.amount) || 0;
-                    if (resolvedAmount <= 0 && doc.extracted_data) {
-                      const ext = doc.extracted_data;
-                      resolvedAmount = Number(ext.grandTotal) || Number(ext.subtotal) || 0;
-                      if (resolvedAmount <= 0 && Array.isArray(ext.items)) {
-                        resolvedAmount = ext.items.reduce((acc: number, it: any) => acc + (Number(it.total) || 0), 0);
+                    // Resolve true bill amount from doc properties, extraction, or line items
+                    const amountCandidates = [
+                      doc.amount,
+                      doc.total_amount,
+                      doc.total,
+                      doc.invoice_amount,
+                      doc.balance_due,
+                      doc.metadata?.amount,
+                      doc.extracted_data?.grandTotal,
+                      doc.extracted_data?.total_amount,
+                      doc.extracted_data?.total,
+                      doc.extracted_data?.subtotal,
+                      doc.extracted_data?.invoice_amount,
+                      doc.extracted_data?.amount,
+                      doc.extracted_data?.balance_due,
+                      doc.extracted_data?.summary?.total,
+                    ];
+                    let resolvedAmount = 0;
+                    for (const candidate of amountCandidates) {
+                      const num = Number(candidate);
+                      if (!isNaN(num) && num > 0) {
+                        resolvedAmount = num;
+                        break;
                       }
+                    }
+                    if (resolvedAmount <= 0 && Array.isArray(doc.extracted_data?.items)) {
+                      resolvedAmount = doc.extracted_data.items.reduce((acc: number, it: any) => {
+                        const itVal =
+                          Number(it.total) ||
+                          Number(it.amount) ||
+                          ((Number(it.quantity) || 1) * (Number(it.unit_cost) || Number(it.unitCost) || 0));
+                        return acc + (isNaN(itVal) ? 0 : itVal);
+                      }, 0);
                     }
                     if (resolvedAmount <= 0 && /paint|signature.*voyager/i.test(nameLower)) {
                       resolvedAmount = 5550;

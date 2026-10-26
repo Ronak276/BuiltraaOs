@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { ProjectDrawsCard } from "@/components/projects/ProjectDrawsCard";
 import { ProjectBillsLedger, ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
+import { useEstimateBills } from "@/hooks/use-estimate-bills";
 import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
@@ -386,14 +387,21 @@ function ProjectDetail() {
     },
   });
 
+  // Fetch bills from estimate/deal ledger to ensure Budget & Finance card matches Bills & Invoices Ledger exactly
+  const targetEstimateId = liveEstimateId || effectiveEstimateId || "";
+  const { bills: activeBills = [] } = useEstimateBills(targetEstimateId, dealId);
+  const ledgerIncurredCost = useMemo(() => {
+    return activeBills
+      .filter((b) => (b.status || "").toLowerCase() !== "void")
+      .reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+  }, [activeBills]);
+
   const actualIncurredCost = useMemo(() => {
+    if (ledgerIncurredCost > 0) return ledgerIncurredCost;
     return costItems
       .filter((it: any) => !it.is_excluded)
       .reduce((acc: number, it: any) => acc + (Number(it.amount) || 0), 0);
-  }, [costItems]);
-
-  // BuildSheet mutations invalidate the shared project_cost_items key prefix,
-  // keeping this finance summary in sync with newly added or edited bills.
+  }, [ledgerIncurredCost, costItems]);
 
   // Documents (unified files from projects/<projectId>/ AND deal_documents / deal vault)
   const { data: docs = [], refetch: refetchDocs } = useQuery({
@@ -681,6 +689,8 @@ function ProjectDetail() {
         <BuildSheet
           project={project}
           projectId={projectId}
+          estimateId={liveEstimateId || effectiveEstimateId || project.estimate_id || linkedEstimate?.id}
+          dealId={dealId ?? (project as any).deal_id ?? null}
           canViewVendorPricing={accessGuard?.capabilities.can_view_vendor_pricing ?? true}
           canViewMargins={accessGuard?.capabilities.can_view_margins ?? true}
         />
@@ -1211,7 +1221,14 @@ function SectionB({
           rawPhase.includes("inspect")
         ) {
           matched = phases.find((p) => p.toLowerCase().includes("close") || p.toLowerCase().includes("finish")) || phases[phases.length - 1];
+        } else {
+          // Default unmatched tasks to current or last phase so no task is omitted
+          matched = phases.find((p) => p.toLowerCase() === (project.current_phase ?? "").toLowerCase()) || phases[phases.length - 1] || phases[0];
         }
+      }
+
+      if (!matched && phases.length > 0) {
+        matched = phases.find((p) => p.toLowerCase() === (project.current_phase ?? "").toLowerCase()) || phases[phases.length - 1] || phases[0];
       }
 
       if (matched && map.has(matched)) {

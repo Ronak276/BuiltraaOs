@@ -73,6 +73,8 @@ export type DealFinanceModuleProps = {
   landOverride?: number | "" | null;
   /** Pre-computed underwriting object from parent for 100% mathematical parity */
   underwriting?: any;
+  /** Linked estimate facts if pre-queried by parent */
+  estimateFacts?: any;
 };
 
 export function DealFinanceModule({
@@ -85,6 +87,7 @@ export function DealFinanceModule({
   onSelectStrategy,
   landOverride,
   underwriting: externalUw,
+  estimateFacts: externalEstimateFacts,
 }: DealFinanceModuleProps) {
   const [internalStrategy, setInternalStrategy] = useState<string>(parentStrategyKey);
   useEffect(() => {
@@ -103,7 +106,7 @@ export function DealFinanceModule({
   // Shared single source of truth hook with exact parity
   const {
     uw: internalUw,
-    estimateFacts,
+    estimateFacts: internalEstimateFacts,
     scheduleMonths,
     acquisition,
   } = useDealUnderwriting({
@@ -117,6 +120,7 @@ export function DealFinanceModule({
   });
 
   const uw = externalUw ?? internalUw;
+  const estimateFacts = externalEstimateFacts ?? internalEstimateFacts;
 
   // Export and email states
   const [exportingPdf, setExportingPdf] = useState(false);

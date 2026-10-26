@@ -966,8 +966,18 @@ function DealDetail() {
   };
 
   const setStage = async (s: PipelineStage) => {
+    if (s === currentStage) return;
+    const ok = await confirm({
+      title: "Change Deal Stage?",
+      description: `Move this deal from "${currentStage}" to "${s}"?`,
+      confirmLabel: `Move to ${s}`,
+      cancelLabel: "Cancel",
+    });
+    if (!ok) return;
+
     set("status", s);
     await save({ status: s });
+    toast.success(`Stage updated to ${s}`);
   };
   const setDecision = async (d: "Go" | "Pass" | "Hold") => {
     const next = (form.decision as string) === d ? null : d;
@@ -1032,9 +1042,15 @@ function DealDetail() {
   };
 
 
-  const currentStage = ((form.status as string) ?? "New") as PipelineStage;
-  const decision = (form.decision as string | null) ?? null;
+  const rawStage = ((form.status as string) ?? "New") as PipelineStage;
+  const rawDecision = (form.decision as string | null) ?? null;
   const linkedProjectId = ((deal as any)?.project_id ?? existingProject?.id ?? null) as string | null;
+  const dealLifecycle = ((deal as any)?.lifecycle ?? "pipeline") as DealLifecycle;
+  const isDealActive = dealLifecycle !== "pipeline" || (deal as any)?.converted_to_project === true;
+
+  // When a deal is active (e.g. Under Construction, Permitting, Pre-Construction), the pipeline stage is completed (Decision: Go)
+  const currentStage: PipelineStage = isDealActive ? "Decision" : rawStage;
+  const decision: string | null = isDealActive ? (rawDecision || "Go") : rawDecision;
 
   if (isLoading) {
     return (
@@ -1742,6 +1758,7 @@ function DealDetail() {
                   strategyKey={strategyKey}
                   onSelectStrategy={handleStrategyChange}
                   underwriting={dealUw}
+                  estimateFacts={dealEstimateFacts}
                 />
               </TabsContent>
 

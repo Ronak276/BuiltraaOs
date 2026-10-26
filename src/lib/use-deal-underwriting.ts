@@ -93,23 +93,109 @@ export function useDealUnderwriting({
   const { data: estimateFacts } = useQuery({
     queryKey: ["deal_uw_estimate", dealId],
     queryFn: async () => {
-      const { data: est, error } = await supabase
+      // 1. Direct match on deal_id
+      let { data: est, error } = await supabase
         .from("estimates")
         .select("id, name, params")
         .eq("deal_id", dealId)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (error) throw error;
+
+      if (error) console.warn("[useDealUnderwriting] Direct estimate query warning:", error);
+
+      // 2. Fallback: check linked project via deals.project_id or projects.deal_id
+      if (!est) {
+        try {
+          const { data: dRow } = await supabase
+            .from("deals")
+            .select("project_id")
+            .eq("id", dealId)
+            .maybeSingle();
+
+          let pId = dRow?.project_id;
+          if (!pId) {
+            const { data: pRow } = await supabase
+              .from("projects")
+              .select("id, estimate_id")
+              .or(`deal_id.eq.${dealId},source_deal_id.eq.${dealId}`)
+              .limit(1)
+              .maybeSingle();
+            pId = pRow?.id;
+            if (pRow?.estimate_id) {
+              const { data: byEstId } = await supabase
+                .from("estimates")
+                .select("id, name, params")
+                .eq("id", pRow.estimate_id)
+                .maybeSingle();
+              if (byEstId) est = byEstId;
+            }
+          }
+
+          if (!est && pId) {
+            const { data: pRow } = await supabase
+              .from("projects")
+              .select("estimate_id")
+              .eq("id", pId)
+              .maybeSingle();
+            if (pRow?.estimate_id) {
+              const { data: byEstId } = await supabase
+                .from("estimates")
+                .select("id, name, params")
+                .eq("id", pRow.estimate_id)
+                .maybeSingle();
+              if (byEstId) est = byEstId;
+            }
+
+            if (!est) {
+              const { data: byProjEst } = await supabase
+                .from("estimates")
+                .select("id, name, params")
+                .eq("project_id", pId)
+                .order("created_at", { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (byProjEst) est = byProjEst;
+            }
+          }
+
+          // 3. Fallback: match by address if deal was re-created or re-imported
+          if (!est) {
+            const { data: dInfo } = await supabase
+              .from("deals")
+              .select("address")
+              .eq("id", dealId)
+              .maybeSingle();
+            const addr = (dInfo?.address || "").trim().toLowerCase();
+            if (addr && addr.length > 5) {
+              const cleanAddr = addr.split(",")[0].trim();
+              const { data: byAddrEst } = await supabase
+                .from("estimates")
+                .select("id, name, params")
+                .ilike("name", `%${cleanAddr}%`)
+                .order("created_at", { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (byAddrEst) est = byAddrEst;
+            }
+          }
+        } catch (e) {
+          console.warn("[useDealUnderwriting] Linked project estimate lookup warning:", e);
+        }
+      }
+
       if (!est) return null;
 
       const { data: items, error: itemsErr } = await supabase
         .from("estimate_items")
         .select(
-          "id, quantity, unit_cost, markup_pct, category_name, actual_cost, cost_to_complete, is_complete",
+          "id, quantity, unit_cost, markup_pct, category_name, description",
         )
         .eq("estimate_id", est.id);
-      if (itemsErr) throw itemsErr;
+      if (itemsErr) {
+        console.warn("[useDealUnderwriting] estimate_items query warning:", itemsErr);
+        return null;
+      }
 
       let hard = 0;
       let soft = 0;
@@ -150,7 +236,9 @@ export function useDealUnderwriting({
           hard > 0 ||
           soft > 0 ||
           (items ?? []).some(
-            (it) => (Number(it.actual_cost) || 0) > 0 || (Number(it.cost_to_complete) || 0) > 0,
+            (it) => ((it as any).actual_cost != null && Number((it as any).actual_cost) > 0) ||
+                    ((it as any).cost_to_complete != null && Number((it as any).cost_to_complete) > 0) ||
+                    (Number(it.quantity) || 0) * (Number(it.unit_cost) || 0) > 0,
           ),
         itemCount: (items ?? []).length,
         /** actual-to-date / cost-to-complete / projected final cost */
