@@ -96,7 +96,10 @@ function EstimatesIndex() {
 
   const computeTotal = (e: any) => {
     const items = (e.items ?? []) as Array<{ quantity?: number; unit_cost?: number; markup_pct?: number }>;
-    if (!items.length) return 0;
+    if (!items.length) {
+      const p = (e.params ?? {}) as Record<string, unknown>;
+      return Number(p.total_cost || p.totalCost || p.grand_total || p.grandTotal || p.build_cost || 0);
+    }
     const subtotal = items.reduce((acc, it) => {
       const q = Number(it.quantity || 0);
       const c = Number(it.unit_cost || 0);

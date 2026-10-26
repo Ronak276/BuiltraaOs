@@ -222,6 +222,14 @@ export function useDealUnderwriting({
       const lanai = Number(params.lanai_sf) || 0;
       const porch = Number(params.front_porch_sf) || 0;
 
+      const fallbackCost = Number(params.total_cost || params.totalCost || params.grand_total || params.grandTotal || params.build_cost || 0);
+      if (hard === 0 && soft === 0 && fallbackCost > 0) {
+        hard = Math.round(fallbackCost * 0.85);
+        soft = Math.round(fallbackCost * 0.15);
+        projectedHard = hard;
+        projectedSoft = soft;
+      }
+
       return {
         estimateId: est.id as string,
         name: est.name as string,

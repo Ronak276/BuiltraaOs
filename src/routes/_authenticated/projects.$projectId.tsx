@@ -58,6 +58,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId")({
   head: () => ({ meta: [{ title: "BuildOS — Project" }] }),
@@ -98,6 +99,7 @@ type ScheduleTask = {
   start_date: string | null;
   end_date: string | null;
   amount?: number | null;
+  percent_complete?: number | null;
 };
 
 export const DEFAULT_PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
@@ -272,9 +274,10 @@ function ProjectDetail() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("schedule_tasks")
-        .select("id, schedule_id, name, phase, task_type, status, start_date, end_date, amount")
+        .select("id, schedule_id, name, phase, task_type, status, start_date, end_date, amount, percent_complete")
         .eq("schedule_id", schedule!.id)
-        .order("start_date", { ascending: true });
+        .order("start_date", { ascending: true })
+        .limit(5000);
       if (error) throw error;
       return (data ?? []) as unknown as ScheduleTask[];
     },
@@ -364,14 +367,17 @@ function ProjectDetail() {
   const estimatedBuildCost = useMemo(() => {
     if (!estimateItems || estimateItems.length === 0) {
       const params = (linkedEstimate as { params?: Record<string, unknown> } | null)?.params ?? {};
-      return asNum(params.total_cost) ?? asNum(params.totalCost) ?? null;
+      return asNum(params.total_cost) ?? asNum(params.totalCost) ?? asNum(params.grand_total) ?? null;
     }
-    return estimateItems.reduce((acc, it) => {
+    const markedUpSubtotal = estimateItems.reduce((acc, it) => {
       const qty = Number(it.quantity) || 1;
       const uc = Number(it.unit_cost) || 0;
       const markup = 1 + ((Number(it.markup_pct) || 0) / 100);
       return acc + (qty * uc * markup);
     }, 0);
+    const tax = markedUpSubtotal * (Number((linkedEstimate as any)?.tax_pct ?? 0) / 100);
+    const margin = (markedUpSubtotal + tax) * (Number((linkedEstimate as any)?.margin_pct ?? 0) / 100);
+    return Math.round(markedUpSubtotal + tax + margin);
   }, [estimateItems, linkedEstimate]);
 
   // Fetch actual project cost items incurred
@@ -1154,76 +1160,75 @@ function SectionB({
     for (const p of phases) map.set(p, { total: 0, done: 0 });
     for (const t of tasks) {
       const rawPhase = (t.phase?.trim() || t.name?.trim() || "").toLowerCase();
-      if (!rawPhase) continue;
+      let matched: string | undefined;
 
-      // 1. Direct exact or substring match with defined phases
-      let matched = phases.find((p) => p.toLowerCase() === rawPhase || rawPhase.includes(p.toLowerCase()));
+      if (rawPhase) {
+        // 1. Direct exact or substring match with defined phases
+        matched = phases.find((p) => p.toLowerCase() === rawPhase || rawPhase.includes(p.toLowerCase()));
 
-      // 2. Intelligent fallback mapping for standard construction categories
-      if (!matched) {
-        if (
-          rawPhase.includes("permit") ||
-          rawPhase.includes("survey") ||
-          rawPhase.includes("plan") ||
-          rawPhase.includes("architect") ||
-          rawPhase.includes("pre") ||
-          rawPhase.includes("deposit") ||
-          rawPhase.includes("insurance")
-        ) {
-          matched = phases.find((p) => p.toLowerCase().includes("pre")) || phases[0];
-        } else if (
-          rawPhase.includes("horiz") ||
-          rawPhase.includes("site") ||
-          rawPhase.includes("clear") ||
-          rawPhase.includes("dirt") ||
-          rawPhase.includes("pad") ||
-          rawPhase.includes("earth") ||
-          rawPhase.includes("excavat") ||
-          rawPhase.includes("grading") ||
-          rawPhase.includes("foundat") ||
-          rawPhase.includes("concrete") ||
-          rawPhase.includes("footing") ||
-          rawPhase.includes("utility") ||
-          rawPhase.includes("utilities") ||
-          rawPhase.includes("sewer") ||
-          rawPhase.includes("civil")
-        ) {
-          matched = phases.find((p) => p.toLowerCase().includes("horiz") || p.toLowerCase().includes("site")) || phases[1];
-        } else if (
-          rawPhase.includes("vert") ||
-          rawPhase.includes("frame") ||
-          rawPhase.includes("framing") ||
-          rawPhase.includes("roof") ||
-          rawPhase.includes("truss") ||
-          rawPhase.includes("drywall") ||
-          rawPhase.includes("mep") ||
-          rawPhase.includes("plumb") ||
-          rawPhase.includes("electr") ||
-          rawPhase.includes("hvac") ||
-          rawPhase.includes("insulat") ||
-          rawPhase.includes("siding") ||
-          rawPhase.includes("window") ||
-          rawPhase.includes("door") ||
-          rawPhase.includes("cabinet")
-        ) {
-          matched = phases.find((p) => p.toLowerCase().includes("vert") || p.toLowerCase().includes("build")) || phases[2];
-        } else if (
-          rawPhase.includes("close") ||
-          rawPhase.includes("finish") ||
-          rawPhase.includes("paint") ||
-          rawPhase.includes("floor") ||
-          rawPhase.includes("tile") ||
-          rawPhase.includes("trim") ||
-          rawPhase.includes("punch") ||
-          rawPhase.includes("final") ||
-          rawPhase.includes("clean") ||
-          rawPhase.includes("landscap") ||
-          rawPhase.includes("inspect")
-        ) {
-          matched = phases.find((p) => p.toLowerCase().includes("close") || p.toLowerCase().includes("finish")) || phases[phases.length - 1];
-        } else {
-          // Default unmatched tasks to current or last phase so no task is omitted
-          matched = phases.find((p) => p.toLowerCase() === (project.current_phase ?? "").toLowerCase()) || phases[phases.length - 1] || phases[0];
+        // 2. Intelligent fallback mapping for standard construction categories
+        if (!matched) {
+          if (
+            rawPhase.includes("permit") ||
+            rawPhase.includes("survey") ||
+            rawPhase.includes("plan") ||
+            rawPhase.includes("architect") ||
+            rawPhase.includes("pre") ||
+            rawPhase.includes("deposit") ||
+            rawPhase.includes("insurance")
+          ) {
+            matched = phases.find((p) => p.toLowerCase().includes("pre")) || phases[0];
+          } else if (
+            rawPhase.includes("horiz") ||
+            rawPhase.includes("site") ||
+            rawPhase.includes("clear") ||
+            rawPhase.includes("dirt") ||
+            rawPhase.includes("pad") ||
+            rawPhase.includes("earth") ||
+            rawPhase.includes("excavat") ||
+            rawPhase.includes("grading") ||
+            rawPhase.includes("foundat") ||
+            rawPhase.includes("concrete") ||
+            rawPhase.includes("footing") ||
+            rawPhase.includes("utility") ||
+            rawPhase.includes("utilities") ||
+            rawPhase.includes("sewer") ||
+            rawPhase.includes("civil")
+          ) {
+            matched = phases.find((p) => p.toLowerCase().includes("horiz") || p.toLowerCase().includes("site")) || phases[1];
+          } else if (
+            rawPhase.includes("vert") ||
+            rawPhase.includes("frame") ||
+            rawPhase.includes("framing") ||
+            rawPhase.includes("roof") ||
+            rawPhase.includes("truss") ||
+            rawPhase.includes("drywall") ||
+            rawPhase.includes("mep") ||
+            rawPhase.includes("plumb") ||
+            rawPhase.includes("electr") ||
+            rawPhase.includes("hvac") ||
+            rawPhase.includes("insulat") ||
+            rawPhase.includes("siding") ||
+            rawPhase.includes("window") ||
+            rawPhase.includes("door") ||
+            rawPhase.includes("cabinet")
+          ) {
+            matched = phases.find((p) => p.toLowerCase().includes("vert") || p.toLowerCase().includes("build")) || phases[2];
+          } else if (
+            rawPhase.includes("close") ||
+            rawPhase.includes("finish") ||
+            rawPhase.includes("paint") ||
+            rawPhase.includes("floor") ||
+            rawPhase.includes("tile") ||
+            rawPhase.includes("trim") ||
+            rawPhase.includes("punch") ||
+            rawPhase.includes("final") ||
+            rawPhase.includes("clean") ||
+            rawPhase.includes("landscap") ||
+            rawPhase.includes("inspect")
+          ) {
+            matched = phases.find((p) => p.toLowerCase().includes("close") || p.toLowerCase().includes("finish")) || phases[phases.length - 1];
+          }
         }
       }
 
@@ -1234,27 +1239,25 @@ function SectionB({
       if (matched && map.has(matched)) {
         const s = map.get(matched)!;
         s.total += 1;
-        const st = (t.status ?? "").toLowerCase();
-        if (st === "done" || st === "complete" || st === "completed") {
+        if (isScheduleTaskComplete(t)) {
           s.done += 1;
         }
       }
     }
     return map;
-  }, [tasks, phases]);
+  }, [tasks, phases, project.current_phase]);
 
   const upcoming = useMemo(() => {
     return tasks
-      .filter((t) => t.start_date && new Date(t.start_date) >= today && (t.status ?? "").toLowerCase() !== "done")
+      .filter((t) => t.start_date && new Date(t.start_date + "T00:00:00") >= today && !isScheduleTaskComplete(t))
       .slice(0, 5);
   }, [tasks]);
 
   const overdue = useMemo(() => {
     return tasks.filter((t) => {
-      const status = (t.status ?? "").toLowerCase();
-      if (status === "done" || status === "complete") return false;
+      if (isScheduleTaskComplete(t)) return false;
       if (!t.end_date) return false;
-      return new Date(t.end_date) < today;
+      return new Date(t.end_date + "T00:00:00") < today;
     });
   }, [tasks]);
 
@@ -1375,12 +1378,16 @@ function SectionC({
     buildCost ??
     asNum((params as Record<string, unknown>).total_cost) ??
     asNum((params as Record<string, unknown>).totalCost) ??
+    asNum((params as Record<string, unknown>).grand_total) ??
     null;
   const contractVal = project.contract_value ?? null;
+  const estimateMargin = asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
   const marginPct =
-    contractVal && effectiveBuildCost && contractVal > 0
+    estimateMargin != null
+      ? estimateMargin
+      : contractVal && effectiveBuildCost && contractVal > effectiveBuildCost
       ? Math.round(((contractVal - effectiveBuildCost) / contractVal) * 100)
-      : asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
+      : null;
 
   const variance = effectiveBuildCost != null ? effectiveBuildCost - actuals : null;
   const estDraws = Array.isArray((estimate as any)?.draw_schedule?.draws)
@@ -1452,7 +1459,7 @@ function SectionC({
               "—"
             ) : (
               <span className={`font-mono font-bold ${marginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>
-                {marginPct}% {contractVal && effectiveBuildCost ? `(${money(contractVal - effectiveBuildCost)})` : ""}
+                {marginPct}%
               </span>
             )
           }

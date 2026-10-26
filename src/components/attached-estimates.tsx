@@ -27,7 +27,7 @@ export function AttachedEstimates({
     queryFn: async () => {
       let query = supabase
         .from("estimates")
-        .select("id, name, status, estimate_type, created_at, tax_pct, margin_pct");
+        .select("id, name, status, estimate_type, created_at, tax_pct, margin_pct, params");
       if (dealId && projectId) {
         query = query.or(`deal_id.eq.${dealId},project_id.eq.${projectId}`);
       } else if (dealId) {
@@ -72,7 +72,12 @@ export function AttachedEstimates({
   }, 0);
   const tax = markedUp * (Number(activeEstimate?.tax_pct || 0) / 100);
   const margin = (markedUp + tax) * (Number(activeEstimate?.margin_pct || 0) / 100);
-  const grandTotal = markedUp + tax + margin;
+  let grandTotal = markedUp + tax + margin;
+
+  if (grandTotal === 0 && (activeEstimate as any)?.params) {
+    const p = ((activeEstimate as any).params ?? {}) as Record<string, unknown>;
+    grandTotal = Number(p.total_cost || p.totalCost || p.grand_total || p.grandTotal || p.build_cost || 0);
+  }
 
   // Group line items by spine category
   const categoriesMap = new Map<string, typeof items>();

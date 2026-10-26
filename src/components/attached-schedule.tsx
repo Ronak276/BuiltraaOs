@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
@@ -9,6 +9,7 @@ import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 type Task = {
   id: string;
+  schedule_id: string;
   phase: string;
   name: string;
   task_type: "build" | "material_order" | "inspection" | "milestone";
@@ -55,35 +56,59 @@ export function AttachedSchedule({
       return data ?? [];
     },
   });
-  const schedule = schedules[0];
 
-  const { data: tasks = [] } = useQuery({
-    queryKey: ["attached-schedule-tasks", schedule?.id],
-    enabled: !!schedule,
+  const scheduleIds = schedules.map((s) => s.id);
+  const { data: allTasks = [] } = useQuery({
+    queryKey: ["attached-schedules-tasks", scheduleIds],
+    enabled: scheduleIds.length > 0,
     queryFn: async () => {
       const { data, error } = await supabase
-        .from("schedule_tasks").select("id, phase, name, task_type, start_date, end_date, status, percent_complete")
-        .eq("schedule_id", schedule!.id).order("start_date");
+        .from("schedule_tasks")
+        .select("id, schedule_id, phase, name, task_type, start_date, end_date, status, percent_complete")
+        .in("schedule_id", scheduleIds)
+        .order("start_date")
+        .limit(5000);
       if (error) throw error;
-      return (data ?? []) as Task[];
+      return (data ?? []) as unknown as Task[];
     },
   });
 
-  // Phase progress
-  const phases = new Map<string, { total: number; done: number }>();
-  for (const t of tasks) {
-    const cur = phases.get(t.phase) ?? { total: 0, done: 0 };
-    cur.total += 1;
-    if (isScheduleTaskComplete(t)) cur.done += 1;
-    phases.set(t.phase, cur);
-  }
+  const countsBySchedule = useMemo(() => {
+    const map = new Map<string, { total: number; done: number; pct: number }>();
+    for (const s of schedules) {
+      const schedTasks = allTasks.filter((t) => t.schedule_id === s.id);
+      const done = schedTasks.filter(isScheduleTaskComplete).length;
+      const total = schedTasks.length;
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      map.set(s.id, { total, done, pct });
+    }
+    return map;
+  }, [schedules, allTasks]);
 
-  const upcoming = tasks
-    .filter((t) => !isScheduleTaskComplete(t))
-    .slice(0, 5);
+  const primarySchedule = schedules[0];
+  const primaryTasks = useMemo(() => {
+    if (!primarySchedule) return [];
+    return allTasks.filter((t) => t.schedule_id === primarySchedule.id);
+  }, [primarySchedule, allTasks]);
 
-  const completed = tasks.filter(isScheduleTaskComplete).length;
-  const overallPct = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
+  // Phase progress for primary schedule
+  const phases = useMemo(() => {
+    const map = new Map<string, { total: number; done: number }>();
+    for (const t of primaryTasks) {
+      const p = t.phase || "General";
+      const cur = map.get(p) ?? { total: 0, done: 0 };
+      cur.total += 1;
+      if (isScheduleTaskComplete(t)) cur.done += 1;
+      map.set(p, cur);
+    }
+    return map;
+  }, [primaryTasks]);
+
+  const upcoming = useMemo(() => {
+    return primaryTasks
+      .filter((t) => !isScheduleTaskComplete(t))
+      .slice(0, 5);
+  }, [primaryTasks]);
 
   return (
     <div className="bg-card border border-border rounded-2xl p-6">
@@ -109,27 +134,30 @@ export function AttachedSchedule({
       ) : (
         <>
           <ul className="divide-y divide-border">
-            {schedules.map((s) => (
-              <li key={s.id} className="py-2.5 flex items-center gap-3">
-                <CalendarDays className="size-4 text-muted-foreground shrink-0" />
-                <Link
-                  to="/schedules/$scheduleId"
-                  params={{ scheduleId: s.id }}
-                  className="text-sm font-medium hover:text-accent-yellow truncate flex-1 text-foreground"
-                >
-                  {s.title || "Construction Schedule"}
-                </Link>
-                <span className="text-[10px] font-mono text-muted-foreground capitalize">
-                  {s.schedule_type ?? "construction"}
-                </span>
-                <span className="text-[10px] font-mono text-muted-foreground">
-                  {tasks.length} tasks · {overallPct}% complete
-                </span>
-                <span className="text-[10px] font-mono text-muted-foreground">
-                  {new Date(s.start_date || s.created_at).toLocaleDateString()}
-                </span>
-              </li>
-            ))}
+            {schedules.map((s) => {
+              const stats = countsBySchedule.get(s.id) ?? { total: 0, done: 0, pct: 0 };
+              return (
+                <li key={s.id} className="py-2.5 flex items-center gap-3">
+                  <CalendarDays className="size-4 text-muted-foreground shrink-0" />
+                  <Link
+                    to="/schedules/$scheduleId"
+                    params={{ scheduleId: s.id }}
+                    className="text-sm font-medium hover:text-accent-yellow truncate flex-1 text-foreground"
+                  >
+                    {s.title || "Construction Schedule"}
+                  </Link>
+                  <span className="text-[10px] font-mono text-muted-foreground capitalize">
+                    {s.schedule_type ?? "construction"}
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    {stats.total} tasks · {stats.pct}% complete
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    {new Date(s.start_date || s.created_at).toLocaleDateString()}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
 
           {/* Phase progress & upcoming breakdown */}
@@ -173,8 +201,8 @@ export function AttachedSchedule({
                 <p className="text-xs text-muted-foreground">All tasks completed.</p>
               ) : (
                 <div className="border border-border rounded-lg divide-y divide-border overflow-hidden">
-                  {upcoming.map((t) => {
-                    const m = TYPE_META[t.task_type];
+                  {upcoming.map((t: Task) => {
+                    const m = TYPE_META[t.task_type as keyof typeof TYPE_META] ?? TYPE_META.build;
                     return (
                       <div key={t.id} className="px-3.5 py-2.5 flex items-center gap-2.5 text-xs hover:bg-muted/20 transition">
                         <span className={cn("size-1.5 rounded-full shrink-0", m.dot)} />

@@ -53,13 +53,19 @@ async function loadDealAndEstimate(supabase: any, dealId: string) {
       .from("estimate_items")
       .select("quantity, unit_cost, markup_pct")
       .eq("estimate_id", estimate.id);
-    if (items) {
-      total = items.reduce((sum: number, it: { quantity: number | null; unit_cost: number | null; markup_pct: number | null }) => {
+    if (items && items.length > 0) {
+      const markedUp = items.reduce((sum: number, it: { quantity: number | null; unit_cost: number | null; markup_pct: number | null }) => {
         const q = Number(it.quantity ?? 0);
         const u = Number(it.unit_cost ?? 0);
         const m = 1 + Number(it.markup_pct ?? 0) / 100;
         return sum + q * u * m;
       }, 0);
+      const tax = markedUp * (Number((estimate as any).tax_pct || 0) / 100);
+      const margin = (markedUp + tax) * (Number((estimate as any).margin_pct || 0) / 100);
+      total = Math.round(markedUp + tax + margin);
+    } else if ((estimate as any).params) {
+      const p = (estimate as any).params as Record<string, unknown>;
+      total = Number(p.total_cost || p.totalCost || p.grand_total || p.grandTotal || p.build_cost || 0) || null;
     }
   }
 

@@ -35,6 +35,7 @@ import { ForemanBriefingSection } from "@/components/foreman-briefing";
 import { CreateTaskDialog } from "@/components/create-task-dialog";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { LAUNCH_FLAGS } from "@/lib/feature-flags";
+import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "BuildOS — Dashboard" }] }),
@@ -78,6 +79,7 @@ type EstimateFinancialRow = {
   tax_pct: number | null;
   margin_pct: number | null;
   estimate_type: string | null;
+  params?: unknown;
 };
 type EstimateItemRow = {
   estimate_id: string;
@@ -85,7 +87,7 @@ type EstimateItemRow = {
   unit_cost: number | null;
   markup_pct: number | null;
 };
-type ScheduleHealthRow = { schedule_id: string; status: string; end_date: string | null };
+type ScheduleHealthRow = { schedule_id: string; status: string; end_date: string | null; percent_complete?: number | null };
 type OrderRow = { id: string; status: string };
 type TaskRow = { id: string; project_id: string; title: string; status: string; due_date: string | null; assignee: string | null; created_at: string };
 type ChecklistRow = { id: string; deal_id: string; title: string; done: boolean; stage: number; assignee: string | null; due_date: string | null; created_at: string };
@@ -232,10 +234,9 @@ function Dashboard() {
       const { data, error } = await supabase
         .from("tasks")
         .select("id, project_id, title, status, due_date, assignee, created_at")
-        .neq("status", "done")
         .order("due_date", { ascending: true, nullsFirst: false });
       if (error) throw error;
-      return (data ?? []) as TaskRow[];
+      return (data ?? []).filter((t) => !["done", "complete", "completed"].includes((t.status ?? "").toLowerCase())) as TaskRow[];
     },
   });
 
@@ -271,7 +272,7 @@ function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("estimates")
-        .select("id, status, project_id, deal_id, tax_pct, margin_pct, estimate_type");
+        .select("id, status, project_id, deal_id, tax_pct, margin_pct, estimate_type, params");
       if (error) throw error;
       return (data ?? []) as EstimateFinancialRow[];
     },
@@ -294,8 +295,8 @@ function Dashboard() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("schedule_tasks")
-        .select("schedule_id, status, end_date")
-        .limit(5000);
+        .select("schedule_id, status, end_date, percent_complete")
+        .limit(10000);
       if (error) throw error;
       return (data ?? []) as ScheduleHealthRow[];
     },
@@ -398,6 +399,14 @@ function Dashboard() {
     const totals = new Map<string, number>();
     for (const e of estimateFinancials) {
       const markedUp = byEstimate.get(e.id) ?? 0;
+      if (markedUp === 0 && e.params) {
+        const p = e.params as Record<string, unknown>;
+        const fallback = Number(p.total_cost || p.totalCost || p.grand_total || p.grandTotal || p.build_cost || 0);
+        if (fallback > 0) {
+          totals.set(e.id, fallback);
+          continue;
+        }
+      }
       const tax = markedUp * ((Number(e.tax_pct) || 0) / 100);
       const margin = (markedUp + tax) * ((Number(e.margin_pct) || 0) / 100);
       totals.set(e.id, markedUp + tax + margin);
@@ -429,13 +438,12 @@ function Dashboard() {
   const scheduleHealth = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const done = (s: string) => ["done", "complete", "completed"].includes((s ?? "").toLowerCase());
 
     const overdueBySchedule = new Map<string, number>();
     const totalBySchedule = new Map<string, number>();
     for (const t of allScheduleTasks) {
       totalBySchedule.set(t.schedule_id, (totalBySchedule.get(t.schedule_id) ?? 0) + 1);
-      if (done(t.status)) continue;
+      if (isScheduleTaskComplete(t)) continue;
       if (!t.end_date) continue;
       if (new Date(t.end_date + "T00:00:00") < today) {
         overdueBySchedule.set(t.schedule_id, (overdueBySchedule.get(t.schedule_id) ?? 0) + 1);

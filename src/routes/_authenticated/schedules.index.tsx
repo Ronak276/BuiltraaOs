@@ -119,7 +119,8 @@ function SchedulesIndex() {
       const { data, error } = await supabase
         .from("schedule_tasks")
         .select("schedule_id, status, percent_complete")
-        .in("schedule_id", ids);
+        .in("schedule_id", ids)
+        .limit(10000);
       if (error) throw error;
       const map: Record<string, { total: number; done: number }> = {};
       for (const t of data ?? []) {
