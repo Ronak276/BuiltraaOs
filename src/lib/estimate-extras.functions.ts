@@ -80,14 +80,14 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
       .single();
     if (estErr || !estimate) throw new Error(estErr?.message ?? "Estimate not found");
 
-    const { data: rawItems, error: itemsErr } = await supabaseAdmin
+    const { data: rawItems, error: itemsErr } = await (supabaseAdmin as any)
       .from("estimate_items")
-      .select("id, category_name, description, line_type, quantity, unit_cost, markup_pct")
+      .select("id, category_name, description, line_type, quantity, unit_cost, markup_pct, vendor_id")
       .eq("estimate_id", data.estimateId);
     if (itemsErr) {
       console.error("[generateDrawSchedule] items query error:", itemsErr);
     }
-    const items: PlannerItem[] = (rawItems ?? []).map((it) => ({
+    const items: PlannerItem[] = (rawItems ?? []).map((it: any) => ({
       id: it.id,
       category_name: it.category_name,
       description: it.description,
@@ -95,7 +95,7 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
       quantity: Number(it.quantity) || 0,
       unit_cost: Number(it.unit_cost) || 0,
       markup_pct: Number(it.markup_pct) || 0,
-      vendor_id: null,
+      vendor_id: it.vendor_id ?? null,
     }));
 
     if (!items.length) throw new Error("Add estimate lines before generating a draw schedule.");
@@ -141,15 +141,55 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
       }));
     }
 
-    const { data: vendorRows } = await supabaseAdmin
+    const { data: legacyVendorRows } = await supabaseAdmin
       .from("vendors")
       .select("id, name");
-    const vendors: VendorTerms[] = (vendorRows ?? []).map((v) => ({
-      id: v.id as string,
-      name: v.name as string,
-      deposit_pct: null,
-      net_days: null,
-    }));
+    const vendorMap = new Map<string, VendorTerms>();
+    for (const vendor of legacyVendorRows ?? []) {
+      vendorMap.set(vendor.id, {
+        id: vendor.id,
+        name: vendor.name,
+        deposit_pct: null,
+        net_days: null,
+      });
+    }
+
+    // Vendor directory rows may exist only in company_vendors, while their
+    // payment policy is also mirrored in vendor_compliance app_settings.
+    const { data: companyVendorRows } = await (supabaseAdmin as any)
+      .from("company_vendors")
+      .select("*");
+    for (const vendor of companyVendorRows ?? []) {
+      const existing = vendorMap.get(vendor.id);
+      vendorMap.set(vendor.id, {
+        id: vendor.id,
+        name: vendor.name || existing?.name || "Vendor",
+        deposit_pct: vendor.deposit_pct ?? existing?.deposit_pct ?? null,
+        net_days: vendor.net_days ?? existing?.net_days ?? null,
+      });
+    }
+
+    const { data: complianceRows } = await (supabaseAdmin as any)
+      .from("app_settings")
+      .select("key, value")
+      .like("key", "vendor_compliance:%");
+    for (const row of complianceRows ?? []) {
+      try {
+        const compliance = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
+        const vendorId = compliance?.vendor_id || row.key.replace("vendor_compliance:", "");
+        if (!vendorId) continue;
+        const existing = vendorMap.get(vendorId);
+        vendorMap.set(vendorId, {
+          id: vendorId,
+          name: compliance.name || compliance.vendor_name || existing?.name || "Vendor",
+          deposit_pct: compliance.deposit_pct ?? existing?.deposit_pct ?? null,
+          net_days: compliance.net_days ?? existing?.net_days ?? null,
+        });
+      } catch {
+        // Ignore malformed legacy compliance records; other vendor sources remain usable.
+      }
+    }
+    const vendors = [...vendorMap.values()];
 
     const { data: defRow } = await supabaseAdmin
       .from("platform_defaults")

@@ -41,16 +41,32 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
           const maxDays = body.daysThreshold ?? 30;
 
           // Fetch active vendors
-          let query = (supabaseAdmin as any)
-            .from("vendors")
-            .select("id, name, email, contact_name, company_id, coi_expiration_date, license_expiration_date, coi_url, license_url");
+          // `vendors` is the legacy directory; current vendor profiles and document
+          // expirations may also live in company_vendors/app_settings. Use the
+          // profile JSON as a fallback so reminders work for either storage path.
+          let query = (supabaseAdmin as any).from("vendors").select("*");
 
           if (targetVendorId) {
             query = query.eq("id", targetVendorId);
           }
 
-          const { data: vendors, error } = await query;
+          const { data: legacyVendors, error } = await query;
           if (error) throw error;
+
+          const { data: complianceRows } = await (supabaseAdmin as any)
+            .from("app_settings").select("key,value").like("key", "vendor_compliance:%");
+          const complianceById = new Map<string, Record<string, any>>();
+          for (const row of complianceRows ?? []) {
+            try {
+              const parsed = JSON.parse(row.value || "{}");
+              complianceById.set(String(row.key).slice("vendor_compliance:".length), parsed);
+            } catch { /* ignore malformed profile JSON */ }
+          }
+          let vendors = (legacyVendors ?? []) as Array<Record<string, any>>;
+          if (!vendors.length && targetVendorId) {
+            const { data: currentVendor } = await (supabaseAdmin as any).from("company_vendors").select("*").eq("id", targetVendorId).maybeSingle();
+            if (currentVendor) vendors = [currentVendor];
+          }
 
           const results: Array<{
             vendorId: string;
@@ -69,18 +85,38 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
             origin = `${forwardedProto}://${forwardedHost}`;
           }
 
-          for (const v of (vendors || []) as VendorWithExpiry[]) {
-            if (!v.email || !v.email.includes("@")) continue;
+          for (const rawVendor of vendors) {
+            const v = rawVendor as VendorWithExpiry;
+            const compliance = complianceById.get(v.id) ?? {};
+            const docs = Array.isArray(compliance.docs) ? compliance.docs as Array<Record<string, any>> : [];
+            const docExpiry = (kind: "coi" | "license") => {
+              const direct = kind === "coi" ? (v as any).coi_expiration_date : (v as any).license_expiration_date;
+              if (direct) return String(direct);
+              const saved = kind === "coi" ? compliance.coi_expiration_date : compliance.license_expiration_date;
+              if (saved) return String(saved);
+              const match = docs.find((d) => {
+                const label = `${d.type ?? ""} ${d.document_type ?? ""} ${d.name ?? ""}`.toLowerCase();
+                return kind === "coi" ? /coi|insurance|certificate/.test(label) : /license|licence/.test(label);
+              });
+              return match?.expiration_date ?? match?.expires_at ?? match?.expiry_date ?? null;
+            };
+            const email = String((v as any).email ?? (v as any).contact_email ?? (v as any).primary_email ?? compliance.email ?? "");
+            if (!email.includes("@")) {
+              results.push({ vendorId: v.id, vendorName: v.name, email, docType: "Compliance renewal", daysRemaining: 0, status: "skipped", error: "Vendor has no valid email address." });
+              continue;
+            }
 
-            const coiDays = calculateDaysRemaining(v.coi_expiration_date);
-            const licDays = calculateDaysRemaining(v.license_expiration_date);
+            const coiDate = docExpiry("coi");
+            const licDate = docExpiry("license");
+            const coiDays = calculateDaysRemaining(coiDate);
+            const licDays = calculateDaysRemaining(licDate);
 
             const expiringDocs: Array<{ type: string; date: string; days: number }> = [];
 
             if (coiDays !== null && (coiDays <= maxDays || targetVendorId)) {
               expiringDocs.push({
                 type: "Certificate of Liability Insurance (COI)",
-                date: v.coi_expiration_date!,
+                date: coiDate!,
                 days: coiDays,
               });
             }
@@ -88,7 +124,7 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
             if (licDays !== null && (licDays <= maxDays || targetVendorId)) {
               expiringDocs.push({
                 type: "Contractor License / Work Comp",
-                date: v.license_expiration_date!,
+                date: licDate!,
                 days: licDays,
               });
             }
@@ -165,7 +201,7 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
               `;
 
               const mailRes = await sendEmail({
-                to: v.email,
+                to: email,
                 subject: `${isExpired ? '🚨 URGENT: Expired' : '⚠️ Action Required: Expiring'} ${doc.type} for ${v.name}`,
                 html: emailHtml,
               });
@@ -174,16 +210,9 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
                 // Record who sent the reminder and when in app_settings
                 try {
                   const nowIso = new Date().toISOString();
-                  const { data: existRow } = await (supabaseAdmin as any)
-                    .from("app_settings")
-                    .select("value")
-                    .eq("key", `vendor_compliance:${v.id}`)
-                    .maybeSingle();
-
-                  let parsedComp: Record<string, any> = {};
-                  if (existRow?.value) {
-                    try { parsedComp = JSON.parse(existRow.value); } catch {}
-                  }
+                  const { data: existRow } = await (supabaseAdmin as any).from("app_settings").select("value").eq("key", `vendor_compliance:${v.id}`).maybeSingle();
+                  let parsedComp: Record<string, any> = { ...compliance };
+                  if (existRow?.value) { try { parsedComp = { ...parsedComp, ...JSON.parse(existRow.value) }; } catch {} }
 
                   parsedComp.reminder_sent_at = nowIso;
                   parsedComp.reminder_sent_by = body.reminderSentBy || "Team Member";
@@ -206,7 +235,7 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
               results.push({
                 vendorId: v.id,
                 vendorName: v.name,
-                email: v.email,
+              email,
                 docType: doc.type,
                 daysRemaining: doc.days,
                 status: mailRes.success ? "sent" : "failed",

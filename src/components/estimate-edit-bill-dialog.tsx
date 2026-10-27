@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { VendorPicker } from "@/components/vendor-picker";
-import { useBillActions, type EstimateBill } from "@/hooks/use-estimate-bills";
+import { getVendorBillTerms, useBillActions, type EstimateBill } from "@/hooks/use-estimate-bills";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { formatUSD } from "@/lib/formatters";
 import { toast } from "sonner";
@@ -107,6 +107,7 @@ export function EstimateEditBillDialog({
           : status === "partial"
           ? Math.min(val, Math.max(0, pAmt))
           : 0;
+      const terms = getVendorBillTerms(billDate, companyVendors.find((v) => v.id === vendorId) ?? null);
 
       await update(bill.id, {
         amount: val,
@@ -115,6 +116,7 @@ export function EstimateEditBillDialog({
         vendor_id: vendorId,
         reference: reference.trim() || null,
         bill_date: billDate.trim() || new Date().toISOString().slice(0, 10),
+        ...terms,
         status,
         ...(selectedItemId ? { item_id: selectedItemId } : {}),
       } as any);
@@ -243,6 +245,16 @@ export function EstimateEditBillDialog({
               />
             </div>
           </div>
+
+          {(() => {
+            const terms = getVendorBillTerms(billDate, companyVendors.find((v) => v.id === vendorId) ?? null);
+            return terms.payment_terms ? (
+              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                Vendor terms: <span className="font-semibold text-foreground">{terms.payment_terms}</span>
+                {terms.due_date ? <> · Due <span className="font-semibold text-foreground">{terms.due_date}</span></> : " · no due date configured"}
+              </div>
+            ) : null;
+          })()}
 
           {/* Assign / Move to Estimate Cost Line */}
           {items && items.length > 0 && (

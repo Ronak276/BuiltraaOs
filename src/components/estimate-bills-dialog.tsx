@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { VendorPicker } from "@/components/vendor-picker";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
-import { useBillActions, openBillDocument, type EstimateBill } from "@/hooks/use-estimate-bills";
+import { useBillActions, openBillDocument, getVendorBillTerms, type EstimateBill } from "@/hooks/use-estimate-bills";
 import { money } from "@/lib/estimate-costing";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
@@ -312,10 +312,16 @@ export function EstimateBillsDialog({
       } catch {}
     }
 
+    const selectedVendor = vendors.find((v) => v.id === vendorId) ?? null;
+    const terms = getVendorBillTerms(billDate, selectedVendor);
     const ok = await create({
       itemId,
       amount: value,
       billDate,
+      dueDate: terms.due_date,
+      paymentTerms: terms.payment_terms,
+      netDays: terms.net_days,
+      depositPct: terms.deposit_pct,
       vendorId,
       vendorName: finalVendorName,
       reference: reference.trim() || null,
@@ -458,6 +464,11 @@ export function EstimateBillsDialog({
                       </span>
                       {b.reference && (
                         <span className="text-muted-foreground"> · {b.reference}</span>
+                      )}
+                      {b.payment_terms && (
+                        <span className="text-muted-foreground">
+                          · {b.deposit_pct != null ? `${b.deposit_pct}% deposit · ` : ""}{b.payment_terms}{b.due_date ? ` · due ${b.due_date}` : ""}
+                        </span>
                       )}
                       {(b.document_name || b.document_url || b.storage_path) && (
                         <button

@@ -1222,7 +1222,9 @@ export async function buildOwnersRepAgreementPdf(
   doc.text("SELECT ONE TIER", margin, p7Y);
 
   // Helper to draw tier checkbox line
-  const selectedTierId = _quote?.tier?.name?.toLowerCase();
+  // tierLabel is the canonical UI selection (e.g. "Tier 1 — Oversight"); name
+  // can be a generic display name and previously left every Exhibit B box empty.
+  const selectedTierId = `${_quote?.tier?.tierLabel ?? ""} ${_quote?.tier?.name ?? ""}`.toLowerCase();
 
   const drawTierOption = (
     title: string,

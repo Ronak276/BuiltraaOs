@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { BillsIndex } from "@/lib/estimate-costing";
+export { getVendorBillTerms } from "@/lib/vendor-bill-terms";
 
 export type BillPaymentStatus = "paid" | "unpaid" | "partial" | "void";
 
@@ -16,6 +17,10 @@ export type EstimateBill = {
   amount: number;
   paid_amount?: number | null;
   bill_date: string;
+  due_date?: string | null;
+  payment_terms?: string | null;
+  net_days?: number | null;
+  deposit_pct?: number | null;
   status: BillPaymentStatus | string;
   notes: string | null;
   created_at: string;
@@ -673,6 +678,10 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       amount: number;
       paidAmount?: number | null;
       billDate: string;
+      dueDate?: string | null;
+      paymentTerms?: string | null;
+      netDays?: number | null;
+      depositPct?: number | null;
       vendorId?: string | null;
       vendorName?: string | null;
       reference?: string | null;
@@ -705,6 +714,10 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         amount: input.amount,
         paid_amount: input.paidAmount ?? null,
         bill_date: input.billDate,
+        due_date: input.dueDate ?? null,
+        payment_terms: input.paymentTerms ?? null,
+        net_days: input.netDays ?? null,
+        deposit_pct: input.depositPct ?? null,
         status: input.status ?? "unpaid",
         notes: input.notes ?? null,
         created_at: new Date().toISOString(),

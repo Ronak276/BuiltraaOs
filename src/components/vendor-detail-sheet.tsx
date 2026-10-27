@@ -105,6 +105,7 @@ export function VendorDetailSheet({
 
   // Local tab state
   const [activeTab, setActiveTab] = useState<string>("overview");
+  const [renewalReminderDays, setRenewalReminderDays] = useState(30);
 
   // Quick edit mode in Overview tab
   const [isEditingContact, setIsEditingContact] = useState(false);
@@ -747,6 +748,11 @@ export function VendorDetailSheet({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                        Remind within
+                        <Input aria-label="Renewal reminder window in days" type="number" min={1} max={365} value={renewalReminderDays} onChange={(e) => setRenewalReminderDays(Math.min(365, Math.max(1, Number(e.target.value) || 1)))} className="h-7 w-14 px-1 text-center text-xs" />
+                        days
+                      </label>
                       <Button
                         size="sm"
                         variant={flagInfo.isExpired ? "destructive" : "outline"}
@@ -761,7 +767,7 @@ export function VendorDetailSheet({
                             const res = await fetch("/api/vendor-expiry-check", {
                               method: "POST",
                               headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({ vendorId: vendor.id, daysThreshold: 999 }),
+                              body: JSON.stringify({ vendorId: vendor.id, daysThreshold: renewalReminderDays }),
                             });
                             if (!res.ok) throw new Error("Failed to dispatch email");
                             const data = await res.json();
@@ -1304,13 +1310,13 @@ export function VendorDetailSheet({
                     </form>
                   )}
 
-                  {/* Admin Document Rejection Alert */}
+                  {/* Admin Document Upload Error */}
                   {adminUploadRejection && (
                     <div role="alert" className="p-3 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-xs space-y-1 animate-in fade-in">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 font-bold">
                           <AlertCircle className="size-4 shrink-0 text-destructive" />
-                          <span>❌ Document Rejected by AI: {adminUploadRejection.docType.toUpperCase()}</span>
+                          <span>Upload not completed: {adminUploadRejection.docType.toUpperCase()}</span>
                         </div>
                         <button
                           type="button"
@@ -1321,7 +1327,7 @@ export function VendorDetailSheet({
                         </button>
                       </div>
                       <p className="font-medium text-[11px] leading-relaxed">{adminUploadRejection.reason}</p>
-                      <p className="text-[10px] text-destructive/80">The document did not meet regulatory standards and was not stored.</p>
+                      <p className="text-[10px] text-destructive/80">No document was stored. Correct the issue above and try again.</p>
                     </div>
                   )}
 
@@ -2009,7 +2015,7 @@ export function VendorDetailSheet({
                                     <th className="text-left px-3.5 py-2.5">Invoice / Ref #</th>
                                     <th className="text-left px-3.5 py-2.5">Project / Address</th>
                                     <th className="text-left px-3.5 py-2.5">Attached Line Item</th>
-                                    <th className="text-left px-3.5 py-2.5">Bill Date</th>
+                                    <th className="text-left px-3.5 py-2.5">Bill / Due Date</th>
                                     <th className="text-right px-3.5 py-2.5">Amount</th>
                                     <th className="text-center px-3.5 py-2.5">Payment Status</th>
                                     <th className="text-right px-3.5 py-2.5">Document</th>
@@ -2043,6 +2049,11 @@ export function VendorDetailSheet({
                                           {b.bill_date
                                             ? new Date(b.bill_date).toLocaleDateString()
                                             : "—"}
+                                          {(b.payment_terms || b.due_date) && (
+                                            <span className="block text-[10px] text-muted-foreground/80">
+                                              {b.deposit_pct != null ? `${b.deposit_pct}% deposit · ` : ""}{b.payment_terms || "Vendor terms"}{b.due_date ? ` · Due ${new Date(`${b.due_date}T00:00:00`).toLocaleDateString()}` : ""}
+                                            </span>
+                                          )}
                                         </td>
                                         <td className="px-3.5 py-2.5 text-right font-semibold text-foreground">
                                           $

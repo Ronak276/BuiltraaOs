@@ -96,10 +96,13 @@ export async function ensureBrandFonts(doc: jsPDF): Promise<boolean> {
       const origSetFont = doc.setFont.bind(doc);
       doc.setFont = function (family: string, style?: string, weight?: string | number) {
         const target =
-          !family || family === "helvetica" || family === "Arial" || family === "sans-serif"
+          !family || family.toLowerCase() === "helvetica" || family.toLowerCase() === "arial" || family.toLowerCase() === "sans-serif"
             ? "Manrope"
             : family;
-        return origSetFont(target, style, weight);
+        // Manrope has no separate italic font in the bundled assets. jsPDF silently
+        // substitutes Times when asked for an unavailable family/style pair.
+        const normalizedStyle = style?.toLowerCase() === "italic" ? "normal" : style;
+        return origSetFont(target, normalizedStyle, weight);
       } as typeof doc.setFont;
 
       doc.setFont("Manrope", "normal");

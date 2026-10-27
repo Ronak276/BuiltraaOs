@@ -17,18 +17,50 @@ async function authorizeAdminUpload(vendorId: string, accessToken: string) {
 
   const { data: vendor } = await (supabaseAdmin as any)
     .from("company_vendors")
-    .select("id, owner_id, company_id")
+    .select("id, company_id")
     .eq("id", vendorId)
     .maybeSingle();
-  if (!vendor) return false;
-  if (vendor.owner_id === userId) return true;
-  if (!vendor.company_id) return false;
+
+  // Older directory entries live in `vendors`; their company association is
+  // kept in the compliance/invite JSON records rather than company_vendors.
+  let companyId = vendor?.company_id || null;
+  let complianceRecord: Record<string, any> = {};
+  const { data: complianceRow } = await (supabaseAdmin as any)
+    .from("app_settings")
+    .select("value")
+    .eq("key", `vendor_compliance:${vendorId}`)
+    .maybeSingle();
+  if (complianceRow?.value) {
+    try { complianceRecord = JSON.parse(complianceRow.value); } catch {}
+  }
+  companyId ||= complianceRecord.company_id || null;
+
+  if (!companyId) {
+    const { data: inviteRows } = await (supabaseAdmin as any)
+      .from("app_settings")
+      .select("value")
+      .like("key", "vendor_invite:%");
+    for (const row of inviteRows || []) {
+      try {
+        const invite = JSON.parse(row.value);
+        if (invite.vendor_id === vendorId && invite.company_id) {
+          companyId = invite.company_id;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  // A directly assigned owner may manage a vendor without a company link.
+  if (!companyId) {
+    return [complianceRecord.owner_id, complianceRecord.invited_by].includes(userId);
+  }
 
   const { data: companyIds, error: membershipError } = await (supabaseAdmin as any)
     .rpc("user_company_ids", { _user_id: userId });
   if (membershipError || !Array.isArray(companyIds)) return false;
   return companyIds.some((company: string | { id?: string }) =>
-    (typeof company === "string" ? company : company?.id) === vendor.company_id
+    (typeof company === "string" ? company : company?.id) === companyId
   );
 }
 
@@ -91,6 +123,11 @@ export const Route = createFileRoute("/api/vendor-upload")({
             if (!vendorName) {
               const { data: vendor } = await (supabaseAdmin as any)
                 .from("company_vendors").select("name").eq("id", vendorId).maybeSingle();
+              vendorName = vendor?.name || "";
+            }
+            if (!vendorName) {
+              const { data: vendor } = await (supabaseAdmin as any)
+                .from("vendors").select("name").eq("id", vendorId).maybeSingle();
               vendorName = vendor?.name || "";
             }
             if (!vendorName) return Response.json({ error: "The vendor name could not be verified." }, { status: 422 });
@@ -170,7 +207,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
               await (supabaseAdmin as any).storage.from("vendor-compliance").remove([path]);
               return Response.json({ error: "The reviewed document could not be recorded. Please try again." }, { status: 500 });
             }
-          } else if (!inviteRecord && review) {
+          } else if (!inviteRecord) {
             try {
               const { data: compRow } = await (supabaseAdmin as any)
                 .from("app_settings")
@@ -182,22 +219,25 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 try { compRecord = JSON.parse(compRow.value); } catch {}
               }
               const currentDocs = compRecord.documents || [];
-              const nextDoc = {
-                id: `vdoc_${crypto.randomUUID()}`,
-                name: file.name,
-                doc_type: docType as "w9" | "coi" | "license",
-                file_url: fileUrl,
-                storage_path: path,
-                expiration_date: review.expirationDate,
-                uploaded_at: new Date().toISOString(),
-                is_vendor_supplied: false,
-                status: "valid" as const,
+              const reviewedFields = review ? {
                 confidence: review.confidence,
                 policy_number: review.policyNumber,
                 insurer_name: review.insurerName,
                 license_number: review.licenseNumber,
                 effective_date: review.effectiveDate,
                 evidence: review.evidence,
+              } : {};
+              const nextDoc = {
+                id: `vdoc_${crypto.randomUUID()}`,
+                name: file.name,
+                doc_type: docType as "w9" | "coi" | "license",
+                file_url: fileUrl,
+                storage_path: path,
+                expiration_date: review?.expirationDate ?? null,
+                uploaded_at: new Date().toISOString(),
+                is_vendor_supplied: false,
+                status: review ? "valid" as const : "pending_review" as const,
+                ...reviewedFields,
               };
               const documents = [...currentDocs.filter((item: any) => item.doc_type !== docType), nextDoc];
               const updates: Record<string, unknown> = {
@@ -208,10 +248,10 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 updated_at: new Date().toISOString(),
               };
               if (docType === "w9") Object.assign(updates, { w9_url: fileUrl, w9_name: file.name });
-              if (docType === "coi") Object.assign(updates, { coi_url: fileUrl, coi_name: file.name, coi_expiration_date: review.expirationDate });
-              if (docType === "license") Object.assign(updates, { license_url: fileUrl, license_name: file.name, license_expiration_date: review.expirationDate, license_number: review.licenseNumber || compRecord.license_number });
+              if (docType === "coi") Object.assign(updates, { coi_url: fileUrl, coi_name: file.name, coi_expiration_date: review?.expirationDate ?? null });
+              if (docType === "license") Object.assign(updates, { license_url: fileUrl, license_name: file.name, license_expiration_date: review?.expirationDate ?? null, license_number: review?.licenseNumber || compRecord.license_number });
 
-              await (supabaseAdmin as any).from("app_settings").upsert(
+              const { error: recordError } = await (supabaseAdmin as any).from("app_settings").upsert(
                 {
                   key: `vendor_compliance:${vendorId}`,
                   value: JSON.stringify(updates),
@@ -220,8 +260,11 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 },
                 { onConflict: "key" }
               );
+              if (recordError) throw recordError;
             } catch (err) {
               console.warn("[api/vendor-upload] Admin record sync error:", err);
+              await (supabaseAdmin as any).storage.from("vendor-compliance").remove([path]);
+              return Response.json({ error: "The uploaded document could not be recorded. Please try again." }, { status: 500 });
             }
           }
 

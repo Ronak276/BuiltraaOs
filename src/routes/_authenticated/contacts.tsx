@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
 import { TopBar } from "@/components/app-shell";
 import { ContactsTab } from "@/components/contacts-tab";
 
@@ -16,6 +16,8 @@ export const Route = createFileRoute("/_authenticated/contacts")({
 });
 
 function ContactsPage() {
+  const isProfile = useRouterState({ select: (state) => state.location.pathname !== "/contacts" });
+  if (isProfile) return <Outlet />;
   return (
     <div className="min-h-full">
       <TopBar title="Contacts & Clients" />

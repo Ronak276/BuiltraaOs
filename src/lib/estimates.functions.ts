@@ -258,6 +258,7 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
 
   const res = await fetch(ANTHROPIC_URL, {
     method: "POST",
+    signal: AbortSignal.timeout(90_000),
     headers: {
       "content-type": "application/json",
       "x-api-key": apiKey,
@@ -329,7 +330,10 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
         category: "plan_set",
       })),
     );
-    if (fileErr) console.error("[generateConstructionEstimate] plan file link failed", fileErr.message);
+    if (fileErr) {
+      await supabase.from("estimates").delete().eq("id", estimate.id).eq("owner_id", userId);
+      throw new Error(`Estimate was not created because its plan files could not be linked: ${fileErr.message}`);
+    }
   }
 
   const rows: Array<{
@@ -374,7 +378,10 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
   if (rows.length) {
     const itemsInsertStartedAt = Date.now();
     const { error: itemErr } = await supabase.from("estimate_items").insert(rows);
-    if (itemErr) throw new Error(itemErr.message);
+    if (itemErr) {
+      await supabase.from("estimates").delete().eq("id", estimate.id).eq("owner_id", userId);
+      throw new Error(`Estimate line items could not be saved: ${itemErr.message}`);
+    }
     console.log("[generateConstructionEstimate] insert_items_ms", Date.now() - itemsInsertStartedAt, "rows", rows.length);
   }
 
@@ -411,20 +418,95 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
     };
   }) => data)
   .handler(async ({ data, context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { vendor_id: _v, ...dbPatch } = data.patch;
+    const dbPatch = data.patch;
     if (Object.keys(dbPatch).length > 0) {
-      const { error } = await supabaseAdmin
+      // The estimate picker includes legacy `vendors` rows as well as
+      // `company_vendors`. estimate_items.vendor_id references the latter, so
+      // materialize a company-scoped vendor for a selected legacy vendor
+      // before saving the foreign key.
+      if (dbPatch.vendor_id) {
+        const vendorId = dbPatch.vendor_id;
+        const { data: companyVendor, error: companyVendorError } = await context.supabase
+          .from("company_vendors")
+          .select("id")
+          .eq("id", vendorId)
+          .maybeSingle();
+
+        if (companyVendorError) {
+          throw new Error(`Could not verify the selected vendor: ${companyVendorError.message}`);
+        }
+
+        if (!companyVendor) {
+          const { data: legacyVendor, error: legacyVendorError } = await context.supabase
+            .from("vendors")
+            .select("id, name, category, city, state, blurb, is_active")
+            .eq("id", vendorId)
+            .maybeSingle();
+
+          if (legacyVendorError) {
+            throw new Error(`Could not load the selected vendor: ${legacyVendorError.message}`);
+          }
+          if (!legacyVendor) {
+            throw new Error("The selected vendor is no longer available. Refresh the directory and try again.");
+          }
+          if (!context.userId) throw new Error("Sign in again to assign this vendor.");
+
+          const { data: ownedCompanies, error: ownedCompanyError } = await context.supabase
+            .from("companies")
+            .select("id")
+            .eq("owner_id", context.userId)
+            .order("created_at", { ascending: false })
+            .limit(1);
+          if (ownedCompanyError) {
+            throw new Error(`Could not resolve your company: ${ownedCompanyError.message}`);
+          }
+
+          let companyId = ownedCompanies?.[0]?.id ?? null;
+          if (!companyId) {
+            const { data: memberships, error: membershipError } = await context.supabase
+              .from("company_members")
+              .select("company_id")
+              .eq("user_id", context.userId)
+              .eq("status", "active")
+              .limit(1);
+            if (membershipError) {
+              throw new Error(`Could not resolve your company membership: ${membershipError.message}`);
+            }
+            companyId = memberships?.[0]?.company_id ?? null;
+          }
+          if (!companyId) {
+            throw new Error("Join or create a company before assigning vendors to estimate lines.");
+          }
+
+          const { error: syncError } = await context.supabase
+            .from("company_vendors")
+            .insert({
+              id: legacyVendor.id,
+              company_id: companyId,
+              name: legacyVendor.name,
+            } as never);
+
+          if (syncError) {
+            throw new Error(`Could not sync the selected vendor to your directory: ${syncError.message}`);
+          }
+        }
+      }
+
+      const { data: savedItem, error } = await context.supabase
         .from("estimate_items")
         .update(dbPatch as never)
-        .eq("id", data.id);
+        .eq("id", data.id)
+        .eq("estimate_id", data.estimateId)
+        .select("id")
+        .maybeSingle();
       if (error) {
         console.error("[updateEstimateItem] Error:", error.message);
         throw new Error(error.message);
       }
+      if (!savedItem) throw new Error("Estimate line was not saved. Check that you have access to this estimate.");
     }
     if (context.userId) {
-      await supabaseAdmin
+      await context.supabase
         .from("estimates")
         .update({ updated_by: context.userId })
         .eq("id", data.estimateId);

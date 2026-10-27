@@ -229,32 +229,7 @@ export const Route = createFileRoute("/_authenticated/estimates/$estimateId")({
 });
 
 
-// In-memory cache for fast synchronous rendering
-const estimateVendorsCache: Record<string, Record<string, string | null>> = {};
 const EMPTY_ITEMS_CONST: any[] = [];
-
-function saveLocalItemVendor(estimateId: string, itemId: string, vendorId: string | null) {
-  try {
-    const map = estimateVendorsCache[estimateId] || {};
-    if (vendorId) {
-      map[itemId] = vendorId;
-    } else {
-      delete map[itemId];
-    }
-    estimateVendorsCache[estimateId] = map;
-
-    // Persist directly to database via server API (bypasses RLS)
-    fetch("/api/vendor-save", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "save_estimate_vendors",
-        estimateId,
-        vendorsMap: map,
-      }),
-    }).catch(() => {});
-  } catch {}
-}
 
 function EstimateDetail() {
   const { estimateId } = Route.useParams();
@@ -288,8 +263,9 @@ function EstimateDetail() {
         .order("created_at");
       if (error) throw error;
 
-      // Load vendor assignments directly from database (app_settings)
-      let vMap: Record<string, string | null> = estimateVendorsCache[estimateId] || {};
+      // Read current assignments from estimate_items. Fall back to the legacy settings map
+      // so estimates created before vendor_id became a first-class column keep their values.
+      let vMap: Record<string, string | null> = {};
       try {
         const { data: sdata } = await (supabase as any)
           .from("app_settings")
@@ -298,14 +274,13 @@ function EstimateDetail() {
           .maybeSingle();
         if (sdata?.value) {
           const parsed = typeof sdata.value === "string" ? JSON.parse(sdata.value) : sdata.value;
-          vMap = { ...vMap, ...parsed };
-          estimateVendorsCache[estimateId] = vMap;
+          vMap = parsed;
         }
       } catch {}
 
       return (data ?? []).map((it) => ({
         ...it,
-        vendor_id: vMap[it.id] ?? (it as any).vendor_id ?? null,
+        vendor_id: (it as any).vendor_id ?? vMap[it.id] ?? null,
       }));
     },
   });
@@ -815,25 +790,24 @@ function EstimateDetail() {
       toast.error("This budget baseline is locked. Changes must be made through a Change Order.");
       return;
     }
-    if ("vendor_id" in patch) {
-      saveLocalItemVendor(estimateId, id, patch.vendor_id ?? null);
-    }
     setLocalItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, ...patch } : it))
     );
 
-    const { vendor_id: _v, ...dbPatch } = patch;
-    if (Object.keys(dbPatch).length > 0) {
+    if (Object.keys(patch).length > 0) {
       try {
         await updateEstimateItem({
           data: {
             id,
             estimateId,
-            patch: dbPatch,
+            patch,
           },
         });
       } catch (err: any) {
         console.error("updateEstimateItem error:", err);
+        toast.error(err?.message || "Could not save estimate line");
+        qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+        return;
       }
     }
     qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });

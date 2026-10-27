@@ -347,6 +347,8 @@ function DealDetail() {
 
   const [activeMainTab, setActiveMainTab] = useState<string>(search.tab || "roadmap");
   const [vaultInitialFolder, setVaultInitialFolder] = useState<string | null>(null);
+  const [taskSelectionMode, setTaskSelectionMode] = useState(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (search.tab) {
@@ -910,6 +912,36 @@ function DealDetail() {
       qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
     }
   };
+  const deleteSelectedChecklistItems = async () => {
+    const ids = [...selectedTaskIds].filter((id) => checklist.some((item) => item.id === id));
+    if (ids.length === 0) {
+      setTaskSelectionMode(false);
+      return;
+    }
+    const ok = await confirm({
+      title: `Delete ${ids.length} selected task${ids.length === 1 ? "" : "s"}?`,
+      description: "This permanently removes the selected tasks from this deal.",
+      confirmLabel: `Delete ${ids.length} task${ids.length === 1 ? "" : "s"}`,
+      destructive: true,
+    });
+    if (!ok) return;
+
+    const { error } = await supabase
+      .from("deal_checklist_items")
+      .delete()
+      .eq("deal_id", dealId)
+      .in("id", ids);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
+      (prev ?? []).filter((item) => !ids.includes(item.id)),
+    );
+    setSelectedTaskIds(new Set());
+    setTaskSelectionMode(false);
+    toast.success(`Deleted ${ids.length} task${ids.length === 1 ? "" : "s"}`);
+  };
   const markStageSkipped = async (stage: number) => {
     const items = checklistByStage.get(stage) ?? [];
     for (const it of items) {
@@ -919,12 +951,23 @@ function DealDetail() {
     toast.success("Step marked complete");
   };
 
-  if (isLoading || !deal) {
+  if (isLoading) {
     return (
       <>
         <TopBar title={isHomeowner ? "My Property" : "Deal"} />
         <div className="p-8 text-sm text-muted-foreground">Loading…</div>
       </>
+    );
+  }
+
+  if (!deal) {
+    return (
+      <div className="flex h-[50vh] flex-col items-center justify-center gap-3">
+        <p className="font-display font-bold text-lg text-foreground">Deal not found</p>
+        <Link to="/deals" className="text-xs text-primary font-mono underline">
+          ← Back to deals
+        </Link>
+      </div>
     );
   }
 
@@ -946,7 +989,7 @@ function DealDetail() {
   };
   const num = (v: unknown) => (v === "" || v == null ? null : Number(v));
 
-  const save = async (overrides?: Record<string, unknown>): Promise<void> => {
+  const save = async (overrides?: Record<string, unknown>, successMessage = "Saved"): Promise<boolean> => {
     const merged = { ...formRef.current, ...(overrides ?? {}) };
     formRef.current = merged;
     setForm(merged);
@@ -955,14 +998,24 @@ function DealDetail() {
     if (overrides && "documents" in overrides) {
       (patch as any).documents = overrides.documents;
     }
-    const { error } = await supabase.from("deals").update(patch as never).eq("id", dealId);
+    const { data: savedDeal, error } = await supabase
+      .from("deals")
+      .update(patch as never)
+      .eq("id", dealId)
+      .select("id")
+      .maybeSingle();
     if (error) {
       toast.error(error.message);
-      return;
+      return false;
     }
-    toast.success("Saved");
+    if (!savedDeal) {
+      toast.error("Nothing was saved. Check that you still have access to this deal.");
+      return false;
+    }
+    toast.success(successMessage);
     qc.invalidateQueries({ queryKey: ["deal", dealId] });
     qc.invalidateQueries({ queryKey: ["deals"] });
+    return true;
   };
 
   const setStage = async (s: PipelineStage) => {
@@ -975,9 +1028,12 @@ function DealDetail() {
     });
     if (!ok) return;
 
+    const previousStatus = rawStage;
     set("status", s);
-    await save({ status: s });
-    toast.success(`Stage updated to ${s}`);
+    const saved = await save({ status: s }, `Stage updated to ${s}`);
+    if (!saved) {
+      set("status", previousStatus);
+    }
   };
   const setDecision = async (d: "Go" | "Pass" | "Hold") => {
     const next = (form.decision as string) === d ? null : d;
@@ -1078,17 +1134,6 @@ function DealDetail() {
           <Loader2 className="size-5 animate-spin text-primary" />
           <span>Loading deal…</span>
         </div>
-      </div>
-    );
-  }
-
-  if (!deal) {
-    return (
-      <div className="flex h-[50vh] flex-col items-center justify-center gap-3">
-        <p className="font-display font-bold text-lg text-foreground">Deal not found</p>
-        <Link to="/deals" className="text-xs text-primary font-mono underline">
-          ← Back to deals
-        </Link>
       </div>
     );
   }
@@ -1555,7 +1600,8 @@ function DealDetail() {
                   onOrder={handleOrder}
                 />
                 <div className="bg-card border border-border rounded-3xl p-6 lg:p-8 shadow-sm">
-                  <div className="mb-7 max-w-2xl">
+                  <div className="mb-7 flex flex-wrap items-start justify-between gap-3">
+                    <div className="max-w-2xl">
                     <h2 className="font-display font-bold text-xl">
                       {isHomeowner ? "Your Step-by-Step Plan" : "Your Build Roadmap"}
                     </h2>
@@ -1564,6 +1610,29 @@ function DealDetail() {
                         ? "Think of this as your honest guide — six clear steps from \"I have a piece of land\" to \"we're breaking ground.\" Tap any step for a plain-English explainer, check tasks off as you go, and add your own."
                         : "Seven steps from \"I have a piece of land\" to \"we're breaking ground.\" Tap any step for a plain-English explainer, check tasks off as you go, and add your own."}
                     </p>
+                    </div>
+                    {!isHomeowner && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {taskSelectionMode ? (
+                          <>
+                            <span className="text-xs text-muted-foreground">{selectedTaskIds.size} selected</span>
+                            <Button size="sm" variant="outline" onClick={() => setSelectedTaskIds(new Set(checklist.map((item) => item.id)))}>
+                              Select all
+                            </Button>
+                            <Button size="sm" variant="destructive" onClick={() => void deleteSelectedChecklistItems()} disabled={selectedTaskIds.size === 0}>
+                              Delete selected
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => { setTaskSelectionMode(false); setSelectedTaskIds(new Set()); }}>
+                              Cancel
+                            </Button>
+                          </>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => setTaskSelectionMode(true)} disabled={checklist.length === 0}>
+                            Select tasks
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   {(() => {
                     // Derive visual stage state from existing checklist completion (no logic change).
@@ -1622,6 +1691,13 @@ function DealDetail() {
                         orderedServiceIds={orderedServiceIds}
                         onOrder={handleOrder}
                         tasks={checklistByStage.get(stage.n) ?? []}
+                        selectionMode={taskSelectionMode}
+                        selectedTaskIds={selectedTaskIds}
+                        onSelectTask={(id, selected) => setSelectedTaskIds((current) => {
+                          const next = new Set(current);
+                          if (selected) next.add(id); else next.delete(id);
+                          return next;
+                        })}
                         onAddTask={(title) => addChecklistItem(stage.n, title)}
                         onToggleTask={toggleChecklistItem}
                         onRenameTask={updateChecklistTitle}
@@ -2382,7 +2458,7 @@ function ZoningEnvelopePanel({
   deal: Record<string, unknown>;
   form: Record<string, unknown>;
   set: (k: string, v: unknown) => void;
-  save: (overrides?: Record<string, unknown>) => Promise<void>;
+  save: (overrides?: Record<string, unknown>) => Promise<boolean>;
   num: (v: string) => number | null;
 }) {
   const fd = (form.feasibility_data ?? deal.feasibility_data ?? {}) as Record<string, unknown>;
@@ -2867,7 +2943,7 @@ function UnderwritingPanel({
   };
   form: Record<string, unknown>;
   set: (k: string, v: unknown) => void;
-  save: (overrides?: Record<string, unknown>) => Promise<void>;
+  save: (overrides?: Record<string, unknown>) => Promise<boolean>;
   num: (v: unknown) => number | null;
   strategyKey: string;
   setStrategyKey: (k: string) => void;
@@ -3833,6 +3909,9 @@ function RoadmapPhase({
   orderedServiceIds,
   onOrder,
   tasks,
+  selectionMode,
+  selectedTaskIds,
+  onSelectTask,
   onAddTask,
   onToggleTask,
   onRenameTask,
@@ -3850,6 +3929,9 @@ function RoadmapPhase({
   orderedServiceIds: Set<string>;
   onOrder: (s: ServiceRow) => void;
   tasks: ChecklistTask[];
+  selectionMode: boolean;
+  selectedTaskIds: Set<string>;
+  onSelectTask: (id: string, selected: boolean) => void;
   onAddTask: (title: string) => void | Promise<void>;
   onToggleTask: (id: string, done: boolean) => void | Promise<void>;
   onRenameTask: (id: string, title: string) => void | Promise<void>;
@@ -3996,6 +4078,9 @@ function RoadmapPhase({
                     <TaskRow
                       key={t.id}
                       task={t}
+                      selectionMode={selectionMode}
+                      selected={selectedTaskIds.has(t.id)}
+                      onSelect={(selected) => onSelectTask(t.id, selected)}
                       onToggle={(done) => onToggleTask(t.id, done)}
                       onRename={(title) => onRenameTask(t.id, title)}
                       onDelete={() => onDeleteTask(t.id)}
@@ -4267,6 +4352,9 @@ function BuildOSServicesPanel({
 
 function TaskRow({
   task,
+  selectionMode,
+  selected,
+  onSelect,
   onToggle,
   onRename,
   onDelete,
@@ -4274,6 +4362,9 @@ function TaskRow({
   team,
 }: {
   task: ChecklistTask;
+  selectionMode: boolean;
+  selected: boolean;
+  onSelect: (selected: boolean) => void;
   onToggle: (done: boolean) => void | Promise<void>;
   onRename: (title: string) => void | Promise<void>;
   onDelete: () => void | Promise<void>;
@@ -4292,6 +4383,7 @@ function TaskRow({
 
   return (
     <li className="group flex items-center gap-2.5 py-1">
+      {selectionMode && <Checkbox checked={selected} onCheckedChange={(checked) => onSelect(checked === true)} aria-label={`Select task ${task.title}`} />}
       <button
         onClick={() => onToggle(!task.done)}
         className={`size-4 rounded-full border flex items-center justify-center shrink-0 transition ${

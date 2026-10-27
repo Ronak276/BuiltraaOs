@@ -858,6 +858,17 @@ export async function postExtractedLinesToEstimate({
 
   const { data: user } = await supabase.auth.getUser();
   const userId = user?.user?.id || "";
+  let vendorId: string | null = null;
+  if (vendor?.trim()) {
+    const { data: matches, error: vendorLookupError } = await supabase
+      .from("company_vendors")
+      .select("id, name")
+      .ilike("name", vendor.trim())
+      .limit(20);
+    if (vendorLookupError) console.warn("[postExtractedLinesToEstimate] Vendor lookup warning:", vendorLookupError.message);
+    const normalizedVendor = vendor.trim().toLocaleLowerCase();
+    vendorId = matches?.find((candidate) => candidate.name.trim().toLocaleLowerCase() === normalizedVendor)?.id ?? matches?.[0]?.id ?? null;
+  }
 
   const cleanNumber = (v: unknown): number | null => {
     if (typeof v === "number" && !isNaN(v)) return v;
@@ -891,6 +902,15 @@ export async function postExtractedLinesToEstimate({
     let unitCost = cleanNumber(l.unitCost);
     const total = cleanNumber(l.total) ?? ((unitCost ?? 0) * qty);
 
+    if (vendorId) {
+      const { error: itemVendorError } = await supabase
+        .from("estimate_items")
+        .update({ vendor_id: vendorId } as never)
+        .eq("id", l.targetEstimateItemId as string)
+        .eq("estimate_id", estimateId);
+      if (itemVendorError) throw new Error(`Could not assign the bill vendor to its estimate line: ${itemVendorError.message}`);
+    }
+
     if (l.attachAsBill !== false) {
       const billId = `bill_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const bill = {
@@ -898,7 +918,7 @@ export async function postExtractedLinesToEstimate({
         estimate_id: estimateId,
         item_id: l.targetEstimateItemId as string,
         owner_id: userId,
-        vendor_id: null,
+        vendor_id: vendorId,
         vendor_name: vendor || null,
         reference: docNumber || (docName ? docName.replace(/\.[^/.]+$/, "") : "Invoice"),
         amount: total,
@@ -949,6 +969,7 @@ export async function postExtractedLinesToEstimate({
         unit: l.unit || "ea",
         unit_cost: unitCost ?? 0,
         markup_pct: 0,
+        vendor_id: vendorId,
       };
     });
 
@@ -975,7 +996,7 @@ export async function postExtractedLinesToEstimate({
           estimate_id: estimateId,
           item_id: createdId,
           owner_id: userId,
-          vendor_id: null,
+          vendor_id: vendorId,
           vendor_name: vendor || null,
           reference: docNumber || (docName ? docName.replace(/\.[^/.]+$/, "") : "Invoice"),
           amount: total,
@@ -1000,6 +1021,8 @@ export async function postExtractedLinesToEstimate({
 
   // 3. Persist all inline attached bills to estimate_item_bills & localStorage
   if (billsToCreate.length > 0) {
+    const { error } = await supabase.from("estimate_item_bills").insert(billsToCreate as any);
+    if (error) throw new Error(`Estimate lines were added, but their bills could not be saved: ${error.message}`);
     if (typeof window !== "undefined") {
       try {
         const raw = localStorage.getItem(`estimate-bills:${estimateId}`);
@@ -1007,14 +1030,8 @@ export async function postExtractedLinesToEstimate({
         list.unshift(...billsToCreate);
         localStorage.setItem(`estimate-bills:${estimateId}`, JSON.stringify(list));
       } catch (e) {
-        console.warn("[postExtractedLinesToEstimate] localStorage error:", e);
+        console.warn("[postExtractedLinesToEstimate] localStorage mirror warning:", e);
       }
-    }
-
-    try {
-      await supabase.from("estimate_item_bills").insert(billsToCreate as any);
-    } catch (e) {
-      console.warn("[postExtractedLinesToEstimate] Supabase bill insert warning:", e);
     }
   }
 

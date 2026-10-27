@@ -34,6 +34,10 @@ export interface VendorBillItem {
   reference: string | null;
   amount: number;
   bill_date: string | null;
+  due_date?: string | null;
+  payment_terms?: string | null;
+  net_days?: number | null;
+  deposit_pct?: number | null;
   status: string;
   estimate_id?: string | null;
   deal_id?: string | null;
@@ -363,6 +367,10 @@ export function useVendorBills(vendorId?: string | null, vendorName?: string | n
                       reference: b.reference || null,
                       amount: Number(b.amount) || 0,
                       bill_date: b.bill_date || b.created_at || null,
+                      due_date: b.due_date || null,
+                      payment_terms: b.payment_terms || null,
+                      net_days: b.net_days ?? null,
+                      deposit_pct: b.deposit_pct ?? null,
                       status: b.status || "pending",
                       estimate_id: b.estimate_id,
                       document_file_name: b.document_file_name || b.document_name || null,

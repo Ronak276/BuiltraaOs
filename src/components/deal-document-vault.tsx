@@ -23,6 +23,9 @@ import {
   AlertTriangle,
   Receipt,
   Eye,
+  Archive,
+  History,
+  RotateCcw,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -101,6 +104,7 @@ export function DealDocumentVault({
 }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const versionFileRef = useRef<HTMLInputElement>(null);
   const [cwd, setCwd] = useState<string | null>(initialFolderId ?? null); // current folder id
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -113,6 +117,8 @@ export function DealDocumentVault({
   const [deleting, setDeleting] = useState<DocRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [manualBillOpen, setManualBillOpen] = useState(false);
+  const [versioning, setVersioning] = useState<DocRow | null>(null);
+  const [uploadingVersion, setUploadingVersion] = useState(false);
 
   const legacy: LegacyDoc[] = Array.isArray(legacyDocuments)
     ? (legacyDocuments as LegacyDoc[])
@@ -306,20 +312,17 @@ export function DealDocumentVault({
   };
 
   const syncDocs = async (nextDocs: DocRow[]) => {
-    try {
-      localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(nextDocs));
-    } catch {}
-
-    try {
-      await supabase
-        .from("deals")
-        .update({ documents: nextDocs as never })
-        .eq("id", dealId);
-      qc.invalidateQueries({ queryKey: ["deal", dealId] });
-      qc.invalidateQueries({ queryKey: ["deals"] });
-    } catch (e) {
-      console.warn("Could not sync to deals.documents:", e);
-    }
+    const { data, error } = await supabase
+      .from("deals")
+      .update({ documents: nextDocs as never })
+      .eq("id", dealId)
+      .select("id")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("Document changes were not saved. Check that you still have access to this deal.");
+    try { localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(nextDocs)); } catch {}
+    qc.invalidateQueries({ queryKey: ["deal", dealId] });
+    qc.invalidateQueries({ queryKey: ["deals"] });
   };
 
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -755,18 +758,108 @@ export function DealDocumentVault({
     if (!moving) return;
     setBusy(true);
     try {
-      await supabase
+      const { error } = await supabase
         .from("deal_documents")
         .update({ parent_id: targetId } as never)
-        .eq("id", moving.id);
-    } catch {}
+        .eq("id", moving.id)
+        .eq("deal_id", dealId);
+      if (error) throw error;
+      const updated = rows.map((r) => (r.id === moving.id ? { ...r, parent_id: targetId } : r));
+      await syncDocs(updated);
+      setMoving(null);
+      toast.success("Moved");
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not move document");
+    } finally {
+      setBusy(false);
+    }
+  };
 
-    const updated = rows.map((r) => (r.id === moving.id ? { ...r, parent_id: targetId } : r));
-    await syncDocs(updated);
-    setBusy(false);
-    setMoving(null);
-    toast.success("Moved");
-    refresh();
+  const doArchive = async (row: DocRow) => {
+    setBusy(true);
+    try {
+      let archiveFolder = rows.find((candidate) => candidate.kind === "folder" && candidate.name.toLowerCase() === "archive" && candidate.parent_id === null);
+      if (!archiveFolder) {
+        const { data: auth } = await supabase.auth.getUser();
+        if (!auth.user) throw new Error("Sign in again to archive documents.");
+        archiveFolder = {
+          id: crypto.randomUUID(), deal_id: dealId, parent_id: null, kind: "folder", name: "Archive",
+          storage_path: null, mime_type: null, size_bytes: null, created_at: new Date().toISOString(),
+        };
+        const { error } = await supabase.from("deal_documents").insert({ ...archiveFolder, owner_id: auth.user.id } as never);
+        if (error) throw error;
+      }
+      const { error: moveError } = await supabase
+        .from("deal_documents")
+        .update({ parent_id: archiveFolder.id } as never)
+        .eq("id", row.id)
+        .eq("deal_id", dealId);
+      if (moveError) throw moveError;
+      const updated = rows
+        .filter((candidate) => candidate.id !== archiveFolder!.id)
+        .map((candidate) => candidate.id === row.id ? { ...candidate, parent_id: archiveFolder!.id } : candidate);
+      if (!rows.some((candidate) => candidate.id === archiveFolder!.id)) updated.push(archiveFolder);
+      await syncDocs(updated);
+      toast.success(`Archived “${row.name}”`);
+      setVersioning(null);
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not archive document");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreFromArchive = async (row: DocRow) => {
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from("deal_documents")
+        .update({ parent_id: null } as never)
+        .eq("id", row.id)
+        .eq("deal_id", dealId);
+      if (error) throw error;
+      const updated = rows.map((candidate) => candidate.id === row.id ? { ...candidate, parent_id: null } : candidate);
+      await syncDocs(updated);
+      toast.success(`Restored “${row.name}” to the main vault`);
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not restore document");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadNewVersion = async (file?: File) => {
+    if (!file || !versioning) return;
+    setUploadingVersion(true);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) throw new Error("Sign in again to upload a new version.");
+      const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const path = `${auth.user.id}/${dealId}/docs/${Date.now()}-${safe}`;
+      const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false });
+      if (uploadError) throw uploadError;
+      const version: DocRow = {
+        id: crypto.randomUUID(), deal_id: dealId, parent_id: versioning.id, kind: "file", name: versioning.name,
+        storage_path: path, mime_type: file.type || null, size_bytes: file.size, created_at: new Date().toISOString(),
+      };
+      const { error: rowError } = await supabase.from("deal_documents").insert({ ...version, owner_id: auth.user.id } as never);
+      if (rowError) {
+        await supabase.storage.from(BUCKET).remove([path]);
+        throw rowError;
+      }
+      await syncDocs([...rows, version]);
+      setVersioning(versioning);
+      toast.success(`Uploaded a new version of “${versioning.name}”`);
+      refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not upload document version");
+    } finally {
+      setUploadingVersion(false);
+      if (versionFileRef.current) versionFileRef.current.value = "";
+    }
   };
 
   const doDelete = async () => {
@@ -779,20 +872,22 @@ export function DealDocumentVault({
         for (const r of rows.filter((x) => x.parent_id === id)) {
           deletedIds.add(r.id);
           if (r.kind === "file" && r.storage_path) paths.push(r.storage_path);
-          else if (r.kind === "folder") walk(r.id);
+          walk(r.id);
         }
       };
       if (deleting.kind === "file" && deleting.storage_path) paths.push(deleting.storage_path);
       else if (deleting.kind === "folder") walk(deleting.id);
 
       if (paths.length > 0) {
-        try {
-          await supabase.storage.from(BUCKET).remove(paths);
-        } catch {}
+        const { error } = await supabase.storage.from(BUCKET).remove(paths);
+        if (error) throw error;
       }
-      try {
-        await supabase.from("deal_documents").delete().eq("id", deleting.id);
-      } catch {}
+      const { error: deleteError } = await supabase
+        .from("deal_documents")
+        .delete()
+        .eq("id", deleting.id)
+        .eq("deal_id", dealId);
+      if (deleteError) throw deleteError;
 
       const updated = rows.filter((r) => !deletedIds.has(r.id));
       await syncDocs(updated);
@@ -1248,6 +1343,18 @@ export function DealDocumentVault({
                           <DropdownMenuItem onClick={() => setExtractingDoc(row)}>
                             <Sparkles className="size-3.5 text-primary" /> {getDocExtraction(row) ? "View Extracted Lines" : "Extract Lines to Estimate"}
                           </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setVersioning(row)}>
+                          <History className="size-3.5" /> Versions ({rows.filter((version) => version.parent_id === row.id).length + 1})
+                        </DropdownMenuItem>
+                        {row.parent_id === rows.find((candidate) => candidate.kind === "folder" && candidate.name.toLowerCase() === "archive" && candidate.parent_id === null)?.id ? (
+                          <DropdownMenuItem onClick={() => void restoreFromArchive(row)} disabled={busy}>
+                            <RotateCcw className="size-3.5" /> Restore from archive
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem onClick={() => void doArchive(row)} disabled={busy}>
+                            <Archive className="size-3.5" /> Archive
+                          </DropdownMenuItem>
+                        )}
                           <DropdownMenuSeparator />
                         </>
                       )}
@@ -1294,6 +1401,41 @@ export function DealDocumentVault({
           }}
         />
       )}
+
+      <Dialog open={!!versioning} onOpenChange={(open) => !open && setVersioning(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Versions of “{versioning?.name}”</DialogTitle>
+            <DialogDescription>Each upload is kept as a separate version so the prior file remains available.</DialogDescription>
+          </DialogHeader>
+          <div className="max-h-72 space-y-2 overflow-y-auto">
+            {versioning && [versioning, ...rows.filter((row) => row.parent_id === versioning.id)]
+              .sort((a, b) => a.created_at.localeCompare(b.created_at))
+              .map((version, index, all) => (
+                <div key={version.id} className="flex items-center gap-3 rounded-lg border border-border p-3">
+                  <History className="size-4 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">Version {index + 1}{index === all.length - 1 ? " · Current" : ""}</p>
+                    <p className="text-xs text-muted-foreground">{new Date(version.created_at).toLocaleString()} · {formatSize(version.size_bytes) || "Unknown size"}</p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => void openFile(version)} disabled={!version.storage_path && !version.url}>Open</Button>
+                </div>
+              ))}
+          </div>
+          <input
+            ref={versionFileRef}
+            type="file"
+            className="hidden"
+            onChange={(event) => void uploadNewVersion(event.target.files?.[0])}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => versionFileRef.current?.click()} disabled={uploadingVersion}>
+              {uploadingVersion ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Upload className="mr-2 size-4" />}
+              {uploadingVersion ? "Uploading…" : "Upload new version"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* HIDDEN: "Delivered by BuildOS" legacy section — user requested removal */}
       {/* {cwd === null && legacy.length > 0 && (

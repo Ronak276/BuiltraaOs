@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Plus, Trash2, Search, Contact as ContactIcon } from "lucide-react";
@@ -151,11 +152,22 @@ export function ContactsTab() {
                 <tr key={c.id} className="border-t border-border/60 hover:bg-muted/20">
                   {FIELDS.map((f) => (
                     <td key={String(f.key)} className={`px-4 py-2 ${f.width ?? ""}`}>
-                      <Input
-                        value={(c[f.key] as string | null) ?? ""}
-                        onChange={(e) => setDraft(c.id, { [f.key]: e.target.value } as Partial<Contact>)}
-                        className={`h-9 border-transparent hover:border-input focus:border-input ${f.width ?? ""}`}
-                      />
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          value={(c[f.key] as string | null) ?? ""}
+                          onChange={(e) => setDraft(c.id, { [f.key]: e.target.value } as Partial<Contact>)}
+                          className={`h-9 border-transparent hover:border-input focus:border-input ${f.width ?? ""}`}
+                        />
+                        {f.key === "name" && (
+                          <Link
+                            to="/contacts/$contactId"
+                            params={{ contactId: c.id }}
+                            className="shrink-0 text-xs font-medium text-primary underline-offset-2 hover:underline"
+                          >
+                            Profile
+                          </Link>
+                        )}
+                      </div>
                     </td>
                   ))}
                   <td className="px-4 py-2">

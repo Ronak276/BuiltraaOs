@@ -45,6 +45,7 @@ export function CreateProjectDialog({
   const [name, setName] = useState("");
   const [phase, setPhase] = useState<string>("Pre-Construction");
   const [description, setDescription] = useState("");
+  const [createLinkedDeal, setCreateLinkedDeal] = useState(true);
   const [lotCount, setLotCount] = useState<number>(3);
   const [allocationBasis, setAllocationBasis] = useState<AllocationBasis>("even");
   const [submitting, setSubmitting] = useState(false);
@@ -55,6 +56,7 @@ export function CreateProjectDialog({
       setName("");
       setPhase("Pre-Construction");
       setDescription("");
+      setCreateLinkedDeal(true);
       setLotCount(3);
       setAllocationBasis("even");
     }
@@ -98,6 +100,22 @@ export function CreateProjectDialog({
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("You must be signed in to create a project");
 
+      let linkedDealId: string | null = null;
+      if (createLinkedDeal) {
+        const { data: linkedDeal, error: dealError } = await supabase
+          .from("deals")
+          .insert({
+            address: name.trim(),
+            owner_id: user.id,
+            status: "New",
+            lifecycle: "pipeline",
+          })
+          .select("id")
+          .single();
+        if (dealError) throw dealError;
+        linkedDealId = linkedDeal.id;
+      }
+
       const { data, error } = await supabase
         .from("projects")
         .insert({
@@ -107,11 +125,28 @@ export function CreateProjectDialog({
           description: description.trim() || null,
           status: "active",
           progress_pct: 0,
+          deal_id: linkedDealId,
+          source_deal_id: linkedDealId,
         })
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if (linkedDealId) await supabase.from("deals").delete().eq("id", linkedDealId);
+        throw error;
+      }
+
+      if (linkedDealId) {
+        const { error: linkError } = await supabase
+          .from("deals")
+          .update({ project_id: data.id })
+          .eq("id", linkedDealId);
+        if (linkError) {
+          await supabase.from("projects").delete().eq("id", data.id);
+          await supabase.from("deals").delete().eq("id", linkedDealId);
+          throw linkError;
+        }
+      }
 
       qc.invalidateQueries({ queryKey: ["projects"] });
       toast.success("Project created successfully");
@@ -258,6 +293,24 @@ export function CreateProjectDialog({
                 </SelectContent>
               </Select>
             </div>
+          )}
+
+          {projectKind === "single" && (
+            <label className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={createLinkedDeal}
+                onChange={(e) => setCreateLinkedDeal(e.target.checked)}
+                disabled={submitting}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="block font-medium">Create a linked Deal Hub record</span>
+                <span className="block text-xs text-muted-foreground">
+                  Use the project name as the initial property address. You can complete the site details in Deal Hub.
+                </span>
+              </span>
+            </label>
           )}
 
           {/* Description */}

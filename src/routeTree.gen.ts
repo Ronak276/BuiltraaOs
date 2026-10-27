@@ -52,6 +52,7 @@ import { Route as AuthenticatedProjectsProjectIdRouteImport } from './routes/_au
 import { Route as AuthenticatedMarketplaceOnboardRouteImport } from './routes/_authenticated/marketplace.onboard'
 import { Route as AuthenticatedEstimatesEstimateIdRouteImport } from './routes/_authenticated/estimates.$estimateId'
 import { Route as AuthenticatedDealsDealIdRouteImport } from './routes/_authenticated/deals.$dealId'
+import { Route as AuthenticatedContactsContactIdRouteImport } from './routes/_authenticated/contacts.$contactId'
 import { Route as AuthenticatedChatThreadIdRouteImport } from './routes/_authenticated/chat.$threadId'
 import { Route as ApiPublicPaymentsWebhookRouteImport } from './routes/api/public/payments/webhook'
 
@@ -279,6 +280,12 @@ const AuthenticatedDealsDealIdRoute =
     path: '/deals/$dealId',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedContactsContactIdRoute =
+  AuthenticatedContactsContactIdRouteImport.update({
+    id: '/$contactId',
+    path: '/$contactId',
+    getParentRoute: () => AuthenticatedContactsRoute,
+  } as any)
 const AuthenticatedChatThreadIdRoute =
   AuthenticatedChatThreadIdRouteImport.update({
     id: '/chat/$threadId',
@@ -300,7 +307,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/plans': typeof PlansRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/contacts': typeof AuthenticatedContactsRoute
+  '/contacts': typeof AuthenticatedContactsRouteWithChildren
   '/cost-codes': typeof AuthenticatedCostCodesRoute
   '/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
@@ -324,6 +331,7 @@ export interface FileRoutesByFullPath {
   '/sign/$token': typeof SignTokenRoute
   '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
+  '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
   '/estimates/$estimateId': typeof AuthenticatedEstimatesEstimateIdRoute
   '/marketplace/onboard': typeof AuthenticatedMarketplaceOnboardRoute
@@ -346,7 +354,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/plans': typeof PlansRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/contacts': typeof AuthenticatedContactsRoute
+  '/contacts': typeof AuthenticatedContactsRouteWithChildren
   '/cost-codes': typeof AuthenticatedCostCodesRoute
   '/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
@@ -370,6 +378,7 @@ export interface FileRoutesByTo {
   '/sign/$token': typeof SignTokenRoute
   '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
+  '/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
   '/estimates/$estimateId': typeof AuthenticatedEstimatesEstimateIdRoute
   '/marketplace/onboard': typeof AuthenticatedMarketplaceOnboardRoute
@@ -394,7 +403,7 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/plans': typeof PlansRoute
   '/reset-password': typeof ResetPasswordRoute
-  '/_authenticated/contacts': typeof AuthenticatedContactsRoute
+  '/_authenticated/contacts': typeof AuthenticatedContactsRouteWithChildren
   '/_authenticated/cost-codes': typeof AuthenticatedCostCodesRoute
   '/_authenticated/daily-logs': typeof AuthenticatedDailyLogsRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
@@ -418,6 +427,7 @@ export interface FileRoutesById {
   '/sign/$token': typeof SignTokenRoute
   '/vendor-onboard/$token': typeof VendorOnboardTokenRoute
   '/_authenticated/chat/$threadId': typeof AuthenticatedChatThreadIdRoute
+  '/_authenticated/contacts/$contactId': typeof AuthenticatedContactsContactIdRoute
   '/_authenticated/deals/$dealId': typeof AuthenticatedDealsDealIdRoute
   '/_authenticated/estimates/$estimateId': typeof AuthenticatedEstimatesEstimateIdRoute
   '/_authenticated/marketplace/onboard': typeof AuthenticatedMarketplaceOnboardRoute
@@ -466,6 +476,7 @@ export interface FileRouteTypes {
     | '/sign/$token'
     | '/vendor-onboard/$token'
     | '/chat/$threadId'
+    | '/contacts/$contactId'
     | '/deals/$dealId'
     | '/estimates/$estimateId'
     | '/marketplace/onboard'
@@ -512,6 +523,7 @@ export interface FileRouteTypes {
     | '/sign/$token'
     | '/vendor-onboard/$token'
     | '/chat/$threadId'
+    | '/contacts/$contactId'
     | '/deals/$dealId'
     | '/estimates/$estimateId'
     | '/marketplace/onboard'
@@ -559,6 +571,7 @@ export interface FileRouteTypes {
     | '/sign/$token'
     | '/vendor-onboard/$token'
     | '/_authenticated/chat/$threadId'
+    | '/_authenticated/contacts/$contactId'
     | '/_authenticated/deals/$dealId'
     | '/_authenticated/estimates/$estimateId'
     | '/_authenticated/marketplace/onboard'
@@ -906,6 +919,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDealsDealIdRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/contacts/$contactId': {
+      id: '/_authenticated/contacts/$contactId'
+      path: '/$contactId'
+      fullPath: '/contacts/$contactId'
+      preLoaderRoute: typeof AuthenticatedContactsContactIdRouteImport
+      parentRoute: typeof AuthenticatedContactsRoute
+    }
     '/_authenticated/chat/$threadId': {
       id: '/_authenticated/chat/$threadId'
       path: '/chat/$threadId'
@@ -923,6 +943,19 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AuthenticatedContactsRouteChildren {
+  AuthenticatedContactsContactIdRoute: typeof AuthenticatedContactsContactIdRoute
+}
+
+const AuthenticatedContactsRouteChildren: AuthenticatedContactsRouteChildren = {
+  AuthenticatedContactsContactIdRoute: AuthenticatedContactsContactIdRoute,
+}
+
+const AuthenticatedContactsRouteWithChildren =
+  AuthenticatedContactsRoute._addFileChildren(
+    AuthenticatedContactsRouteChildren,
+  )
+
 interface AuthenticatedMarketplaceRouteChildren {
   AuthenticatedMarketplaceOnboardRoute: typeof AuthenticatedMarketplaceOnboardRoute
 }
@@ -938,7 +971,7 @@ const AuthenticatedMarketplaceRouteWithChildren =
   )
 
 interface AuthenticatedRouteChildren {
-  AuthenticatedContactsRoute: typeof AuthenticatedContactsRoute
+  AuthenticatedContactsRoute: typeof AuthenticatedContactsRouteWithChildren
   AuthenticatedCostCodesRoute: typeof AuthenticatedCostCodesRoute
   AuthenticatedDailyLogsRoute: typeof AuthenticatedDailyLogsRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
@@ -959,7 +992,7 @@ interface AuthenticatedRouteChildren {
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
-  AuthenticatedContactsRoute: AuthenticatedContactsRoute,
+  AuthenticatedContactsRoute: AuthenticatedContactsRouteWithChildren,
   AuthenticatedCostCodesRoute: AuthenticatedCostCodesRoute,
   AuthenticatedDailyLogsRoute: AuthenticatedDailyLogsRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,

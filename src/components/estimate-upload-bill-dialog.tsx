@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { VendorPicker } from "@/components/vendor-picker";
-import { useBillActions } from "@/hooks/use-estimate-bills";
+import { getVendorBillTerms, useBillActions } from "@/hooks/use-estimate-bills";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -527,6 +527,10 @@ export function EstimateUploadBillDialog({
 
       const parsedDate = parseDateFlexible(billDate);
       const normalizedDate = parsedDate ? formatDateToIso(parsedDate) : (billDate.trim() || today());
+      const vendorTerms = getVendorBillTerms(
+        normalizedDate,
+        companyVendors.find((vendor) => vendor.id === vendorId) ?? null,
+      );
 
       let finalItemId = activeItemId;
       if (finalItemId === "NEW" || !finalItemId) {
@@ -565,6 +569,10 @@ export function EstimateUploadBillDialog({
         itemId: finalItemId,
         amount: val,
         billDate: normalizedDate,
+        dueDate: vendorTerms.due_date,
+        paymentTerms: vendorTerms.payment_terms,
+        netDays: vendorTerms.net_days,
+        depositPct: vendorTerms.deposit_pct,
         vendorId,
         vendorName: vendorName.trim() || null,
         reference: reference.trim() || null,

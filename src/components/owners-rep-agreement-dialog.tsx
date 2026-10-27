@@ -23,6 +23,7 @@ import type { OwnersRepTier } from "@/components/owners-rep-tiers";
 import { buildOwnersRepAgreementPdf, type ExhibitAProject } from "@/lib/owners-rep-pdf";
 import { supabase } from "@/integrations/supabase/client";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   OWNERS_REP_FOLDER_NAME,
   storeOwnersRepContractInFolder,
@@ -81,6 +82,7 @@ export function OwnersRepAgreementDialog({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hasDrawing, setHasDrawing] = useState(false);
+  const [exhibitsReviewed, setExhibitsReviewed] = useState(false);
 
   // Option to store contract in Document Vault
   const [storeInFolder, setStoreInFolder] = useState(true);
@@ -111,6 +113,7 @@ export function OwnersRepAgreementDialog({
       setReadToEnd({});
       setSignedName(clientName ?? "");
       setHasDrawing(false);
+      setExhibitsReviewed(false);
       setStoreInFolder(true);
     }
   }, [open, clientName, savedInitials]);
@@ -254,6 +257,7 @@ export function OwnersRepAgreementDialog({
   const signMut = useMutation({
     mutationFn: async () => {
       if (!tier || !quote) throw new Error("No tier selected.");
+      if (!exhibitsReviewed) throw new Error("Review and acknowledge Exhibits A and B before signing.");
       const c = canvasRef.current;
       if (!c || !hasDrawing) throw new Error("Please draw your signature.");
       const signatureDataUrl = c.toDataURL("image/png");
@@ -436,6 +440,14 @@ export function OwnersRepAgreementDialog({
                 <Money label="Total engagement fee" value={money(quote.fee)} />
               </div>
 
+              <label className="flex items-start gap-3 rounded-xl border border-primary/25 bg-primary/5 p-3 text-sm">
+                <Checkbox checked={exhibitsReviewed} onCheckedChange={(checked) => setExhibitsReviewed(checked === true)} />
+                <span>
+                  I reviewed <strong>Exhibit A</strong> (project list and scope) and <strong>Exhibit B</strong> (selected tier and fee).
+                  The selected tier is <strong>{quote.tier.tierLabel}</strong> at {quote.tier.pct < 1 ? (quote.tier.pct * 100).toFixed(1) : quote.tier.pct}%.
+                </span>
+              </label>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="orep-signed-name" className="text-xs font-display font-bold uppercase tracking-wider">
@@ -591,7 +603,7 @@ export function OwnersRepAgreementDialog({
                   if (!hasDrawing) return toast.error("Please draw your signature.");
                   signMut.mutate();
                 }}
-                disabled={!readToEnd[section.id] || signMut.isPending}
+                disabled={!readToEnd[section.id] || !exhibitsReviewed || signMut.isPending}
               >
                 {signMut.isPending ? "Signing…" : "Sign agreement"}
               </Button>
