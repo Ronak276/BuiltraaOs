@@ -26,7 +26,35 @@ export async function loadSubscription(userId: string): Promise<SubscriptionRow>
     .eq("owner_id", userId)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  if (data) return data as SubscriptionRow;
+  
+  if (data) {
+    const row = data as SubscriptionRow;
+    const nowIso = today();
+    // If the subscription is active, not canceled, and its current_period_end is in the past,
+    // advance the period to the current cycle so the renewal date is always in the future.
+    if (row.status === "active" && !row.cancel_at_period_end && row.current_period_end < nowIso) {
+      let nextStart = row.current_period_end;
+      const monthsToAdd = row.billing_cycle === "yearly" ? 12 : 1;
+      let nextEnd = addMonths(nextStart, monthsToAdd);
+      while (nextEnd <= nowIso) {
+        nextStart = nextEnd;
+        nextEnd = addMonths(nextStart, monthsToAdd);
+      }
+      await supabase
+        .from("account_subscriptions")
+        .update({
+          current_period_start: nextStart,
+          current_period_end: nextEnd,
+        })
+        .eq("id", row.id);
+      return {
+        ...row,
+        current_period_start: nextStart,
+        current_period_end: nextEnd,
+      };
+    }
+    return row;
+  }
 
   const start = today();
   const { data: created, error: insErr } = await supabase

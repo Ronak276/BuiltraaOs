@@ -332,6 +332,10 @@ function Dashboard() {
     if (["preconstruction", "permitting", "construction", "disposition", "completed"].includes(raw)) {
       return raw;
     }
+    // Respect explicit pipeline lifecycle if set
+    if (d.lifecycle === "pipeline") {
+      return "pipeline";
+    }
     if (Boolean(d.converted_to_project) || Boolean(d.project_id)) {
       // Find linked project's actual phase if available
       const linked = projects.find((p) => p.id === d.project_id || (p as any).deal_id === d.id);
@@ -348,6 +352,28 @@ function Dashboard() {
     const ids = new Set(scheduledProjectIds);
     return projects.filter((p) => ids.has(p.id));
   }, [projects, scheduledProjectIds]);
+
+  // Sibling ARV resolver matching deals.index.tsx
+  const resolveDealArv = useCallback(
+    (d: DealRow): number => {
+      const direct = Number(d.arv_estimate);
+      if (direct > 0) return direct;
+      if (d.address) {
+        const cleanAddr = d.address.trim().toLowerCase();
+        const sibling = deals.find(
+          (other) =>
+            other.id !== d.id &&
+            other.address?.trim().toLowerCase() === cleanAddr &&
+            Number(other.arv_estimate) > 0,
+        );
+        if (sibling && Number(sibling.arv_estimate) > 0) {
+          return Number(sibling.arv_estimate);
+        }
+      }
+      return 0;
+    },
+    [deals],
+  );
 
   // ============= KPIs =============
   const kpis = useMemo(() => {
@@ -371,7 +397,7 @@ function Dashboard() {
     }).length;
 
     const openEstimates = estimates.filter((e) => e.status !== "approved" && e.status !== "archived").length;
-    const pipelineValue = activePipelineDeals.reduce((s, d) => s + (Number(d.arv_estimate) || 0), 0);
+    const pipelineValue = activePipelineDeals.reduce((s, d) => s + resolveDealArv(d), 0);
     const ordersInProgress = orders.filter((o) => o.status === "in_progress" || o.status === "processing" || o.status === "paid").length;
     return {
       inPipeline,
@@ -382,7 +408,7 @@ function Dashboard() {
       pipelineValue,
       ordersInProgress,
     };
-  }, [deals, projects, estimates, orders, lifecycleOfDeal]);
+  }, [deals, projects, estimates, orders, lifecycleOfDeal, resolveDealArv]);
 
   // ============= Reporting metrics =============
   const estimateTotals = useMemo(() => {

@@ -31,6 +31,7 @@ import {
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
 import { LAUNCH_FLAGS } from "@/lib/feature-flags";
+import { useEstimateBills, openBillDocument, type EstimateBill } from "@/hooks/use-estimate-bills";
 import {
   FileText,
   DollarSign,
@@ -170,6 +171,74 @@ export function BuildSheet({
     },
   });
 
+  // 2b. Fetch recorded Estimate Bills for the project / estimate
+  const { bills: estimateBills = [] } = useEstimateBills(effectiveEstimateId || "", dealId);
+
+  // Map estimate items by id for fast lookup
+  const estimateItemsById = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const it of estimateItems) {
+      if (it.id) map.set(it.id, it);
+    }
+    return map;
+  }, [estimateItems]);
+
+  // Unified items list: combines explicit project_cost_items with recorded estimate bills
+  const allCostItems = useMemo<ProjectCostItem[]>(() => {
+    const items = [...costItems];
+    const existingBillIds = new Set(
+      costItems
+        .filter((c) => c.source_doc_id || c.invoice_number)
+        .map((c) => c.source_doc_id || c.invoice_number)
+    );
+
+    for (const b of estimateBills) {
+      if ((b.status || "").toLowerCase() === "void") continue;
+      // Skip if this bill is already represented in project_cost_items
+      if (existingBillIds.has(b.id) || existingBillIds.has(b.reference)) continue;
+
+      const linkedItem = b.item_id ? estimateItemsById.get(b.item_id) : null;
+      const catStr = String(linkedItem?.category || linkedItem?.category_name || "").toUpperCase();
+      let spineCat: SpineCategory = "CON";
+      if (catStr.includes("ACQ") || catStr.includes("LAND") || catStr.includes("TITLE")) spineCat = "ACQ";
+      else if (catStr.includes("PRE") || catStr.includes("PERMIT") || catStr.includes("ARCH")) spineCat = "PRE";
+      else if (catStr.includes("FIN") || catStr.includes("LOAN") || catStr.includes("INTEREST")) spineCat = "FIN";
+      else if (catStr.includes("HOLD") || catStr.includes("TAX") || catStr.includes("INSUR")) spineCat = "HOLD";
+      else if (catStr.includes("DIS") || catStr.includes("SALE") || catStr.includes("COMMISSION")) spineCat = "DIS";
+
+      items.push({
+        id: b.id,
+        project_id: projectId,
+        deal_id: dealId,
+        estimate_id: effectiveEstimateId,
+        owner_id: project.id,
+        spine_category: spineCat,
+        subcategory: linkedItem?.line_type || linkedItem?.category_name || "Direct Construction Invoices",
+        cost_code: linkedItem?.cost_code || (spineCat === "CON" ? "06-1000" : spineCat),
+        description: linkedItem?.description ? `${linkedItem.description} · ${b.reference || "Bill"}` : (b.reference || "Project Bill"),
+        vendor: b.vendor_name || null,
+        invoice_number: b.reference || null,
+        doc_date: b.bill_date ? b.bill_date.slice(0, 10) : b.created_at ? b.created_at.slice(0, 10) : null,
+        quantity: 1,
+        unit: "ls",
+        unit_cost: Number(b.amount) || 0,
+        amount: Number(b.amount) || 0,
+        source_type: "extracted",
+        source_doc_name: b.document_name || (b.document_url ? "Invoice Document" : null),
+        source_doc_id: b.id,
+        source_storage_path: b.storage_path || null,
+        confidence_score: 1.0,
+        needs_review: false,
+        audit_note: b.notes || null,
+        is_excluded: false,
+        created_at: b.created_at || new Date().toISOString(),
+        updated_at: b.created_at || new Date().toISOString(),
+      });
+    }
+
+    return items;
+  }, [costItems, estimateBills, estimateItemsById, projectId, dealId, effectiveEstimateId, project.id]);
+
   const livingSf = Number(project.finished_living_sf) || Number(project.gross_construction_sf) || 0;
   const revenue = Number(project.contract_value) || 0;
 
@@ -244,13 +313,13 @@ export function BuildSheet({
       REV: 0,
     };
 
-    for (const it of costItems) {
+    for (const it of allCostItems) {
       if (it.is_excluded) continue;
       const cat = it.spine_category || "CON";
       map[cat] = (map[cat] || 0) + Number(it.amount || 0);
     }
     return map;
-  }, [costItems]);
+  }, [allCostItems]);
 
   // Overall Financial Totals (Summing the 6 cost categories)
   const spineCostCategories: SpineCategory[] = ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"];
@@ -268,8 +337,8 @@ export function BuildSheet({
   const budgetPerSf = livingSf > 0 ? Math.round(totalBudget / livingSf) : 0;
   const actualPerSf = livingSf > 0 ? Math.round(totalActuals / livingSf) : 0;
   const unverifiedItems = useMemo(
-    () => costItems.filter((i) => i.needs_review && !i.is_excluded),
-    [costItems]
+    () => allCostItems.filter((i) => i.needs_review && !i.is_excluded),
+    [allCostItems]
   );
 
   // Toggle Category Accordion
@@ -279,6 +348,23 @@ export function BuildSheet({
 
   // Open Document File
   const handleOpenDoc = async (item: ProjectCostItem) => {
+    // Check if item originates from a bill
+    const matchedBill = estimateBills.find((b) => b.id === item.id || b.id === item.source_doc_id);
+    if (matchedBill) {
+      await openBillDocument({
+        storage_path: matchedBill.storage_path,
+        document_url: matchedBill.document_url,
+        document_name: matchedBill.document_name,
+        dealId,
+        amount: matchedBill.amount,
+        vendor_name: matchedBill.vendor_name,
+        bill_date: matchedBill.bill_date,
+        reference: matchedBill.reference,
+        notes: matchedBill.notes,
+      });
+      return;
+    }
+
     if (item.source_storage_path) {
       try {
         const { data, error } = await supabase.storage
@@ -715,7 +801,7 @@ export function BuildSheet({
                 const perSf = livingSf > 0 ? Math.round(actual / livingSf) : 0;
                 const isOver = actual > budget;
                 const isExpanded = !!expandedCategories[code];
-                const itemsInCat = costItems.filter((it) => it.spine_category === code && !it.is_excluded);
+                const itemsInCat = allCostItems.filter((it) => it.spine_category === code && !it.is_excluded);
                 const budgetLinesInCat = estimateItems.filter((it: any) => {
                   const catStr = String(it.category || it.category_name || "").toUpperCase();
                   if (code === "ACQ") return catStr.includes("ACQ") || catStr.includes("LAND") || catStr.includes("TITLE");
