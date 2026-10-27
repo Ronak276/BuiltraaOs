@@ -831,7 +831,7 @@ function Dashboard() {
   );
 
   // Persona ordering: developer leads with pipeline; builder leads with projects+tasks
-  const briefingSection = <ForemanBriefingSection key="briefing" />;
+  const briefingSection = <ForemanBriefingSection key="briefing" liveOpenItems={allTasks.length} />;
 
   const orderedSections =
     persona === "builder"

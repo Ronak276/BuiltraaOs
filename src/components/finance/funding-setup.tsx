@@ -221,6 +221,7 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
         qc.invalidateQueries({ queryKey: ["project"] }),
         qc.invalidateQueries({ queryKey: ["estimates"] }),
         qc.invalidateQueries({ queryKey: ["schedule_tasks"] }),
+        f.deal.projectId ? qc.invalidateQueries({ queryKey: ["project", f.deal.projectId, "funding_draws_card"] }) : Promise.resolve(),
       ]);
       toast.success("Funding saved");
       onDone();

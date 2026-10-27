@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -108,7 +108,7 @@ const priorityChip = {
   low: "bg-muted text-muted-foreground",
 } as const;
 
-export function ForemanBriefingSection() {
+export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: number } = {}) {
   const queryClient = useQueryClient();
   const runBriefing = useServerFn(generateMyBriefing);
   const [offset, setOffset] = useState(0); // 0 = most recent report
@@ -130,6 +130,23 @@ export function ForemanBriefingSection() {
   const list = briefings ?? [];
   const current = list[Math.min(offset, Math.max(list.length - 1, 0))] ?? null;
   const isToday = current?.briefing_date === easternToday();
+  const isLatest = offset === 0 && list.length > 0;
+
+  // Auto-generate today's briefing if the newest briefing is archived/outdated
+  useEffect(() => {
+    if (!isLoading && list.length > 0 && !running) {
+      const newest = list[0];
+      if (newest && newest.briefing_date !== easternToday()) {
+        runBriefing({ data: { force: false } })
+          .then((res) => {
+            if (res.ok) {
+              queryClient.invalidateQueries({ queryKey: ["foreman-briefings"] });
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }, [isLoading, list, running, runBriefing, queryClient]);
 
   const alerts = useMemo(() => (current?.alerts ?? []) as Alert[], [current]);
   const actions = useMemo(() => (current?.actions ?? []) as Action[], [current]);
@@ -253,6 +270,10 @@ export function ForemanBriefingSection() {
                     <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600">
                       Today
                     </span>
+                  ) : isLatest ? (
+                    <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                      Latest Briefing
+                    </span>
                   ) : (
                     <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                       Archived
@@ -296,7 +317,7 @@ export function ForemanBriefingSection() {
                   <p className="text-sm leading-relaxed text-muted-foreground">{current.summary}</p>
                 )}
 
-                {current.stats && <StatStrip stats={current.stats} />}
+                {current.stats && <StatStrip stats={current.stats} liveOpenItems={isLatest ? liveOpenItems : undefined} />}
 
                 {/* Alerts */}
                 <div className="space-y-3">
@@ -400,7 +421,8 @@ export function ForemanBriefingSection() {
   );
 }
 
-function StatStrip({ stats }: { stats: Record<string, number> }) {
+function StatStrip({ stats, liveOpenItems }: { stats: Record<string, number>; liveOpenItems?: number }) {
+  const openItemsVal = liveOpenItems != null ? liveOpenItems : (stats.open_checklist_items ?? 0) + (stats.open_project_tasks ?? 0);
   const cells: { label: string; value: string }[] = [
     ...(stats.projects != null && stats.projects > 0
       ? [{ label: "Projects", value: String(stats.projects) }]
@@ -409,7 +431,7 @@ function StatStrip({ stats }: { stats: Record<string, number> }) {
     { label: "Schedules", value: String(stats.schedules ?? 0) },
     { label: "Estimates", value: String(stats.estimates ?? 0) },
     { label: "Overdue tasks", value: String(stats.overdue_schedule_tasks ?? 0) },
-    { label: "Open items", value: String((stats.open_checklist_items ?? 0) + (stats.open_project_tasks ?? 0)) },
+    { label: "Open items", value: String(openItemsVal) },
   ];
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">

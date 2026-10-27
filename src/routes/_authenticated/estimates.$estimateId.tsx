@@ -1983,7 +1983,7 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle">
                                     {isBudgetOrLocked ? (
                                       <span className="text-xs font-mono text-muted-foreground truncate block px-1">
-                                        {(it as any).vendor_name || "Unassigned"}
+                                        {vendorNameMap[(it as any).vendor_id || ""] || (it as any).vendor_name || billsByItem[it.id]?.find(b => b.vendor_name)?.vendor_name || "Unassigned"}
                                       </span>
                                     ) : (
                                       <VendorPicker
@@ -2051,7 +2051,7 @@ function EstimateDetail() {
                                                     >
                                                       <FileText className="size-3 shrink-0" />
                                                       <span className="max-w-[70px] sm:max-w-[85px] truncate text-left">
-                                                        {b.document_name || b.reference || b.vendor_name || "Invoice"}
+                                                        {b.vendor_name || vendorNameMap[b.vendor_id || ""] || b.reference || (b.document_name ? b.document_name.replace(/\.[^/.]+$/, "") : "Invoice")}
                                                       </span>
                                                       {Number(b.amount || 0) > 0 && (
                                                         <span className="tabular-nums font-bold shrink-0">

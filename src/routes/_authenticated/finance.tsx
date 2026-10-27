@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { FileText, Play, Receipt, Settings2, Trash2 } from "lucide-react";
+import { FileText, Play, Receipt, Settings2, Trash2, Landmark, Edit, Calendar, Plus, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -292,28 +292,151 @@ function FinancePage() {
             )}
 
             {scope === "project" && dealId && (
-              <div className="rounded-xl border bg-card p-4">
-                {loading ? (
-                  <Skeleton className="h-10 w-full" />
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">Funding setup</div>
-                      <div className="text-sm font-medium">
-                        {hasFunding
-                          ? ["loan", "lender"].includes(f?.funding?.mode ?? "")
-                            ? `Loan · ${f.loans.length} loan${f.loans.length === 1 ? "" : "s"} · ${f.draws.length} draw${f.draws.length === 1 ? "" : "s"}`
-                            : ["contract", "client"].includes(f?.funding?.mode ?? "")
-                              ? `Contract · ${f?.draws.length ?? 0} scheduled payment${(f?.draws.length ?? 0) === 1 ? "" : "s"}`
-                              : `Self-funded · ${f?.draws.length ?? 0} planned transfer${(f?.draws.length ?? 0) === 1 ? "" : "s"}`
-                          : "Not set up yet"}
+              <div className="space-y-4">
+                <div className="rounded-xl border bg-card p-4">
+                  {loading ? (
+                    <Skeleton className="h-10 w-full" />
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">Funding setup</div>
+                        <div className="text-sm font-medium">
+                          {hasFunding
+                            ? ["loan", "lender"].includes(f?.funding?.mode ?? "")
+                              ? `Loan · ${f.loans.length} loan${f.loans.length === 1 ? "" : "s"} · ${f.draws.length} draw${f.draws.length === 1 ? "" : "s"}`
+                              : ["contract", "client"].includes(f?.funding?.mode ?? "")
+                                ? `Contract · ${f?.draws.length ?? 0} scheduled payment${(f?.draws.length ?? 0) === 1 ? "" : "s"}`
+                                : `Self-funded · ${f?.draws.length ?? 0} planned transfer${(f?.draws.length ?? 0) === 1 ? "" : "s"}`
+                            : "Not set up yet"}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setShowFunding(true)}>
+                          <Settings2 className="mr-1.5 h-4 w-4" /> Manage Funding
+                        </Button>
                       </div>
                     </div>
-                    <Button variant="outline" size="sm" onClick={() => setShowFunding(true)}>
-                      <Settings2 className="mr-1.5 h-4 w-4" /> Manage
-                    </Button>
+                  )}
+                </div>
+
+                {/* Draw line items section: displays and allows editing draws */}
+                <div className="rounded-xl border bg-card p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+                        <Landmark className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h2 className="text-sm font-semibold tracking-tight">Draw Line Items & Payment Schedule</h2>
+                        <p className="text-xs text-muted-foreground">
+                          Lender and project milestone draws synced across Finance and Project Overview.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {f?.deal?.projectId && (
+                        <Link to="/projects/$projectId" params={{ projectId: f.deal.projectId }}>
+                          <Button variant="ghost" size="sm" className="h-8 text-xs font-mono text-muted-foreground gap-1">
+                            Project Page <ExternalLink className="h-3 w-3" />
+                          </Button>
+                        </Link>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowFunding(true)}
+                        className="h-8 text-xs font-mono font-semibold gap-1.5 text-primary border-primary/30 hover:bg-primary/10 shadow-2xs"
+                      >
+                        <Edit className="h-3.5 w-3.5" /> Edit Draws
+                      </Button>
+                    </div>
                   </div>
-                )}
+
+                  {loading ? (
+                    <Skeleton className="h-24 w-full" />
+                  ) : !f?.draws?.length ? (
+                    <div className="p-6 text-center border border-dashed rounded-lg bg-muted/5 space-y-2">
+                      <p className="text-xs text-muted-foreground">No draw line items recorded for this project yet.</p>
+                      <Button size="sm" variant="outline" className="text-xs font-mono" onClick={() => setShowFunding(true)}>
+                        <Plus className="mr-1.5 h-3.5 w-3.5" /> Add First Draw
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-lg border">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-muted/40 font-mono text-[10px] uppercase text-muted-foreground">
+                          <tr>
+                            <th className="py-2.5 px-3 w-16 text-center">Draw #</th>
+                            <th className="py-2.5 px-3">Description / Trigger</th>
+                            <th className="py-2.5 px-3 text-right">Requested</th>
+                            <th className="py-2.5 px-3 text-right">Funded</th>
+                            <th className="py-2.5 px-3">Expected Date</th>
+                            <th className="py-2.5 px-3 text-center">Status</th>
+                            <th className="py-2.5 px-3 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y font-sans">
+                          {f.draws.map((d, idx) => {
+                            const isFunded = d.status === "funded";
+                            const isRequested = d.status === "requested" || d.status === "next";
+                            return (
+                              <tr key={d.id || idx} className="hover:bg-muted/20 transition">
+                                <td className="py-2.5 px-3 text-center font-mono font-semibold">
+                                  <span className="px-1.5 py-0.5 rounded bg-muted text-[11px]">
+                                    #{d.draw_number ?? idx + 1}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-medium text-foreground">
+                                    {d.description || d.trigger_label || `Draw #${d.draw_number ?? idx + 1}`}
+                                  </div>
+                                  {d.trigger_label && d.trigger_label !== d.description && (
+                                    <div className="text-[11px] text-muted-foreground font-mono">
+                                      Trigger: {d.trigger_label}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-semibold text-foreground">
+                                  {usd(d.amount_requested)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono text-emerald-500">
+                                  {d.amount_funded ? usd(d.amount_funded) : "—"}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-muted-foreground whitespace-nowrap">
+                                  {d.date_expected || "—"}
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <Badge
+                                    variant="outline"
+                                    className={`text-[10px] uppercase font-mono ${
+                                      isFunded
+                                        ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                                        : isRequested
+                                        ? "bg-amber-500/10 text-amber-500 border-amber-500/30"
+                                        : "bg-muted text-muted-foreground"
+                                    }`}
+                                  >
+                                    {d.status || "future"}
+                                  </Badge>
+                                </td>
+                                <td className="py-2.5 px-3 text-right">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-xs font-mono"
+                                    onClick={() => setShowFunding(true)}
+                                  >
+                                    Edit
+                                  </Button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

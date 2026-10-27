@@ -23,7 +23,7 @@ import { CompliancePane } from "@/components/settings/compliance";
 import { WorkdaysPane } from "@/components/settings/workdays";
 import { TimeManagementPane } from "@/components/settings/time-management";
 import { Subscriptions } from "@/components/settings/subscriptions";
-import { TeamMembersPane } from "@/components/settings/team-members";
+import { TeamMembersPane, TEAM_MEMBERS_KEY } from "@/components/settings/team-members";
 import { EstimateDefaultsPane } from "@/components/settings/estimate-defaults";
 import { NotificationsPane } from "@/components/settings/notifications-pane";
 import { ROLE_LABEL, isUserRole } from "@/lib/user-role";
@@ -227,6 +227,7 @@ function MyProfile() {
 
       qc.invalidateQueries({ queryKey: ["profile"] });
       qc.invalidateQueries({ queryKey: ["profile-dashboard"] });
+      qc.invalidateQueries({ queryKey: TEAM_MEMBERS_KEY });
       toast.success("Profile saved");
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Save failed");

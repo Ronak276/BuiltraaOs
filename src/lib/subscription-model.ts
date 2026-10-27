@@ -184,12 +184,14 @@ export function addMonths(iso: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function statusLabel(row: SubscriptionRow): { label: string; tone: "good" | "warn" | "muted" } {
+export function statusLabel(row: SubscriptionRow, hasPaymentMethod = true): { label: string; tone: "good" | "warn" | "muted" } {
   if (row.paused_until) return { label: `Paused until ${longDate(row.paused_until)}`, tone: "warn" };
   if (row.cancel_at_period_end)
     return { label: `Cancels ${longDate(row.current_period_end)}`, tone: "warn" };
   if (row.status === "canceled") return { label: "Canceled", tone: "muted" };
   if (row.pending_plan_id)
     return { label: `${getPlan(row.pending_plan_id).name} starts ${longDate(row.pending_effective_on ?? row.current_period_end)}`, tone: "warn" };
+  if (!hasPaymentMethod)
+    return { label: "Payment Method Required", tone: "warn" };
   return { label: "Active", tone: "good" };
 }

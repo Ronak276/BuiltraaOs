@@ -150,7 +150,7 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
         .maybeSingle(),
       supabase
         .from("estimates")
-        .select("id, name, params")
+        .select("id, name, params, draw_schedule")
         .or(`deal_id.eq.${dealId}${deal.project_id ? `,project_id.eq.${deal.project_id}` : ""}`)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -283,6 +283,51 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
       amount_approved: d.amount_approved == null ? null : Number(d.amount_approved),
       amount_funded: d.amount_funded == null ? null : Number(d.amount_funded),
     }));
+  }
+
+  // Fallback draws from estimate.draw_schedule or schedule tasks if no funding_draws saved yet
+  if (draws.length === 0) {
+    const estDraws = Array.isArray((est as any)?.draw_schedule?.draws) ? (est as any).draw_schedule.draws : [];
+    if (estDraws.length > 0) {
+      draws = estDraws.map((ed: any, idx: number) => ({
+        id: ed.id || `est-draw-${idx + 1}`,
+        funding_id: funding?.id || "",
+        loan_id: null,
+        draw_number: Number(ed.number) || idx + 1,
+        description: ed.name || ed.description || `Draw #${idx + 1}`,
+        trigger_label: ed.milestone || ed.name || null,
+        amount_requested: Number(ed.amount) || 0,
+        amount_approved: Number(ed.amount) || null,
+        amount_funded: null,
+        date_expected: ed.due_date || ed.date || null,
+        date_requested: null,
+        date_funded: null,
+        status: (ed.status as string) || "future",
+        note: ed.description ?? null,
+        schedule_task_id: null,
+      }));
+    } else {
+      const drawTasks = tasks.filter((t) => t.task_type === "draw_request" && (t.amount ?? 0) > 0);
+      if (drawTasks.length > 0) {
+        draws = drawTasks.map((t, idx) => ({
+          id: t.id,
+          funding_id: funding?.id || "",
+          loan_id: null,
+          draw_number: idx + 1,
+          description: t.name,
+          trigger_label: t.phase || t.name,
+          amount_requested: Number(t.amount) || 0,
+          amount_approved: Number(t.amount) || null,
+          amount_funded: null,
+          date_expected: t.start_date || null,
+          date_requested: null,
+          date_funded: null,
+          status: (t.status || "").toLowerCase() === "complete" ? "funded" : "future",
+          note: null,
+          schedule_task_id: t.id,
+        }));
+      }
+    }
   }
 
   // Underwriting — identical inputs to the deal page hook.

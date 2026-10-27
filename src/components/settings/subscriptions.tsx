@@ -16,6 +16,7 @@ import {
   ShoppingBag,
   Sparkles,
   Undo2,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -65,7 +66,7 @@ import {
   DisputeList,
   type DisputeTarget,
 } from "@/components/settings/billing-disputes";
-import { type PurchaseRow, loadPurchases } from "@/lib/billing-account";
+import { type PurchaseRow, loadPurchases, loadPaymentMethods } from "@/lib/billing-account";
 
 type Flow =
   | { kind: "cancel" }
@@ -100,7 +101,8 @@ export function Subscriptions() {
       await ensureCurrentInvoice(row, user.id, invoices);
       invoices = await loadInvoices(user.id);
       const purchases = await loadPurchases(user.id);
-      return { userId: user.id, email: user.email ?? "", row, invoices, purchases };
+      const paymentMethods = await loadPaymentMethods(user.id);
+      return { userId: user.id, email: user.email ?? "", row, invoices, purchases, paymentMethods };
     },
   });
 
@@ -130,9 +132,10 @@ export function Subscriptions() {
     );
   }
 
-  const { row, invoices, purchases, userId, email } = account.data;
+  const { row, invoices, purchases, userId, email, paymentMethods } = account.data;
+  const hasPaymentMethod = paymentMethods.length > 0;
   const plan = getPlan(row.plan_id);
-  const status = statusLabel(row);
+  const status = statusLabel(row, hasPaymentMethod);
   const onDiscount = discountActive(row);
 
   async function run(fn: () => Promise<unknown>, ok: string) {
@@ -235,7 +238,14 @@ export function Subscriptions() {
                   : "text-muted-foreground bg-muted border-border"
             }`}
           >
-            <CheckCircle2 className="size-3" /> {status.label}
+            {status.tone === "good" ? (
+              <CheckCircle2 className="size-3" />
+            ) : status.tone === "warn" ? (
+              <AlertTriangle className="size-3" />
+            ) : (
+              <Clock className="size-3" />
+            )}
+            {status.label}
           </span>
         </div>
 
@@ -290,10 +300,21 @@ export function Subscriptions() {
         </ul>
 
         <div className="mt-5 flex items-center gap-3 p-3 rounded-xl bg-muted/30 border border-border">
-          <ShieldCheck className="size-4 text-emerald-500 shrink-0" />
-          <p className="text-xs text-muted-foreground">
-            Stripe live sandbox billing is active. Membership charges and invoice settlements are securely processed via your attached payment methods.
-          </p>
+          {hasPaymentMethod ? (
+            <>
+              <ShieldCheck className="size-4 text-emerald-500 shrink-0" />
+              <p className="text-xs text-muted-foreground">
+                Stripe live sandbox billing is active. Membership charges and invoice settlements are securely processed via your attached payment methods.
+              </p>
+            </>
+          ) : (
+            <>
+              <AlertTriangle className="size-4 text-accent-amber shrink-0" />
+              <p className="text-xs text-muted-foreground">
+                Stripe live sandbox billing is ready, but no payment method is on file. Add a card or bank account below to activate automatic renewals.
+              </p>
+            </>
+          )}
         </div>
       </SectionCard>
 

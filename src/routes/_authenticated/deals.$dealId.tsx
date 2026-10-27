@@ -981,8 +981,18 @@ function DealDetail() {
   };
   const setDecision = async (d: "Go" | "Pass" | "Hold") => {
     const next = (form.decision as string) === d ? null : d;
+    if (next) {
+      const ok = await confirm({
+        title: "Update Decision?",
+        description: `Set decision to "${next}" for this deal?`,
+        confirmLabel: `Set to ${next}`,
+        cancelLabel: "Cancel",
+      });
+      if (!ok) return;
+    }
     set("decision", next);
     await save({ decision: next });
+    toast.success(next ? `Decision set to ${next}` : "Decision cleared");
   };
 
   const handleOrder = (s: ServiceRow) => {
@@ -1030,6 +1040,14 @@ function DealDetail() {
 
   /** Move an already-active project between its single-stage phases. */
   const changePhase = async (phase: DealLifecycle) => {
+    const ok = await confirm({
+      title: "Change Project Phase?",
+      description: `Move project phase to "${DEAL_LIFECYCLE_LABELS[phase]}"?`,
+      confirmLabel: `Move to ${DEAL_LIFECYCLE_LABELS[phase]}`,
+      cancelLabel: "Cancel",
+    });
+    if (!ok) return;
+
     try {
       await setDealLifecycle(dealId, phase);
       toast.success(`Phase set to ${DEAL_LIFECYCLE_LABELS[phase]}`);
@@ -1045,8 +1063,9 @@ function DealDetail() {
   const rawStage = ((form.status as string) ?? "New") as PipelineStage;
   const rawDecision = (form.decision as string | null) ?? null;
   const linkedProjectId = ((deal as any)?.project_id ?? existingProject?.id ?? null) as string | null;
-  const dealLifecycle = ((deal as any)?.lifecycle ?? "pipeline") as DealLifecycle;
-  const isDealActive = dealLifecycle !== "pipeline" || (deal as any)?.converted_to_project === true;
+  const rawLifecycle = ((deal as any)?.lifecycle ?? "pipeline") as DealLifecycle;
+  const isDealActive = rawLifecycle !== "pipeline" || (deal as any)?.converted_to_project === true || !!linkedProjectId;
+  const dealLifecycle: DealLifecycle = rawLifecycle !== "pipeline" ? rawLifecycle : isDealActive ? "construction" : "pipeline";
 
   // When a deal is active (e.g. Under Construction, Permitting, Pre-Construction), the pipeline stage is completed (Decision: Go)
   const currentStage: PipelineStage = isDealActive ? "Decision" : rawStage;
@@ -1337,7 +1356,13 @@ function DealDetail() {
         {!isHomeowner && (
           <div className="bg-card border border-border rounded-2xl p-4 lg:p-5 shadow-sm flex flex-col lg:flex-row lg:items-center gap-4">
             <StageChevronBar current={currentStage} onChange={setStage} isHomeowner={isHomeowner} />
-            <div className="flex items-center gap-2 lg:ml-auto shrink-0">
+            <div className="flex flex-wrap items-center gap-2 lg:ml-auto shrink-0">
+              {isDealActive && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-display font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                  <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Active: {DEAL_LIFECYCLE_LABELS[dealLifecycle] ?? "Active Project"}
+                </span>
+              )}
               <DecisionPill label="Go" active={decision === "Go"} tone="emerald" onClick={() => setDecision("Go")} />
               <DecisionPill label="Pass" active={decision === "Pass"} tone="red" onClick={() => setDecision("Pass")} />
               <DecisionPill label="Hold" active={decision === "Hold"} tone="amber" onClick={() => setDecision("Hold")} />

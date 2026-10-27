@@ -252,7 +252,7 @@ const FIELDS: {
   width?: string;
   numeric?: boolean;
 }[] = [
-  { key: "name", label: "Vendor Name", placeholder: "Vendor name *", width: "w-64 min-w-[250px]" },
+  { key: "name", label: "Vendor Name", placeholder: "Vendor name *", width: "w-72 min-w-[280px]" },
   {
     key: "category",
     label: "Trade / Category",
@@ -1160,15 +1160,28 @@ function VendorsPanel() {
                               "sticky left-0 z-10 bg-card/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
                           )}
                         >
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             {isNameCol && (
-                              <input
-                                type="checkbox"
-                                checked={selectedVendorIds.has(v.id)}
-                                onChange={() => toggleSelectVendor(v.id)}
-                                className="rounded border-input text-primary cursor-pointer size-4 shrink-0"
-                                title={`Select ${v.name}`}
-                              />
+                              <div className="flex items-center gap-1 shrink-0">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedVendorIds.has(v.id)}
+                                  onChange={() => toggleSelectVendor(v.id)}
+                                  className="rounded border-input text-primary cursor-pointer size-4 shrink-0"
+                                  title={`Select ${v.name}`}
+                                />
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => deleteVendor(v.id, v.name)}
+                                  className="size-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer shrink-0"
+                                  title={`Delete "${v.name}" (no scroll required)`}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                  <span className="sr-only">Delete {v.name}</span>
+                                </Button>
+                              </div>
                             )}
                             <div className="relative flex items-center flex-1 min-w-0">
                             <Input

@@ -186,15 +186,30 @@ export function useDealUnderwriting({
 
       if (!est) return null;
 
-      const { data: items, error: itemsErr } = await supabase
-        .from("estimate_items")
-        .select(
-          "id, quantity, unit_cost, markup_pct, category_name, description",
-        )
-        .eq("estimate_id", est.id);
+      const [{ data: items, error: itemsErr }, { data: rawBills }] = await Promise.all([
+        supabase
+          .from("estimate_items")
+          .select(
+            "id, quantity, unit_cost, markup_pct, category_name, description, actual_cost, cost_to_complete, is_complete",
+          )
+          .eq("estimate_id", est.id),
+        supabase
+          .from("estimate_item_bills")
+          .select("id, item_id, amount, status")
+          .eq("estimate_id", est.id),
+      ]);
       if (itemsErr) {
         console.warn("[useDealUnderwriting] estimate_items query warning:", itemsErr);
         return null;
+      }
+
+      const billsIndex: Record<string, { total: number; count: number }> = {};
+      for (const b of rawBills ?? []) {
+        if (!b.item_id) continue;
+        const st = String(b.status || "").toLowerCase();
+        if (st === "void") continue;
+        const cur = billsIndex[b.item_id] ?? { total: 0, count: 0 };
+        billsIndex[b.item_id] = { total: cur.total + (Number(b.amount) || 0), count: cur.count + 1 };
       }
 
       let hard = 0;
@@ -205,7 +220,7 @@ export function useDealUnderwriting({
         const markupMult = 1 + (Number(it.markup_pct) || 0) / 100;
         const base = (Number(it.quantity) || 0) * (Number(it.unit_cost) || 0);
         const line = base * markupMult;
-        const c = deriveLineCosting(it as CostingItem);
+        const c = deriveLineCosting(it as CostingItem, billsIndex);
         const projLine = c.projectedCost * markupMult;
 
         if (/soft/i.test(String(it.category_name ?? ""))) {
@@ -230,6 +245,8 @@ export function useDealUnderwriting({
         projectedSoft = soft;
       }
 
+      const roll = rollupCosting((items ?? []) as CostingItem[], billsIndex);
+
       return {
         estimateId: est.id as string,
         name: est.name as string,
@@ -243,6 +260,7 @@ export function useDealUnderwriting({
         hasPricedItems:
           hard > 0 ||
           soft > 0 ||
+          roll.actual > 0 ||
           (items ?? []).some(
             (it) => ((it as any).actual_cost != null && Number((it as any).actual_cost) > 0) ||
                     ((it as any).cost_to_complete != null && Number((it as any).cost_to_complete) > 0) ||
@@ -250,7 +268,7 @@ export function useDealUnderwriting({
           ),
         itemCount: (items ?? []).length,
         /** actual-to-date / cost-to-complete / projected final cost */
-        roll: rollupCosting((items ?? []) as CostingItem[]),
+        roll,
       };
     },
   });

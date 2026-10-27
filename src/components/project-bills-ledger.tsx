@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { Link } from "@tanstack/react-router";
 import {
   Receipt,
@@ -173,6 +174,12 @@ export function ProjectBillsLedger({
 }: ProjectBillsLedgerProps) {
   const { bills, isLoading, refetch } = useEstimateBills(estimateId, dealId);
   const { remove, update } = useBillActions(estimateId, dealId);
+  const { data: companyVendors = [] } = useCompanyVendors();
+  const vendorNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const v of companyVendors) map[v.id] = v.name;
+    return map;
+  }, [companyVendors]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid" | "partial" | "void">("all");
@@ -181,7 +188,7 @@ export function ProjectBillsLedger({
   const [selectedBillForEdit, setSelectedBillForEdit] = useState<EstimateBill | null>(null);
 
   const itemsMap = useMemo(() => {
-    const map = new Map<string, { description: string; category_name?: string | null; cost_code?: string | null }>();
+    const map = new Map<string, { description: string; category_name?: string | null; cost_code?: string | null; vendor_name?: string | null; vendor_id?: string | null }>();
     for (const it of items) {
       map.set(it.id, {
         description: it.description,
@@ -562,9 +569,14 @@ export function ProjectBillsLedger({
                       <td className="py-2.5 px-3 font-medium text-foreground">
                         <div className="flex items-center gap-1.5">
                           <Building2 className="size-3 text-muted-foreground/60 shrink-0" />
-                          <span className="truncate max-w-[150px]" title={b.vendor_name || "Unassigned"}>
-                            {b.vendor_name || <span className="text-muted-foreground italic">Unassigned</span>}
-                          </span>
+                          {(() => {
+                            const vName = b.vendor_name || (b.vendor_id ? vendorNameMap[b.vendor_id] : null) || (item && (item.vendor_name || (item.vendor_id ? vendorNameMap[item.vendor_id] : null)));
+                            return (
+                              <span className="truncate max-w-[150px]" title={vName || "Unassigned"}>
+                                {vName || <span className="text-muted-foreground italic">Unassigned</span>}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </td>
 

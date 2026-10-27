@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Star, MapPin, BedDouble, Bath, Ruler, Sparkles, Compass, Mountain, Leaf, SlidersHorizontal, X, FolderOpen, CheckCircle2 } from "lucide-react";
+import { Star, MapPin, BedDouble, Bath, Ruler, Sparkles, Compass, Mountain, Leaf, SlidersHorizontal, X, FolderOpen, CheckCircle2, Building2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { openForeman } from "@/components/floating-chat";
 import { OrdersList } from "@/components/orders-list";
@@ -57,7 +57,7 @@ type PlanModel = {
 type Vendor = {
   id: string;
   name: string;
-  category: "survey" | "geotech" | "environmental";
+  category: "survey" | "geotech" | "environmental" | "general";
   service_area: string | null;
   city: string | null;
   state: string | null;
@@ -81,6 +81,7 @@ function servicePriceLabel(s: Service) {
 
 
 const VENDOR_GROUPS: { key: Vendor["category"]; label: string }[] = [
+  { key: "general", label: "Trade Partners & General Contractors" },
   { key: "survey", label: "Survey" },
   { key: "geotech", label: "Geotechnical" },
   { key: "environmental", label: "Environmental" },
@@ -90,6 +91,12 @@ const VENDOR_CATEGORY_META: Record<
   Vendor["category"],
   { label: string; Icon: typeof Compass; badgeClass: string; logoClass: string }
 > = {
+  general: {
+    label: "Trade Partner",
+    Icon: Building2,
+    badgeClass: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20",
+    logoClass: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 ring-indigo-500/20",
+  },
   survey: {
     label: "Survey",
     Icon: Compass,
@@ -131,8 +138,8 @@ const BUILDOS_SERVICE_COPY: { match: string; blurb: string; turnaround: string }
   {
     match: "architectural",
     blurb:
-      "Full Florida plan set: architectural, structural, all MEPs, energy calculations, site plan, and drainage plan — sealed and permit-ready.",
-    turnaround: "Priced at $4.00/SF of conditioned area. Florida only.",
+      "Full construction plan set tailored to your project jurisdiction: architectural, structural, all MEPs, energy calculations, site plan, and drainage plan — sealed and permit-ready for local building departments.",
+    turnaround: "Priced at $4.00/SF of conditioned area. Tailored for your project location.",
   },
   {
     match: "design service",

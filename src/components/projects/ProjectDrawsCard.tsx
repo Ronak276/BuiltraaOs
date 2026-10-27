@@ -406,17 +406,18 @@ export function ProjectDrawsCard({
             size="sm"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
+            title="Upload lender budget spreadsheet (.xlsx, .xls, .csv, .pdf)"
             className="h-8 text-xs font-mono font-semibold text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10 gap-1.5 shadow-2xs"
           >
             {uploading ? (
               <>
                 <Loader2 className="size-3.5 animate-spin" />
-                Reading Excel…
+                Reading Lender Budget…
               </>
             ) : (
               <>
                 <FileSpreadsheet className="size-3.5 text-emerald-500" />
-                Upload Excel
+                Upload Lender Budget
               </>
             )}
           </Button>
@@ -488,13 +489,25 @@ export function ProjectDrawsCard({
           <p className="text-xs text-muted-foreground">
             No draw schedule line items configured for this project yet.
           </p>
-          {dealId && (
-            <Link to="/finance" search={{ project: dealId, view: "funding" }}>
-              <Button size="sm" variant="outline" className="text-xs gap-1.5 font-mono">
-                <DollarSign className="size-3.5" /> Setup Project Funding & Draws →
-              </Button>
-            </Link>
-          )}
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="text-xs gap-1.5 font-mono text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+            >
+              <FileSpreadsheet className="size-3.5 text-emerald-500" />
+              Upload Lender Budget (.xlsx, .csv)
+            </Button>
+            {dealId && (
+              <Link to="/finance" search={{ project: dealId, view: "funding" }}>
+                <Button size="sm" variant="outline" className="text-xs gap-1.5 font-mono">
+                  <DollarSign className="size-3.5" /> Setup Project Funding & Draws →
+                </Button>
+              </Link>
+            )}
+          </div>
         </div>
       ) : (
         <div className="border border-border/70 rounded-xl overflow-hidden bg-card/60">
