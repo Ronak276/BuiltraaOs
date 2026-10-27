@@ -407,7 +407,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                 ? "action_required"
                 : (merged as any).onboarding_status || "pending";
 
-            await (supabaseAdmin as any).from("app_settings").upsert(
+            const { error: complianceSaveError } = await (supabaseAdmin as any).from("app_settings").upsert(
               {
                 key: `vendor_compliance:${id}`,
                 value: JSON.stringify(merged),
@@ -416,9 +416,10 @@ export const Route = createFileRoute("/api/vendor-save")({
               },
               { onConflict: "key" },
             );
+            if (complianceSaveError) throw complianceSaveError;
 
             if ((merged as any).token) {
-              await (supabaseAdmin as any).from("app_settings").upsert(
+              const { error: inviteSaveError } = await (supabaseAdmin as any).from("app_settings").upsert(
                 {
                   key: `vendor_invite:${(merged as any).token}`,
                   value: JSON.stringify(merged),
@@ -427,6 +428,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                 },
                 { onConflict: "key" },
               );
+              if (inviteSaveError) throw inviteSaveError;
             }
 
             return Response.json({ success: true, vendor: merged });

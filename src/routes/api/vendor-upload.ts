@@ -10,6 +10,20 @@ import {
 
 const SUPPORTED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
 
+function appendDocumentVersion(currentDocs: any[], nextDoc: Record<string, unknown>) {
+  const docType = String(nextDoc.doc_type || "other");
+  const family = (doc: any) => doc.doc_type === docType && (docType !== "other" || doc.name === nextDoc.name);
+  const versions = currentDocs.filter(family);
+  const version = Math.max(0, ...versions.map((doc: any) => Number(doc.version) || 1)) + 1;
+  const archivedAt = new Date().toISOString();
+  const preserved = currentDocs.map((doc: any) =>
+    family(doc) && !doc.is_archived
+      ? { ...doc, is_archived: true, archived_at: archivedAt }
+      : doc
+  );
+  return [...preserved, { ...nextDoc, version, is_archived: false, archived_at: null }];
+}
+
 async function authorizeAdminUpload(vendorId: string, accessToken: string) {
   const { data, error } = await (supabaseAdmin as any).auth.getUser(accessToken);
   if (error || !data?.user) return false;
@@ -179,7 +193,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
           const fileUrl = pub?.publicUrl || "";
 
           if (inviteRecord && review) {
-            const currentDocs = inviteRecord.documents || [];
+            const currentDocs = Array.isArray(inviteRecord.documents) ? inviteRecord.documents : [];
             const nextDoc = {
               id: `vdoc_${crypto.randomUUID()}`,
               name: file.name,
@@ -197,7 +211,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
               effective_date: review.effectiveDate,
               evidence: review.evidence,
             };
-            const documents = [...currentDocs.filter((item) => item.doc_type !== docType), nextDoc];
+            const documents = appendDocumentVersion(currentDocs, nextDoc);
             const updates: Record<string, unknown> = { documents };
             if (docType === "w9") Object.assign(updates, { w9_url: fileUrl, w9_name: file.name, w9_is_vendor_supplied: true });
             if (docType === "coi") Object.assign(updates, { coi_url: fileUrl, coi_name: file.name, coi_expiration_date: review.expirationDate, coi_is_vendor_supplied: true });
@@ -218,7 +232,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
               if (compRow?.value) {
                 try { compRecord = JSON.parse(compRow.value); } catch {}
               }
-              const currentDocs = compRecord.documents || [];
+              const currentDocs = Array.isArray(compRecord.documents) ? compRecord.documents : [];
               const reviewedFields = review ? {
                 confidence: review.confidence,
                 policy_number: review.policyNumber,
@@ -239,7 +253,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 status: review ? "valid" as const : "pending_review" as const,
                 ...reviewedFields,
               };
-              const documents = [...currentDocs.filter((item: any) => item.doc_type !== docType), nextDoc];
+              const documents = appendDocumentVersion(currentDocs, nextDoc);
               const updates: Record<string, unknown> = {
                 ...compRecord,
                 id: vendorId,

@@ -203,6 +203,7 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
 function ProjectDetail() {
   const { projectId } = Route.useParams();
   const qc = useQueryClient();
+  const [isLinkingDeal, setIsLinkingDeal] = useState(false);
   const { config: companyConfig } = useCompanyConfiguration();
   const phases = companyConfig?.phase_taxonomy && companyConfig.phase_taxonomy.length > 0
     ? companyConfig.phase_taxonomy
@@ -222,6 +223,70 @@ function ProjectDetail() {
   // Linked schedule (via schedules.project_id, fallback to deal_id or estimate_id)
   const dealId = project?.deal_id ?? project?.source_deal_id ?? null;
   const effectiveEstimateId = project?.estimate_id ?? null;
+
+  const createDealLink = async () => {
+    if (!project || isLinkingDeal) return;
+    setIsLinkingDeal(true);
+    let createdDealId: string | null = null;
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error("You must be signed in to link a Deal Hub record");
+
+      // Recheck before inserting to avoid creating a duplicate if another client
+      // linked a deal while this page was open.
+      const { data: existingDeal, error: lookupError } = await supabase
+        .from("deals")
+        .select("id")
+        .eq("project_id", project.id)
+        .maybeSingle();
+      if (lookupError) throw lookupError;
+      if (existingDeal) {
+        await qc.invalidateQueries({ queryKey: ["project", projectId] });
+        await qc.invalidateQueries({ queryKey: ["project", projectId, "deal"] });
+        toast.success("Deal Hub record is already linked");
+        return;
+      }
+
+      const { data: deal, error: dealError } = await supabase
+        .from("deals")
+        .insert({
+          address: (project.address || project.name).trim(),
+          owner_id: authData.user.id,
+          status: "New",
+          lifecycle: "pipeline",
+        })
+        .select("id")
+        .single();
+      if (dealError) throw dealError;
+      createdDealId = deal.id;
+
+      const { error: projectError } = await supabase
+        .from("projects")
+        .update({ deal_id: deal.id, source_deal_id: deal.id })
+        .eq("id", project.id);
+      if (projectError) throw projectError;
+
+      const { error: backLinkError } = await supabase
+        .from("deals")
+        .update({ project_id: project.id })
+        .eq("id", deal.id);
+      if (backLinkError) throw backLinkError;
+
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["project", projectId] }),
+        qc.invalidateQueries({ queryKey: ["projects"] }),
+      ]);
+      toast.success("Deal Hub record linked to this project");
+    } catch (err: unknown) {
+      if (createdDealId) {
+        await supabase.from("deals").delete().eq("id", createdDealId);
+      }
+      toast.error(err instanceof Error ? err.message : "Failed to link Deal Hub record");
+    } finally {
+      setIsLinkingDeal(false);
+    }
+  };
 
   const { data: schedule } = useQuery({
     queryKey: ["project", projectId, "schedule", dealId, effectiveEstimateId],
@@ -603,6 +668,18 @@ function ProjectDetail() {
                   <MapPin className="size-3.5" /> Deal Hub →
                 </Button>
               </Link>
+            )}
+            {!linkedDeal?.id && !dealId && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void createDealLink()}
+                disabled={isLinkingDeal}
+                className="h-8 text-xs font-mono text-primary border-primary/30 hover:bg-primary/10 font-semibold gap-1.5 shadow-2xs"
+              >
+                {isLinkingDeal ? <Loader2 className="size-3.5 animate-spin" /> : <MapPin className="size-3.5" />}
+                {isLinkingDeal ? "Linking..." : "Create Deal Hub link"}
+              </Button>
             )}
             {(liveEstimateId || effectiveEstimateId || project.estimate_id) && (
               <Link to="/estimates/$estimateId" params={{ estimateId: (liveEstimateId || effectiveEstimateId || project.estimate_id)! }}>

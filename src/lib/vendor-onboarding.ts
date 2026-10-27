@@ -31,6 +31,9 @@ export interface VendorDocumentItem {
   effective_date?: string | null;
   evidence?: string[];
   rejection_reason?: string | null;
+  version?: number;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 export interface VendorOnboardingRecord {
@@ -174,15 +177,16 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   const expiringSoon: string[] = [];
 
   const docs: VendorDocumentItem[] = Array.isArray(rec.documents) ? rec.documents : [];
+  const activeDocs = docs.filter((doc) => !doc.is_archived);
 
   // 1. W-9
-  const hasW9 = !!(rec.w9_url || docs.some((d: VendorDocumentItem) => d.doc_type === "w9" && d.file_url));
+  const hasW9 = !!(rec.w9_url || activeDocs.some((d: VendorDocumentItem) => d.doc_type === "w9" && d.file_url));
   if (!hasW9) {
     missing.push("W-9 Form");
   }
 
   // 2. Certificate of Insurance (COI) + Future expiration date
-  const coiDoc = docs.find((d: VendorDocumentItem) => d.doc_type === "coi");
+  const coiDoc = activeDocs.find((d: VendorDocumentItem) => d.doc_type === "coi");
   const hasCoi = !!(rec.coi_url || coiDoc?.file_url);
   const coiExp = rec.coi_expiration_date || coiDoc?.expiration_date;
 
@@ -200,7 +204,7 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   }
 
   // 3. Contractor License + Expiration Check
-  const licDoc = docs.find((d: VendorDocumentItem) => d.doc_type === "license");
+  const licDoc = activeDocs.find((d: VendorDocumentItem) => d.doc_type === "license");
   const hasLicenseDoc = !!(rec.license_url || licDoc?.file_url);
   const hasLicenseNum = !!rec.license_number?.trim();
   const licExp = rec.license_expiration_date || licDoc?.expiration_date;

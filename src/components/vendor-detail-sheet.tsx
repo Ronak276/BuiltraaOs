@@ -42,6 +42,8 @@ import {
   ArrowUpRight,
   Building2,
   History,
+  Archive,
+  RotateCcw,
   FileCheck2,
   Receipt,
   Eye,
@@ -139,6 +141,9 @@ export function VendorDetailSheet({
   // Action states
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+  const [vaultUploadType, setVaultUploadType] = useState<"w9" | "coi" | "license" | "other">("other");
+  const [showArchivedDocuments, setShowArchivedDocuments] = useState(false);
+  const [updatingDocumentId, setUpdatingDocumentId] = useState<string | null>(null);
   const [adminUploadRejection, setAdminUploadRejection] = useState<{
     docType: string;
     reason: string;
@@ -162,9 +167,6 @@ export function VendorDetailSheet({
       }
       formData.append("accessToken", accessToken);
 
-      let fileUrl = "";
-      let storagePath = "";
-
       const res = await fetch("/api/vendor-upload", {
         method: "POST",
         body: formData,
@@ -176,54 +178,11 @@ export function VendorDetailSheet({
         setAdminUploadRejection({ docType, reason: errorMsg });
         throw new Error(errorMsg);
       }
-      fileUrl = json.fileUrl;
-      storagePath = json.storagePath;
-
-      const newDoc: VendorDocumentItem = {
-        id: `vdoc_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        name: file.name,
-        doc_type: docType,
-        file_url: fileUrl,
-        storage_path: storagePath || undefined,
-        uploaded_at: new Date().toISOString(),
-        is_vendor_supplied: false,
-        status: json.accepted ? "valid" : "pending_review",
-        expiration_date: json.expirationDate || null,
-        confidence: json.confidence ?? null,
-        policy_number: json.policyNumber ?? null,
-        insurer_name: json.insurerName ?? null,
-        license_number: json.licenseNumber ?? null,
-        effective_date: json.effectiveDate ?? null,
-        evidence: json.evidence || [],
-      };
-
-      const existingDocs = (vendor.documents || []).filter((d) => d.doc_type !== docType);
-      const updatedDocs = [...existingDocs, newDoc];
-
-      const patch: Partial<CompanyVendor> = {
-        documents: updatedDocs,
-      };
-
-      if (docType === "w9") {
-        patch.w9_url = fileUrl;
-      } else if (docType === "coi") {
-        patch.coi_url = fileUrl;
-        if (json.expirationDate) {
-          patch.coi_expiration_date = json.expirationDate;
-        }
-      } else if (docType === "license") {
-        patch.license_url = fileUrl;
-        if (json.expirationDate) {
-          patch.license_expiration_date = json.expirationDate;
-        }
-        if (json.licenseNumber && !vendor.license_number) {
-          patch.license_number = json.licenseNumber;
-        }
-      }
-
-      await update(vendor.id, patch);
+      // The upload endpoint persists the document metadata and compliance
+      // pointers together, including prior versions. Do not overwrite its
+      // version history with a second client-side documents array.
       toast.success(`Uploaded ${file.name} for ${vendor.name}`);
-      refetchVendors();
+      await refetchVendors();
       onVendorUpdated?.();
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : "Failed to upload document";
@@ -231,6 +190,49 @@ export function VendorDetailSheet({
       toast.error(shortMsg || "Document not accepted.");
     } finally {
       setUploadingDocType(null);
+    }
+  };
+
+  const setDocumentArchived = async (documentId: string, archived: boolean) => {
+    if (!vendor) return;
+    const docs = Array.isArray(vendor.documents) ? vendor.documents : [];
+    const selected = docs.find((doc) => doc.id === documentId);
+    if (!selected) return;
+    setUpdatingDocumentId(documentId);
+    try {
+      const sameFamily = (doc: VendorDocumentItem) =>
+        doc.doc_type === selected.doc_type && (selected.doc_type !== "other" || doc.name === selected.name);
+      const now = new Date().toISOString();
+      const nextDocs = docs.map((doc) => {
+        if (doc.id === documentId) {
+          return { ...doc, is_archived: archived, archived_at: archived ? now : null };
+        }
+        if (!archived && sameFamily(doc) && !doc.is_archived) {
+          return { ...doc, is_archived: true, archived_at: now };
+        }
+        return doc;
+      });
+      const activeVersions = nextDocs.filter((doc) => sameFamily(doc) && !doc.is_archived);
+      const activeDoc = activeVersions.sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at))[0];
+      const patch: Partial<CompanyVendor> = { documents: nextDocs };
+      if (selected.doc_type === "w9") patch.w9_url = activeDoc?.file_url ?? null;
+      if (selected.doc_type === "coi") {
+        patch.coi_url = activeDoc?.file_url ?? null;
+        patch.coi_expiration_date = activeDoc?.expiration_date ?? null;
+      }
+      if (selected.doc_type === "license") {
+        patch.license_url = activeDoc?.file_url ?? null;
+        patch.license_expiration_date = activeDoc?.expiration_date ?? null;
+        if (activeDoc?.license_number) patch.license_number = activeDoc.license_number;
+      }
+      await update(vendor.id, patch);
+      await refetchVendors();
+      onVendorUpdated?.();
+      toast.success(archived ? "Document archived" : "Document restored as the current version");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update document archive status");
+    } finally {
+      setUpdatingDocumentId(null);
     }
   };
 
@@ -484,6 +486,8 @@ export function VendorDetailSheet({
   const googleMapsUrl = fullAddress
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullAddress)}`
     : null;
+  const archivedDocumentCount = vendor?.documents?.filter((doc) => doc.is_archived).length ?? 0;
+  const vaultDocuments = (vendor?.documents ?? []).filter((doc) => showArchivedDocuments || !doc.is_archived);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -1335,7 +1339,7 @@ export function VendorDetailSheet({
                   <div className="space-y-3">
                     {/* Item 1: W-9 Form */}
                     {(() => {
-                      const w9Doc = (vendor.documents || []).find((d) => d.doc_type === "w9");
+                      const w9Doc = (vendor.documents || []).find((d) => d.doc_type === "w9" && !d.is_archived);
                       return (
                         <div className="p-4 rounded-xl border border-border bg-card space-y-3">
                           <div className="flex items-center justify-between">
@@ -1451,7 +1455,7 @@ export function VendorDetailSheet({
 
                     {/* Item 2: Certificate of Insurance (COI) */}
                     {(() => {
-                      const coiDoc = (vendor.documents || []).find((d) => d.doc_type === "coi");
+                      const coiDoc = (vendor.documents || []).find((d) => d.doc_type === "coi" && !d.is_archived);
                       return (
                         <div className="p-4 rounded-xl border border-border bg-card space-y-3">
                           <div className="flex items-center justify-between">
@@ -1592,7 +1596,7 @@ export function VendorDetailSheet({
 
                     {/* Item 3: Contractor License */}
                     {(() => {
-                      const licDoc = (vendor.documents || []).find((d) => d.doc_type === "license");
+                      const licDoc = (vendor.documents || []).find((d) => d.doc_type === "license" && !d.is_archived);
                       return (
                         <div className="p-4 rounded-xl border border-border bg-card space-y-3">
                           <div className="flex items-center justify-between">
@@ -1734,60 +1738,94 @@ export function VendorDetailSheet({
                   <div className="space-y-3 pt-2">
                     <div className="flex items-center justify-between">
                       <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        All Document Vault Items ({vendor.documents?.length ?? 0})
+                        Document Vault ({vendor.documents?.length ?? 0})
                       </h4>
-                      <label className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer">
-                        <Upload className="size-3" />
-                        <span>Add document</span>
-                        <input
-                          type="file"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleUploadComplianceDoc("other", f);
-                            e.currentTarget.value = "";
-                          }}
-                        />
-                      </label>
+                      <div className="flex items-center gap-2">
+                        {archivedDocumentCount > 0 && (
+                          <Button size="sm" variant="ghost" onClick={() => setShowArchivedDocuments((shown) => !shown)} className="h-7 text-[10px]">
+                            {showArchivedDocuments ? "Hide" : "Show"} archived ({archivedDocumentCount})
+                          </Button>
+                        )}
+                        <select
+                          aria-label="Document type to upload"
+                          value={vaultUploadType}
+                          onChange={(e) => setVaultUploadType(e.target.value as typeof vaultUploadType)}
+                          className="h-7 rounded-md border border-input bg-background px-2 text-[10px]"
+                        >
+                          <option value="other">Other document</option>
+                          <option value="w9">W-9</option>
+                          <option value="coi">Certificate of Insurance</option>
+                          <option value="license">Contractor license</option>
+                        </select>
+                        <label className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer">
+                          {uploadingDocType === vaultUploadType ? <Loader2 className="size-3 animate-spin" /> : <Upload className="size-3" />}
+                          <span>Add document</span>
+                          <input
+                            type="file"
+                            accept={vaultUploadType === "other" ? ".pdf,.doc,.docx,.xls,.xlsx,image/*" : "application/pdf,image/*"}
+                            className="hidden"
+                            disabled={uploadingDocType !== null}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUploadComplianceDoc(vaultUploadType, f);
+                              e.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
 
-                    {vendor.documents && vendor.documents.length > 0 ? (
+                    {vaultDocuments.length > 0 ? (
                       <div className="space-y-2">
-                        {vendor.documents.map((d: VendorDocumentItem) => (
+                        {vaultDocuments.map((d: VendorDocumentItem) => (
                           <div
                             key={d.id}
-                            className="flex items-center justify-between p-3 rounded-xl border border-border bg-card/60 text-xs"
+                            className={`flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-card/60 text-xs ${d.is_archived ? "opacity-70" : ""}`}
                           >
                             <div className="flex items-center gap-2.5 truncate">
                               <FileText className="size-4 text-primary shrink-0" />
                               <div className="truncate">
-                                <span className="font-semibold text-foreground truncate block">
-                                  {d.name}
+                                <span className="font-semibold text-foreground truncate flex items-center gap-1.5">
+                                  <span className="truncate">{d.name}</span>
+                                  <Badge variant="outline" className="shrink-0 text-[9px]">v{d.version ?? 1}</Badge>
+                                  {d.is_archived && <Badge variant="secondary" className="shrink-0 text-[9px]">Archived</Badge>}
                                 </span>
                                 <span className="text-[10px] text-muted-foreground">
                                   Uploaded on {new Date(d.uploaded_at).toLocaleDateString()}
                                   {d.is_vendor_supplied && " · Self-uploaded via onboarding"}
+                                  {d.is_archived && d.archived_at && ` · Archived ${new Date(d.archived_at).toLocaleDateString()}`}
                                 </span>
                               </div>
                             </div>
 
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                handleOpenDoc({
-                                  url: d.file_url,
-                                  storage_path: d.storage_path,
-                                  name: d.name,
-                                })
-                              }
-                              className="h-7 text-xs gap-1"
-                            >
-                              <ExternalLink className="size-3" />
-                              <span>Open</span>
-                            </Button>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleOpenDoc({ url: d.file_url, storage_path: d.storage_path, name: d.name })}
+                                className="h-7 text-xs gap-1"
+                              >
+                                <ExternalLink className="size-3" />
+                                <span>Open</span>
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                title={d.is_archived ? "Restore document version" : "Archive document"}
+                                aria-label={d.is_archived ? `Restore ${d.name}` : `Archive ${d.name}`}
+                                disabled={updatingDocumentId === d.id}
+                                onClick={() => void setDocumentArchived(d.id, !d.is_archived)}
+                                className="size-7 text-muted-foreground hover:text-primary"
+                              >
+                                {updatingDocumentId === d.id ? <Loader2 className="size-3 animate-spin" /> : d.is_archived ? <RotateCcw className="size-3.5" /> : <Archive className="size-3.5" />}
+                              </Button>
+                            </div>
                           </div>
                         ))}
+                      </div>
+                    ) : vendor.documents && vendor.documents.length > 0 ? (
+                      <div className="rounded-xl border border-dashed border-border p-5 text-center text-xs text-muted-foreground">
+                        All vault items are archived. Use “Show archived” to review or restore them.
                       </div>
                     ) : (
                       <div className="p-8 text-center rounded-xl border border-dashed border-border bg-muted/20">

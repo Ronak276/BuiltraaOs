@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -25,6 +25,11 @@ export function ContactsTab() {
   const { data: contacts = [], isLoading } = useContacts();
   const { create, update, remove } = useContactActions();
   const [drafts, setDrafts] = useState<Record<string, Partial<Contact>>>({});
+  const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
+  const pendingDrafts = useRef(new Map<string, Partial<Contact>>());
+  const saveTimers = useRef(new Map<string, number>());
+  const savingNow = useRef(new Set<string>());
+  const saveDraftRef = useRef<(id: string) => Promise<void>>(async () => {});
   const [q, setQ] = useState("");
 
   const { data: deals = [] } = useQuery({
@@ -56,25 +61,71 @@ export function ContactsTab() {
     [contacts, drafts, q],
   );
 
-  const setDraft = (id: string, patch: Partial<Contact>) =>
-    setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
-
-  const save = async (id: string) => {
-    const patch = drafts[id];
-    if (!patch) return;
+  const saveDraft = async (id: string) => {
+    const patch = pendingDrafts.current.get(id);
+    if (!patch || Object.keys(patch).length === 0) return;
+    const timer = saveTimers.current.get(id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    saveTimers.current.delete(id);
+    if (savingNow.current.has(id)) return;
+    pendingDrafts.current.delete(id);
+    savingNow.current.add(id);
+    setSavingIds((ids) => new Set(ids).add(id));
     try {
       await update(id, patch);
       setDrafts((d) => {
-        const { [id]: _drop, ...rest } = d;
-        return rest;
+        const current = d[id];
+        if (!current) return d;
+        const remaining = { ...current };
+        for (const key of Object.keys(patch) as (keyof Contact)[]) {
+          if (Object.is(current[key], patch[key])) delete remaining[key];
+        }
+        if (Object.keys(remaining).length === 0) {
+          const { [id]: _drop, ...rest } = d;
+          return rest;
+        }
+        return { ...d, [id]: remaining };
       });
-      toast.success("Contact saved");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save contact");
+      pendingDrafts.current.set(id, { ...patch, ...pendingDrafts.current.get(id) });
+      toast.error(e instanceof Error ? e.message : "Could not auto-save contact");
+    } finally {
+      savingNow.current.delete(id);
+      setSavingIds((ids) => {
+        const next = new Set(ids);
+        next.delete(id);
+        return next;
+      });
+      if (pendingDrafts.current.has(id)) {
+        const nextTimer = window.setTimeout(() => void saveDraftRef.current(id), 0);
+        saveTimers.current.set(id, nextTimer);
+      }
     }
   };
+  saveDraftRef.current = saveDraft;
+
+  const setDraft = (id: string, patch: Partial<Contact>) => {
+    setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
+    pendingDrafts.current.set(id, { ...pendingDrafts.current.get(id), ...patch });
+    const oldTimer = saveTimers.current.get(id);
+    if (oldTimer !== undefined) window.clearTimeout(oldTimer);
+    saveTimers.current.set(id, window.setTimeout(() => void saveDraftRef.current(id), 700));
+  };
+
+  useEffect(() => () => {
+    for (const timer of saveTimers.current.values()) window.clearTimeout(timer);
+    saveTimers.current.clear();
+  }, []);
 
   const addContact = async () => {
+    const hasUnfilledClient = contacts.some((contact) =>
+      contact.name.trim().toLowerCase() === "new client" &&
+      !contact.company_name && !contact.email && !contact.phone && !contact.city && !contact.state,
+    );
+    if (hasUnfilledClient) {
+      toast.info("Fill in the existing New Client row before adding another client.");
+      return;
+    }
     try {
       await create({ name: "New Client", contact_type: "client" });
     } catch (e) {
@@ -156,6 +207,7 @@ export function ContactsTab() {
                         <Input
                           value={(c[f.key] as string | null) ?? ""}
                           onChange={(e) => setDraft(c.id, { [f.key]: e.target.value } as Partial<Contact>)}
+                          onBlur={() => void saveDraftRef.current(c.id)}
                           className={`h-9 border-transparent hover:border-input focus:border-input ${f.width ?? ""}`}
                         />
                         {f.key === "name" && (
@@ -173,7 +225,8 @@ export function ContactsTab() {
                   <td className="px-4 py-2">
                     <select
                       value={c.contact_type ?? "client"}
-                      onChange={(e) => update(c.id, { contact_type: e.target.value })}
+                      onChange={(e) => setDraft(c.id, { contact_type: e.target.value })}
+                      onBlur={() => void saveDraftRef.current(c.id)}
                       className="h-9 w-40 rounded-md border border-input bg-background px-2 text-sm"
                       aria-label="Contact type"
                     >
@@ -187,7 +240,8 @@ export function ContactsTab() {
                   <td className="px-4 py-2">
                     <select
                       value={c.deal_id ?? ""}
-                      onChange={(e) => update(c.id, { deal_id: e.target.value || null })}
+                      onChange={(e) => setDraft(c.id, { deal_id: e.target.value || null })}
+                      onBlur={() => void saveDraftRef.current(c.id)}
                       className="h-9 w-52 rounded-md border border-input bg-background px-2 text-sm"
                       aria-label="Linked deal"
                     >
@@ -200,11 +254,7 @@ export function ContactsTab() {
                     </select>
                   </td>
                   <td className="px-4 py-2 text-right whitespace-nowrap">
-                    {drafts[c.id] && (
-                      <Button size="sm" onClick={() => save(c.id)} className="mr-1">
-                        Save
-                      </Button>
-                    )}
+                    {savingIds.has(c.id) && <span className="mr-2 text-xs text-muted-foreground">Saving…</span>}
                     <Button
                       size="icon"
                       variant="ghost"
