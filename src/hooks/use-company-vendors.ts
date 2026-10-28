@@ -47,6 +47,19 @@ export type CompanyVendor = {
   preferred_payment_method?: "ach" | "wire" | "check" | "credit_card" | string | null;
   early_pay_discount_pct?: number | null;
   early_pay_discount_days?: number | null;
+  // 5.24 Renewals & Reminder Settings
+  auto_reminders_enabled?: boolean | null;
+  reminder_cadence_days?: number[] | null;
+  reminder_recipient_type?: "vendor_only" | "vendor_and_company" | "company_only" | string | null;
+  renewal_status?: "current" | "renewal_requested" | "in_review" | "renewed" | "expired" | string | null;
+  last_renewal_notice_sent_at?: string | null;
+  renewal_reminder_count?: number | null;
+  // 5.25 Non-Compliance Enforcement Settings
+  block_payments_on_expiry?: boolean | null;
+  block_task_assignment?: boolean | null;
+  compliance_enforcement_mode?: "hard_stop" | "warning_only" | string | null;
+  grace_period_days?: number | null;
+  non_compliance_override_reason?: string | null;
   w9_url?: string | null;
   coi_url?: string | null;
   license_url?: string | null;
@@ -189,6 +202,19 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
                 preferred_payment_method: comp.preferred_payment_method || (v as any).preferred_payment_method || null,
                 early_pay_discount_pct: comp.early_pay_discount_pct !== undefined && comp.early_pay_discount_pct !== null ? Number(comp.early_pay_discount_pct) : (v as any).early_pay_discount_pct ?? null,
                 early_pay_discount_days: comp.early_pay_discount_days !== undefined && comp.early_pay_discount_days !== null ? Number(comp.early_pay_discount_days) : (v as any).early_pay_discount_days ?? null,
+                // 5.24 Renewals & Reminders Hydration
+                auto_reminders_enabled: comp.auto_reminders_enabled !== undefined ? Boolean(comp.auto_reminders_enabled) : (v as any).auto_reminders_enabled ?? true,
+                reminder_cadence_days: Array.isArray(comp.reminder_cadence_days) ? comp.reminder_cadence_days : (Array.isArray((v as any).reminder_cadence_days) ? (v as any).reminder_cadence_days : [60, 30, 15, 7, 0]),
+                reminder_recipient_type: comp.reminder_recipient_type || (v as any).reminder_recipient_type || "vendor_and_company",
+                renewal_status: comp.renewal_status || (v as any).renewal_status || "current",
+                last_renewal_notice_sent_at: comp.last_renewal_notice_sent_at || (v as any).last_renewal_notice_sent_at || comp.reminder_sent_at || null,
+                renewal_reminder_count: comp.renewal_reminder_count !== undefined && comp.renewal_reminder_count !== null ? Number(comp.renewal_reminder_count) : (v as any).renewal_reminder_count ?? 0,
+                // 5.25 Non-Compliance Enforcement Hydration
+                block_payments_on_expiry: comp.block_payments_on_expiry !== undefined ? Boolean(comp.block_payments_on_expiry) : (v as any).block_payments_on_expiry ?? true,
+                block_task_assignment: comp.block_task_assignment !== undefined ? Boolean(comp.block_task_assignment) : (v as any).block_task_assignment ?? false,
+                compliance_enforcement_mode: comp.compliance_enforcement_mode || (v as any).compliance_enforcement_mode || "hard_stop",
+                grace_period_days: comp.grace_period_days !== undefined && comp.grace_period_days !== null ? Number(comp.grace_period_days) : (v as any).grace_period_days ?? 0,
+                non_compliance_override_reason: comp.non_compliance_override_reason || (v as any).non_compliance_override_reason || null,
                 w9_url: comp.w9_url || v.w9_url || null,
                 coi_url: comp.coi_url || v.coi_url || null,
                 license_url: comp.license_url || v.license_url || null,

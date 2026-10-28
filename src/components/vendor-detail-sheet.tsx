@@ -57,8 +57,11 @@ import {
   getExpiryStatus,
   getVendorExpiryFlags,
   evaluateVendorCompliance,
+  evaluateVendorEnforcement,
   type VendorDocumentItem,
+  type VendorEnforcementInfo,
 } from "@/lib/vendor-onboarding";
+import { BellRing, ShieldAlert } from "lucide-react";
 import {
   useCompanyVendors,
   useVendorActions,
@@ -148,6 +151,17 @@ export function VendorDetailSheet({
   const [formCoiExpiry, setFormCoiExpiry] = useState<string>("");
   const [formLicExpiry, setFormLicExpiry] = useState<string>("");
   const [formLicNumber, setFormLicNumber] = useState<string>("");
+  // 5.24 Renewals & Reminder Settings State
+  const [formAutoReminders, setFormAutoReminders] = useState<boolean>(true);
+  const [formReminderCadence, setFormReminderCadence] = useState<number[]>([60, 30, 15, 7, 0]);
+  const [formReminderRecipient, setFormReminderRecipient] = useState<string>("vendor_and_company");
+  const [formRenewalStatus, setFormRenewalStatus] = useState<string>("current");
+  // 5.25 Non-Compliance Enforcement Settings State
+  const [formBlockPayments, setFormBlockPayments] = useState<boolean>(true);
+  const [formBlockTaskAssignment, setFormBlockTaskAssignment] = useState<boolean>(false);
+  const [formComplianceMode, setFormComplianceMode] = useState<string>("hard_stop");
+  const [formGracePeriodDays, setFormGracePeriodDays] = useState<number>(0);
+  const [formOverrideReason, setFormOverrideReason] = useState<string>("");
   const [isSavingCompliance, setIsSavingCompliance] = useState(false);
 
   // Action states
@@ -293,6 +307,16 @@ export function VendorDetailSheet({
       setFormCoiExpiry(vendor.coi_expiration_date || "");
       setFormLicExpiry(vendor.license_expiration_date || "");
       setFormLicNumber(vendor.license_number || "");
+      // 5.24 & 5.25 Settings Hydration
+      setFormAutoReminders(vendor.auto_reminders_enabled ?? true);
+      setFormReminderCadence(Array.isArray(vendor.reminder_cadence_days) && vendor.reminder_cadence_days.length > 0 ? vendor.reminder_cadence_days : [60, 30, 15, 7, 0]);
+      setFormReminderRecipient(vendor.reminder_recipient_type || "vendor_and_company");
+      setFormRenewalStatus(vendor.renewal_status || "current");
+      setFormBlockPayments(vendor.block_payments_on_expiry ?? true);
+      setFormBlockTaskAssignment(vendor.block_task_assignment ?? false);
+      setFormComplianceMode(vendor.compliance_enforcement_mode || "hard_stop");
+      setFormGracePeriodDays(vendor.grace_period_days ?? 0);
+      setFormOverrideReason(vendor.non_compliance_override_reason || "");
     }
   }, [vendor]);
 
@@ -424,6 +448,17 @@ export function VendorDetailSheet({
         coi_expiration_date: formCoiExpiry.trim() || null,
         license_expiration_date: formLicExpiry.trim() || null,
         license_number: formLicNumber.trim() || null,
+        // 5.24 Renewals & Reminder Settings
+        auto_reminders_enabled: formAutoReminders,
+        reminder_cadence_days: formReminderCadence,
+        reminder_recipient_type: formReminderRecipient,
+        renewal_status: formRenewalStatus,
+        // 5.25 Non-Compliance Enforcement Settings
+        block_payments_on_expiry: formBlockPayments,
+        block_task_assignment: formBlockTaskAssignment,
+        compliance_enforcement_mode: formComplianceMode,
+        grace_period_days: formGracePeriodDays,
+        non_compliance_override_reason: formOverrideReason.trim() || null,
       });
       toast.success("Compliance details updated");
       setIsEditingCompliance(false);
@@ -1275,45 +1310,301 @@ export function VendorDetailSheet({
                         className="gap-1.5 text-xs h-8"
                       >
                         <SlidersHorizontal className="size-3.5" />
-                        <span>{isEditingCompliance ? "Cancel" : "Edit Expiration Dates"}</span>
+                        <span>{isEditingCompliance ? "Cancel Editing" : "Configure Renewals & Enforcement"}</span>
                       </Button>
                     </div>
                   </div>
 
+                  {/* Active Policy Summary Bar (when not editing) */}
+                  {!isEditingCompliance && (
+                    <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <BellRing className="size-3.5 text-blue-500" />
+                          <span className="font-semibold text-foreground">Reminders Cadence:</span>
+                          <span className="text-muted-foreground">
+                            {vendor.auto_reminders_enabled === false
+                              ? "Automated Reminders Disabled"
+                              : `Active (${(vendor.reminder_cadence_days || [60, 30, 15, 7, 0]).map((d) => `${d}d`).join(", ")})`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-muted-foreground">Status:</span>
+                          <Badge variant="outline" className="text-[10px] uppercase font-semibold">
+                            {vendor.renewal_status || "current"}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-border/50 text-[11px] text-muted-foreground">
+                        <div className="flex items-center gap-1">
+                          <ShieldAlert className="size-3 text-rose-500" />
+                          <span>Disbursement Hold:</span>
+                          <span className="font-semibold text-foreground">
+                            {vendor.block_payments_on_expiry !== false ? "Enabled (Hold on Expiry)" : "Disabled"}
+                          </span>
+                        </div>
+                        <span>·</span>
+                        <div>
+                          <span>Grace Period:</span>{" "}
+                          <span className="font-semibold text-foreground">
+                            {vendor.grace_period_days ? `${vendor.grace_period_days} Days` : "0 Days (Immediate Hold)"}
+                          </span>
+                        </div>
+                        <span>·</span>
+                        <div>
+                          <span>Enforcement Mode:</span>{" "}
+                          <span className="font-semibold text-foreground capitalize">
+                            {(vendor.compliance_enforcement_mode || "hard_stop").replace("_", " ")}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Comprehensive Expirations, Renewals & Enforcement Form */}
                   {isEditingCompliance && (
                     <form
                       onSubmit={handleSaveCompliance}
                       className="p-4 rounded-xl border border-border bg-card/60 space-y-4"
                     >
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                      {/* Section 1: Expirations */}
+                      <div className="space-y-3 p-3.5 rounded-lg border border-border bg-muted/20">
+                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
+                          1. Document Expirations &amp; Licensure
+                        </Label>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                          <div className="space-y-1">
+                            <Label className="text-[11px] font-semibold">COI Expiration Date</Label>
+                            <Input
+                              type="date"
+                              value={formCoiExpiry}
+                              onChange={(e) => setFormCoiExpiry(e.target.value)}
+                              className="h-8 text-xs"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label className="text-[11px] font-semibold">License Expiration Date</Label>
+                            <Input
+                              type="date"
+                              value={formLicExpiry}
+                              onChange={(e) => setFormLicExpiry(e.target.value)}
+                              className="h-8 text-xs"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <Label className="text-[11px] font-semibold">Contractor License Number</Label>
+                            <Input
+                              type="text"
+                              value={formLicNumber}
+                              onChange={(e) => setFormLicNumber(e.target.value)}
+                              placeholder="e.g. C-10 1092834"
+                              className="h-8 text-xs font-mono"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 2: 5.24 Renewals & Reminder Settings */}
+                      <div className="space-y-3 p-3.5 rounded-lg border border-blue-500/20 bg-blue-500/5">
+                        <div className="flex items-center justify-between border-b border-blue-500/15 pb-2">
+                          <div className="flex items-center gap-1.5">
+                            <BellRing className="size-4 text-blue-600 dark:text-blue-400" />
+                            <span className="text-xs font-bold uppercase tracking-wider text-blue-900 dark:text-blue-300">
+                              2. Renewal Cadence &amp; Reminders (5.24)
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-muted-foreground">Auto-Reminders:</span>
+                            <Switch
+                              checked={formAutoReminders}
+                              onCheckedChange={setFormAutoReminders}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Cadence Pills */}
                         <div className="space-y-1.5">
-                          <Label className="text-xs font-semibold">COI Expiration Date</Label>
-                          <Input
-                            type="date"
-                            value={formCoiExpiry}
-                            onChange={(e) => setFormCoiExpiry(e.target.value)}
-                            className="h-9 text-xs"
+                          <span className="text-[11px] font-semibold text-foreground block">
+                            Reminder Trigger Intervals (Days Before Lapse)
+                          </span>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {[
+                              { days: 60, label: "60d Prior" },
+                              { days: 30, label: "30d Prior" },
+                              { days: 15, label: "15d Prior" },
+                              { days: 7, label: "7d Urgent" },
+                              { days: 0, label: "Day 0" },
+                            ].map((cad) => {
+                              const isSelected = formReminderCadence.includes(cad.days);
+                              return (
+                                <button
+                                  key={cad.days}
+                                  type="button"
+                                  onClick={() => {
+                                    setFormReminderCadence((prev) =>
+                                      isSelected
+                                        ? prev.filter((d) => d !== cad.days)
+                                        : [...prev, cad.days].sort((a, b) => b - a)
+                                    );
+                                  }}
+                                  className={`py-1.5 px-1 rounded-md text-[11px] font-semibold border text-center transition-all ${
+                                    isSelected
+                                      ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                                      : "bg-card text-muted-foreground border-border hover:bg-muted"
+                                  }`}
+                                >
+                                  {cad.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Recipient & Status */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-foreground">
+                              Reminder Recipient Routing
+                            </span>
+                            <select
+                              value={formReminderRecipient}
+                              onChange={(e) => setFormReminderRecipient(e.target.value)}
+                              className="w-full h-8 text-xs bg-background border border-input rounded-md px-2"
+                            >
+                              <option value="vendor_and_company">Vendor Email + CC Risk Officer</option>
+                              <option value="vendor_only">Vendor Contact Email Only</option>
+                              <option value="company_only">Company Internal Review Only</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-foreground">
+                              Renewal Workflow Status
+                            </span>
+                            <select
+                              value={formRenewalStatus}
+                              onChange={(e) => setFormRenewalStatus(e.target.value)}
+                              className="w-full h-8 text-xs bg-background border border-input rounded-md px-2 font-medium"
+                            >
+                              <option value="current">Current / Compliant</option>
+                              <option value="renewal_requested">Renewal Notice Sent</option>
+                              <option value="in_review">Documents Under Review</option>
+                              <option value="renewed">Renewed &amp; Approved</option>
+                              <option value="expired">Expired / Lapsed</option>
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 3: 5.25 Non-Compliance Enforcement */}
+                      <div className="space-y-3 p-3.5 rounded-lg border border-rose-500/20 bg-rose-500/5">
+                        <div className="flex items-center gap-1.5 border-b border-rose-500/15 pb-2">
+                          <ShieldAlert className="size-4 text-rose-600 dark:text-rose-400" />
+                          <span className="text-xs font-bold uppercase tracking-wider text-rose-900 dark:text-rose-300">
+                            3. Non-Compliance Enforcement Rules (5.25)
+                          </span>
+                        </div>
+
+                        {/* Disbursement Payment Hold Gate */}
+                        <div className="flex items-center justify-between p-2.5 rounded-lg bg-card border border-border">
+                          <div className="space-y-0.5 pr-2">
+                            <span className="font-semibold text-foreground text-xs block">
+                              🛑 Hold Bill Disbursements &amp; Payments on Expiry
+                            </span>
+                            <span className="text-[10px] text-muted-foreground block">
+                              Automatically freeze invoice approvals and payout releases if COI or License is expired.
+                            </span>
+                          </div>
+                          <Switch
+                            checked={formBlockPayments}
+                            onCheckedChange={setFormBlockPayments}
                           />
                         </div>
 
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-semibold">License Expiration Date</Label>
-                          <Input
-                            type="date"
-                            value={formLicExpiry}
-                            onChange={(e) => setFormLicExpiry(e.target.value)}
-                            className="h-9 text-xs"
+                        {/* Schedule Task Lock Gate */}
+                        <div className="flex items-center justify-between p-2.5 rounded-lg bg-card border border-border">
+                          <div className="space-y-0.5 pr-2">
+                            <span className="font-semibold text-foreground text-xs block">
+                              🚫 Restrict Project Schedule Task Assignment
+                            </span>
+                            <span className="text-[10px] text-muted-foreground block">
+                              Block assigning this subcontractor to active schedule tasks while non-compliant.
+                            </span>
+                          </div>
+                          <Switch
+                            checked={formBlockTaskAssignment}
+                            onCheckedChange={setFormBlockTaskAssignment}
                           />
                         </div>
 
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-semibold">Contractor License Number</Label>
+                        {/* Mode & Grace Period */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-foreground">
+                              Enforcement Mode
+                            </span>
+                            <div className="grid grid-cols-2 gap-1">
+                              {[
+                                { id: "hard_stop", label: "Hard Stop (Strict)" },
+                                { id: "warning_only", label: "Warning Only" },
+                              ].map((mode) => (
+                                <button
+                                  key={mode.id}
+                                  type="button"
+                                  onClick={() => setFormComplianceMode(mode.id)}
+                                  className={`py-1 px-1.5 rounded-md text-[11px] font-medium border text-center transition-all ${
+                                    formComplianceMode === mode.id
+                                      ? "bg-rose-600 text-white border-rose-600 font-semibold shadow-xs"
+                                      : "bg-card text-foreground border-border hover:bg-muted"
+                                  }`}
+                                >
+                                  {mode.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-foreground">
+                              Grace Period Buffer
+                            </span>
+                            <div className="grid grid-cols-4 gap-1">
+                              {[
+                                { days: 0, label: "0d" },
+                                { days: 7, label: "7 Days" },
+                                { days: 14, label: "14 Days" },
+                                { days: 30, label: "30 Days" },
+                              ].map((g) => (
+                                <button
+                                  key={g.days}
+                                  type="button"
+                                  onClick={() => setFormGracePeriodDays(g.days)}
+                                  className={`py-1 px-1 rounded-md text-[11px] font-medium border text-center transition-all ${
+                                    formGracePeriodDays === g.days
+                                      ? "bg-amber-600 text-white border-amber-600 font-semibold shadow-xs"
+                                      : "bg-card text-foreground border-border hover:bg-muted"
+                                  }`}
+                                >
+                                  {g.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Override Reason */}
+                        <div className="space-y-1 pt-1">
+                          <span className="text-[11px] font-semibold text-foreground">
+                            Compliance Exception Notes (Optional)
+                          </span>
                           <Input
-                            type="text"
-                            value={formLicNumber}
-                            onChange={(e) => setFormLicNumber(e.target.value)}
-                            placeholder="e.g. C-10 1092834"
-                            className="h-9 text-xs"
+                            placeholder="Reason for temporary exception (e.g. renewal pending audit)"
+                            value={formOverrideReason}
+                            onChange={(e) => setFormOverrideReason(e.target.value)}
+                            className="h-8 text-xs"
                           />
                         </div>
                       </div>
@@ -1332,15 +1623,15 @@ export function VendorDetailSheet({
                           type="submit"
                           size="sm"
                           disabled={isSavingCompliance}
-                          className="h-8 text-xs font-semibold"
+                          className="h-8 text-xs font-semibold gap-1.5 brand-gradient text-white hover:opacity-95 shadow-xs"
                         >
                           {isSavingCompliance ? (
                             <>
-                              <Loader2 className="size-3 animate-spin mr-1.5" /> Saving...
+                              <Loader2 className="size-3 animate-spin" /> Saving...
                             </>
                           ) : (
                             <>
-                              <Check className="size-3.5 mr-1.5" /> Save Expirations
+                              <Check className="size-3.5" /> Save Compliance &amp; Enforcement
                             </>
                           )}
                         </Button>

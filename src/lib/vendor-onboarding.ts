@@ -376,3 +376,124 @@ export function getVendorExpiryFlags(vendor: {
     items,
   };
 }
+
+export interface VendorEnforcementInfo {
+  isPaymentBlocked: boolean;
+  isTaskBlocked: boolean;
+  inGracePeriod: boolean;
+  graceDaysRemaining: number;
+  daysExpired: number;
+  enforcementMode: "hard_stop" | "warning_only";
+  primaryIssue: string | null;
+  badge: {
+    label: string;
+    variant: "destructive" | "warning" | "success" | "secondary";
+    colorClass: string;
+  };
+}
+
+/**
+ * 5.25: Evaluates non-compliance enforcement state based on COI/license expirations,
+ * grace period buffer, and block settings.
+ */
+export function evaluateVendorEnforcement(vendor: {
+  coi_expiration_date?: string | null;
+  license_expiration_date?: string | null;
+  documents?: Array<{ doc_type?: string; expiration_date?: string | null }>;
+  block_payments_on_expiry?: boolean | null;
+  block_task_assignment?: boolean | null;
+  compliance_enforcement_mode?: "hard_stop" | "warning_only" | string | null;
+  grace_period_days?: number | null;
+  renewal_status?: string | null;
+  last_renewal_notice_sent_at?: string | null;
+}): VendorEnforcementInfo {
+  const flags = getVendorExpiryFlags(vendor);
+  const enforcementMode: "hard_stop" | "warning_only" =
+    vendor.compliance_enforcement_mode === "warning_only" ? "warning_only" : "hard_stop";
+  const graceDays = Math.max(0, vendor.grace_period_days ?? 0);
+  const shouldBlockPayments = vendor.block_payments_on_expiry !== false; // Default true
+  const shouldBlockTasks = vendor.block_task_assignment === true;
+
+  if (!flags.isExpired) {
+    if (flags.isExpiringSoon) {
+      return {
+        isPaymentBlocked: false,
+        isTaskBlocked: false,
+        inGracePeriod: false,
+        graceDaysRemaining: 0,
+        daysExpired: 0,
+        enforcementMode,
+        primaryIssue: flags.items[0]?.label || "Expiring soon",
+        badge: {
+          label: `⚠️ ${flags.daysRemaining}d left`,
+          variant: "warning",
+          colorClass: "bg-amber-500 text-white font-semibold",
+        },
+      };
+    }
+    return {
+      isPaymentBlocked: false,
+      isTaskBlocked: false,
+      inGracePeriod: false,
+      graceDaysRemaining: 0,
+      daysExpired: 0,
+      enforcementMode,
+      primaryIssue: null,
+      badge: {
+        label: "Approved & Compliant",
+        variant: "success",
+        colorClass: "bg-emerald-600 text-white font-medium",
+      },
+    };
+  }
+
+  // Document is expired
+  const minDaysRemaining = flags.daysRemaining ?? -1;
+  const daysExpired = Math.abs(minDaysRemaining);
+  const primaryItem = flags.items.find((i) => i.isExpired) || flags.items[0];
+  const primaryType = primaryItem?.type === "coi" ? "COI" : "License";
+
+  // Check Grace Period
+  if (graceDays > 0 && daysExpired <= graceDays) {
+    const graceDaysRemaining = graceDays - daysExpired;
+    return {
+      isPaymentBlocked: false,
+      isTaskBlocked: false,
+      inGracePeriod: true,
+      graceDaysRemaining,
+      daysExpired,
+      enforcementMode,
+      primaryIssue: `${primaryType} expired (${daysExpired}d ago), currently in ${graceDays}d grace period`,
+      badge: {
+        label: `⏳ Grace: ${graceDaysRemaining}d left`,
+        variant: "warning",
+        colorClass: "bg-amber-600 text-white font-semibold shadow-xs",
+      },
+    };
+  }
+
+  // Grace period exceeded or 0: Active Enforcement Lock
+  const isPaymentBlocked = shouldBlockPayments;
+  const isTaskBlocked = shouldBlockTasks;
+
+  const badgeLabel = isPaymentBlocked
+    ? `🛑 Payment Hold (${primaryType})`
+    : isTaskBlocked
+    ? `🚫 Schedule Lock (${primaryType})`
+    : `Expired ${daysExpired}d ago`;
+
+  return {
+    isPaymentBlocked,
+    isTaskBlocked,
+    inGracePeriod: false,
+    graceDaysRemaining: 0,
+    daysExpired,
+    enforcementMode,
+    primaryIssue: `${primaryType} expired on ${primaryItem?.date || "record"} (${daysExpired}d past)`,
+    badge: {
+      label: badgeLabel,
+      variant: "destructive",
+      colorClass: enforcementMode === "hard_stop" ? "bg-destructive text-white font-bold" : "bg-orange-600 text-white font-medium",
+    },
+  };
+}

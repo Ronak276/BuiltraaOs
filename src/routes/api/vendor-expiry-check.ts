@@ -131,6 +131,20 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
 
             if (expiringDocs.length === 0) continue;
 
+            // 5.24 Check if automated reminders are enabled for this vendor
+            if (!targetVendorId && compliance.auto_reminders_enabled === false) {
+              results.push({
+                vendorId: v.id,
+                vendorName: v.name,
+                email,
+                docType: "Compliance renewal",
+                daysRemaining: 0,
+                status: "skipped",
+                error: "Automated reminders disabled in vendor compliance settings.",
+              });
+              continue;
+            }
+
             // Generate Renewal URL (links to public onboarding portal for this vendor)
             // Query invite record for vendor if exists
             let portalUrl = `${origin}/vendors`;
@@ -215,6 +229,9 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
                   if (existRow?.value) { try { parsedComp = { ...parsedComp, ...JSON.parse(existRow.value) }; } catch {} }
 
                   parsedComp.reminder_sent_at = nowIso;
+                  parsedComp.last_renewal_notice_sent_at = nowIso;
+                  parsedComp.renewal_reminder_count = (Number(parsedComp.renewal_reminder_count) || 0) + 1;
+                  parsedComp.renewal_status = "renewal_requested";
                   parsedComp.reminder_sent_by = body.reminderSentBy || "Team Member";
                   parsedComp.reminder_sent_by_name = body.reminderSentByName || "Current User";
 
