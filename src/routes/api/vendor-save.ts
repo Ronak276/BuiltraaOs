@@ -110,15 +110,19 @@ export const Route = createFileRoute("/api/vendor-save")({
               payment_terms:
                 comp.payment_terms !== undefined && comp.payment_terms !== null
                   ? comp.payment_terms
-                  : null,
+                  : cv.payment_terms ?? null,
               deposit_pct:
                 comp.deposit_pct !== undefined && comp.deposit_pct !== null
                   ? Number(comp.deposit_pct)
-                  : null,
+                  : cv.deposit_pct !== undefined && cv.deposit_pct !== null
+                    ? Number(cv.deposit_pct)
+                    : null,
               net_days:
                 comp.net_days !== undefined && comp.net_days !== null
                   ? Number(comp.net_days)
-                  : null,
+                  : cv.net_days !== undefined && cv.net_days !== null
+                    ? Number(cv.net_days)
+                    : null,
               notes: comp.notes || v.blurb || null,
               is_active: comp.is_active !== undefined ? comp.is_active : (v.is_active ?? true),
               created_at: v.created_at,

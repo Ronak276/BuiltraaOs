@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -111,11 +111,25 @@ const priorityChip = {
 export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: number } = {}) {
   const queryClient = useQueryClient();
   const runBriefing = useServerFn(generateMyBriefing);
-  const [offset, setOffset] = useState(0); // 0 = most recent report
+  const [today, setToday] = useState(easternToday);
+  const [offset, setOffset] = useState(0); // 0 always opens the newest report
   const [running, setRunning] = useState(false);
+  const autoAttemptedDate = useRef<string | null>(null);
+
+  // Advance the view at Eastern midnight even if the dashboard stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const nextDate = easternToday();
+      setToday((currentDate) => currentDate === nextDate ? currentDate : nextDate);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // A day change should always return the panel to the newest report.
+  useEffect(() => setOffset(0), [today]);
 
   const { data: briefings, isLoading } = useQuery({
-    queryKey: ["foreman-briefings"],
+    queryKey: ["foreman-briefings", today],
     queryFn: async (): Promise<BriefingRow[]> => {
       const { data, error } = await supabase
         .from("foreman_briefings")
@@ -125,28 +139,45 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
       if (error) throw error;
       return (data ?? []) as unknown as BriefingRow[];
     },
+    // Pick up the scheduled morning report without requiring a browser reload.
+    refetchInterval: 5 * 60_000,
   });
 
   const list = briefings ?? [];
-  const current = list[Math.min(offset, Math.max(list.length - 1, 0))] ?? null;
-  const isToday = current?.briefing_date === easternToday();
-  const isLatest = offset === 0 && list.length > 0;
+  const todayBriefing = list.find((briefing) => briefing.briefing_date === today) ?? null;
+  const previousBriefings = list.filter((briefing) => briefing.briefing_date < today);
+  // Never present yesterday as today's latest report while today's generation
+  // is pending. Older reports remain available through the previous-day arrow.
+  const current = offset === 0
+    ? todayBriefing
+    : previousBriefings[Math.min(offset - 1, previousBriefings.length - 1)] ?? null;
+  const isToday = current?.briefing_date === today;
+  const isLatest = offset === 0 && isToday;
 
-  // Auto-generate today's briefing if the newest briefing is archived/outdated
+  // Create today's briefing once the list loads. Previously this ran only when
+  // at least one older briefing existed, and failures were swallowed, leaving
+  // the dashboard stuck on the last archived report without an explanation.
   useEffect(() => {
-    if (!isLoading && list.length > 0 && !running) {
-      const newest = list[0];
-      if (newest && newest.briefing_date !== easternToday()) {
-        runBriefing({ data: { force: false } })
-          .then((res) => {
-            if (res.ok) {
-              queryClient.invalidateQueries({ queryKey: ["foreman-briefings"] });
-            }
-          })
-          .catch(() => {});
-      }
-    }
-  }, [isLoading, list, running, runBriefing, queryClient]);
+    if (isLoading) return;
+    if (autoAttemptedDate.current === today) return;
+    if (todayBriefing && todayBriefing.status !== "failed") return;
+
+    autoAttemptedDate.current = today;
+    setRunning(true);
+    runBriefing({ data: { force: true } })
+      .then(async (res) => {
+        if (res.ok) {
+          await queryClient.invalidateQueries({ queryKey: ["foreman-briefings", today] });
+        } else {
+          await queryClient.invalidateQueries({ queryKey: ["foreman-briefings", today] });
+          toast.error("Foreman couldn't create today's briefing", { description: res.error });
+        }
+      })
+      .catch((err: any) => {
+        toast.error("Foreman couldn't create today's briefing", { description: String(err?.message ?? err) });
+      })
+      .finally(() => setRunning(false));
+  }, [isLoading, list, today, runBriefing, queryClient]);
 
   const alerts = useMemo(() => (current?.alerts ?? []) as Alert[], [current]);
   const actions = useMemo(() => (current?.actions ?? []) as Action[], [current]);
@@ -184,62 +215,43 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
     }
   }
 
-  async function handleRun() {
-    setRunning(true);
-    try {
-      const res = await runBriefing({ data: { force: true } });
-      if (res.ok) {
-        toast.success("Foreman finished his review.");
-        setOffset(0);
-        await queryClient.invalidateQueries({ queryKey: ["foreman-briefings"] });
-      } else {
-        toast.error("Foreman couldn't finish the review", { description: res.error });
-      }
-    } catch (err: any) {
-      toast.error("Foreman couldn't finish the review", { description: String(err?.message ?? err) });
-    } finally {
-      setRunning(false);
-    }
-  }
-
   return (
     <section className="space-y-4">
       <div className="flex items-end justify-between gap-3 flex-wrap">
         <div>
           <h2 className="font-display font-bold text-lg tracking-tight">Foreman's Daily Briefing</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Every morning at 5:00 AM ET, Foreman reviews every deal, schedule and estimate and writes the team a report.
+            Foreman prepares a new portfolio review each day. This opens on the latest report; use the arrows to review previous days.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {list.length > 1 && (
+          {previousBriefings.length > 0 && (
             <div className="flex items-center gap-1">
               <button
-                onClick={() => setOffset((o) => Math.min(o + 1, list.length - 1))}
-                disabled={offset >= list.length - 1}
-                aria-label="Older report"
+                onClick={() => setOffset((currentOffset) => Math.min(currentOffset + 1, previousBriefings.length))}
+                disabled={offset >= previousBriefings.length}
+                aria-label="Previous day's briefing"
+                title="Previous day's briefing"
                 className="size-8 grid place-items-center rounded-lg border border-border bg-card hover:border-primary/40 disabled:opacity-40"
               >
                 <ChevronLeft className="size-4" />
               </button>
               <button
-                onClick={() => setOffset((o) => Math.max(o - 1, 0))}
+                onClick={() => setOffset((currentOffset) => Math.max(currentOffset - 1, 0))}
                 disabled={offset === 0}
-                aria-label="Newer report"
+                aria-label="Next newer briefing"
+                title="Next newer briefing"
                 className="size-8 grid place-items-center rounded-lg border border-border bg-card hover:border-primary/40 disabled:opacity-40"
               >
                 <ChevronRight className="size-4" />
               </button>
             </div>
           )}
-          <button
-            onClick={handleRun}
-            disabled={running}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-card text-[11px] font-mono uppercase tracking-wider hover:border-primary/40 disabled:opacity-60"
-          >
-            <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} />
-            {running ? "Reviewing…" : "Run review now"}
-          </button>
+          {running && (
+            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+              <RefreshCw className="size-3.5 animate-spin" /> Preparing today's briefing…
+            </span>
+          )}
         </div>
       </div>
 
@@ -251,7 +263,7 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
           <Skeleton className="h-20 w-full" />
         </div>
       ) : !current ? (
-        <EmptyBriefing running={running} onRun={handleRun} />
+        <EmptyBriefing running={running} />
       ) : (
         <article className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
           {/* Email header */}
@@ -266,19 +278,15 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
                   <span className="text-[11px] text-muted-foreground font-mono">
                     foreman@buildos
                   </span>
-                  {isToday ? (
+                {isToday ? (
                     <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600">
                       Today
                     </span>
-                  ) : isLatest ? (
-                    <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                      Latest Briefing
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                      Archived
-                    </span>
-                  )}
+                ) : (
+                  <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                    Previous report
+                  </span>
+                )}
                 </div>
                 <div className="text-[11px] text-muted-foreground mt-0.5">to: your team</div>
                 <h3 className="font-display font-bold text-base mt-2 leading-snug">
@@ -295,9 +303,6 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
                       }) + " ET"
                     : "—"}
                 </div>
-                {current.generated_by === "manual" && (
-                  <div className="text-[10px] font-mono text-muted-foreground mt-1">manual run</div>
-                )}
               </div>
             </div>
           </header>
@@ -487,25 +492,16 @@ function AlertRow({ alert }: { alert: Alert }) {
   );
 }
 
-function EmptyBriefing({ running, onRun }: { running: boolean; onRun: () => void }) {
+function EmptyBriefing({ running }: { running: boolean }) {
   return (
     <div className="bg-card border border-border rounded-2xl p-6 shadow-sm text-center">
       <div className="size-11 mx-auto grid place-items-center rounded-xl bg-primary/10 text-primary">
         <HardHat className="size-5" />
       </div>
-      <h3 className="font-display font-bold text-sm mt-3">No briefing yet</h3>
+      <h3 className="font-display font-bold text-sm mt-3">{running ? "Preparing today's briefing" : "Today's briefing is on its way"}</h3>
       <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto leading-relaxed">
-        Foreman writes his first report at 5:00 AM ET tomorrow — a full pass over every deal, schedule and estimate,
-        with alerts and suggested actions. Want it now? Run the review.
+        Foreman reviews your current deals, projects, schedules and estimates automatically each day. This panel will update when today's report is ready.
       </p>
-      <button
-        onClick={onRun}
-        disabled={running}
-        className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground text-xs font-display font-bold uppercase tracking-wider hover:bg-primary/90 disabled:opacity-60"
-      >
-        <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} />
-        {running ? "Reviewing…" : "Run Foreman's review"}
-      </button>
     </div>
   );
 }

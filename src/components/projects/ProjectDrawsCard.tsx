@@ -21,6 +21,7 @@ type DrawItem = {
   name: string;
   milestone: string;
   amount: number;
+  fundedAmount: number;
   percent: number;
   date?: string | null;
   status: "funded" | "requested" | "next" | "future" | "completed" | "open";
@@ -239,8 +240,9 @@ export function ProjectDrawsCard({
         name: fd.description || fd.trigger_label || `Draw #${num}`,
         milestone: fd.trigger_label || fd.description || "Milestone",
         amount: Number(fd.amount_requested) || Number(fd.amount_funded) || 0,
+        fundedAmount: Number(fd.amount_funded) || 0,
         percent: 0,
-        date: fd.date_expected || fd.date_requested || fd.date_funded,
+        date: fd.date_expected || fd.date_funded || fd.date_requested,
         status: (fd.status as any) || "future",
         scheduleTaskId: fd.schedule_task_id,
       });
@@ -260,6 +262,7 @@ export function ProjectDrawsCard({
           name: ed.name || ed.description || `Draw #${num}`,
           milestone: ed.milestone || ed.name || "Scheduled draw",
           amount: Number(ed.amount) || 0,
+          fundedAmount: Number(ed.amount_funded) || 0,
           percent: Number(ed.percent) || 0,
           date: ed.due_date || ed.date,
           status: "future",
@@ -291,6 +294,7 @@ export function ProjectDrawsCard({
           name: dt.name,
           milestone: dt.phase || dt.name,
           amount: Number(dt.amount) || 0,
+          fundedAmount: 0,
           percent: 0,
           date: dt.start_date,
           status: isComplete ? "completed" : "open",
@@ -320,9 +324,7 @@ export function ProjectDrawsCard({
   }, [draws]);
 
   const totalFundedValue = useMemo(() => {
-    return draws
-      .filter((d) => d.status === "funded" || d.status === "completed")
-      .reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+    return draws.reduce((sum, d) => sum + (Number(d.fundedAmount) || 0), 0);
   }, [draws]);
 
   const remainingValue = Math.max(0, totalDrawsValue - totalFundedValue);
@@ -339,7 +341,7 @@ export function ProjectDrawsCard({
     if (!d) return "—";
     const date = new Date(d.includes("T") ? d : `${d}T00:00:00Z`);
     if (isNaN(date.getTime())) return d;
-    return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   };
 
   const getStatusBadge = (status: DrawItem["status"]) => {

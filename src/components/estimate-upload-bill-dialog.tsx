@@ -81,6 +81,18 @@ function formatDateToIso(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function isInvoiceReference(value: string, reference = "", documentName = ""): boolean {
+  const normalized = value.trim().toLowerCase();
+  const normalizedReference = reference.trim().toLowerCase();
+  const normalizedDocument = documentName.replace(/\.[^/.]+$/, "").trim().toLowerCase();
+  return Boolean(
+    !normalized ||
+    (normalizedReference && normalized === normalizedReference) ||
+    (normalizedDocument && normalized === normalizedDocument) ||
+    /^(?:inv(?:oice)?|bill|receipt)[\s#._-]*[a-z0-9-]+(?:\s*\(\d+\))?$/i.test(value.trim()),
+  );
+}
+
 export function EstimateUploadBillDialog({
   estimateId: propEstimateId,
   dealId,
@@ -350,11 +362,18 @@ export function EstimateUploadBillDialog({
           // Vendor
           if (data.vendor) {
             const cleanVendor = String(data.vendor).replace(/\.pdf$/i, "").trim();
-            setVendorName(cleanVendor);
             const foundV = companyVendors.find(
               (v) => v.name.toLowerCase() === cleanVendor.toLowerCase()
             );
-            if (foundV) setVendorId(foundV.id);
+            if (foundV) {
+              setVendorId(foundV.id);
+              setVendorName(foundV.name);
+            } else if (isInvoiceReference(cleanVendor, String(data.docNumber || ""), cleanName)) {
+              if (!data.docNumber && !reference) setReference(cleanVendor);
+              setVendorName("");
+            } else {
+              setVendorName(cleanVendor);
+            }
           }
 
           // Cost Line Item Match (HVAC, Mechanical, etc.)
@@ -430,11 +449,19 @@ export function EstimateUploadBillDialog({
         }
 
         if (data.vendor) {
-          setVendorName(data.vendor);
+          const extractedVendor = String(data.vendor).trim();
           const foundV = companyVendors.find(
-            (v) => v.name.toLowerCase() === data.vendor.toLowerCase()
+            (v) => v.name.toLowerCase() === extractedVendor.toLowerCase()
           );
-          if (foundV) setVendorId(foundV.id);
+          if (foundV) {
+            setVendorId(foundV.id);
+            setVendorName(foundV.name);
+          } else if (isInvoiceReference(extractedVendor, String(data.docNumber || ""))) {
+            if (!data.docNumber && !reference) setReference(extractedVendor);
+            setVendorName("");
+          } else {
+            setVendorName(extractedVendor);
+          }
         }
 
         matchCostLine(data, text);
@@ -574,7 +601,9 @@ export function EstimateUploadBillDialog({
         netDays: vendorTerms.net_days,
         depositPct: vendorTerms.deposit_pct,
         vendorId,
-        vendorName: vendorName.trim() || null,
+        vendorName:
+          companyVendors.find((vendor) => vendor.id === vendorId)?.name ||
+          (isInvoiceReference(vendorName, reference, docName) ? null : vendorName.trim() || null),
         reference: reference.trim() || null,
         documentName: docName,
         documentUrl: docUrl,
@@ -838,7 +867,10 @@ export function EstimateUploadBillDialog({
                 <VendorPicker
                   value={vendorId}
                   fallbackName={vendorName}
-                  onChange={(id) => setVendorId(id)}
+                  onChange={(id) => {
+                    setVendorId(id);
+                    setVendorName(id ? companyVendors.find((vendor) => vendor.id === id)?.name || "" : "");
+                  }}
                   className="w-full min-w-0"
                 />
               </div>

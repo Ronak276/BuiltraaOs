@@ -17,7 +17,7 @@ export const generateMyBriefing = createServerFn({ method: "POST" })
     try {
       const res = await generateBriefingForOwner(supabaseAdmin as any, userId, {
         date,
-        generatedBy: "manual",
+        generatedBy: "cron",
         force: data.force ?? true,
       });
       return { ok: true as const, date, status: res.status };

@@ -521,10 +521,21 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
     itemIds?: string[];
     patch: {
       markup_pct?: number;
+      vendor_id?: string | null;
     };
   }) => data)
   .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    if (data.patch.vendor_id) {
+      const { data: selectedVendor, error: vendorError } = await context.supabase
+        .from("company_vendors")
+        .select("id")
+        .eq("id", data.patch.vendor_id)
+        .maybeSingle();
+      if (vendorError) throw new Error(`Could not verify the selected vendor: ${vendorError.message}`);
+      if (!selectedVendor) throw new Error("The selected vendor is not in your company directory. Refresh the vendor list and try again.");
+    }
+
     let query = supabaseAdmin
       .from("estimate_items")
       .update(data.patch as never)

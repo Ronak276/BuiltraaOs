@@ -94,6 +94,11 @@ type ChecklistRow = { id: string; deal_id: string; title: string; done: boolean;
 type ScheduleMetaRow = { id: string; title: string; project_id: string | null; estimate_id: string | null; deal_id: string | null };
 type ScheduleTaskRow = { id: string; schedule_id: string; name: string; status: string; end_date: string | null; assignee: string | null; created_at: string };
 
+const isUnderConstruction = (project: ProjectRow) => {
+  const phase = (project.phase || "").trim().toLowerCase();
+  return phase === "construction" || (phase.includes("construction") && !phase.includes("pre"));
+};
+
 const money = (n: number | null | undefined) =>
   n == null
     ? "—"
@@ -347,10 +352,12 @@ function Dashboard() {
     return "pipeline";
   }, [projects]);
 
-  // Projects under construction = any project with a schedule tied to it
+  // Only projects whose lifecycle phase has reached construction belong in
+  // this section. A schedule may be created during pre-construction, so it
+  // cannot be used as the construction signal by itself.
   const constructionProjects = useMemo(() => {
     const ids = new Set(scheduledProjectIds);
-    return projects.filter((p) => ids.has(p.id));
+    return projects.filter((p) => ids.has(p.id) && isUnderConstruction(p));
   }, [projects, scheduledProjectIds]);
 
   // Sibling ARV resolver matching deals.index.tsx
@@ -391,10 +398,7 @@ function Dashboard() {
       : deals.filter((d) => ["preconstruction", "permitting", "construction", "disposition", "completed"].includes(lifecycleOfDeal(d))).length;
 
     // Strictly under active vertical construction
-    const underConstructionCount = projects.filter((p) => {
-      const ph = (p.phase || "").toLowerCase();
-      return ph === "construction" || (ph.includes("construction") && !ph.includes("pre"));
-    }).length;
+    const underConstructionCount = constructionProjects.length;
 
     const openEstimates = estimates.filter((e) => e.status !== "approved" && e.status !== "archived").length;
     const pipelineValue = activePipelineDeals.reduce((s, d) => s + resolveDealArv(d), 0);
@@ -816,14 +820,14 @@ function Dashboard() {
     <section key="projects">
       <SectionHeader
         title="Projects Under Construction"
-        subtitle="Every project with a schedule tied to it."
+        subtitle="Projects in the construction phase with a schedule."
         cta={{ label: "View all projects", to: "/projects" }}
       />
       {constructionProjects.length === 0 ? (
         <div className="bg-card border border-dashed border-border rounded-2xl p-10 text-center shadow-sm">
           <Hammer className="size-8 text-muted-foreground mx-auto mb-3" />
           <p className="text-sm text-muted-foreground">
-            Once a project has a schedule built for it, it'll show up here as under construction.
+            Projects appear here after they enter construction and have a schedule.
           </p>
         </div>
       ) : (

@@ -71,6 +71,8 @@ export interface ProjectBillsLedgerProps {
     category_name?: string | null;
     line_type?: string | null;
     cost_code?: string | null;
+    vendor_name?: string | null;
+    vendor_id?: string | null;
     quantity?: number;
     unit_cost?: number;
   }>;
@@ -87,13 +89,53 @@ function escapeCsv(val: any): string {
   return str;
 }
 
+type BillItemVendor = {
+  vendor_name?: string | null;
+  vendor_id?: string | null;
+};
+
+function isInvoiceReferenceName(name: string, bill: EstimateBill): boolean {
+  const normalized = name.trim().toLowerCase();
+  const reference = bill.reference?.trim().toLowerCase();
+  const documentName = bill.document_name?.replace(/\.[^/.]+$/, "").trim().toLowerCase();
+  return Boolean(
+    (reference && normalized === reference) ||
+    (documentName && normalized === documentName) ||
+    /^(?:inv(?:oice)?|bill|receipt)[\s#._-]*[a-z0-9-]+(?:\s*\(\d+\))?$/i.test(name.trim()),
+  );
+}
+
+function resolveBillPayee(
+  bill: EstimateBill,
+  item: BillItemVendor | undefined,
+  vendorNameMap: Record<string, string>,
+): string | null {
+  // IDs resolve to a directory name and take precedence over stale imported text.
+  const canonicalName =
+    (bill.vendor_id && vendorNameMap[bill.vendor_id]) ||
+    (item?.vendor_id && vendorNameMap[item.vendor_id]);
+  if (canonicalName?.trim()) return canonicalName.trim();
+
+  for (const candidate of [bill.vendor_name, item?.vendor_name]) {
+    const name = candidate?.trim();
+    if (
+      name &&
+      !["unassigned", "unassigned vendor", "no vendor"].includes(name.toLowerCase()) &&
+      !isInvoiceReferenceName(name, bill)
+    ) return name;
+  }
+  return null;
+}
+
 export function exportBillsToCsv({
   bills,
   itemsMap,
+  vendorNameMap = {},
   projectName = "Project",
 }: {
   bills: EstimateBill[];
-  itemsMap: Map<string, { description: string; category_name?: string | null; cost_code?: string | null }>;
+  itemsMap: Map<string, { description: string; category_name?: string | null; cost_code?: string | null } & BillItemVendor>;
+  vendorNameMap?: Record<string, string>;
   projectName?: string;
 }) {
   if (!bills.length) {
@@ -127,7 +169,7 @@ export function exportBillsToCsv({
 
     return [
       b.bill_date ? formatDateUS(b.bill_date, "short") : "",
-      b.vendor_name || "Unassigned Vendor",
+      resolveBillPayee(b, item, vendorNameMap) || "Unassigned Vendor",
       b.reference || "",
       item?.category_name || "",
       item?.description || "General Item",
@@ -194,6 +236,8 @@ export function ProjectBillsLedger({
         description: it.description,
         category_name: it.category_name,
         cost_code: it.cost_code,
+        vendor_name: it.vendor_name,
+        vendor_id: it.vendor_id,
       });
     }
     return map;
@@ -203,10 +247,11 @@ export function ProjectBillsLedger({
   const uniqueVendors = useMemo(() => {
     const vSet = new Set<string>();
     for (const b of bills) {
-      if (b.vendor_name?.trim()) vSet.add(b.vendor_name.trim());
+      const payee = resolveBillPayee(b, itemsMap.get(b.item_id), vendorNameMap);
+      if (payee) vSet.add(payee);
     }
     return Array.from(vSet).sort((a, b) => a.localeCompare(b));
-  }, [bills]);
+  }, [bills, itemsMap, vendorNameMap]);
 
   // Filtered bills
   const filteredBills = useMemo(() => {
@@ -217,13 +262,14 @@ export function ProjectBillsLedger({
       if (statusFilter !== "all" && st !== statusFilter) return false;
 
       // Vendor filter
-      if (vendorFilter !== "all" && (b.vendor_name?.trim() || "") !== vendorFilter) return false;
+      const payee = resolveBillPayee(b, itemsMap.get(b.item_id), vendorNameMap);
+      if (vendorFilter !== "all" && (payee || "") !== vendorFilter) return false;
 
       // Search filter
       if (search.trim()) {
         const q = search.toLowerCase();
         const item = itemsMap.get(b.item_id);
-        const matchVendor = (b.vendor_name || "").toLowerCase().includes(q);
+        const matchVendor = (payee || "").toLowerCase().includes(q);
         const matchRef = (b.reference || "").toLowerCase().includes(q);
         const matchDoc = (b.document_name || "").toLowerCase().includes(q);
         const matchNote = (b.notes || "").toLowerCase().includes(q);
@@ -236,7 +282,7 @@ export function ProjectBillsLedger({
 
       return true;
     });
-  }, [bills, statusFilter, vendorFilter, search, itemsMap]);
+  }, [bills, statusFilter, vendorFilter, search, itemsMap, vendorNameMap]);
 
   // Financial totals linked to budget
   const { totalIncurred, paidAmount, unpaidAmount, paidCount, unpaidCount, partialCount, voidCount } = useMemo(() => {
@@ -288,6 +334,7 @@ export function ProjectBillsLedger({
     exportBillsToCsv({
       bills: filteredBills.length > 0 ? filteredBills : bills,
       itemsMap,
+      vendorNameMap,
       projectName,
     });
   };
@@ -570,7 +617,7 @@ export function ProjectBillsLedger({
                         <div className="flex items-center gap-1.5">
                           <Building2 className="size-3 text-muted-foreground/60 shrink-0" />
                           {(() => {
-                            const vName = b.vendor_name || (b.vendor_id ? vendorNameMap[b.vendor_id] : null) || (item && (item.vendor_name || (item.vendor_id ? vendorNameMap[item.vendor_id] : null)));
+                            const vName = resolveBillPayee(b, item, vendorNameMap);
                             return (
                               <span className="truncate max-w-[150px]" title={vName || "Unassigned"}>
                                 {vName || <span className="text-muted-foreground italic">Unassigned</span>}

@@ -548,6 +548,44 @@ function EstimateDetail() {
     return map;
   }, [companyVendors]);
 
+  const getBillPayeeName = useCallback((bill: any) => {
+    // A bill's vendor_id is authoritative. Older/imported bills can have the
+    // invoice reference copied into vendor_name, so don't display that as a payee.
+    const canonicalName = bill.vendor_id ? vendorNameMap[bill.vendor_id] : null;
+    if (canonicalName) return canonicalName;
+
+    const vendorName = typeof bill.vendor_name === "string" ? bill.vendor_name.trim() : "";
+    const reference = typeof bill.reference === "string" ? bill.reference.trim() : "";
+    const documentName = typeof bill.document_name === "string"
+      ? bill.document_name.replace(/\.[^/.]+$/, "").trim()
+      : "";
+    const normalizedName = vendorName.toLowerCase();
+    if (
+      !vendorName ||
+      (reference && normalizedName === reference.toLowerCase()) ||
+      (documentName && normalizedName === documentName.toLowerCase()) ||
+      /^(inv(?:oice)?|bill|receipt)[\s#._-]*[\w-]+(?:\s*\(\d+\))?$/i.test(vendorName)
+    ) return "";
+
+    return vendorName;
+  }, [vendorNameMap]);
+
+  const getItemVendorId = useCallback((item: any) => {
+    if (item.vendor_id) return item.vendor_id;
+    return (billsByItem[item.id] ?? []).find((bill) => bill.vendor_id && vendorNameMap[bill.vendor_id])?.vendor_id ?? null;
+  }, [billsByItem, vendorNameMap]);
+
+  const getItemVendorName = useCallback((item: any) => {
+    const inferredVendorId = getItemVendorId(item);
+    const assignedName =
+      (inferredVendorId && vendorNameMap[inferredVendorId]) ||
+      (typeof item.vendor_name === "string" ? item.vendor_name.trim() : "");
+    if (assignedName) return assignedName;
+
+    const linkedBills = billsByItem[item.id] ?? [];
+    return linkedBills.map(getBillPayeeName).find(Boolean) || "Unassigned";
+  }, [billsByItem, getBillPayeeName, getItemVendorId, vendorNameMap]);
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const isItemMatchingSearch = useCallback(
@@ -703,6 +741,8 @@ function EstimateDetail() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchMarginInput, setBatchMarginInput] = useState<string>("15");
   const [batchMarginPending, setBatchMarginPending] = useState(false);
+  const [batchVendorId, setBatchVendorId] = useState<string | null>(null);
+  const [batchVendorPending, setBatchVendorPending] = useState(false);
 
   const applyBatchMargin = async (targetItemIds?: string[], targetMargin?: number) => {
     const marginToApply = targetMargin !== undefined ? targetMargin : (Number(batchMarginInput) || 0);
@@ -738,6 +778,49 @@ function EstimateDetail() {
       toast.error(err?.message || "Failed to apply margin");
     } finally {
       setBatchMarginPending(false);
+    }
+  };
+
+  const applyBatchVendor = async () => {
+    if (isBudgetOrLocked) {
+      toast.error("This budget baseline is locked. Vendor assignments must be made through a Change Order.");
+      return;
+    }
+    if (!batchVendorId || selectedIds.size === 0) return;
+
+    const itemIds = Array.from(selectedIds);
+    setBatchVendorPending(true);
+    try {
+      // Reuse the single-line assignment path once so legacy directory entries
+      // are materialized in company_vendors before the remaining rows are saved.
+      const [firstId, ...remainingIds] = itemIds;
+      await updateEstimateItem({
+        data: { id: firstId, estimateId, patch: { vendor_id: batchVendorId } },
+      });
+      if (remainingIds.length > 0) {
+        await batchUpdateEstimateItems({
+          data: {
+            estimateId,
+            itemIds: remainingIds,
+            patch: { vendor_id: batchVendorId },
+          },
+        });
+      }
+
+      setLocalItems((prev) => prev.map((item) =>
+        selectedIds.has(item.id) ? { ...item, vendor_id: batchVendorId } : item,
+      ));
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      qc.invalidateQueries({ queryKey: ["company-vendors"] });
+      await stampEdit();
+      toast.success(`Assigned vendor to ${itemIds.length} estimate ${itemIds.length === 1 ? "line" : "lines"}`);
+      setSelectedIds(new Set());
+      setBatchVendorId(null);
+    } catch (err: any) {
+      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
+      toast.error(err?.message || "Could not assign vendor to the selected estimate lines");
+    } finally {
+      setBatchVendorPending(false);
     }
   };
 
@@ -1957,11 +2040,12 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle">
                                     {isBudgetOrLocked ? (
                                       <span className="text-xs font-mono text-muted-foreground truncate block px-1">
-                                        {vendorNameMap[(it as any).vendor_id || ""] || (it as any).vendor_name || billsByItem[it.id]?.find(b => b.vendor_name)?.vendor_name || "Unassigned"}
+                                        {getItemVendorName(it)}
                                       </span>
                                     ) : (
                                       <VendorPicker
-                                        value={(it as any).vendor_id ?? null}
+                                        value={getItemVendorId(it)}
+                                        fallbackName={getItemVendorName(it)}
                                         onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
                                       />
                                     )}
@@ -2025,7 +2109,7 @@ function EstimateDetail() {
                                                     >
                                                       <FileText className="size-3 shrink-0" />
                                                       <span className="max-w-[70px] sm:max-w-[85px] truncate text-left">
-                                                        {b.vendor_name || vendorNameMap[b.vendor_id || ""] || b.reference || (b.document_name ? b.document_name.replace(/\.[^/.]+$/, "") : "Invoice")}
+                                                        {getBillPayeeName(b) || "Invoice"}
                                                       </span>
                                                       {Number(b.amount || 0) > 0 && (
                                                         <span className="tabular-nums font-bold shrink-0">
@@ -2337,6 +2421,27 @@ function EstimateDetail() {
                 {selectedIds.size} {selectedIds.size === 1 ? "line" : "lines"} selected
               </span>
             </div>
+            {!isBudgetOrLocked && (
+              <div className="flex items-center gap-1.5">
+                <VendorPicker
+                  value={batchVendorId}
+                  placeholder="Choose vendor"
+                  onChange={setBatchVendorId}
+                  className="w-44"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!batchVendorId || batchVendorPending}
+                  onClick={() => void applyBatchVendor()}
+                  className="h-7 px-2.5 text-xs font-semibold gap-1 cursor-pointer"
+                  title={`Assign the selected vendor to ${selectedIds.size} selected lines`}
+                >
+                  {batchVendorPending ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+                  Assign to Selected
+                </Button>
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <span className="font-mono text-muted-foreground text-[11px]">Margin:</span>
               <div className="relative w-16">
@@ -2354,7 +2459,7 @@ function EstimateDetail() {
                 className="h-7 px-3 text-xs font-semibold gap-1 cursor-pointer"
               >
                 {batchMarginPending ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
-                Apply to Selected
+                Apply Margin
               </Button>
             </div>
             <div className="flex items-center gap-1.5 pl-2 border-l border-border">
