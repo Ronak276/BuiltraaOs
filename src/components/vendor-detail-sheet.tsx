@@ -129,6 +129,18 @@ export function VendorDetailSheet({
   const [formNetDays, setFormNetDays] = useState<number>(14);
   const [formDepositPct, setFormDepositPct] = useState<number>(0);
   const [formDepositNote, setFormDepositNote] = useState<string>("");
+  // 5.59 Comprehensive Payment Rules
+  const [formRetainagePct, setFormRetainagePct] = useState<number>(0);
+  const [formRetainageTrigger, setFormRetainageTrigger] = useState<string>("final_inspection");
+  const [formBillingCadence, setFormBillingCadence] = useState<string>("milestone");
+  const [formInvoiceCutoffDay, setFormInvoiceCutoffDay] = useState<number | "">("");
+  const [formLienWaiverRequired, setFormLienWaiverRequired] = useState<boolean>(true);
+  const [formPriorUnconditional, setFormPriorUnconditional] = useState<boolean>(true);
+  const [formSuperintendentSignoff, setFormSuperintendentSignoff] = useState<boolean>(true);
+  const [formRequirePhotos, setFormRequirePhotos] = useState<boolean>(false);
+  const [formPaymentMethod, setFormPaymentMethod] = useState<string>("ach");
+  const [formEarlyDiscountPct, setFormEarlyDiscountPct] = useState<number | "">("");
+  const [formEarlyDiscountDays, setFormEarlyDiscountDays] = useState<number | "">("");
   const [isSavingTerms, setIsSavingTerms] = useState(false);
 
   // Compliance edit state
@@ -266,6 +278,17 @@ export function VendorDetailSheet({
       setFormNetDays(existingDays);
       setFormDepositPct(vendor.deposit_pct ?? 0);
       setFormDepositNote(vendor.deposit_policy_note || "");
+      setFormRetainagePct(vendor.retainage_pct ?? 0);
+      setFormRetainageTrigger(vendor.retainage_release_trigger || "final_inspection");
+      setFormBillingCadence(vendor.billing_cadence || "milestone");
+      setFormInvoiceCutoffDay(vendor.invoice_cutoff_day ?? "");
+      setFormLienWaiverRequired(vendor.lien_waiver_required ?? true);
+      setFormPriorUnconditional(vendor.prior_unconditional_required ?? true);
+      setFormSuperintendentSignoff(vendor.require_superintendent_signoff ?? true);
+      setFormRequirePhotos(vendor.require_photos ?? false);
+      setFormPaymentMethod(vendor.preferred_payment_method || "ach");
+      setFormEarlyDiscountPct(vendor.early_pay_discount_pct ?? "");
+      setFormEarlyDiscountDays(vendor.early_pay_discount_days ?? "");
 
       setFormCoiExpiry(vendor.coi_expiration_date || "");
       setFormLicExpiry(vendor.license_expiration_date || "");
@@ -369,6 +392,17 @@ export function VendorDetailSheet({
         deposit_pct: formDepositPct,
         payment_terms: paymentTermsLabel,
         deposit_policy_note: formDepositNote.trim() || null,
+        retainage_pct: formRetainagePct,
+        retainage_release_trigger: formRetainageTrigger,
+        billing_cadence: formBillingCadence,
+        invoice_cutoff_day: formInvoiceCutoffDay === "" ? null : Number(formInvoiceCutoffDay),
+        lien_waiver_required: formLienWaiverRequired,
+        prior_unconditional_required: formPriorUnconditional,
+        require_superintendent_signoff: formSuperintendentSignoff,
+        require_photos: formRequirePhotos,
+        preferred_payment_method: formPaymentMethod,
+        early_pay_discount_pct: formEarlyDiscountPct === "" ? null : Number(formEarlyDiscountPct),
+        early_pay_discount_days: formEarlyDiscountDays === "" ? null : Number(formEarlyDiscountDays),
       });
 
       toast.success(`Payment terms updated for ${vendor.name}`);
@@ -1844,68 +1878,209 @@ export function VendorDetailSheet({
 
                 {/* TAB 3: TERMS & INVOICING */}
                 <TabsContent value="terms" className="mt-0 space-y-6">
-                  {/* Financial Terms Configuration Card */}
+                  {/* 5.59: Complete Payment Rules & Billing Policy Card */}
                   <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between border-b border-border/60 pb-3">
                       <div>
                         <h4 className="font-bold text-sm text-foreground flex items-center gap-1.5">
-                          <DollarSign className="size-4 text-primary" />
-                          <span>Payment Terms &amp; Deposit Policy (S8)</span>
+                          <DollarSign className="size-4 text-amber-500" />
+                          <span>Payment Rules &amp; Billing Policy</span>
                         </h4>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          Configure default terms for draw requests, billing milestones, and
-                          cash-flow projections.
+                          Comprehensive payment terms, retainage holdbacks, draw cadence, and lien waiver gates.
                         </p>
                       </div>
+                      <Badge variant="outline" className="text-[10px] font-mono border-amber-500/30 text-amber-700 dark:text-amber-400 bg-amber-500/5">
+                        5.59 Engine
+                      </Badge>
                     </div>
 
                     <form onSubmit={handleSaveTerms} className="space-y-4 pt-1">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-semibold">Payment Terms Schedule</Label>
-                          <select
-                            value={formNetDays}
-                            onChange={(e) => setFormNetDays(Number(e.target.value))}
-                            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
-                          >
-                            <option value={0}>Due on Receipt (Net 0)</option>
-                            <option value={7}>Net 7 Days</option>
-                            <option value={14}>Net 14 Days (Standard)</option>
-                            <option value={21}>Net 21 Days</option>
-                            <option value={30}>Net 30 Days</option>
-                            <option value={60}>Net 60 Days</option>
-                          </select>
-                        </div>
+                      {/* Section 1: Invoicing Terms & Early Pay */}
+                      <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-3">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                          1. Invoicing Terms &amp; Payment Method
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold">Payment Terms Window</Label>
+                            <select
+                              value={formNetDays}
+                              onChange={(e) => setFormNetDays(Number(e.target.value))}
+                              className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                            >
+                              <option value={0}>Due on Receipt (Net 0)</option>
+                              <option value={7}>Net 7 Days</option>
+                              <option value={14}>Net 14 Days (Standard)</option>
+                              <option value={21}>Net 21 Days</option>
+                              <option value={30}>Net 30 Days</option>
+                              <option value={60}>Net 60 Days</option>
+                            </select>
+                          </div>
 
-                        <div className="space-y-1.5">
-                          <Label className="text-xs font-semibold">
-                            Required Deposit / Retainer %
-                          </Label>
-                          <select
-                            value={formDepositPct}
-                            onChange={(e) => setFormDepositPct(Number(e.target.value))}
-                            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
-                          >
-                            <option value={0}>0% — No upfront deposit</option>
-                            <option value={10}>10% Deposit</option>
-                            <option value={15}>15% Deposit</option>
-                            <option value={20}>20% Deposit</option>
-                            <option value={25}>25% Deposit</option>
-                            <option value={33}>33% (1/3 Upfront)</option>
-                            <option value={50}>50% (Half Upfront)</option>
-                          </select>
-                        </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold">Preferred Payment Method</Label>
+                            <select
+                              value={formPaymentMethod}
+                              onChange={(e) => setFormPaymentMethod(e.target.value)}
+                              className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                            >
+                              <option value="ach">Direct ACH / Direct Deposit</option>
+                              <option value="wire">Bank Wire Transfer</option>
+                              <option value="check">Paper Company Check</option>
+                              <option value="credit_card">Company Credit Card</option>
+                            </select>
+                          </div>
 
-                        <div className="space-y-1.5 sm:col-span-2">
-                          <Label className="text-xs font-semibold">
-                            Deposit Policy &amp; Milestones Note
-                          </Label>
-                          <Input
-                            value={formDepositNote}
-                            onChange={(e) => setFormDepositNote(e.target.value)}
-                            placeholder="e.g. 10% upon material delivery, remainder upon city inspection"
-                            className="h-9 text-xs"
-                          />
+                          <div className="space-y-1.5 sm:col-span-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-medium text-foreground whitespace-nowrap">Early Pay Discount:</span>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={15}
+                                step={0.5}
+                                placeholder="e.g. 2"
+                                value={formEarlyDiscountPct}
+                                onChange={(e) => setFormEarlyDiscountPct(e.target.value === "" ? "" : Number(e.target.value))}
+                                className="h-8 w-16 text-xs text-right font-mono"
+                              />
+                              <span className="text-xs text-muted-foreground">% if paid within</span>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={60}
+                                placeholder="10"
+                                value={formEarlyDiscountDays}
+                                onChange={(e) => setFormEarlyDiscountDays(e.target.value === "" ? "" : Number(e.target.value))}
+                                className="h-8 w-16 text-xs text-right font-mono"
+                              />
+                              <span className="text-xs text-muted-foreground">days (e.g. 2/10 Net 30)</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 2: Deposit & Retainage */}
+                      <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-3">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                          2. Deposit &amp; Retainage Holdback
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold">Upfront Deposit %</Label>
+                            <select
+                              value={formDepositPct}
+                              onChange={(e) => setFormDepositPct(Number(e.target.value))}
+                              className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                            >
+                              <option value={0}>0% — No upfront deposit</option>
+                              <option value={10}>10% Deposit</option>
+                              <option value={15}>15% Deposit</option>
+                              <option value={20}>20% Deposit</option>
+                              <option value={25}>25% Deposit</option>
+                              <option value={33}>33% (1/3 Upfront)</option>
+                              <option value={50}>50% (Half Upfront)</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold">Construction Retainage %</Label>
+                            <select
+                              value={formRetainagePct}
+                              onChange={(e) => setFormRetainagePct(Number(e.target.value))}
+                              className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                            >
+                              <option value={0}>0% — No retainage withheld</option>
+                              <option value={5}>5% Standard Holdback</option>
+                              <option value={10}>10% Industry Default Holdback</option>
+                              <option value={15}>15% High-Risk Holdback</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5 sm:col-span-2">
+                            <Label className="text-xs font-semibold">Retainage Release Trigger</Label>
+                            <select
+                              value={formRetainageTrigger}
+                              onChange={(e) => setFormRetainageTrigger(e.target.value)}
+                              className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                            >
+                              <option value="final_inspection">Final Inspection Passed &amp; Punch List Completion</option>
+                              <option value="certificate_occupancy">Certificate of Occupancy (CO) Issued</option>
+                              <option value="30_days_post">30 Days Post-Substantial Completion</option>
+                              <option value="lien_waiver_closeout">Signed Final Lien Waivers &amp; Closeout Audit</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5 sm:col-span-2">
+                            <Label className="text-xs font-semibold">Deposit Policy / Trigger Notes</Label>
+                            <Input
+                              value={formDepositNote}
+                              onChange={(e) => setFormDepositNote(e.target.value)}
+                              placeholder="e.g. 10% upon material delivery, remainder upon inspection"
+                              className="h-9 text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 3: Cadence & Cutoff */}
+                      <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-3">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                          3. Billing Cadence &amp; Draw Format
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold">Billing Structure</Label>
+                            <select
+                              value={formBillingCadence}
+                              onChange={(e) => setFormBillingCadence(e.target.value)}
+                              className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs focus:ring-1 focus:ring-ring"
+                            >
+                              <option value="milestone">Milestone-Based (Per Schedule Task)</option>
+                              <option value="progress_draw">Monthly Progress Draw (AIA G702 % Work in Place)</option>
+                              <option value="lump_sum">Lump Sum (100% on Final Acceptance)</option>
+                              <option value="time_materials">Time &amp; Materials (Hourly + Receipts)</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold">Monthly Cutoff Day</Label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={31}
+                              placeholder="e.g. 25"
+                              value={formInvoiceCutoffDay}
+                              onChange={(e) => setFormInvoiceCutoffDay(e.target.value === "" ? "" : Number(e.target.value))}
+                              className="h-9 text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Section 4: Approval Gates & Lien Waivers */}
+                      <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-2.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                          4. Approval Gates &amp; Compliance Checks
+                        </span>
+                        <div className="space-y-2 pt-1 text-xs">
+                          <div className="flex items-center justify-between p-2 rounded-lg bg-card border border-border">
+                            <span className="text-xs text-foreground">Require Conditional Lien Waiver with Invoice</span>
+                            <Switch checked={formLienWaiverRequired} onCheckedChange={setFormLienWaiverRequired} />
+                          </div>
+                          <div className="flex items-center justify-between p-2 rounded-lg bg-card border border-border">
+                            <span className="text-xs text-foreground">Require Prior Unconditional Lien Waiver</span>
+                            <Switch checked={formPriorUnconditional} onCheckedChange={setFormPriorUnconditional} />
+                          </div>
+                          <div className="flex items-center justify-between p-2 rounded-lg bg-card border border-border">
+                            <span className="text-xs text-foreground">Superintendent Physical Field Verification Gate</span>
+                            <Switch checked={formSuperintendentSignoff} onCheckedChange={setFormSuperintendentSignoff} />
+                          </div>
+                          <div className="flex items-center justify-between p-2 rounded-lg bg-card border border-border">
+                            <span className="text-xs text-foreground">Require Progress Photos &amp; Delivery Receipts</span>
+                            <Switch checked={formRequirePhotos} onCheckedChange={setFormRequirePhotos} />
+                          </div>
                         </div>
                       </div>
 
@@ -1918,11 +2093,11 @@ export function VendorDetailSheet({
                         >
                           {isSavingTerms ? (
                             <>
-                              <Loader2 className="size-3 animate-spin" /> Saving Terms...
+                              <Loader2 className="size-3 animate-spin" /> Saving Rules...
                             </>
                           ) : (
                             <>
-                              <Check className="size-3.5" /> Save Terms
+                              <Check className="size-3.5" /> Save Payment Rules
                             </>
                           )}
                         </Button>

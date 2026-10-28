@@ -2,6 +2,9 @@ export type VendorBillTermsSource = {
   payment_terms?: string | null;
   net_days?: number | null;
   deposit_pct?: number | null;
+  retainage_pct?: number | null;
+  billing_cadence?: string | null;
+  lien_waiver_required?: boolean | null;
 } | null;
 
 /** Snapshot vendor terms and calculate the bill due date from its bill date. */
@@ -21,6 +24,9 @@ export function getVendorBillTerms(billDate: string, vendor?: VendorBillTermsSou
     payment_terms: vendor?.payment_terms || (netDays != null ? (netDays === 0 ? "Due on receipt" : `Net ${netDays}`) : null),
     net_days: netDays,
     deposit_pct: vendor?.deposit_pct ?? null,
+    retainage_pct: vendor?.retainage_pct ?? null,
+    billing_cadence: vendor?.billing_cadence ?? null,
+    lien_waiver_required: vendor?.lien_waiver_required ?? null,
     due_date: dueDate,
   };
 }

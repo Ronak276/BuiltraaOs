@@ -348,6 +348,18 @@ function VendorsPanel() {
   const [formTermsNetDays, setFormTermsNetDays] = useState<number>(14);
   const [formTermsDepositPct, setFormTermsDepositPct] = useState<number>(0);
   const [formTermsDepositNote, setFormTermsDepositNote] = useState<string>("");
+  // 5.59 Comprehensive Payment Rules State
+  const [formTermsRetainagePct, setFormTermsRetainagePct] = useState<number>(0);
+  const [formTermsRetainageTrigger, setFormTermsRetainageTrigger] = useState<string>("final_inspection");
+  const [formTermsBillingCadence, setFormTermsBillingCadence] = useState<string>("milestone");
+  const [formTermsInvoiceCutoffDay, setFormTermsInvoiceCutoffDay] = useState<number | "">("");
+  const [formTermsLienWaiverRequired, setFormTermsLienWaiverRequired] = useState<boolean>(true);
+  const [formTermsPriorUnconditional, setFormTermsPriorUnconditional] = useState<boolean>(true);
+  const [formTermsSuperintendentSignoff, setFormTermsSuperintendentSignoff] = useState<boolean>(true);
+  const [formTermsRequirePhotos, setFormTermsRequirePhotos] = useState<boolean>(false);
+  const [formTermsPaymentMethod, setFormTermsPaymentMethod] = useState<string>("ach");
+  const [formTermsEarlyDiscountPct, setFormTermsEarlyDiscountPct] = useState<number | "">("");
+  const [formTermsEarlyDiscountDays, setFormTermsEarlyDiscountDays] = useState<number | "">("");
   const [formTermsCoiExpiry, setFormTermsCoiExpiry] = useState<string>("");
   const [formTermsLicExpiry, setFormTermsLicExpiry] = useState<string>("");
   const [formTermsLicNumber, setFormTermsLicNumber] = useState<string>("");
@@ -475,6 +487,17 @@ function VendorsPanel() {
     setFormTermsNetDays(existingDays);
     setFormTermsDepositPct(vendor.deposit_pct ?? 0);
     setFormTermsDepositNote(vendor.deposit_policy_note || "");
+    setFormTermsRetainagePct(vendor.retainage_pct ?? 0);
+    setFormTermsRetainageTrigger(vendor.retainage_release_trigger || "final_inspection");
+    setFormTermsBillingCadence(vendor.billing_cadence || "milestone");
+    setFormTermsInvoiceCutoffDay(vendor.invoice_cutoff_day ?? "");
+    setFormTermsLienWaiverRequired(vendor.lien_waiver_required ?? true);
+    setFormTermsPriorUnconditional(vendor.prior_unconditional_required ?? true);
+    setFormTermsSuperintendentSignoff(vendor.require_superintendent_signoff ?? true);
+    setFormTermsRequirePhotos(vendor.require_photos ?? false);
+    setFormTermsPaymentMethod(vendor.preferred_payment_method || "ach");
+    setFormTermsEarlyDiscountPct(vendor.early_pay_discount_pct ?? "");
+    setFormTermsEarlyDiscountDays(vendor.early_pay_discount_days ?? "");
     setFormTermsCoiExpiry(vendor.coi_expiration_date || "");
     setFormTermsLicExpiry(vendor.license_expiration_date || "");
     setFormTermsLicNumber(vendor.license_number || "");
@@ -492,6 +515,17 @@ function VendorsPanel() {
         deposit_pct: formTermsDepositPct,
         payment_terms: paymentTermsLabel,
         deposit_policy_note: formTermsDepositNote.trim() || null,
+        retainage_pct: formTermsRetainagePct,
+        retainage_release_trigger: formTermsRetainageTrigger,
+        billing_cadence: formTermsBillingCadence,
+        invoice_cutoff_day: formTermsInvoiceCutoffDay === "" ? null : Number(formTermsInvoiceCutoffDay),
+        lien_waiver_required: formTermsLienWaiverRequired,
+        prior_unconditional_required: formTermsPriorUnconditional,
+        require_superintendent_signoff: formTermsSuperintendentSignoff,
+        require_photos: formTermsRequirePhotos,
+        preferred_payment_method: formTermsPaymentMethod,
+        early_pay_discount_pct: formTermsEarlyDiscountPct === "" ? null : Number(formTermsEarlyDiscountPct),
+        early_pay_discount_days: formTermsEarlyDiscountDays === "" ? null : Number(formTermsEarlyDiscountDays),
         coi_expiration_date: formTermsCoiExpiry.trim() || null,
         license_expiration_date: formTermsLicExpiry.trim() || null,
         license_number: formTermsLicNumber.trim() || null,
@@ -1044,9 +1078,9 @@ function VendorsPanel() {
                     </th>
                   );
                 })}
-                {/* S8: Payment Terms & Deposit Policy Column */}
-                <th className="text-left px-2 py-3 font-semibold whitespace-nowrap w-48 min-w-[190px]">
-                  Payment Terms &amp; Deposit
+                {/* 5.59: Comprehensive Payment Rules Column */}
+                <th className="text-left px-2 py-3 font-semibold whitespace-nowrap w-56 min-w-[210px]">
+                  Payment Rules
                 </th>
                 {/* S16 & S8: Compliance & Expiry Column */}
                 <th className="text-left px-2.5 py-3 font-semibold whitespace-nowrap w-[340px] min-w-[340px]">
@@ -1105,7 +1139,7 @@ function VendorsPanel() {
                 const isDocsSubmitted = v.onboarding_status === "docs_submitted";
                 const isInvited = v.onboarding_status === "invited";
 
-                const hasTerms = v.deposit_pct != null || v.net_days != null || v.payment_terms;
+                const hasTerms = v.deposit_pct != null || v.net_days != null || v.payment_terms || v.retainage_pct != null || v.billing_cadence;
 
                 return (
                   <tr
@@ -1249,26 +1283,42 @@ function VendorsPanel() {
                       );
                     })}
 
-                    {/* S8: Payment Terms & Deposit Policy Cell */}
-                    <td className="px-2 py-1.5 align-middle w-48 min-w-[190px]">
+                    {/* 5.59: Comprehensive Payment Rules Cell */}
+                    <td className="px-2 py-1.5 align-middle w-56 min-w-[210px]">
                       {hasTerms ? (
                         <button
                           type="button"
                           onClick={() => openEditTerms(v)}
-                          title="Click to edit payment terms & deposit policy"
-                          className="group inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-foreground border border-amber-500/20 text-xs transition-colors text-left"
+                          title="Click to configure complete payment rules"
+                          className="group flex flex-col items-start gap-1 p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-foreground border border-amber-500/20 text-xs transition-colors text-left w-full"
                         >
-                          <DollarSign className="size-3.5 text-amber-500 shrink-0" />
-                          <span className="font-semibold text-amber-900 dark:text-amber-200">
-                            {v.deposit_pct != null ? `${v.deposit_pct}% dep` : "0% dep"}
-                          </span>
-                          <span className="text-muted-foreground">·</span>
-                          <span className="font-medium text-amber-700 dark:text-amber-400">
-                            {v.net_days != null
-                              ? `Net ${v.net_days}`
-                              : v.payment_terms || "Due on Receipt"}
-                          </span>
-                          <SlidersHorizontal className="size-3 text-muted-foreground opacity-60 group-hover:opacity-100 ml-0.5 shrink-0" />
+                          <div className="flex items-center gap-1.5 w-full">
+                            <DollarSign className="size-3.5 text-amber-500 shrink-0" />
+                            <span className="font-semibold text-amber-900 dark:text-amber-200">
+                              {v.deposit_pct != null ? `${v.deposit_pct}% dep` : "0% dep"}
+                            </span>
+                            <span className="text-muted-foreground">·</span>
+                            <span className="font-medium text-amber-700 dark:text-amber-400">
+                              {v.net_days != null
+                                ? `Net ${v.net_days}`
+                                : v.payment_terms || "Due on Receipt"}
+                            </span>
+                            <SlidersHorizontal className="size-3 text-muted-foreground opacity-60 group-hover:opacity-100 ml-auto shrink-0" />
+                          </div>
+                          {(v.retainage_pct != null && v.retainage_pct > 0 || v.billing_cadence || v.lien_waiver_required) && (
+                            <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground font-mono">
+                              {v.retainage_pct != null && v.retainage_pct > 0 && (
+                                <span className="text-purple-600 dark:text-purple-400 font-semibold">{v.retainage_pct}% ret</span>
+                              )}
+                              {v.retainage_pct != null && v.retainage_pct > 0 && v.billing_cadence && <span>·</span>}
+                              {v.billing_cadence && (
+                                <span className="capitalize">{v.billing_cadence.replace("_", " ")}</span>
+                              )}
+                              {v.lien_waiver_required && (
+                                <span className="text-emerald-600 dark:text-emerald-400 ml-auto font-medium">✓ Lien Waiver</span>
+                              )}
+                            </div>
+                          )}
                         </button>
                       ) : (
                         <button
@@ -1276,7 +1326,7 @@ function VendorsPanel() {
                           onClick={() => openEditTerms(v)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-dashed border-amber-500/40 transition-colors"
                         >
-                          <Plus className="size-3" /> Set Terms
+                          <Plus className="size-3" /> Set Payment Rules
                         </button>
                       )}
                     </td>
@@ -1858,7 +1908,7 @@ function VendorsPanel() {
                     </div>
                   </div>
 
-                  {/* Item 4: S8 Default Payment Terms & Deposit Policy */}
+                  {/* Item 4: 5.59 Comprehensive Payment Rules */}
                   <div className="flex items-center justify-between p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/5">
                     <div className="flex items-center gap-3">
                       <div className="size-8 rounded-lg flex items-center justify-center bg-amber-500/10 text-amber-500">
@@ -1867,18 +1917,24 @@ function VendorsPanel() {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm">
-                            4. Default Payment Terms &amp; Deposit Policy
+                            4. Vendor Payment Rules &amp; Billing Policy
                           </span>
                           <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-400 font-bold border border-amber-500/30">
-                            S8 Engine
+                            5.59 Engine
                           </span>
                         </div>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-xs text-muted-foreground mt-0.5">
                           {selectedVendorDocs.deposit_pct != null ||
                           selectedVendorDocs.net_days != null ||
-                          selectedVendorDocs.payment_terms
-                            ? `${selectedVendorDocs.deposit_pct != null ? `${selectedVendorDocs.deposit_pct}% Deposit` : "0% Deposit"} · ${selectedVendorDocs.net_days != null ? `Net ${selectedVendorDocs.net_days} days` : selectedVendorDocs.payment_terms || "Due on Receipt"}`
-                            : "No terms set (defaults to Due on Receipt / needs terms)"}
+                          selectedVendorDocs.payment_terms ||
+                          selectedVendorDocs.retainage_pct != null
+                            ? [
+                                selectedVendorDocs.deposit_pct != null ? `${selectedVendorDocs.deposit_pct}% Deposit` : null,
+                                selectedVendorDocs.retainage_pct != null && selectedVendorDocs.retainage_pct > 0 ? `${selectedVendorDocs.retainage_pct}% Retainage` : null,
+                                selectedVendorDocs.net_days != null ? `Net ${selectedVendorDocs.net_days} days` : selectedVendorDocs.payment_terms || "Due on Receipt",
+                                selectedVendorDocs.billing_cadence ? `${selectedVendorDocs.billing_cadence.replace("_", " ")} cadence` : null,
+                              ].filter(Boolean).join(" · ")
+                            : "No rules configured (defaults to Due on Receipt / needs rules)"}
                         </p>
                       </div>
                     </div>
@@ -1894,7 +1950,7 @@ function VendorsPanel() {
                       className="h-7 text-xs gap-1 border-amber-500/30 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
                     >
                       <SlidersHorizontal className="size-3" />
-                      <span>Edit Terms</span>
+                      <span>Edit Rules</span>
                     </Button>
                   </div>
                 </div>
@@ -1971,214 +2027,482 @@ function VendorsPanel() {
         </Dialog>
       )}
 
-      {/* S8: Vendor Payment Terms & Compliance Modal */}
+      {/* 5.59: Complete Vendor Payment Rules & Compliance Modal */}
       {editingTermsVendor && (
         <Dialog
           open={!!editingTermsVendor}
           onOpenChange={(open) => !open && setEditingTermsVendor(null)}
         >
-          <DialogContent className="max-w-lg w-[calc(100vw-2rem)] max-h-[85vh] flex flex-col p-0 gap-0 bg-card border border-border rounded-2xl shadow-2xl overflow-hidden">
+          <DialogContent className="max-w-2xl w-[calc(100vw-2rem)] max-h-[90vh] flex flex-col p-0 gap-0 bg-card border border-border rounded-2xl shadow-2xl overflow-hidden">
             <DialogHeader className="p-4 sm:p-5 pb-3 border-b border-border bg-card shrink-0 pr-12 text-left">
-              <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2 text-foreground">
-                <DollarSign className="size-5 text-amber-500 shrink-0" />
-                <span className="truncate">
-                  Payment Terms &amp; Compliance — {editingTermsVendor.name}
-                </span>
-              </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground mt-1">
-                Set default payment terms and deposit policy. These terms drive the cash-flow
-                forecasting calculator when assigned to estimate lines and schedule tasks.
-              </DialogDescription>
+              <div className="flex items-center gap-2">
+                <div className="size-8 rounded-lg bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+                  <DollarSign className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <DialogTitle className="text-base sm:text-lg font-bold truncate text-foreground">
+                    Payment Rules &amp; Compliance — {editingTermsVendor.name}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-muted-foreground mt-0.5">
+                    Configure complete payment terms, retainage holdbacks, draw cadence, and approval gates.
+                  </DialogDescription>
+                </div>
+              </div>
             </DialogHeader>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
-              {/* Payment Terms (Net Days) */}
-              <div className="space-y-2 p-3.5 rounded-xl border border-border bg-muted/20">
-                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                  <span>1. Payment Terms (Net Days)</span>
-                  <span className="font-mono text-primary font-semibold">
-                    {formTermsNetDays === 0 ? "Due on Receipt" : `Net ${formTermsNetDays} days`}
-                  </span>
-                </Label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {[
-                    { label: "Due on Receipt", days: 0 },
-                    { label: "Net 14", days: 14 },
-                    { label: "Net 21", days: 21 },
-                    { label: "Net 30", days: 30 },
-                  ].map((p) => (
-                    <button
-                      key={p.days}
-                      type="button"
-                      onClick={() => setFormTermsNetDays(p.days)}
-                      className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
-                        formTermsNetDays === p.days
-                          ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                          : "bg-card text-foreground border-border hover:bg-muted"
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                    Or custom net days:
-                  </span>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={180}
-                    value={formTermsNetDays}
-                    onChange={(e) => setFormTermsNetDays(Number(e.target.value) || 0)}
-                    className="h-8 w-20 text-xs text-right font-mono"
-                  />
-                  <span className="text-[11px] text-muted-foreground">days</span>
-                </div>
-              </div>
+            <Tabs defaultValue="terms" className="flex-1 flex flex-col overflow-hidden">
+              <TabsList className="grid grid-cols-4 mx-4 sm:mx-5 mt-3 shrink-0 h-9 bg-muted/60 p-1">
+                <TabsTrigger value="terms" className="text-xs font-medium">Terms &amp; Method</TabsTrigger>
+                <TabsTrigger value="deposit_retainage" className="text-xs font-medium">Deposit &amp; Retainage</TabsTrigger>
+                <TabsTrigger value="cadence_gates" className="text-xs font-medium">Cadence &amp; Gates</TabsTrigger>
+                <TabsTrigger value="compliance" className="text-xs font-medium">Expirations</TabsTrigger>
+              </TabsList>
 
-              {/* Deposit Policy */}
-              <div className="space-y-2 p-3.5 rounded-xl border border-border bg-muted/20">
-                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                  <span>2. Deposit Policy (% Required Upfront)</span>
-                  <span className="font-mono text-primary font-semibold">
-                    {formTermsDepositPct}% Deposit
-                  </span>
-                </Label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {[
-                    { label: "0% (None)", pct: 0 },
-                    { label: "10%", pct: 10 },
-                    { label: "25%", pct: 25 },
-                    { label: "50%", pct: 50 },
-                  ].map((p) => (
-                    <button
-                      key={p.pct}
-                      type="button"
-                      onClick={() => setFormTermsDepositPct(p.pct)}
-                      className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
-                        formTermsDepositPct === p.pct
-                          ? "bg-amber-600 text-white border-amber-600 shadow-sm"
-                          : "bg-card text-foreground border-border hover:bg-muted"
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">
-                    Custom deposit:
-                  </span>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={formTermsDepositPct}
-                    onChange={(e) =>
-                      setFormTermsDepositPct(
-                        Math.min(100, Math.max(0, Number(e.target.value) || 0)),
-                      )
-                    }
-                    className="h-8 w-20 text-xs text-right font-mono"
-                  />
-                  <span className="text-[11px] text-muted-foreground">%</span>
-                </div>
-                <div className="space-y-1 pt-1">
-                  <span className="text-[11px] text-muted-foreground">
-                    Deposit policy notes / triggers:
-                  </span>
-                  <Input
-                    placeholder="e.g. Due upon contract signing / task commencement"
-                    value={formTermsDepositNote}
-                    onChange={(e) => setFormTermsDepositNote(e.target.value)}
-                    className="h-9 text-xs"
-                  />
-                </div>
-              </div>
-
-              {/* Insurance & License Expirations */}
-              <div className="space-y-3 p-3.5 rounded-xl border border-border bg-muted/20">
-                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
-                  3. Compliance Expirations (Early Warning Flags)
-                </Label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-foreground">
-                        COI Expiration
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+                {/* TAB 1: TERMS & METHOD */}
+                <TabsContent value="terms" className="mt-0 space-y-4">
+                  {/* Payment Terms (Net Days) */}
+                  <div className="space-y-2.5 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>1. Invoicing Terms (Net Days)</span>
+                      <span className="font-mono text-primary font-semibold">
+                        {formTermsNetDays === 0 ? "Due on Receipt" : `Net ${formTermsNetDays} days`}
                       </span>
-                      {formTermsCoiExpiry &&
-                        (() => {
-                          const st = getExpiryStatus(formTermsCoiExpiry);
-                          return st.isExpired ? (
-                            <Badge className="bg-destructive text-white text-[9px] py-0 px-1">
-                              Expired
-                            </Badge>
-                          ) : st.isExpiringSoon ? (
-                            <Badge className="bg-amber-500 text-white text-[9px] py-0 px-1 font-bold">
-                              ⚠️ {st.daysRemaining}d left
-                            </Badge>
-                          ) : (
-                            <Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">
-                              Valid
-                            </Badge>
-                          );
-                        })()}
+                    </Label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {[
+                        { label: "Due on Receipt", days: 0 },
+                        { label: "Net 14", days: 14 },
+                        { label: "Net 21", days: 21 },
+                        { label: "Net 30", days: 30 },
+                      ].map((p) => (
+                        <button
+                          key={p.days}
+                          type="button"
+                          onClick={() => setFormTermsNetDays(p.days)}
+                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                            formTermsNetDays === p.days
+                              ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                              : "bg-card text-foreground border-border hover:bg-muted"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
                     </div>
-                    <Input
-                      type="date"
-                      value={formTermsCoiExpiry}
-                      onChange={(e) => setFormTermsCoiExpiry(e.target.value)}
-                      className="h-9 text-xs"
-                    />
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        Or custom net window:
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={180}
+                        value={formTermsNetDays}
+                        onChange={(e) => setFormTermsNetDays(Number(e.target.value) || 0)}
+                        className="h-8 w-20 text-xs text-right font-mono"
+                      />
+                      <span className="text-[11px] text-muted-foreground">days</span>
+                    </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-foreground">
-                        Licence Expiration
-                      </span>
-                      {formTermsLicExpiry &&
-                        (() => {
-                          const st = getExpiryStatus(formTermsLicExpiry);
-                          return st.isExpired ? (
-                            <Badge className="bg-destructive text-white text-[9px] py-0 px-1">
-                              Expired
-                            </Badge>
-                          ) : st.isExpiringSoon ? (
-                            <Badge className="bg-amber-500 text-white text-[9px] py-0 px-1 font-bold">
-                              ⚠️ {st.daysRemaining}d left
-                            </Badge>
-                          ) : (
-                            <Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">
-                              Valid
-                            </Badge>
-                          );
-                        })()}
+                  {/* Early Payment Discount */}
+                  <div className="space-y-2.5 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>2. Early Payment Discount (Optional)</span>
+                      <span className="text-[11px] text-muted-foreground font-normal">e.g. 2/10 Net 30</span>
+                    </Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">Discount %:</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={20}
+                          step={0.5}
+                          placeholder="e.g. 2"
+                          value={formTermsEarlyDiscountPct}
+                          onChange={(e) => setFormTermsEarlyDiscountPct(e.target.value === "" ? "" : Number(e.target.value))}
+                          className="h-8 text-xs font-mono"
+                        />
+                        <span className="text-xs text-muted-foreground">%</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">If paid within:</span>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={60}
+                          placeholder="e.g. 10"
+                          value={formTermsEarlyDiscountDays}
+                          onChange={(e) => setFormTermsEarlyDiscountDays(e.target.value === "" ? "" : Number(e.target.value))}
+                          className="h-8 text-xs font-mono"
+                        />
+                        <span className="text-xs text-muted-foreground">days</span>
+                      </div>
                     </div>
-                    <Input
-                      type="date"
-                      value={formTermsLicExpiry}
-                      onChange={(e) => setFormTermsLicExpiry(e.target.value)}
-                      className="h-9 text-xs"
-                    />
                   </div>
-                </div>
 
-                <div className="space-y-1 pt-1">
-                  <span className="text-[11px] font-semibold text-foreground">
-                    Contractor Licence #
-                  </span>
-                  <Input
-                    placeholder="e.g. CGC1524332 or CBC1259871"
-                    value={formTermsLicNumber}
-                    onChange={(e) => setFormTermsLicNumber(e.target.value)}
-                    className="h-9 text-xs font-mono"
-                  />
-                </div>
+                  {/* Preferred Payment Method */}
+                  <div className="space-y-2 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      3. Preferred Payment Method
+                    </Label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { id: "ach", label: "Direct ACH" },
+                        { id: "wire", label: "Bank Wire" },
+                        { id: "check", label: "Paper Check" },
+                        { id: "credit_card", label: "Credit Card" },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setFormTermsPaymentMethod(m.id)}
+                          className={`py-2 px-2.5 rounded-lg font-medium text-xs border text-center transition-all ${
+                            formTermsPaymentMethod === m.id
+                              ? "bg-amber-600/10 text-amber-700 dark:text-amber-400 border-amber-500 font-semibold shadow-xs"
+                              : "bg-card text-foreground border-border hover:bg-muted"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </TabsContent>
+
+                {/* TAB 2: DEPOSIT & RETAINAGE */}
+                <TabsContent value="deposit_retainage" className="mt-0 space-y-4">
+                  {/* Deposit Policy */}
+                  <div className="space-y-2.5 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>1. Deposit Policy (% Upfront)</span>
+                      <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">
+                        {formTermsDepositPct}% Deposit
+                      </span>
+                    </Label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {[
+                        { label: "0% (None)", pct: 0 },
+                        { label: "10%", pct: 10 },
+                        { label: "25%", pct: 25 },
+                        { label: "50%", pct: 50 },
+                      ].map((p) => (
+                        <button
+                          key={p.pct}
+                          type="button"
+                          onClick={() => setFormTermsDepositPct(p.pct)}
+                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                            formTermsDepositPct === p.pct
+                              ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+                              : "bg-card text-foreground border-border hover:bg-muted"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        Custom deposit %:
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={formTermsDepositPct}
+                        onChange={(e) =>
+                          setFormTermsDepositPct(
+                            Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+                          )
+                        }
+                        className="h-8 w-20 text-xs text-right font-mono"
+                      />
+                      <span className="text-[11px] text-muted-foreground">%</span>
+                    </div>
+                    <div className="space-y-1 pt-1">
+                      <span className="text-[11px] text-muted-foreground">
+                        Deposit trigger / release notes:
+                      </span>
+                      <Input
+                        placeholder="e.g. Due upon contract signing / material order confirmation"
+                        value={formTermsDepositNote}
+                        onChange={(e) => setFormTermsDepositNote(e.target.value)}
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Retainage / Holdback Policy */}
+                  <div className="space-y-2.5 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>2. Retainage / Holdback Policy</span>
+                      <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold">
+                        {formTermsRetainagePct}% Withheld
+                      </span>
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Standard construction holdback deducted from progress invoices until project milestones are completed.
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {[
+                        { label: "0% (None)", pct: 0 },
+                        { label: "5% Standard", pct: 5 },
+                        { label: "10% Industry", pct: 10 },
+                        { label: "15% Special", pct: 15 },
+                      ].map((p) => (
+                        <button
+                          key={p.pct}
+                          type="button"
+                          onClick={() => setFormTermsRetainagePct(p.pct)}
+                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
+                            formTermsRetainagePct === p.pct
+                              ? "bg-purple-600 text-white border-purple-600 shadow-sm"
+                              : "bg-card text-foreground border-border hover:bg-muted"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                          Custom holdback:
+                        </span>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={30}
+                          value={formTermsRetainagePct}
+                          onChange={(e) => setFormTermsRetainagePct(Math.min(30, Math.max(0, Number(e.target.value) || 0)))}
+                          className="h-8 w-20 text-xs text-right font-mono"
+                        />
+                        <span className="text-[11px] text-muted-foreground">%</span>
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[11px] text-muted-foreground block">
+                          Retainage Release Trigger:
+                        </span>
+                        <select
+                          value={formTermsRetainageTrigger}
+                          onChange={(e) => setFormTermsRetainageTrigger(e.target.value)}
+                          className="w-full h-8 text-xs bg-background border border-input rounded-md px-2"
+                        >
+                          <option value="final_inspection">Final Inspection Passed &amp; Punch List</option>
+                          <option value="certificate_occupancy">Certificate of Occupancy (CO) Issued</option>
+                          <option value="30_days_post">30 Days Post-Substantial Completion</option>
+                          <option value="lien_waiver_closeout">Lien Waivers &amp; Closeout Audit</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </TabsContent>
+
+                {/* TAB 3: CADENCE & GATES */}
+                <TabsContent value="cadence_gates" className="mt-0 space-y-4">
+                  {/* Billing Cadence */}
+                  <div className="space-y-2.5 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      1. Billing Cadence &amp; Draw Format
+                    </Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {[
+                        { id: "milestone", label: "Milestone-Based", desc: "Invoiced upon schedule milestone completion" },
+                        { id: "progress_draw", label: "Monthly Progress Draw", desc: "AIA % of work in place submittal" },
+                        { id: "lump_sum", label: "Lump Sum Closeout", desc: "100% upon final acceptance" },
+                        { id: "time_materials", label: "Time & Materials", desc: "Weekly/bi-weekly hourly + receipts" },
+                      ].map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setFormTermsBillingCadence(c.id)}
+                          className={`p-2.5 rounded-lg border text-left transition-all ${
+                            formTermsBillingCadence === c.id
+                              ? "bg-primary/10 border-primary text-foreground shadow-2xs"
+                              : "bg-card border-border hover:bg-muted text-foreground"
+                          }`}
+                        >
+                          <div className="font-semibold text-xs flex items-center justify-between">
+                            <span>{c.label}</span>
+                            {formTermsBillingCadence === c.id && <Check className="size-3.5 text-primary" />}
+                          </div>
+                          <p className="text-[10px] text-muted-foreground mt-0.5">{c.desc}</p>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        Monthly bill submission cutoff day:
+                      </span>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={31}
+                        placeholder="e.g. 25"
+                        value={formTermsInvoiceCutoffDay}
+                        onChange={(e) => setFormTermsInvoiceCutoffDay(e.target.value === "" ? "" : Number(e.target.value))}
+                        className="h-8 w-20 text-xs text-right font-mono"
+                      />
+                      <span className="text-[11px] text-muted-foreground">th of month</span>
+                    </div>
+                  </div>
+
+                  {/* Verification & Approval Gates */}
+                  <div className="space-y-2.5 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      2. Payment Approval Gates &amp; Lien Waivers
+                    </Label>
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-card border border-border">
+                        <div className="space-y-0.5 pr-2">
+                          <span className="font-semibold text-foreground text-xs block">
+                            Require Conditional Lien Waiver
+                          </span>
+                          <span className="text-[10px] text-muted-foreground block">
+                            Subcontractor must submit signed conditional lien waiver with each pay application.
+                          </span>
+                        </div>
+                        <Switch
+                          checked={formTermsLienWaiverRequired}
+                          onCheckedChange={setFormTermsLienWaiverRequired}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-card border border-border">
+                        <div className="space-y-0.5 pr-2">
+                          <span className="font-semibold text-foreground text-xs block">
+                            Require Prior Unconditional Lien Waiver
+                          </span>
+                          <span className="text-[10px] text-muted-foreground block">
+                            Prior check/wire must have signed unconditional release before next draw funds release.
+                          </span>
+                        </div>
+                        <Switch
+                          checked={formTermsPriorUnconditional}
+                          onCheckedChange={setFormTermsPriorUnconditional}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-card border border-border">
+                        <div className="space-y-0.5 pr-2">
+                          <span className="font-semibold text-foreground text-xs block">
+                            Superintendent Field Verification Gate
+                          </span>
+                          <span className="text-[10px] text-muted-foreground block">
+                            Site PM / Superintendent must physically verify work in place before bill approval.
+                          </span>
+                        </div>
+                        <Switch
+                          checked={formTermsSuperintendentSignoff}
+                          onCheckedChange={setFormTermsSuperintendentSignoff}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-card border border-border">
+                        <div className="space-y-0.5 pr-2">
+                          <span className="font-semibold text-foreground text-xs block">
+                            Require Progress Photos &amp; Delivery Receipts
+                          </span>
+                          <span className="text-[10px] text-muted-foreground block">
+                            Mandatory progress photos or signed delivery receipts attached to bill.
+                          </span>
+                        </div>
+                        <Switch
+                          checked={formTermsRequirePhotos}
+                          onCheckedChange={setFormTermsRequirePhotos}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </TabsContent>
+
+                {/* TAB 4: COMPLIANCE */}
+                <TabsContent value="compliance" className="mt-0 space-y-4">
+                  <div className="space-y-3 p-4 rounded-xl border border-border bg-muted/20">
+                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
+                      Compliance Expirations &amp; Licensure
+                    </Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-foreground">
+                            COI Expiration
+                          </span>
+                          {formTermsCoiExpiry &&
+                            (() => {
+                              const st = getExpiryStatus(formTermsCoiExpiry);
+                              return st.isExpired ? (
+                                <Badge className="bg-destructive text-white text-[9px] py-0 px-1">
+                                  Expired
+                                </Badge>
+                              ) : st.isExpiringSoon ? (
+                                <Badge className="bg-amber-500 text-white text-[9px] py-0 px-1 font-bold">
+                                  ⚠️ {st.daysRemaining}d left
+                                </Badge>
+                              ) : (
+                                <Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">
+                                  Valid
+                                </Badge>
+                              );
+                            })()}
+                        </div>
+                        <Input
+                          type="date"
+                          value={formTermsCoiExpiry}
+                          onChange={(e) => setFormTermsCoiExpiry(e.target.value)}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-foreground">
+                            Licence Expiration
+                          </span>
+                          {formTermsLicExpiry &&
+                            (() => {
+                              const st = getExpiryStatus(formTermsLicExpiry);
+                              return st.isExpired ? (
+                                <Badge className="bg-destructive text-white text-[9px] py-0 px-1">
+                                  Expired
+                                </Badge>
+                              ) : st.isExpiringSoon ? (
+                                <Badge className="bg-amber-500 text-white text-[9px] py-0 px-1 font-bold">
+                                  ⚠️ {st.daysRemaining}d left
+                                </Badge>
+                              ) : (
+                                <Badge className="bg-emerald-600 text-white text-[9px] py-0 px-1">
+                                  Valid
+                                </Badge>
+                              );
+                            })()}
+                        </div>
+                        <Input
+                          type="date"
+                          value={formTermsLicExpiry}
+                          onChange={(e) => setFormTermsLicExpiry(e.target.value)}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 pt-1">
+                      <span className="text-[11px] font-semibold text-foreground">
+                        Contractor Licence #
+                      </span>
+                      <Input
+                        placeholder="e.g. CGC1524332 or CBC1259871"
+                        value={formTermsLicNumber}
+                        onChange={(e) => setFormTermsLicNumber(e.target.value)}
+                        className="h-9 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </TabsContent>
               </div>
-            </div>
+            </Tabs>
 
             <DialogFooter className="p-3.5 sm:p-4 px-5 border-t border-border bg-muted/20 shrink-0 flex items-center justify-end gap-2">
               <Button
@@ -2201,7 +2525,7 @@ function VendorsPanel() {
                 ) : (
                   <Check className="size-3.5" />
                 )}
-                <span>Save Terms &amp; Compliance</span>
+                <span>Save Payment Rules</span>
               </Button>
             </DialogFooter>
           </DialogContent>

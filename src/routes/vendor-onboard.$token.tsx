@@ -2597,12 +2597,10 @@ function VendorOnboardingPage() {
                 <DollarSign className="size-4 text-primary" />
                 <span>Payment Terms &amp; Draws (S8)</span>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-xl border border-border bg-muted/20">
-                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">
-                    Invoicing Terms
-                  </span>
-                  <p className="font-bold text-foreground text-sm mt-0.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="p-2.5 rounded-xl border border-border bg-muted/20">
+                  <span className="text-[9px] font-mono uppercase text-muted-foreground block">Invoicing Terms</span>
+                  <p className="font-bold text-foreground text-xs mt-0.5">
                     {recordData?.net_days != null
                       ? recordData.net_days === 0
                         ? "Due on Receipt"
@@ -2610,20 +2608,24 @@ function VendorOnboardingPage() {
                       : recordData?.payment_terms || "Net 14 Days"}
                   </p>
                 </div>
-                <div className="p-3 rounded-xl border border-border bg-muted/20">
-                  <span className="text-[10px] font-mono uppercase text-muted-foreground block">
-                    Deposit Policy
-                  </span>
-                  <p className="font-bold text-foreground text-sm mt-0.5">
-                    {recordData?.deposit_pct != null
-                      ? `${recordData.deposit_pct}% Deposit`
-                      : "0% (Draw Schedule)"}
+                <div className="p-2.5 rounded-xl border border-border bg-muted/20">
+                  <span className="text-[9px] font-mono uppercase text-muted-foreground block">Deposit Upfront</span>
+                  <p className="font-bold text-foreground text-xs mt-0.5">
+                    {recordData?.deposit_pct != null ? `${recordData.deposit_pct}% Deposit` : "0% (Draws)"}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl border border-border bg-muted/20">
+                  <span className="text-[9px] font-mono uppercase text-muted-foreground block">Retainage</span>
+                  <p className="font-bold text-foreground text-xs mt-0.5">
+                    {(recordData as any)?.retainage_pct != null && (recordData as any).retainage_pct > 0
+                      ? `${(recordData as any).retainage_pct}% Withheld`
+                      : "0% Retainage"}
                   </p>
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground leading-relaxed pt-1">
+              <p className="text-[11px] text-muted-foreground leading-relaxed pt-0.5">
                 {recordData?.deposit_policy_note ||
-                  "Agreed terms automatically govern estimate payments and project draw disbursement cycles."}
+                  "Agreed payment rules govern estimate payments, retainage holdbacks, and project draw cycles."}
               </p>
               <Button
                 type="button"

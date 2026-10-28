@@ -35,6 +35,18 @@ export type CompanyVendor = {
   coi_expiration_date?: string | null;
   license_expiration_date?: string | null;
   deposit_policy_note?: string | null;
+  // 5.59 Comprehensive Payment Rules
+  retainage_pct?: number | null;
+  retainage_release_trigger?: string | null;
+  billing_cadence?: "milestone" | "progress_draw" | "lump_sum" | "time_materials" | string | null;
+  invoice_cutoff_day?: number | null;
+  lien_waiver_required?: boolean | null;
+  prior_unconditional_required?: boolean | null;
+  require_superintendent_signoff?: boolean | null;
+  require_photos?: boolean | null;
+  preferred_payment_method?: "ach" | "wire" | "check" | "credit_card" | string | null;
+  early_pay_discount_pct?: number | null;
+  early_pay_discount_days?: number | null;
   w9_url?: string | null;
   coi_url?: string | null;
   license_url?: string | null;
@@ -166,6 +178,17 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
                 payment_terms: comp.payment_terms !== undefined ? comp.payment_terms : v.payment_terms,
                 deposit_pct: comp.deposit_pct !== undefined ? comp.deposit_pct : v.deposit_pct,
                 net_days: comp.net_days !== undefined ? comp.net_days : v.net_days,
+                retainage_pct: comp.retainage_pct !== undefined && comp.retainage_pct !== null ? Number(comp.retainage_pct) : (v as any).retainage_pct ?? null,
+                retainage_release_trigger: comp.retainage_release_trigger || (v as any).retainage_release_trigger || null,
+                billing_cadence: comp.billing_cadence || (v as any).billing_cadence || null,
+                invoice_cutoff_day: comp.invoice_cutoff_day !== undefined && comp.invoice_cutoff_day !== null ? Number(comp.invoice_cutoff_day) : (v as any).invoice_cutoff_day ?? null,
+                lien_waiver_required: comp.lien_waiver_required !== undefined ? Boolean(comp.lien_waiver_required) : (v as any).lien_waiver_required ?? null,
+                prior_unconditional_required: comp.prior_unconditional_required !== undefined ? Boolean(comp.prior_unconditional_required) : (v as any).prior_unconditional_required ?? null,
+                require_superintendent_signoff: comp.require_superintendent_signoff !== undefined ? Boolean(comp.require_superintendent_signoff) : (v as any).require_superintendent_signoff ?? null,
+                require_photos: comp.require_photos !== undefined ? Boolean(comp.require_photos) : (v as any).require_photos ?? null,
+                preferred_payment_method: comp.preferred_payment_method || (v as any).preferred_payment_method || null,
+                early_pay_discount_pct: comp.early_pay_discount_pct !== undefined && comp.early_pay_discount_pct !== null ? Number(comp.early_pay_discount_pct) : (v as any).early_pay_discount_pct ?? null,
+                early_pay_discount_days: comp.early_pay_discount_days !== undefined && comp.early_pay_discount_days !== null ? Number(comp.early_pay_discount_days) : (v as any).early_pay_discount_days ?? null,
                 w9_url: comp.w9_url || v.w9_url || null,
                 coi_url: comp.coi_url || v.coi_url || null,
                 license_url: comp.license_url || v.license_url || null,
