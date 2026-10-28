@@ -592,7 +592,9 @@ function EstimateDetail() {
     (it: any) => {
       if (!normalizedQuery) return true;
       const vendorId = (it as any).vendor_id;
-      const vendorName = (vendorId && vendorNameMap[vendorId]) || (it as any).vendor_name || "";
+      const itemBills = billsByItem?.[it.id] || [];
+      const billVendorName = itemBills.map((b) => b.vendor_name || (b.vendor_id ? vendorNameMap[b.vendor_id] : null)).find(Boolean) || "";
+      const vendorName = (vendorId && vendorNameMap[vendorId]) || (it as any).vendor_name || billVendorName || "";
       const description = it.description || "";
       const categoryName = it.category_name || "";
       const lineType = it.line_type || "";
@@ -603,7 +605,6 @@ function EstimateDetail() {
       const costCode = subcatDef?.defaultCostCode || "";
 
       // Also search bills associated with item
-      const itemBills = billsByItem?.[it.id] || [];
       const billsText = itemBills
         .map((b) => `${b.document_name || ""} ${b.reference || ""} ${b.vendor_name || ""}`)
         .join(" ");
@@ -1916,6 +1917,29 @@ function EstimateDetail() {
                       <DroppableTbody groupName={grp.code}>
                         {grp.items.map((it) => {
                           const itemBills = billsByItem[it.id] ?? [];
+
+                          // Resolve effective vendor ID & name from line item, attached bills, or directory match
+                          const directVendorId = (it as any).vendor_id || null;
+                          const billVendorId = itemBills.find((b) => b.vendor_id)?.vendor_id || null;
+                          const billVendorName = itemBills.map((b) => b.vendor_name).find(Boolean) || null;
+
+                          const matchedDirVendorId = !directVendorId && billVendorName
+                            ? companyVendors.find((v) => v.name.toLowerCase().trim() === billVendorName.toLowerCase().trim())?.id || null
+                            : null;
+
+                          const effectiveVendorId = directVendorId || billVendorId || matchedDirVendorId || null;
+
+                          const directVendorName = (directVendorId && vendorNameMap[directVendorId]) || (it as any).vendor_name || null;
+                          const billResolvedName = itemBills
+                            .map((b) => b.vendor_name || (b.vendor_id ? vendorNameMap[b.vendor_id] : null))
+                            .find(Boolean) || null;
+
+                          const effectiveVendorName =
+                            directVendorName ||
+                            (effectiveVendorId ? vendorNameMap[effectiveVendorId] : null) ||
+                            billResolvedName ||
+                            null;
+
                           return (
                           <SortableRow key={it.id} id={it.id}>
                             {(handle) => (
@@ -2039,7 +2063,10 @@ function EstimateDetail() {
                                 {isVisible("vendor") && (
                                   <td className="px-1.5 py-1.5 align-middle">
                                     {isBudgetOrLocked ? (
-                                      <span className="text-xs font-mono text-muted-foreground truncate block px-1">
+<span
+                                        className="text-xs font-mono text-muted-foreground truncate block px-1"
+                                        title={getItemVendorName(it)}
+                                      >
                                         {getItemVendorName(it)}
                                       </span>
                                     ) : (

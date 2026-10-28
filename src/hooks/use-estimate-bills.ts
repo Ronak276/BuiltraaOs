@@ -670,6 +670,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: billsKey(estimateId, dealId) });
     qc.invalidateQueries({ queryKey: ["estimate-bills", estimateId] });
+    qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
   };
 
   return {
@@ -759,6 +760,23 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
           });
         } catch {
           // Table may not be active in Supabase yet; database app_settings ensures it persists
+        }
+
+        // Auto-assign vendor to parent estimate item if not already set
+        if (input.vendorId) {
+          try {
+            const { data: curItem } = await supabase
+              .from("estimate_items")
+              .select("vendor_id")
+              .eq("id", input.itemId)
+              .maybeSingle();
+            if (curItem && !curItem.vendor_id) {
+              await supabase
+                .from("estimate_items")
+                .update({ vendor_id: input.vendorId })
+                .eq("id", input.itemId);
+            }
+          } catch {}
         }
       }
 
