@@ -186,7 +186,12 @@ export function useDealUnderwriting({
 
       if (!est) return null;
 
-      const [{ data: items, error: itemsErr }, { data: rawBills }] = await Promise.all([
+      const [
+        { data: items, error: itemsErr },
+        { data: rawBills },
+        { data: localBillsSetting },
+        { data: dismissedBillsSetting },
+      ] = await Promise.all([
         supabase
           .from("estimate_items")
           .select(
@@ -197,19 +202,69 @@ export function useDealUnderwriting({
           .from("estimate_item_bills")
           .select("id, item_id, amount, status")
           .eq("estimate_id", est.id),
+        (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills:${est.id}`)
+          .maybeSingle(),
+        (supabase as any)
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_bills_dismissed:${est.id}`)
+          .maybeSingle(),
       ]);
       if (itemsErr) {
         console.warn("[useDealUnderwriting] estimate_items query warning:", itemsErr);
         return null;
       }
 
-      const billsIndex: Record<string, { total: number; count: number }> = {};
+      const dismissedBillIds = new Set<string>();
+      if (dismissedBillsSetting?.value) {
+        try {
+          const parsed =
+            typeof dismissedBillsSetting.value === "string"
+              ? JSON.parse(dismissedBillsSetting.value)
+              : dismissedBillsSetting.value;
+          if (Array.isArray(parsed)) {
+            for (const did of parsed) dismissedBillIds.add(String(did));
+          }
+        } catch {}
+      }
+
+      let localBills: any[] = [];
+      if (localBillsSetting?.value) {
+        try {
+          localBills =
+            typeof localBillsSetting.value === "string"
+              ? JSON.parse(localBillsSetting.value)
+              : localBillsSetting.value;
+          if (!Array.isArray(localBills)) localBills = [];
+        } catch {}
+      }
+
+      const allBillsMap = new Map<string, any>();
+      for (const b of localBills) {
+        if (b && b.id && !dismissedBillIds.has(String(b.id))) {
+          allBillsMap.set(String(b.id), b);
+        }
+      }
       for (const b of rawBills ?? []) {
-        if (!b.item_id) continue;
+        if (b && b.id && !dismissedBillIds.has(String(b.id))) {
+          allBillsMap.set(String(b.id), { ...allBillsMap.get(String(b.id)), ...b });
+        }
+      }
+
+      const billsIndex: Record<string, { total: number; count: number }> = {};
+      let totalAllBills = 0;
+      for (const b of allBillsMap.values()) {
         const st = String(b.status || "").toLowerCase();
         if (st === "void") continue;
-        const cur = billsIndex[b.item_id] ?? { total: 0, count: 0 };
-        billsIndex[b.item_id] = { total: cur.total + (Number(b.amount) || 0), count: cur.count + 1 };
+        const amt = Number(b.amount) || 0;
+        totalAllBills += amt;
+        if (b.item_id) {
+          const cur = billsIndex[b.item_id] ?? { total: 0, count: 0 };
+          billsIndex[b.item_id] = { total: cur.total + amt, count: cur.count + 1 };
+        }
       }
 
       let hard = 0;
@@ -246,6 +301,12 @@ export function useDealUnderwriting({
       }
 
       const roll = rollupCosting((items ?? []) as CostingItem[], billsIndex);
+      if (totalAllBills > roll.actual) {
+        roll.actual = totalAllBills;
+        roll.actualRemaining = Math.max(0, roll.estimated - roll.actual);
+        roll.projectedCost = roll.actual + roll.costToComplete;
+        if (roll.actual > 0) roll.hasActivity = true;
+      }
 
       return {
         estimateId: est.id as string,

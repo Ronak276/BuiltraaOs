@@ -39,6 +39,7 @@ import {
 import { ProjectDrawsCard } from "@/components/projects/ProjectDrawsCard";
 import { ProjectBillsLedger, ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
 import { useEstimateBills } from "@/hooks/use-estimate-bills";
+import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
 import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
@@ -474,6 +475,16 @@ function ProjectDetail() {
       .reduce((acc: number, it: any) => acc + (Number(it.amount) || 0), 0);
   }, [ledgerIncurredCost, costItems]);
 
+  // Single source of truth underwriting for Deal <-> Project financial parity
+  const { uw: dealUw } = useDealUnderwriting({
+    dealId: dealId || linkedDeal?.id || "",
+    feasibilityData: (linkedDeal as any)?.feasibility_data ?? {},
+    maxBuildableSf: (linkedDeal as any)?.max_buildable_sf ?? null,
+    arvEstimate: (linkedDeal as any)?.arv_estimate ?? null,
+    strategyKey: (linkedDeal as any)?.strategy ?? "build_sell",
+    dealPurchasePrice: (linkedDeal as any)?.purchase_price ?? null,
+  });
+
   // Documents (unified files from projects/<projectId>/ AND deal_documents / deal vault)
   const { data: docs = [], refetch: refetchDocs } = useQuery({
     queryKey: ["project", projectId, "docs", dealId],
@@ -761,6 +772,7 @@ function ProjectDetail() {
           estimateItems={estimateItems}
           dealId={dealId}
           deal={linkedDeal}
+          underwriting={dealUw}
         />
         <ProjectDrawsCard
           projectId={projectId}
@@ -1441,6 +1453,7 @@ function SectionC({
   estimateItems = [],
   dealId,
   deal,
+  underwriting,
 }: {
   project: ProjectRow;
   estimate: unknown;
@@ -1451,6 +1464,7 @@ function SectionC({
   estimateItems?: any[];
   dealId?: string | null;
   deal?: any;
+  underwriting?: any;
 }) {
   const [billsLedgerOpen, setBillsLedgerOpen] = useState(false);
   const params = (estimate as { params?: Record<string, unknown> } | null | undefined)?.params ?? {};
@@ -1464,18 +1478,23 @@ function SectionC({
   const estimateMargin = asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
 
   // Multi-tier smart margin derivation:
-  // 1. Explicit positive estimate.margin_pct
-  // 2. Contract Value / ARV vs Build Cost
-  // 3. Average markup on estimate line items
-  // 4. Feasibility / Underwriting target margin
+  // 1. Explicit positive estimate.margin_pct (builder contractor markup)
+  // 2. Deal Underwriting Net Margin (100% mathematical parity with Deal Detail Finance Module)
+  // 3. Fallback to deal underwriting target margin if available in feasibility_data
+  // 4. Standalone Contract Value / ARV vs Build Cost
   const marginPct = useMemo(() => {
     if (estimateMargin != null && estimateMargin > 0) {
       return estimateMargin;
     }
-    if (contractVal && effectiveBuildCost && contractVal > effectiveBuildCost) {
-      const derived = Math.round(((contractVal - effectiveBuildCost) / contractVal) * 100);
-      if (derived > 0) return derived;
+    // Deal Underwriting Net Margin (single source of truth with Deal Detail)
+    if (underwriting?.arv > 0 && typeof underwriting?.margin === "number" && Number.isFinite(underwriting.margin)) {
+      return Number(underwriting.margin.toFixed(1));
     }
+    // Fallback to deal underwriting target margin if available
+    const fd = deal?.feasibility_data as any;
+    if (fd?.target_margin_pct) return Number(fd.target_margin_pct);
+    if (fd?.underwriting?.margin_pct) return Number(fd.underwriting.margin_pct);
+
     // Calculate from estimateItems markup
     if (estimateItems && estimateItems.length > 0) {
       const itemsWithCost = estimateItems.filter((i) => Number(i.unit_cost) > 0);
@@ -1491,14 +1510,15 @@ function SectionC({
         }
       }
     }
-    // Fallback to deal underwriting target margin if available
-    const fd = deal?.feasibility_data as any;
-    if (fd?.target_margin_pct) return Number(fd.target_margin_pct);
-    if (fd?.underwriting?.margin_pct) return Number(fd.underwriting.margin_pct);
+
+    if (contractVal && effectiveBuildCost && contractVal > effectiveBuildCost) {
+      const derived = Math.round(((contractVal - effectiveBuildCost) / contractVal) * 100);
+      if (derived > 0) return derived;
+    }
 
     // If explicit margin was 0 or unassigned, default to typical builder target margin of 18%
     return estimateMargin != null && estimateMargin > 0 ? estimateMargin : 18;
-  }, [estimateMargin, contractVal, effectiveBuildCost, estimateItems, deal]);
+  }, [estimateMargin, underwriting, deal, contractVal, effectiveBuildCost, estimateItems]);
 
   const variance = effectiveBuildCost != null ? effectiveBuildCost - actuals : null;
   const estDraws = Array.isArray((estimate as any)?.draw_schedule?.draws)
@@ -1569,7 +1589,7 @@ function SectionC({
             ) : marginPct == null ? (
               "—"
             ) : (
-              <span className={`font-mono font-bold ${marginPct >= 15 ? "text-emerald-400" : "text-amber-400"}`}>
+              <span className={`font-mono font-bold ${marginPct >= 15 ? "text-emerald-400" : marginPct >= 0 ? "text-amber-400" : "text-rose-400"}`}>
                 {marginPct}%
               </span>
             )
