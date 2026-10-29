@@ -18,6 +18,7 @@ export type DetectedDocType =
   | "PROPERTY_TAX_BILL"
   | "INSURANCE_BINDER"
   | "CONTRACT"
+  | "W9"
   | "OTHER";
 
 export interface LineClassificationResult {
@@ -206,6 +207,15 @@ export function detectDocumentType(docName: string, textSample?: string): Detect
     s.includes("scope of work")
   ) {
     return "CONTRACT";
+  }
+
+  if (
+    s.includes("w 9") ||
+    s.includes("w9") ||
+    s.includes("irs form w") ||
+    s.includes("taxpayer identification")
+  ) {
+    return "W9";
   }
 
   return "OTHER";

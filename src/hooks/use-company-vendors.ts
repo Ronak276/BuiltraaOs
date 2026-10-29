@@ -215,7 +215,7 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
                 compliance_enforcement_mode: comp.compliance_enforcement_mode || (v as any).compliance_enforcement_mode || "hard_stop",
                 grace_period_days: comp.grace_period_days !== undefined && comp.grace_period_days !== null ? Number(comp.grace_period_days) : (v as any).grace_period_days ?? 0,
                 non_compliance_override_reason: comp.non_compliance_override_reason || (v as any).non_compliance_override_reason || null,
-                w9_url: comp.w9_url || v.w9_url || null,
+                w9_url: comp.w9_url || v.w9_url || (comp.documents || v.documents || []).find((d: any) => (d.doc_type === "w9" || /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || "")) && !d.is_archived)?.file_url || null,
                 coi_url: comp.coi_url || v.coi_url || null,
                 license_url: comp.license_url || v.license_url || null,
                 invited_at: comp.invited_at || v.invited_at || null,

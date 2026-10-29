@@ -21,7 +21,7 @@ function ContactsPage() {
   return (
     <div className="min-h-full">
       <TopBar title="Contacts & Clients" />
-      <div className="p-4 sm:p-6 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-6 w-full">
         <ContactsTab />
       </div>
     </div>

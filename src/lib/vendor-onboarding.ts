@@ -180,7 +180,8 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   const activeDocs = docs.filter((doc) => !doc.is_archived);
 
   // 1. W-9
-  const hasW9 = !!(rec.w9_url || activeDocs.some((d: VendorDocumentItem) => d.doc_type === "w9" && d.file_url));
+  const isW9Doc = (d: VendorDocumentItem) => (d.doc_type === "w9" && Boolean(d.file_url)) || (Boolean(d.file_url) && /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || ""));
+  const hasW9 = !!(rec.w9_url || activeDocs.some(isW9Doc));
   if (!hasW9) {
     missing.push("W-9 Form");
   }
@@ -479,8 +480,8 @@ export function evaluateVendorEnforcement(vendor: {
   const badgeLabel = isPaymentBlocked
     ? `🛑 Payment Hold (${primaryType})`
     : isTaskBlocked
-    ? `🚫 Schedule Lock (${primaryType})`
-    : `Expired ${daysExpired}d ago`;
+      ? `🚫 Schedule Lock (${primaryType})`
+      : `Expired ${daysExpired}d ago`;
 
   return {
     isPaymentBlocked,

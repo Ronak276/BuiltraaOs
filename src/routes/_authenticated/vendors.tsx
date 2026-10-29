@@ -179,7 +179,7 @@ export function TradeSelector({
             "bg-background/80 hover:bg-background focus:bg-background",
             "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
             !value &&
-              "border-dashed border-muted-foreground/40 hover:border-muted-foreground/70 bg-muted/15 text-muted-foreground/60",
+            "border-dashed border-muted-foreground/40 hover:border-muted-foreground/70 bg-muted/15 text-muted-foreground/60",
             className,
           )}
         >
@@ -255,24 +255,24 @@ const FIELDS: {
   width?: string;
   numeric?: boolean;
 }[] = [
-  { key: "name", label: "Vendor Name", placeholder: "Vendor name *", width: "w-72 min-w-[280px]" },
-  {
-    key: "category",
-    label: "Trade / Category",
-    placeholder: "Trade / Category",
-    width: "w-44 min-w-[170px]",
-  },
-  {
-    key: "contact_name",
-    label: "Primary contact",
-    placeholder: "Contact person",
-    width: "w-40 min-w-[150px]",
-  },
-  { key: "phone", label: "Phone", placeholder: "(555) 000-0000", width: "w-36 min-w-[135px]" },
-  { key: "email", label: "Email", placeholder: "name@company.com", width: "w-48 min-w-[190px]" },
-  { key: "city", label: "City", placeholder: "City", width: "w-36 min-w-[135px]" },
-  { key: "state", label: "State", placeholder: "State", width: "w-28 min-w-[110px]" },
-];
+    { key: "name", label: "Vendor Name", placeholder: "Vendor name *", width: "w-72 min-w-[280px]" },
+    {
+      key: "category",
+      label: "Trade / Category",
+      placeholder: "Trade / Category",
+      width: "w-44 min-w-[170px]",
+    },
+    {
+      key: "contact_name",
+      label: "Primary contact",
+      placeholder: "Contact person",
+      width: "w-40 min-w-[150px]",
+    },
+    { key: "phone", label: "Phone", placeholder: "(555) 000-0000", width: "w-36 min-w-[135px]" },
+    { key: "email", label: "Email", placeholder: "name@company.com", width: "w-48 min-w-[190px]" },
+    { key: "city", label: "City", placeholder: "City", width: "w-36 min-w-[135px]" },
+    { key: "state", label: "State", placeholder: "State", width: "w-28 min-w-[110px]" },
+  ];
 
 function DirectoryPage() {
   return (
@@ -496,7 +496,7 @@ function VendorsPanel() {
         : vendor.payment_terms?.includes("21")
           ? 21
           : vendor.payment_terms?.includes("0") ||
-              vendor.payment_terms?.toLowerCase().includes("receipt")
+            vendor.payment_terms?.toLowerCase().includes("receipt")
             ? 0
             : 14);
     setFormTermsNetDays(existingDays);
@@ -944,11 +944,10 @@ function VendorsPanel() {
       <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
         <button
           onClick={() => setActiveTabFilter("all")}
-          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
-            activeTabFilter === "all"
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "all"
               ? "bg-primary text-primary-foreground shadow-sm"
               : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-          }`}
+            }`}
         >
           <span>All Vendors</span>
           <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">
@@ -958,11 +957,10 @@ function VendorsPanel() {
 
         <button
           onClick={() => setActiveTabFilter("active")}
-          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
-            activeTabFilter === "active"
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "active"
               ? "bg-primary text-primary-foreground shadow-sm"
               : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-          }`}
+            }`}
         >
           <span>Active</span>
           <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">
@@ -973,11 +971,10 @@ function VendorsPanel() {
         {/* 🚩 Dedicated Red Flag (Expired) Filter Tab */}
         <button
           onClick={() => setActiveTabFilter("expired")}
-          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
-            activeTabFilter === "expired"
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "expired"
               ? "bg-rose-600 text-white shadow-sm"
               : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-          }`}
+            }`}
         >
           <Flag className={`size-3.5 ${expiredCount > 0 ? "text-rose-500 fill-rose-500/30" : ""}`} />
           <span>Expired (Red Flag)</span>
@@ -990,11 +987,10 @@ function VendorsPanel() {
 
         <button
           onClick={() => setActiveTabFilter("expiring")}
-          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
-            activeTabFilter === "expiring"
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "expiring"
               ? "bg-amber-600 text-white shadow-sm"
               : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-          }`}
+            }`}
         >
           <AlertTriangle className={`size-3.5 ${expiringSoonCount > 0 ? "text-amber-500" : ""}`} />
           <span>Expiring Soon</span>
@@ -1007,11 +1003,10 @@ function VendorsPanel() {
 
         <button
           onClick={() => setActiveTabFilter("missing_terms")}
-          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
-            activeTabFilter === "missing_terms"
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "missing_terms"
               ? "bg-primary text-primary-foreground shadow-sm"
               : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-          }`}
+            }`}
         >
           <DollarSign className="size-3.5" />
           <span>Missing Terms</span>
@@ -1026,11 +1021,10 @@ function VendorsPanel() {
         {duplicateVendorIdSet.size > 0 && (
           <button
             onClick={() => setActiveTabFilter("duplicates")}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${
-              activeTabFilter === "duplicates"
+            className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "duplicates"
                 ? "bg-amber-600 text-white shadow-sm"
                 : "bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
-            }`}
+              }`}
           >
             <AlertTriangle className="size-3.5 text-amber-600 dark:text-amber-400" />
             <span>Duplicates</span>
@@ -1118,7 +1112,7 @@ function VendorsPanel() {
                         "text-left px-2 py-3 font-semibold whitespace-nowrap",
                         f.width ?? "",
                         isFirstCol &&
-                          "sticky left-0 z-20 bg-muted/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
+                        "sticky left-0 z-20 bg-muted/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
                       )}
                     >
                       {isFirstCol ? (
@@ -1262,7 +1256,7 @@ function VendorsPanel() {
                             "px-2 py-1.5 align-middle",
                             f.width ?? "",
                             isNameCol &&
-                              "sticky left-0 z-10 bg-card/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
+                            "sticky left-0 z-10 bg-card/95 backdrop-blur-xs shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)] border-r border-border/40",
                           )}
                         >
                           <div className="flex items-center gap-1.5">
@@ -1289,65 +1283,65 @@ function VendorsPanel() {
                               </div>
                             )}
                             <div className="relative flex items-center flex-1 min-w-0">
-                            <Input
-                              type={f.numeric ? "number" : "text"}
-                              value={val}
-                              placeholder={f.numeric ? "—" : f.placeholder}
-                              onChange={(e) =>
-                                setDraft(v.id, {
-                                  [f.key]: f.numeric
-                                    ? e.target.value === ""
-                                      ? null
-                                      : Number(e.target.value)
-                                    : e.target.value,
-                                } as Partial<CompanyVendor>)
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  void save(v.id);
+                              <Input
+                                type={f.numeric ? "number" : "text"}
+                                value={val}
+                                placeholder={f.numeric ? "—" : f.placeholder}
+                                onChange={(e) =>
+                                  setDraft(v.id, {
+                                    [f.key]: f.numeric
+                                      ? e.target.value === ""
+                                        ? null
+                                        : Number(e.target.value)
+                                      : e.target.value,
+                                  } as Partial<CompanyVendor>)
                                 }
-                              }}
-                              className={cn(
-                                "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal",
-                                isNameCol && (hasExpiredDoc || hasExpiringSoonDoc || duplicateVendorIdSet.has(v.id)) && "pr-8 font-medium",
-                                (f.key === "phone" || f.key === "email") && duplicateVendorIdSet.has(v.id) && "border-amber-500/50 bg-amber-500/5",
-                                "bg-background/80 hover:bg-background focus:bg-background",
-                                "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
-                                "placeholder:text-muted-foreground/60 placeholder:font-normal",
-                                isEmpty &&
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void save(v.id);
+                                  }
+                                }}
+                                className={cn(
+                                  "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal",
+                                  isNameCol && (hasExpiredDoc || hasExpiringSoonDoc || duplicateVendorIdSet.has(v.id)) && "pr-8 font-medium",
+                                  (f.key === "phone" || f.key === "email") && duplicateVendorIdSet.has(v.id) && "border-amber-500/50 bg-amber-500/5",
+                                  "bg-background/80 hover:bg-background focus:bg-background",
+                                  "border border-input hover:border-ring focus:border-primary focus-visible:ring-1 focus-visible:ring-primary/30",
+                                  "placeholder:text-muted-foreground/60 placeholder:font-normal",
+                                  isEmpty &&
                                   "border-dashed border-muted-foreground/40 hover:border-muted-foreground/70 bg-muted/15",
+                                )}
+                              />
+                              {/* 🚩 Visual Red Flag / Warning Indicator in Name field */}
+                              {isNameCol && hasExpiredDoc && (
+                                <button
+                                  type="button"
+                                  onClick={() => openVendorDetail(v.id)}
+                                  title={`CRITICAL: Document Expired! Click to review (${flagInfo.items.map((i) => i.label).join(", ")})`}
+                                  className="absolute right-2.5 z-10 flex items-center justify-center text-rose-600 hover:text-rose-700 dark:text-rose-400 p-0.5 rounded cursor-pointer animate-pulse"
+                                >
+                                  <Flag className="size-4 fill-rose-500 text-rose-600 drop-shadow-xs" />
+                                </button>
                               )}
-                            />
-                            {/* 🚩 Visual Red Flag / Warning Indicator in Name field */}
-                            {isNameCol && hasExpiredDoc && (
-                              <button
-                                type="button"
-                                onClick={() => openVendorDetail(v.id)}
-                                title={`CRITICAL: Document Expired! Click to review (${flagInfo.items.map((i) => i.label).join(", ")})`}
-                                className="absolute right-2.5 z-10 flex items-center justify-center text-rose-600 hover:text-rose-700 dark:text-rose-400 p-0.5 rounded cursor-pointer animate-pulse"
-                              >
-                                <Flag className="size-4 fill-rose-500 text-rose-600 drop-shadow-xs" />
-                              </button>
-                            )}
-                            {isNameCol && !hasExpiredDoc && hasExpiringSoonDoc && (
-                              <button
-                                type="button"
-                                onClick={() => openVendorDetail(v.id)}
-                                title={`Warning: Document expiring soon! (${flagInfo.items.map((i) => i.label).join(", ")})`}
-                                className="absolute right-2.5 z-10 flex items-center justify-center text-amber-600 hover:text-amber-700 dark:text-amber-400 p-0.5 rounded cursor-pointer"
-                              >
-                                <AlertTriangle className="size-4 text-amber-500 fill-amber-500/20 drop-shadow-xs" />
-                              </button>
-                            )}
-                            {isNameCol && !hasExpiredDoc && !hasExpiringSoonDoc && duplicateVendorIdSet.has(v.id) && (
-                              <div
-                                title="Duplicate contact: shares phone number or email with another vendor"
-                                className="absolute right-2.5 z-10 flex items-center justify-center text-amber-600 dark:text-amber-400 pointer-events-none"
-                              >
-                                <AlertTriangle className="size-3.5 text-amber-500" />
-                              </div>
-                            )}
+                              {isNameCol && !hasExpiredDoc && hasExpiringSoonDoc && (
+                                <button
+                                  type="button"
+                                  onClick={() => openVendorDetail(v.id)}
+                                  title={`Warning: Document expiring soon! (${flagInfo.items.map((i) => i.label).join(", ")})`}
+                                  className="absolute right-2.5 z-10 flex items-center justify-center text-amber-600 hover:text-amber-700 dark:text-amber-400 p-0.5 rounded cursor-pointer"
+                                >
+                                  <AlertTriangle className="size-4 text-amber-500 fill-amber-500/20 drop-shadow-xs" />
+                                </button>
+                              )}
+                              {isNameCol && !hasExpiredDoc && !hasExpiringSoonDoc && duplicateVendorIdSet.has(v.id) && (
+                                <div
+                                  title="Duplicate contact: shares phone number or email with another vendor"
+                                  className="absolute right-2.5 z-10 flex items-center justify-center text-amber-600 dark:text-amber-400 pointer-events-none"
+                                >
+                                  <AlertTriangle className="size-3.5 text-amber-500" />
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -1694,7 +1688,7 @@ function VendorsPanel() {
                 <div className="flex items-center gap-2">
                   {(() => {
                     const modalCompEval = evaluateVendorCompliance({
-                      w9_url: selectedVendorDocs.w9_url,
+                      w9_url: selectedVendorDocs.w9_url || (selectedVendorDocs.documents || []).find((d) => (d.doc_type === "w9" || /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || "")) && !d.is_archived)?.file_url,
                       coi_url: selectedVendorDocs.coi_url,
                       coi_expiration_date: selectedVendorDocs.coi_expiration_date,
                       license_url: selectedVendorDocs.license_url,
@@ -1775,65 +1769,69 @@ function VendorsPanel() {
 
                 <div className="space-y-2.5">
                   {/* Item 1: W-9 Form */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-card">
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`size-8 rounded-lg flex items-center justify-center ${
-                          selectedVendorDocs.w9_url
-                            ? "bg-emerald-500/10 text-emerald-500"
-                            : "bg-muted text-muted-foreground"
-                        }`}
-                      >
-                        <FileText className="size-4" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm">1. W-9 Tax Form</span>
-                          {selectedVendorDocs.w9_url && (
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-bold border border-purple-500/20">
-                              vendor-supplied
-                            </span>
+                  {(() => {
+                    const effectiveW9Url = selectedVendorDocs.w9_url || (selectedVendorDocs.documents || []).find((d) => (d.doc_type === "w9" || /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || "")) && !d.is_archived)?.file_url;
+                    return (
+                      <div className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-card">
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`size-8 rounded-lg flex items-center justify-center ${effectiveW9Url
+                                ? "bg-emerald-500/10 text-emerald-500"
+                                : "bg-muted text-muted-foreground"
+                              }`}
+                          >
+                            <FileText className="size-4" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-sm">1. W-9 Tax Form</span>
+                              {effectiveW9Url && (
+                                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-bold border border-purple-500/20">
+                                  vendor-supplied
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              {effectiveW9Url
+                                ? "Current signed IRS Form W-9"
+                                : "Not yet uploaded by vendor"}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div>
+                          {effectiveW9Url ? (
+                            <Button size="sm" variant="outline" asChild className="h-7 text-xs gap-1">
+                              <a
+                                href={effectiveW9Url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <Eye className="size-3" /> View W-9
+                              </a>
+                            </Button>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="text-destructive border-destructive/30 text-[10px]"
+                            >
+                              Missing
+                            </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">
-                          {selectedVendorDocs.w9_url
-                            ? "Current signed IRS Form W-9"
-                            : "Not yet uploaded by vendor"}
-                        </p>
                       </div>
-                    </div>
 
-                    <div>
-                      {selectedVendorDocs.w9_url ? (
-                        <Button size="sm" variant="outline" asChild className="h-7 text-xs gap-1">
-                          <a
-                            href={selectedVendorDocs.w9_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <Eye className="size-3" /> View W-9
-                          </a>
-                        </Button>
-                      ) : (
-                        <Badge
-                          variant="outline"
-                          className="text-destructive border-destructive/30 text-[10px]"
-                        >
-                          Missing
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
+                    );
+                  })()}
 
                   {/* Item 2: Certificate of Insurance (COI) */}
                   <div className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-card">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`size-8 rounded-lg flex items-center justify-center ${
-                          selectedVendorDocs.coi_url
+                        className={`size-8 rounded-lg flex items-center justify-center ${selectedVendorDocs.coi_url
                             ? "bg-emerald-500/10 text-emerald-500"
                             : "bg-muted text-muted-foreground"
-                        }`}
+                          }`}
                       >
                         <ShieldCheck className="size-4" />
                       </div>
@@ -1908,11 +1906,10 @@ function VendorsPanel() {
                   <div className="flex items-center justify-between p-3.5 rounded-xl border border-border bg-card">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`size-8 rounded-lg flex items-center justify-center ${
-                          selectedVendorDocs.license_url || selectedVendorDocs.license_number
+                        className={`size-8 rounded-lg flex items-center justify-center ${selectedVendorDocs.license_url || selectedVendorDocs.license_number
                             ? "bg-emerald-500/10 text-emerald-500"
                             : "bg-muted text-muted-foreground"
-                        }`}
+                          }`}
                       >
                         <FileText className="size-4" />
                       </div>
@@ -1921,10 +1918,10 @@ function VendorsPanel() {
                           <span className="font-bold text-sm">3. Trade License / Workers Comp</span>
                           {(selectedVendorDocs.license_url ||
                             selectedVendorDocs.license_number) && (
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-bold border border-purple-500/20">
-                              vendor-supplied
-                            </span>
-                          )}
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-600 dark:text-purple-400 font-bold border border-purple-500/20">
+                                vendor-supplied
+                              </span>
+                            )}
                         </div>
                         <p className="text-xs text-muted-foreground font-mono">
                           {selectedVendorDocs.license_number
@@ -2024,15 +2021,15 @@ function VendorsPanel() {
                         </div>
                         <p className="text-xs text-muted-foreground mt-0.5">
                           {selectedVendorDocs.deposit_pct != null ||
-                          selectedVendorDocs.net_days != null ||
-                          selectedVendorDocs.payment_terms ||
-                          selectedVendorDocs.retainage_pct != null
+                            selectedVendorDocs.net_days != null ||
+                            selectedVendorDocs.payment_terms ||
+                            selectedVendorDocs.retainage_pct != null
                             ? [
-                                selectedVendorDocs.deposit_pct != null ? `${selectedVendorDocs.deposit_pct}% Deposit` : null,
-                                selectedVendorDocs.retainage_pct != null && selectedVendorDocs.retainage_pct > 0 ? `${selectedVendorDocs.retainage_pct}% Retainage` : null,
-                                selectedVendorDocs.net_days != null ? `Net ${selectedVendorDocs.net_days} days` : selectedVendorDocs.payment_terms || "Due on Receipt",
-                                selectedVendorDocs.billing_cadence ? `${selectedVendorDocs.billing_cadence.replace("_", " ")} cadence` : null,
-                              ].filter(Boolean).join(" · ")
+                              selectedVendorDocs.deposit_pct != null ? `${selectedVendorDocs.deposit_pct}% Deposit` : null,
+                              selectedVendorDocs.retainage_pct != null && selectedVendorDocs.retainage_pct > 0 ? `${selectedVendorDocs.retainage_pct}% Retainage` : null,
+                              selectedVendorDocs.net_days != null ? `Net ${selectedVendorDocs.net_days} days` : selectedVendorDocs.payment_terms || "Due on Receipt",
+                              selectedVendorDocs.billing_cadence ? `${selectedVendorDocs.billing_cadence.replace("_", " ")} cadence` : null,
+                            ].filter(Boolean).join(" · ")
                             : "No rules configured (defaults to Due on Receipt / needs rules)"}
                         </p>
                       </div>
@@ -2179,11 +2176,10 @@ function VendorsPanel() {
                           key={p.days}
                           type="button"
                           onClick={() => setFormTermsNetDays(p.days)}
-                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
-                            formTermsNetDays === p.days
+                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${formTermsNetDays === p.days
                               ? "bg-primary text-primary-foreground border-primary shadow-sm"
                               : "bg-card text-foreground border-border hover:bg-muted"
-                          }`}
+                            }`}
                         >
                           {p.label}
                         </button>
@@ -2258,11 +2254,10 @@ function VendorsPanel() {
                           key={m.id}
                           type="button"
                           onClick={() => setFormTermsPaymentMethod(m.id)}
-                          className={`py-2 px-2.5 rounded-lg font-medium text-xs border text-center transition-all ${
-                            formTermsPaymentMethod === m.id
+                          className={`py-2 px-2.5 rounded-lg font-medium text-xs border text-center transition-all ${formTermsPaymentMethod === m.id
                               ? "bg-amber-600/10 text-amber-700 dark:text-amber-400 border-amber-500 font-semibold shadow-xs"
                               : "bg-card text-foreground border-border hover:bg-muted"
-                          }`}
+                            }`}
                         >
                           {m.label}
                         </button>
@@ -2292,11 +2287,10 @@ function VendorsPanel() {
                           key={p.pct}
                           type="button"
                           onClick={() => setFormTermsDepositPct(p.pct)}
-                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
-                            formTermsDepositPct === p.pct
+                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${formTermsDepositPct === p.pct
                               ? "bg-amber-600 text-white border-amber-600 shadow-sm"
                               : "bg-card text-foreground border-border hover:bg-muted"
-                          }`}
+                            }`}
                         >
                           {p.label}
                         </button>
@@ -2355,11 +2349,10 @@ function VendorsPanel() {
                           key={p.pct}
                           type="button"
                           onClick={() => setFormTermsRetainagePct(p.pct)}
-                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${
-                            formTermsRetainagePct === p.pct
+                          className={`py-2 px-2 rounded-lg font-semibold text-xs border transition-all ${formTermsRetainagePct === p.pct
                               ? "bg-purple-600 text-white border-purple-600 shadow-sm"
                               : "bg-card text-foreground border-border hover:bg-muted"
-                          }`}
+                            }`}
                         >
                           {p.label}
                         </button>
@@ -2417,11 +2410,10 @@ function VendorsPanel() {
                           key={c.id}
                           type="button"
                           onClick={() => setFormTermsBillingCadence(c.id)}
-                          className={`p-2.5 rounded-lg border text-left transition-all ${
-                            formTermsBillingCadence === c.id
+                          className={`p-2.5 rounded-lg border text-left transition-all ${formTermsBillingCadence === c.id
                               ? "bg-primary/10 border-primary text-foreground shadow-2xs"
                               : "bg-card border-border hover:bg-muted text-foreground"
-                          }`}
+                            }`}
                         >
                           <div className="font-semibold text-xs flex items-center justify-between">
                             <span>{c.label}</span>
@@ -2644,11 +2636,10 @@ function VendorsPanel() {
                                     : [...prev, cad.days].sort((a, b) => b - a)
                                 );
                               }}
-                              className={`py-1.5 px-1 rounded-md text-[11px] font-semibold border text-center transition-all ${
-                                isSelected
+                              className={`py-1.5 px-1 rounded-md text-[11px] font-semibold border text-center transition-all ${isSelected
                                   ? "bg-blue-600 text-white border-blue-600 shadow-xs"
                                   : "bg-card text-muted-foreground border-border hover:bg-muted"
-                              }`}
+                                }`}
                             >
                               {cad.label}
                             </button>
@@ -2778,11 +2769,10 @@ function VendorsPanel() {
                               key={mode.id}
                               type="button"
                               onClick={() => setFormTermsComplianceMode(mode.id)}
-                              className={`py-1.5 px-1.5 rounded-md text-[11px] font-medium border text-center transition-all ${
-                                formTermsComplianceMode === mode.id
+                              className={`py-1.5 px-1.5 rounded-md text-[11px] font-medium border text-center transition-all ${formTermsComplianceMode === mode.id
                                   ? "bg-rose-600 text-white border-rose-600 font-semibold shadow-xs"
                                   : "bg-card text-foreground border-border hover:bg-muted"
-                              }`}
+                                }`}
                             >
                               {mode.label}
                             </button>
@@ -2805,11 +2795,10 @@ function VendorsPanel() {
                               key={g.days}
                               type="button"
                               onClick={() => setFormTermsGracePeriodDays(g.days)}
-                              className={`py-1.5 px-1 rounded-md text-[11px] font-medium border text-center transition-all ${
-                                formTermsGracePeriodDays === g.days
+                              className={`py-1.5 px-1 rounded-md text-[11px] font-medium border text-center transition-all ${formTermsGracePeriodDays === g.days
                                   ? "bg-amber-600 text-white border-amber-600 font-semibold shadow-xs"
                                   : "bg-card text-foreground border-border hover:bg-muted"
-                              }`}
+                                }`}
                             >
                               {g.label}
                             </button>

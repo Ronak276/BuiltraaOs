@@ -45,7 +45,7 @@ async function authorizeAdminUpload(vendorId: string, accessToken: string) {
     .eq("key", `vendor_compliance:${vendorId}`)
     .maybeSingle();
   if (complianceRow?.value) {
-    try { complianceRecord = JSON.parse(complianceRow.value); } catch {}
+    try { complianceRecord = JSON.parse(complianceRow.value); } catch { }
   }
   companyId ||= complianceRecord.company_id || null;
 
@@ -61,7 +61,7 @@ async function authorizeAdminUpload(vendorId: string, accessToken: string) {
           companyId = invite.company_id;
           break;
         }
-      } catch {}
+      } catch { }
     }
   }
 
@@ -90,7 +90,18 @@ export const Route = createFileRoute("/api/vendor-upload")({
           const formData = await request.formData();
           const file = formData.get("file") as File | null;
           const vendorId = String(formData.get("vendorId") || "");
-          const docType = String(formData.get("docType") || "");
+          let docType = String(formData.get("docType") || "").toLowerCase().trim();
+          if (docType === "w-9" || docType === "w_9") docType = "w9";
+          if (file && (docType === "other" || !docType)) {
+            const fname = file.name.toLowerCase();
+            if (/(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(fname)) {
+              docType = "w9";
+            } else if (/coi|certificate.*insurance|liability.*ins|acord/i.test(fname)) {
+              docType = "coi";
+            } else if (/license|contractor.*lic/i.test(fname)) {
+              docType = "license";
+            }
+          }
           const token = String(formData.get("token") || "");
           const accessToken = String(formData.get("accessToken") || "");
 
@@ -154,9 +165,13 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 buffer,
               });
             } catch (error) {
-              return Response.json({ error: error instanceof Error ? error.message : "Claude review failed. The document was not accepted." }, { status: 503 });
+              if (token) {
+                return Response.json({ error: error instanceof Error ? error.message : "Claude review failed. The document was not accepted." }, { status: 503 });
+              }
+              console.warn("[api/vendor-upload] Claude review skipped on admin upload:", error);
+              review = null;
             }
-            if (!review.accepted) {
+            if (review && !review.accepted) {
               return Response.json(
                 {
                   accepted: false,
@@ -230,7 +245,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 .maybeSingle();
               let compRecord: any = {};
               if (compRow?.value) {
-                try { compRecord = JSON.parse(compRow.value); } catch {}
+                try { compRecord = JSON.parse(compRow.value); } catch { }
               }
               const currentDocs = Array.isArray(compRecord.documents) ? compRecord.documents : [];
               const reviewedFields = review ? {

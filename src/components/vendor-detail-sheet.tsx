@@ -178,13 +178,24 @@ export function VendorDetailSheet({
 
   const handleUploadComplianceDoc = async (docType: "w9" | "coi" | "license" | "other", file: File) => {
     if (!vendor) return;
-    setUploadingDocType(docType);
+    let effectiveType = docType;
+    if (effectiveType === "other") {
+      const fname = file.name.toLowerCase();
+      if (/(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(fname)) {
+        effectiveType = "w9";
+      } else if (/coi|certificate.*insurance|liability.*ins|acord/i.test(fname)) {
+        effectiveType = "coi";
+      } else if (/license|contractor.*lic/i.test(fname)) {
+        effectiveType = "license";
+      }
+    }
+    setUploadingDocType(effectiveType);
     setAdminUploadRejection(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("vendorId", vendor.id);
-      formData.append("docType", docType);
+      formData.append("docType", effectiveType);
 
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       const accessToken = sessionData.session?.access_token;
@@ -257,6 +268,35 @@ export function VendorDetailSheet({
       toast.success(archived ? "Document archived" : "Document restored as the current version");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not update document archive status");
+    } finally {
+      setUpdatingDocumentId(null);
+    }
+  };
+
+  const updateDocumentType = async (documentId: string, newType: "w9" | "coi" | "license" | "other") => {
+    if (!vendor) return;
+    const docs = Array.isArray(vendor.documents) ? vendor.documents : [];
+    const selected = docs.find((doc) => doc.id === documentId);
+    if (!selected || selected.doc_type === newType) return;
+    setUpdatingDocumentId(documentId);
+    try {
+      const nextDocs = docs.map((doc) => {
+        if (doc.id === documentId) {
+          return { ...doc, doc_type: newType };
+        }
+        return doc;
+      });
+      const patch: Partial<CompanyVendor> = { documents: nextDocs };
+      const activeW9 = nextDocs.find((doc) => doc.doc_type === "w9" && !doc.is_archived);
+      patch.w9_url = activeW9?.file_url ?? (newType === "w9" ? selected.file_url : null);
+      if (newType === "coi") patch.coi_url = selected.file_url;
+      if (newType === "license") patch.license_url = selected.file_url;
+      await update(vendor.id, patch);
+      await refetchVendors();
+      onVendorUpdated?.();
+      toast.success(`Classified as ${newType.toUpperCase()}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update document type");
     } finally {
       setUpdatingDocumentId(null);
     }
@@ -1664,14 +1704,15 @@ export function VendorDetailSheet({
                   <div className="space-y-3">
                     {/* Item 1: W-9 Form */}
                     {(() => {
-                      const w9Doc = (vendor.documents || []).find((d) => d.doc_type === "w9" && !d.is_archived);
+                      const w9Doc = (vendor.documents || []).find((d) => (d.doc_type === "w9" || /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || "")) && !d.is_archived);
+                      const effectiveW9Url = vendor.w9_url || w9Doc?.file_url;
                       return (
                         <div className="p-4 rounded-xl border border-border bg-card space-y-3">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-3.5">
                               <div
                                 className={`size-10 rounded-xl flex items-center justify-center shrink-0 ${
-                                  vendor.w9_url
+                                  effectiveW9Url
                                     ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
                                     : "bg-muted text-muted-foreground border border-border"
                                 }`}
@@ -1683,7 +1724,7 @@ export function VendorDetailSheet({
                                   <span className="font-bold text-sm text-foreground">
                                     1. IRS Form W-9 (Taxpayer ID)
                                   </span>
-                                  {vendor.w9_url ? (
+                                  {effectiveW9Url ? (
                                     <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] py-0.2">
                                       On File
                                     </Badge>
@@ -1697,7 +1738,7 @@ export function VendorDetailSheet({
                                   )}
                                 </div>
                                 <p className="text-xs text-muted-foreground mt-0.5">
-                                  {vendor.w9_url
+                                  {effectiveW9Url
                                     ? "Valid executed Taxpayer Identification Form."
                                     : "Mandatory for 1099 reporting before payment disbursement."}
                                 </p>
@@ -1705,11 +1746,11 @@ export function VendorDetailSheet({
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
-                              {vendor.w9_url ? (
+                              {effectiveW9Url ? (
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => handleOpenDoc({ url: vendor.w9_url, name: "W-9 Form" })}
+                                  onClick={() => handleOpenDoc({ url: effectiveW9Url, name: "W-9 Form" })}
                                   className="h-8 text-xs gap-1.5"
                                 >
                                   <Eye className="size-3.5 text-primary" />
@@ -1722,7 +1763,7 @@ export function VendorDetailSheet({
                                 ) : (
                                   <Upload className="size-3.5 text-primary" />
                                 )}
-                                <span>{vendor.w9_url ? "Replace W-9" : "Upload W-9"}</span>
+                                <span>{effectiveW9Url ? "Replace W-9" : "Upload W-9"}</span>
                                 <input
                                   type="file"
                                   accept="application/pdf,image/*"
@@ -1739,7 +1780,7 @@ export function VendorDetailSheet({
                           </div>
 
                           {/* AI Verification Report Sub-Card */}
-                          {(w9Doc || vendor.w9_url) && (
+                          {(w9Doc || effectiveW9Url) && (
                             <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5 text-xs">
                               <div className="flex items-center justify-between">
                                 <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
@@ -2113,6 +2154,27 @@ export function VendorDetailSheet({
                                 <span className="font-semibold text-foreground truncate flex items-center gap-1.5">
                                   <span className="truncate">{d.name}</span>
                                   <Badge variant="outline" className="shrink-0 text-[9px]">v{d.version ?? 1}</Badge>
+                                  <select
+                                    aria-label={`Category for ${d.name}`}
+                                    value={d.doc_type || "other"}
+                                    onChange={(e) => void updateDocumentType(d.id, e.target.value as "w9" | "coi" | "license" | "other")}
+                                    disabled={updatingDocumentId === d.id}
+                                    className={`h-5 rounded border px-1 text-[9px] font-semibold cursor-pointer shrink-0 ${
+                                      d.doc_type === "w9"
+                                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                        : d.doc_type === "coi"
+                                          ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                                          : d.doc_type === "license"
+                                            ? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30"
+                                            : "bg-muted text-muted-foreground border-border"
+                                    }`}
+                                    title="Change document category"
+                                  >
+                                    <option value="w9">W-9</option>
+                                    <option value="coi">COI</option>
+                                    <option value="license">License</option>
+                                    <option value="other">Other</option>
+                                  </select>
                                   {d.is_archived && <Badge variant="secondary" className="shrink-0 text-[9px]">Archived</Badge>}
                                 </span>
                                 <span className="text-[10px] text-muted-foreground">

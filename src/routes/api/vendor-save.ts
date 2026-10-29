@@ -67,7 +67,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                   // Keep the most recent (last) invite record that has company_id
                   inviteByVendorId[vid] = parsed;
                 }
-              } catch {}
+              } catch { }
             }
           }
 
@@ -83,7 +83,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                 }
                 complianceMap[vId] = parsed;
                 if (parsed.vendor_id) complianceMap[parsed.vendor_id] = parsed;
-              } catch {}
+              } catch { }
             }
           }
 
@@ -154,7 +154,7 @@ export const Route = createFileRoute("/api/vendor-save")({
               compliance_enforcement_mode: comp.compliance_enforcement_mode || "hard_stop",
               grace_period_days: comp.grace_period_days !== undefined && comp.grace_period_days !== null ? Number(comp.grace_period_days) : 0,
               non_compliance_override_reason: comp.non_compliance_override_reason || null,
-              w9_url: comp.w9_url || null,
+              w9_url: comp.w9_url || (Array.isArray(comp.documents) ? comp.documents.find((d: any) => (d.doc_type === "w9" || /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || "")) && !d.is_archived)?.file_url : null) || null,
               coi_url: comp.coi_url || null,
               license_url: comp.license_url || null,
               invited_at: comp.invited_at || null,
@@ -393,7 +393,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                 .eq("key", `vendor_compliance:${id}`)
                 .maybeSingle();
               if (data?.value) existing = JSON.parse(data.value);
-            } catch {}
+            } catch { }
 
             const merged = {
               ...existing,
@@ -465,16 +465,16 @@ export const Route = createFileRoute("/api/vendor-save")({
           if (action === "delete" && id) {
             try {
               await (supabaseAdmin as any).from("vendors").delete().eq("id", id);
-            } catch {}
+            } catch { }
             try {
               await (supabaseAdmin as any).from("company_vendors").delete().eq("id", id);
-            } catch {}
+            } catch { }
             try {
               await (supabaseAdmin as any)
                 .from("app_settings")
                 .delete()
                 .eq("key", `vendor_compliance:${id}`);
-            } catch {}
+            } catch { }
 
             // Cascade delete all associated vendor_invite tokens from app_settings
             try {
@@ -493,10 +493,10 @@ export const Route = createFileRoute("/api/vendor-save")({
                         .delete()
                         .eq("key", row.key);
                     }
-                  } catch {}
+                  } catch { }
                 }
               }
-            } catch {}
+            } catch { }
 
             return Response.json({ success: true, id });
           }
