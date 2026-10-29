@@ -764,7 +764,14 @@ function BoardView({
     <div className="px-4 sm:px-6 lg:px-8 pb-10 overflow-x-auto">
       <div className="flex gap-4 min-w-max">
         {stages.map((stage) => {
-          const items = deals.filter((d) => d.status === stage);
+          const items = deals.filter((d) => {
+            const lc = lifecycleOf(d);
+            // If the deal is already an active project, in the cross-portfolio board it sits in Decision
+            if (lc !== "pipeline") {
+              return stage === "Decision";
+            }
+            return d.status === stage;
+          });
           const isOver = dragOver === stage;
           return (
             <div

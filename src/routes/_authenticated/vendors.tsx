@@ -333,6 +333,13 @@ function VendorsPanel() {
   const [inviteEmailInput, setInviteEmailInput] = useState("");
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [inviteSuccessDialog, setInviteSuccessDialog] = useState<{
+    vendorName: string;
+    email: string;
+    inviteUrl: string;
+    emailSent: boolean;
+    emailError?: string;
+  } | null>(null);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
 
   // Interactive Vendor Excel Import Dialog State
@@ -759,6 +766,15 @@ function VendorsPanel() {
       }
 
       setInviteModalVendor(null);
+      if (data.inviteUrl) {
+        setInviteSuccessDialog({
+          vendorName: vendor.name,
+          email: emailToUse.trim(),
+          inviteUrl: data.inviteUrl,
+          emailSent: !!data.emailSent,
+          emailError: data.emailError,
+        });
+      }
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not send onboarding invite");
@@ -2905,6 +2921,95 @@ function VendorsPanel() {
                   <Send className="size-4" />
                 )}
                 <span>Send Onboarding Invite</span>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* S16: Vendor Invite Success & Copy Link Dialog */}
+      {inviteSuccessDialog && (
+        <Dialog
+          open={!!inviteSuccessDialog}
+          onOpenChange={(open) => !open && setInviteSuccessDialog(null)}
+        >
+          <DialogContent className="max-w-md w-[calc(100vw-2rem)] p-6 bg-card border border-border rounded-2xl shadow-xl space-y-4">
+            <DialogHeader>
+              <div className="flex items-center gap-2 mb-1">
+                <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="size-5" />
+                </div>
+                <div>
+                  <DialogTitle className="text-base font-bold">
+                    Vendor Onboarding Invitation
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-muted-foreground">
+                    Invitation generated for {inviteSuccessDialog.vendorName}
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+
+            <div className="space-y-3 py-1 text-xs">
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/40 border border-border">
+                <span className="text-muted-foreground">Recipient Email:</span>
+                <span className="font-semibold text-foreground">{inviteSuccessDialog.email}</span>
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/40 border border-border">
+                <span className="text-muted-foreground">Email Status:</span>
+                {inviteSuccessDialog.emailSent ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 text-[11px] font-semibold">
+                    Email Dispatched Directly
+                  </Badge>
+                ) : (
+                  <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30 text-[11px] font-semibold">
+                    Link Ready (Manual Share)
+                  </Badge>
+                )}
+              </div>
+
+              <div className="space-y-1.5 pt-1">
+                <Label className="text-xs font-semibold text-foreground">
+                  Direct Onboarding Link:
+                </Label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    readOnly
+                    value={inviteSuccessDialog.inviteUrl}
+                    className="text-xs font-mono select-all bg-background"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="shrink-0 gap-1.5 h-9 px-3"
+                    onClick={() => {
+                      navigator.clipboard.writeText(inviteSuccessDialog.inviteUrl);
+                      toast.success("Invite link copied to clipboard!");
+                    }}
+                  >
+                    <Copy className="size-3.5" />
+                    <span>Copy</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter className="flex items-center justify-between gap-2 pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                onClick={() => window.open(inviteSuccessDialog.inviteUrl, "_blank", "noopener,noreferrer")}
+              >
+                <ExternalLink className="size-3.5" />
+                <span>Open Portal Preview</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setInviteSuccessDialog(null)}
+              >
+                Done
               </Button>
             </DialogFooter>
           </DialogContent>

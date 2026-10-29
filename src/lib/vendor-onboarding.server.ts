@@ -299,6 +299,30 @@ export async function createVendorInviteRecord(params: {
     initialRecord.onboarding_status = evalResult.isApproved ? "approved" : "docs_submitted";
   }
 
+  // Build the complete updated compliance record merging previous state with invitation metadata
+  const updatedCompliance: VendorOnboardingRecord = {
+    ...(existingCompliance || {}),
+    ...initialRecord,
+    // Ensure existing documents and compliance status remain intact
+    documents: existingCompliance?.documents?.length ? existingCompliance.documents : initialRecord.documents,
+    w9_url: existingCompliance?.w9_url || initialRecord.w9_url,
+    coi_url: existingCompliance?.coi_url || initialRecord.coi_url,
+    coi_expiration_date: existingCompliance?.coi_expiration_date || initialRecord.coi_expiration_date,
+    license_url: existingCompliance?.license_url || initialRecord.license_url,
+    license_number: existingCompliance?.license_number || initialRecord.license_number,
+    // Explicitly stamp invitation tracking fields
+    token,
+    invited_at: initialRecord.invited_at,
+    invited_by: initialRecord.invited_by,
+    invited_by_name: initialRecord.invited_by_name,
+    email: params.email,
+    contact_name: params.contactName || existingCompliance?.contact_name,
+    phone: params.phone || existingCompliance?.phone,
+    company_id: params.companyId || existingCompliance?.company_id,
+    onboarding_status: initialRecord.onboarding_status === "approved" ? "approved" : "invited",
+    updated_at: new Date().toISOString(),
+  };
+
   try {
     await (supabaseAdmin as any).from("app_settings").upsert(
       {
@@ -310,16 +334,31 @@ export async function createVendorInviteRecord(params: {
       { onConflict: "key" }
     );
 
-    if (!existingCompliance || !existingCompliance.documents?.length) {
-      await (supabaseAdmin as any).from("app_settings").upsert(
-        {
-          key: `vendor_compliance:${params.vendorId}`,
-          value: JSON.stringify(initialRecord),
-          description: `Active compliance status for vendor ${params.vendorId}`,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "key" }
-      );
+    // Always update vendor_compliance so the UI and query cache reflect the active invite
+    await (supabaseAdmin as any).from("app_settings").upsert(
+      {
+        key: `vendor_compliance:${params.vendorId}`,
+        value: JSON.stringify(updatedCompliance),
+        description: `Active compliance status for vendor ${params.vendorId}`,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
+
+    // Also sync email, contact_name, and phone into company_vendors table if present
+    try {
+      const cvUpdate: Record<string, any> = {
+        updated_at: new Date().toISOString(),
+      };
+      if (params.email) cvUpdate.email = params.email;
+      if (params.contactName) cvUpdate.contact_name = params.contactName;
+      if (params.phone) cvUpdate.phone = params.phone;
+      await (supabaseAdmin as any)
+        .from("company_vendors")
+        .update(cvUpdate)
+        .eq("id", params.vendorId);
+    } catch (cvErr) {
+      console.warn("[createVendorInviteRecord] company_vendors sync notice:", cvErr);
     }
   } catch (err) {
     console.error("[createVendorInviteRecord] Error storing in app_settings:", err);
@@ -328,7 +367,7 @@ export async function createVendorInviteRecord(params: {
   const baseUrl = params.origin || "http://localhost:8080";
   const inviteUrl = `${baseUrl}/vendor-onboard/${token}`;
 
-  return { token, inviteUrl, record: initialRecord };
+  return { token, inviteUrl, record: updatedCompliance };
 }
 
 /**
@@ -409,23 +448,10 @@ export async function sendVendorOnboardingEmail(params: {
   `;
 
   try {
-    const attachments = logoData
-      ? [
-          {
-            filename: "buildos-logo.png",
-            content: logoData,
-            contentType: "image/png",
-            cid: "buildos-logo",
-            disposition: "inline" as const,
-          },
-        ]
-      : undefined;
-
     const result = await sendEmail({
       to: params.recipientEmail,
       subject: `Action Required: Vendor Onboarding & Document Verification for ${params.companyName}`,
       html: emailHtml,
-      attachments,
     });
     return result;
   } catch (err) {

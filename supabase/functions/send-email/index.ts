@@ -1,4 +1,5 @@
 // send-email — Supabase Edge Function to deliver emails via Nodemailer SMTP (Gmail)
+import { Buffer } from "node:buffer";
 import nodemailer from "npm:nodemailer@6.9.16";
 
 const corsHeaders = {
@@ -51,7 +52,8 @@ Deno.serve(async (req) => {
 
     const mailAttachments = (payload.attachments || []).map((att) => ({
       filename: att.filename,
-      content: Buffer.from(att.content, "base64"),
+      content: att.content,
+      encoding: "base64" as const,
       contentType: att.contentType,
       cid: att.cid,
       contentDisposition: (att.disposition || (att.cid ? "inline" : "attachment")) as "inline" | "attachment",

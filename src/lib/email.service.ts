@@ -49,9 +49,9 @@ async function getEtherealTransporter(): Promise<Transporter> {
 
 /**
  * Dispatches an email with automatic fallback:
- * 1. Resend API (if RESEND_API_KEY is configured)
- * 2. Nodemailer with custom SMTP (if SMTP_HOST is configured)
- * 3. Nodemailer with Ethereal test account (with real rendered preview link)
+ * 1. Supabase Edge Function (Edge/serverless environments)
+ * 2. Nodemailer with Gmail / custom SMTP
+ * 3. Resend API
  * 4. Local console fallback if network/proxy prevents SMTP connection
  */
 export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult> {
@@ -65,7 +65,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
 
   // -------------------------------------------------------------
   // Provider 1: Supabase Edge Function (send-email)
-  // Works 100% on Cloudflare Workers / Edge via standard HTTPS fetch
+  // Works on Cloudflare Workers / Edge via standard HTTPS fetch
   // -------------------------------------------------------------
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || "https://vagmlwffogmiggmzfwka.supabase.co";
   const supabaseAnonKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -199,19 +199,12 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
         messageId: info.messageId,
       };
     } catch (smtpErr: any) {
-      console.error("[email.service] SMTP dispatch failed:", smtpErr);
-      const errMsg = smtpErr?.message || String(smtpErr);
-      return {
-        success: false,
-        provider: "smtp",
-        error: `SMTP error: ${errMsg}`,
-      };
+      console.warn("[email.service] SMTP dispatch failed, trying Resend fallback...", smtpErr);
     }
   }
 
-  /* 
   // -------------------------------------------------------------
-  // Provider 2: Resend API (Temporarily commented out - no paid/custom domain key)
+  // Provider 3: Resend API Fallback
   // -------------------------------------------------------------
   const resendKey = process.env.RESEND_API_KEY;
   if (resendKey) {
@@ -231,6 +224,10 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
         };
       });
 
+      const resendFrom =
+        process.env.RESEND_FROM ||
+        (from.includes("@resend.dev") ? from : "BuildOS <onboarding@resend.dev>");
+
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -238,7 +235,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
           Authorization: `Bearer ${resendKey}`,
         },
         body: JSON.stringify({
-          from,
+          from: resendFrom,
           to: recipients,
           subject: opts.subject,
           html: opts.html,
@@ -255,17 +252,19 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
           provider: "resend",
           messageId: data.id,
         };
+      } else {
+        const errJson = await r.json().catch(() => null);
+        console.warn(`[email.service] Resend returned ${r.status}:`, errJson);
       }
     } catch (resendErr) {
-      console.warn("[email.service] Resend dispatch failed.", resendErr);
+      console.warn("[email.service] Resend dispatch failed:", resendErr);
     }
   }
-  */
 
-  console.error("[email.service] No working SMTP credentials found in environment.");
+  console.error("[email.service] All email delivery providers exhausted.");
   return {
     success: false,
     provider: "console",
-    error: "SMTP credentials not configured (GMAIL_USER / GMAIL_PASS or SMTP_HOST missing in environment).",
+    error: "No email dispatch provider succeeded. Check SMTP credentials or network settings.",
   };
 }

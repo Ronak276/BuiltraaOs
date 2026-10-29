@@ -513,14 +513,15 @@ export function VendorDetailSheet({
 
   const handleTriggerInvite = async () => {
     if (!vendor) return;
+    if (onOpenInviteModal) {
+      onOpenInviteModal(vendor);
+      return;
+    }
+
     if (!vendor.email) {
-      if (onOpenInviteModal) {
-        onOpenInviteModal(vendor);
-      } else {
-        toast.error("Please add an email address to send an onboarding invite.");
-        setActiveTab("overview");
-        setIsEditingContact(true);
-      }
+      toast.error("Please add an email address to send an onboarding invite.");
+      setActiveTab("overview");
+      setIsEditingContact(true);
       return;
     }
 
@@ -557,6 +558,12 @@ export function VendorDetailSheet({
         toast.warning(
           `Invite link created, but email dispatch failed: ${data.emailError || "Check SMTP credentials"}`,
         );
+      }
+      if (data.inviteUrl) {
+        try {
+          await navigator.clipboard.writeText(data.inviteUrl);
+          toast.info("Onboarding link copied to clipboard!");
+        } catch {}
       }
       refetchVendors();
       onVendorUpdated?.();

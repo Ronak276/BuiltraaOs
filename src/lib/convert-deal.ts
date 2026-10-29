@@ -162,10 +162,16 @@ export async function setDealLifecycle(
     const validPhase = mapLifecycleToProjectPhase(phase);
     await supabase.from("projects").update({ current_phase: phaseLabel, phase: validPhase }).eq("id", projectId);
   }
-  const { error } = await supabase.from("deals").update({
+  const patch: Record<string, any> = {
     lifecycle: phase,
     converted_to_project: phase !== "pipeline",
-  }).eq("id", dealId);
+  };
+  // When moving to an active project phase, synchronize status to Decision and decision to Go
+  if (phase !== "pipeline") {
+    patch.status = "Decision";
+    patch.decision = "Go";
+  }
+  const { error } = await supabase.from("deals").update(patch).eq("id", dealId);
   if (error) throw new Error(error.message);
   return projectId;
 }

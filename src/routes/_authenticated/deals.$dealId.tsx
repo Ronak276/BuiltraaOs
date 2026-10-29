@@ -1020,9 +1020,13 @@ function DealDetail() {
 
   const setStage = async (s: PipelineStage) => {
     if (s === currentStage) return;
+
+    const isMovingFromActive = isDealActive && s !== "Decision";
     const ok = await confirm({
-      title: "Change Deal Stage?",
-      description: `Move this deal from "${currentStage}" to "${s}"?`,
+      title: isMovingFromActive ? "Move Back to Evaluation Pipeline?" : "Change Deal Stage?",
+      description: isMovingFromActive
+        ? `This property is currently an active project (${DEAL_LIFECYCLE_LABELS[dealLifecycle] || "Active"}). Move it back to the pipeline stage "${s}"?`
+        : `Move this deal from "${currentStage}" to "${s}"?`,
       confirmLabel: `Move to ${s}`,
       cancelLabel: "Cancel",
     });
@@ -1030,6 +1034,13 @@ function DealDetail() {
 
     const previousStatus = rawStage;
     set("status", s);
+    if (isMovingFromActive) {
+      try {
+        await setDealLifecycle(dealId, "pipeline");
+      } catch (lcErr) {
+        console.warn("[deals.$dealId] Failed to set lifecycle back to pipeline:", lcErr);
+      }
+    }
     const saved = await save({ status: s }, `Stage updated to ${s}`);
     if (!saved) {
       set("status", previousStatus);
@@ -1635,14 +1646,39 @@ function DealDetail() {
                     )}
                   </div>
                   {(() => {
-                    // Derive visual stage state from existing checklist completion (no logic change).
-                    const completion = ROADMAP_STAGES.map((s) => {
+                    // Harmonize roadmap active stage with deal lifecycle phase and pipeline stage
+                    // Roadmap indices (0-based):
+                    // 0: Feasibility, 1: Underwriting & Strategy, 2: Acquisition, 3: Design & Engineering, 4: Permitting, 5: Construction & Financing
+                    let activeRoadmapIdx = 0;
+                    if (dealLifecycle === "completed" || dealLifecycle === "disposition") {
+                      activeRoadmapIdx = 6; // all completed
+                    } else if (dealLifecycle === "construction") {
+                      activeRoadmapIdx = 5; // Step 6: Construction active
+                    } else if (dealLifecycle === "permitting") {
+                      activeRoadmapIdx = 4; // Step 5: Permitting active
+                    } else if (dealLifecycle === "preconstruction") {
+                      activeRoadmapIdx = 3; // Step 4: Design & Engineering active
+                    } else if (currentStage === "Decision" || decision === "Go") {
+                      activeRoadmapIdx = 2; // Step 3: Acquisition / Decision active
+                    } else if (currentStage === "Underwriting" || currentStage === "Strategy") {
+                      activeRoadmapIdx = 1; // Step 2: Underwriting & Strategy active
+                    } else {
+                      activeRoadmapIdx = 0; // Step 1: Feasibility active
+                    }
+
+                    const completion = ROADMAP_STAGES.map((s, idx) => {
                       const t = checklistByStage.get(s.n) ?? [];
-                      return t.length > 0 && t.every((x) => x.done);
+                      const tasksAllDone = t.length > 0 && t.every((x) => x.done);
+                      // Stage is complete if all its checklist tasks are done OR if project has moved past it
+                      return tasksAllDone || idx < activeRoadmapIdx;
                     });
-                    const activeIdx = completion.findIndex((c) => !c);
-                    const stageState = (idx: number): "upcoming" | "active" | "complete" =>
-                      completion[idx] ? "complete" : idx === activeIdx ? "active" : "upcoming";
+
+                    const stageState = (idx: number): "upcoming" | "active" | "complete" => {
+                      if (completion[idx]) return "complete";
+                      if (idx === activeRoadmapIdx) return "active";
+                      if (idx < activeRoadmapIdx) return "complete";
+                      return "upcoming";
+                    };
                     return (
                   <>
                   <ol className="relative">
