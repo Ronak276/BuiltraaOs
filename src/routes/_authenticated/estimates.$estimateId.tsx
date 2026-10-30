@@ -269,12 +269,17 @@ function EstimateDetail() {
       try {
         const { data: sdata } = await (supabase as any)
           .from("app_settings")
-          .select("value")
-          .eq("key", `estimate_item_vendors:${estimateId}`)
-          .maybeSingle();
-        if (sdata?.value) {
-          const parsed = typeof sdata.value === "string" ? JSON.parse(sdata.value) : sdata.value;
-          vMap = parsed;
+          .select("key, value")
+          .in("key", [`estimate_item_vendors:${estimateId}`, `estimate_vendor_assignments:${estimateId}`]);
+        if (sdata && Array.isArray(sdata)) {
+          for (const row of sdata) {
+            try {
+              const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
+              if (parsed && typeof parsed === "object") {
+                Object.assign(vMap, parsed);
+              }
+            } catch {}
+          }
         }
       } catch {}
 
@@ -579,6 +584,7 @@ function EstimateDetail() {
     const inferredVendorId = getItemVendorId(item);
     const assignedName =
       (inferredVendorId && vendorNameMap[inferredVendorId]) ||
+      (typeof item.vendor === "string" ? item.vendor.trim() : "") ||
       (typeof item.vendor_name === "string" ? item.vendor_name.trim() : "");
     if (assignedName) return assignedName;
 

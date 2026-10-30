@@ -227,14 +227,57 @@ export const Route = createFileRoute("/api/vendor-save")({
           if (action === "save_estimate_vendors") {
             const { estimateId, vendorsMap } = body;
             if (estimateId && vendorsMap) {
+              const strVal = typeof vendorsMap === "string" ? vendorsMap : JSON.stringify(vendorsMap);
+              const parsedMap = typeof vendorsMap === "string" ? JSON.parse(vendorsMap) : vendorsMap;
+
               await (supabaseAdmin as any).from("app_settings").upsert(
-                {
-                  key: `estimate_item_vendors:${estimateId}`,
-                  value: typeof vendorsMap === "string" ? vendorsMap : JSON.stringify(vendorsMap),
-                  updated_at: new Date().toISOString(),
-                },
+                [
+                  {
+                    key: `estimate_item_vendors:${estimateId}`,
+                    value: strVal,
+                    updated_at: new Date().toISOString(),
+                  },
+                  {
+                    key: `estimate_vendor_assignments:${estimateId}`,
+                    value: strVal,
+                    updated_at: new Date().toISOString(),
+                  },
+                ],
                 { onConflict: "key" },
               );
+
+              // Also persist vendor_id and vendor name directly on estimate_items in DB
+              if (parsedMap && typeof parsedMap === "object") {
+                for (const [itemId, vId] of Object.entries(parsedMap)) {
+                  let vName: string | null = null;
+                  if (vId) {
+                    const { data: v } = await (supabaseAdmin as any)
+                      .from("vendors")
+                      .select("name")
+                      .eq("id", vId)
+                      .maybeSingle();
+                    if (v?.name) {
+                      vName = v.name;
+                    } else {
+                      const { data: cv } = await (supabaseAdmin as any)
+                        .from("company_vendors")
+                        .select("name")
+                        .eq("id", vId)
+                        .maybeSingle();
+                      if (cv?.name) vName = cv.name;
+                    }
+                  }
+                  await (supabaseAdmin as any)
+                    .from("estimate_items")
+                    .update({
+                      vendor_id: vId || null,
+                      vendor: vName || null,
+                    })
+                    .eq("id", itemId)
+                    .eq("estimate_id", estimateId);
+                }
+              }
+
               return Response.json({ success: true });
             }
             return Response.json({ error: "Missing estimateId or vendorsMap" }, { status: 400 });

@@ -92,6 +92,7 @@ function escapeCsv(val: any): string {
 type BillItemVendor = {
   vendor_name?: string | null;
   vendor_id?: string | null;
+  vendor?: string | null;
 };
 
 function isInvoiceReferenceName(name: string, bill: EstimateBill): boolean {
@@ -116,7 +117,7 @@ function resolveBillPayee(
     (item?.vendor_id && vendorNameMap[item.vendor_id]);
   if (canonicalName?.trim()) return canonicalName.trim();
 
-  for (const candidate of [bill.vendor_name, item?.vendor_name]) {
+  for (const candidate of [bill.vendor_name, item?.vendor_name, item?.vendor]) {
     const name = candidate?.trim();
     if (
       name &&

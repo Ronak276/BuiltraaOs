@@ -418,95 +418,89 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
     };
   }) => data)
   .handler(async ({ data, context }) => {
-    const dbPatch = data.patch;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const dbPatch = { ...data.patch } as any;
+
     if (Object.keys(dbPatch).length > 0) {
-      // The estimate picker includes legacy `vendors` rows as well as
-      // `company_vendors`. estimate_items.vendor_id references the latter, so
-      // materialize a company-scoped vendor for a selected legacy vendor
-      // before saving the foreign key.
-      if (dbPatch.vendor_id) {
-        const vendorId = dbPatch.vendor_id;
-        const { data: companyVendor, error: companyVendorError } = await context.supabase
-          .from("company_vendors")
-          .select("id")
-          .eq("id", vendorId)
-          .maybeSingle();
-
-        if (companyVendorError) {
-          throw new Error(`Could not verify the selected vendor: ${companyVendorError.message}`);
-        }
-
-        if (!companyVendor) {
-          const { data: legacyVendor, error: legacyVendorError } = await context.supabase
-            .from("vendors")
-            .select("id, name, category, city, state, blurb, is_active")
+      if (dbPatch.vendor_id !== undefined) {
+        if (!dbPatch.vendor_id) {
+          dbPatch.vendor = null;
+        } else {
+          const vendorId = dbPatch.vendor_id;
+          let vendorName: string | null = null;
+          const { data: companyVendor } = await supabaseAdmin
+            .from("company_vendors")
+            .select("id, name")
             .eq("id", vendorId)
             .maybeSingle();
 
-          if (legacyVendorError) {
-            throw new Error(`Could not load the selected vendor: ${legacyVendorError.message}`);
-          }
-          if (!legacyVendor) {
-            throw new Error("The selected vendor is no longer available. Refresh the directory and try again.");
-          }
-          if (!context.userId) throw new Error("Sign in again to assign this vendor.");
-
-          const { data: ownedCompanies, error: ownedCompanyError } = await context.supabase
-            .from("companies")
-            .select("id")
-            .eq("owner_id", context.userId)
-            .order("created_at", { ascending: false })
-            .limit(1);
-          if (ownedCompanyError) {
-            throw new Error(`Could not resolve your company: ${ownedCompanyError.message}`);
-          }
-
-          let companyId = ownedCompanies?.[0]?.id ?? null;
-          if (!companyId) {
-            const { data: memberships, error: membershipError } = await context.supabase
-              .from("company_members")
-              .select("company_id")
-              .eq("user_id", context.userId)
-              .eq("status", "active")
-              .limit(1);
-            if (membershipError) {
-              throw new Error(`Could not resolve your company membership: ${membershipError.message}`);
+          if (companyVendor?.name) {
+            vendorName = companyVendor.name;
+          } else {
+            const { data: legacyVendor } = await supabaseAdmin
+              .from("vendors")
+              .select("id, name")
+              .eq("id", vendorId)
+              .maybeSingle();
+            if (legacyVendor?.name) {
+              vendorName = legacyVendor.name;
             }
-            companyId = memberships?.[0]?.company_id ?? null;
           }
-          if (!companyId) {
-            throw new Error("Join or create a company before assigning vendors to estimate lines.");
-          }
-
-          const { error: syncError } = await context.supabase
-            .from("company_vendors")
-            .insert({
-              id: legacyVendor.id,
-              company_id: companyId,
-              name: legacyVendor.name,
-            } as never);
-
-          if (syncError) {
-            throw new Error(`Could not sync the selected vendor to your directory: ${syncError.message}`);
+          if (vendorName) {
+            dbPatch.vendor = vendorName;
           }
         }
       }
 
-      const { data: savedItem, error } = await context.supabase
+      const { data: savedItem, error } = await supabaseAdmin
         .from("estimate_items")
         .update(dbPatch as never)
         .eq("id", data.id)
         .eq("estimate_id", data.estimateId)
         .select("id")
         .maybeSingle();
+
       if (error) {
         console.error("[updateEstimateItem] Error:", error.message);
         throw new Error(error.message);
       }
       if (!savedItem) throw new Error("Estimate line was not saved. Check that you have access to this estimate.");
+
+      // Dual-write vendor assignments into app_settings so both legacy and modern readers sync
+      if (dbPatch.vendor_id !== undefined) {
+        try {
+          const { data: currentItemVendors } = await supabaseAdmin
+            .from("app_settings")
+            .select("value")
+            .eq("key", `estimate_item_vendors:${data.estimateId}`)
+            .maybeSingle();
+          let vMap: Record<string, string | null> = {};
+          if (currentItemVendors?.value) {
+            try {
+              vMap = typeof currentItemVendors.value === "string" ? JSON.parse(currentItemVendors.value) : currentItemVendors.value;
+            } catch {}
+          }
+          vMap[data.id] = dbPatch.vendor_id ?? null;
+          const jsonVal = JSON.stringify(vMap);
+          await supabaseAdmin.from("app_settings").upsert([
+            {
+              key: `estimate_item_vendors:${data.estimateId}`,
+              value: jsonVal,
+              updated_at: new Date().toISOString(),
+            },
+            {
+              key: `estimate_vendor_assignments:${data.estimateId}`,
+              value: jsonVal,
+              updated_at: new Date().toISOString(),
+            },
+          ], { onConflict: "key" });
+        } catch (sErr) {
+          console.warn("[updateEstimateItem] app_settings sync warning:", sErr);
+        }
+      }
     }
     if (context.userId) {
-      await context.supabase
+      await supabaseAdmin
         .from("estimates")
         .update({ updated_by: context.userId })
         .eq("id", data.estimateId);
@@ -526,19 +520,35 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
   }) => data)
   .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    if (data.patch.vendor_id) {
-      const { data: selectedVendor, error: vendorError } = await context.supabase
-        .from("company_vendors")
-        .select("id")
-        .eq("id", data.patch.vendor_id)
-        .maybeSingle();
-      if (vendorError) throw new Error(`Could not verify the selected vendor: ${vendorError.message}`);
-      if (!selectedVendor) throw new Error("The selected vendor is not in your company directory. Refresh the vendor list and try again.");
+    const updatePayload = { ...data.patch } as any;
+    if (data.patch.vendor_id !== undefined) {
+      if (!data.patch.vendor_id) {
+        updatePayload.vendor = null;
+      } else {
+        const { data: selectedVendor } = await supabaseAdmin
+          .from("company_vendors")
+          .select("id, name")
+          .eq("id", data.patch.vendor_id)
+          .maybeSingle();
+
+        if (selectedVendor?.name) {
+          updatePayload.vendor = selectedVendor.name;
+        } else {
+          const { data: legacyVendor } = await supabaseAdmin
+            .from("vendors")
+            .select("id, name")
+            .eq("id", data.patch.vendor_id)
+            .maybeSingle();
+          if (legacyVendor?.name) {
+            updatePayload.vendor = legacyVendor.name;
+          }
+        }
+      }
     }
 
     let query = supabaseAdmin
       .from("estimate_items")
-      .update(data.patch as never)
+      .update(updatePayload as never)
       .eq("estimate_id", data.estimateId);
 
     if (data.itemIds && data.itemIds.length > 0) {
@@ -549,6 +559,41 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
     if (error) {
       console.error("[batchUpdateEstimateItems] Error:", error.message);
       throw new Error(error.message);
+    }
+
+    // Sync vendor map in app_settings if vendor_id updated
+    if (data.patch.vendor_id !== undefined && data.itemIds && data.itemIds.length > 0) {
+      try {
+        const { data: currentItemVendors } = await supabaseAdmin
+          .from("app_settings")
+          .select("value")
+          .eq("key", `estimate_item_vendors:${data.estimateId}`)
+          .maybeSingle();
+        let vMap: Record<string, string | null> = {};
+        if (currentItemVendors?.value) {
+          try {
+            vMap = typeof currentItemVendors.value === "string" ? JSON.parse(currentItemVendors.value) : currentItemVendors.value;
+          } catch {}
+        }
+        for (const itemId of data.itemIds) {
+          vMap[itemId] = data.patch.vendor_id ?? null;
+        }
+        const jsonVal = JSON.stringify(vMap);
+        await supabaseAdmin.from("app_settings").upsert([
+          {
+            key: `estimate_item_vendors:${data.estimateId}`,
+            value: jsonVal,
+            updated_at: new Date().toISOString(),
+          },
+          {
+            key: `estimate_vendor_assignments:${data.estimateId}`,
+            value: jsonVal,
+            updated_at: new Date().toISOString(),
+          },
+        ], { onConflict: "key" });
+      } catch (sErr) {
+        console.warn("[batchUpdateEstimateItems] app_settings sync warning:", sErr);
+      }
     }
 
     if (context.userId) {

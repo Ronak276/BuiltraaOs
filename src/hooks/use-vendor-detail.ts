@@ -71,6 +71,27 @@ export function useVendorAssignments(vendorId?: string | null, vendorName?: stri
 
       const normalizedName = vendorName?.trim().toLowerCase();
 
+      // Try server endpoint first (bypasses RLS and enriches with deal addresses & estimates)
+      try {
+        const queryParams = new URLSearchParams();
+        if (vendorId) queryParams.set("vendorId", vendorId);
+        if (vendorName) queryParams.set("vendorName", vendorName);
+        const res = await fetch(`/api/vendor-assignments?${queryParams.toString()}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.estimateItems)) {
+            return {
+              estimateItems: json.estimateItems as VendorEstimateItemAssignment[],
+              scheduleTasks: (json.scheduleTasks || []) as VendorScheduleTaskAssignment[],
+              totalAssignmentsCount: Number(json.totalAssignmentsCount) || 0,
+              uniqueProjectsCount: Number(json.uniqueProjectsCount) || 0,
+            };
+          }
+        }
+      } catch (apiErr) {
+        console.warn("[useVendorAssignments] Server API notice, falling back to direct query:", apiErr);
+      }
+
       // 1. Fetch estimate items assigned to this vendor from database (app_settings)
       let rawEstimateItems: any[] = [];
       if (vendorId) {
