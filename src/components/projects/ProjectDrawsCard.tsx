@@ -528,6 +528,7 @@ export function ProjectDrawsCard({
                   <th className="py-2.5 px-3">Milestone / Description</th>
                   <th className="py-2.5 px-3">Target Date</th>
                   <th className="py-2.5 px-3 text-right">Amount ($)</th>
+                  <th className="py-2.5 px-3 text-right">Funded ($)</th>
                   <th className="py-2.5 px-3 text-right">Share (%)</th>
                   <th className="py-2.5 px-3 text-center">Status</th>
                   <th className="py-2.5 px-3 text-right">Links</th>
@@ -557,11 +558,18 @@ export function ProjectDrawsCard({
                     <td className="py-3 px-3 text-right font-mono font-bold text-foreground">
                       {fmtCurrency(d.amount)}
                     </td>
+                    <td className="py-3 px-3 text-right font-mono font-semibold">
+                      {d.fundedAmount > 0 ? (
+                        <span className="text-emerald-500 font-bold">{fmtCurrency(d.fundedAmount)}</span>
+                      ) : (
+                        <span className="text-muted-foreground/60">$0</span>
+                      )}
+                    </td>
                     <td className="py-3 px-3 text-right font-mono text-muted-foreground">
                       {d.percent ? `${d.percent}%` : "—"}
                     </td>
                     <td className="py-3 px-3 text-center whitespace-nowrap">
-                      {getStatusBadge(d.status)}
+                      {getStatusBadge(d.status, d.fundedAmount, d.amount)}
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
