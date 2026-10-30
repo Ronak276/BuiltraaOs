@@ -165,6 +165,17 @@ export interface VendorComplianceRecord {
  * 3. Contractor License is supplied (or valid license number).
  * Expiring insurance or licenses flag before they lapse.
  */
+export function resolveVendorDocType(doc: { doc_type?: string; name?: string }): "w9" | "coi" | "license" | "other" {
+  if (doc.doc_type && ["w9", "coi", "license"].includes(doc.doc_type)) {
+    return doc.doc_type as any;
+  }
+  const name = (doc.name || "").toLowerCase();
+  if (/(?:^|[_-\s.])w[-_]?9(?:[_-\s.]|$)|taxpayer|form[-_]?w[-_]?9/i.test(name)) return "w9";
+  if (/coi|certificate.*insurance|liability.*ins|acord/i.test(name)) return "coi";
+  if (/license|contractor.*lic/i.test(name)) return "license";
+  return (doc.doc_type as any) || "other";
+}
+
 export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   isApproved: boolean;
   complianceStatus: VendorComplianceStatus;
@@ -187,7 +198,7 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   }
 
   // 2. Certificate of Insurance (COI) + Future expiration date
-  const coiDoc = activeDocs.find((d: VendorDocumentItem) => d.doc_type === "coi");
+  const coiDoc = activeDocs.find((d: VendorDocumentItem) => resolveVendorDocType(d) === "coi");
   const hasCoi = !!(rec.coi_url || coiDoc?.file_url);
   const coiExp = rec.coi_expiration_date || coiDoc?.expiration_date;
 
@@ -205,7 +216,7 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   }
 
   // 3. Contractor License + Expiration Check
-  const licDoc = activeDocs.find((d: VendorDocumentItem) => d.doc_type === "license");
+  const licDoc = activeDocs.find((d: VendorDocumentItem) => resolveVendorDocType(d) === "license");
   const hasLicenseDoc = !!(rec.license_url || licDoc?.file_url);
   const hasLicenseNum = !!rec.license_number?.trim();
   const licExp = rec.license_expiration_date || licDoc?.expiration_date;

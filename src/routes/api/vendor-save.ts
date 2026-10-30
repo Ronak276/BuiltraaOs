@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { CompanyVendor } from "@/hooks/use-company-vendors";
-import { evaluateVendorCompliance } from "@/lib/vendor-onboarding";
+import { evaluateVendorCompliance, resolveVendorDocType } from "@/lib/vendor-onboarding";
 
 const ALLOWED_DB_CATEGORIES = ["survey", "surveyor", "geotech", "environmental", "general"];
 
@@ -154,27 +154,33 @@ export const Route = createFileRoute("/api/vendor-save")({
               compliance_enforcement_mode: comp.compliance_enforcement_mode || "hard_stop",
               grace_period_days: comp.grace_period_days !== undefined && comp.grace_period_days !== null ? Number(comp.grace_period_days) : 0,
               non_compliance_override_reason: comp.non_compliance_override_reason || null,
-              w9_url: comp.w9_url || (Array.isArray(comp.documents) ? comp.documents.find((d: any) => (d.doc_type === "w9" || /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || "")) && !d.is_archived)?.file_url : null) || null,
-              coi_url: comp.coi_url || null,
-              license_url: comp.license_url || null,
-              invited_at: comp.invited_at || null,
-              invited_by: comp.invited_by || null,
-              invited_by_name: comp.invited_by_name || null,
-              reminder_sent_at: comp.reminder_sent_at || null,
-              reminder_sent_by: comp.reminder_sent_by || null,
-              reminder_sent_by_name: comp.reminder_sent_by_name || null,
-              documents: comp.documents || [],
               ...(() => {
+                const normalizedDocs = (Array.isArray(comp.documents) ? comp.documents : []).map((d: any) => ({
+                  ...d,
+                  doc_type: resolveVendorDocType(d),
+                }));
+                const activeW9 = normalizedDocs.find((d: any) => d.doc_type === "w9" && !d.is_archived);
+                const computedW9Url = comp.w9_url || activeW9?.file_url || null;
                 const evalResult = evaluateVendorCompliance({
-                  w9_url: comp.w9_url,
+                  w9_url: computedW9Url,
                   coi_url: comp.coi_url,
                   coi_expiration_date: comp.coi_expiration_date,
                   license_url: comp.license_url,
                   license_number: comp.license_number,
                   license_expiration_date: comp.license_expiration_date,
-                  documents: comp.documents || [],
+                  documents: normalizedDocs,
                 });
                 return {
+                  w9_url: computedW9Url,
+                  coi_url: comp.coi_url || null,
+                  license_url: comp.license_url || null,
+                  invited_at: comp.invited_at || null,
+                  invited_by: comp.invited_by || null,
+                  invited_by_name: comp.invited_by_name || null,
+                  reminder_sent_at: comp.reminder_sent_at || null,
+                  reminder_sent_by: comp.reminder_sent_by || null,
+                  reminder_sent_by_name: comp.reminder_sent_by_name || null,
+                  documents: normalizedDocs,
                   compliance_status: evalResult.complianceStatus,
                   onboarding_status: evalResult.isApproved
                     ? "approved"
@@ -182,7 +188,7 @@ export const Route = createFileRoute("/api/vendor-save")({
                       ? "action_required"
                       : comp.onboarding_status || "pending",
                 };
-              })(),
+              })()
             };
           });
 

@@ -57,6 +57,7 @@ import {
   getExpiryStatus,
   getVendorExpiryFlags,
   evaluateVendorCompliance,
+  resolveVendorDocType,
   evaluateVendorEnforcement,
   type VendorDocumentItem,
   type VendorEnforcementInfo,
@@ -237,8 +238,11 @@ export function VendorDetailSheet({
     if (!selected) return;
     setUpdatingDocumentId(documentId);
     try {
-      const sameFamily = (doc: VendorDocumentItem) =>
-        doc.doc_type === selected.doc_type && (selected.doc_type !== "other" || doc.name === selected.name);
+      const selectedType = resolveVendorDocType(selected);
+      const sameFamily = (doc: VendorDocumentItem) => {
+        const docType = resolveVendorDocType(doc);
+        return docType === selectedType && (selectedType !== "other" || doc.name === selected.name);
+      };
       const now = new Date().toISOString();
       const nextDocs = docs.map((doc) => {
         if (doc.id === documentId) {
@@ -252,12 +256,12 @@ export function VendorDetailSheet({
       const activeVersions = nextDocs.filter((doc) => sameFamily(doc) && !doc.is_archived);
       const activeDoc = activeVersions.sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at))[0];
       const patch: Partial<CompanyVendor> = { documents: nextDocs };
-      if (selected.doc_type === "w9") patch.w9_url = activeDoc?.file_url ?? null;
-      if (selected.doc_type === "coi") {
+      if (selectedType === "w9") patch.w9_url = activeDoc?.file_url ?? null;
+      if (selectedType === "coi") {
         patch.coi_url = activeDoc?.file_url ?? null;
         patch.coi_expiration_date = activeDoc?.expiration_date ?? null;
       }
-      if (selected.doc_type === "license") {
+      if (selectedType === "license") {
         patch.license_url = activeDoc?.file_url ?? null;
         patch.license_expiration_date = activeDoc?.expiration_date ?? null;
         if (activeDoc?.license_number) patch.license_number = activeDoc.license_number;
@@ -287,7 +291,7 @@ export function VendorDetailSheet({
         return doc;
       });
       const patch: Partial<CompanyVendor> = { documents: nextDocs };
-      const activeW9 = nextDocs.find((doc) => doc.doc_type === "w9" && !doc.is_archived);
+      const activeW9 = nextDocs.find((doc) => resolveVendorDocType(doc) === "w9" && !doc.is_archived);
       patch.w9_url = activeW9?.file_url ?? (newType === "w9" ? selected.file_url : null);
       if (newType === "coi") patch.coi_url = selected.file_url;
       if (newType === "license") patch.license_url = selected.file_url;
@@ -2163,15 +2167,15 @@ export function VendorDetailSheet({
                                   <Badge variant="outline" className="shrink-0 text-[9px]">v{d.version ?? 1}</Badge>
                                   <select
                                     aria-label={`Category for ${d.name}`}
-                                    value={d.doc_type || "other"}
+                                    value={resolveVendorDocType(d)}
                                     onChange={(e) => void updateDocumentType(d.id, e.target.value as "w9" | "coi" | "license" | "other")}
                                     disabled={updatingDocumentId === d.id}
                                     className={`h-5 rounded border px-1 text-[9px] font-semibold cursor-pointer shrink-0 ${
-                                      d.doc_type === "w9"
+                                      resolveVendorDocType(d) === "w9"
                                         ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                                        : d.doc_type === "coi"
+                                        : resolveVendorDocType(d) === "coi"
                                           ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30"
-                                          : d.doc_type === "license"
+                                          : resolveVendorDocType(d) === "license"
                                             ? "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30"
                                             : "bg-muted text-muted-foreground border-border"
                                     }`}
@@ -2983,7 +2987,7 @@ export function VendorDetailSheet({
                               </span>
                               <p className="text-xs text-muted-foreground mt-1">
                                 Document type:{" "}
-                                <span className="font-mono uppercase">{d.doc_type}</span>
+                                <span className="font-mono uppercase">{resolveVendorDocType(d) === "w9" ? "W-9" : resolveVendorDocType(d).toUpperCase()}</span>
                                 {d.is_vendor_supplied
                                   ? " (Uploaded directly by trade partner)"
                                   : ""}

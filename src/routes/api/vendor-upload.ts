@@ -12,13 +12,17 @@ const SUPPORTED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/pn
 
 function appendDocumentVersion(currentDocs: any[], nextDoc: Record<string, unknown>) {
   const docType = String(nextDoc.doc_type || "other");
-  const family = (doc: any) => doc.doc_type === docType && (docType !== "other" || doc.name === nextDoc.name);
+  const isW9 = (d: any) => d.doc_type === "w9" || /(?:^|[_-\s.])w[-_]?9(?:[_-\s.]|$)|taxpayer|form[-_]?w/i.test(d.name || "");
+  const family = (doc: any) => {
+    if (docType === "w9" || isW9(nextDoc)) return isW9(doc);
+    return doc.doc_type === docType && (docType !== "other" || doc.name === nextDoc.name);
+  };
   const versions = currentDocs.filter(family);
   const version = Math.max(0, ...versions.map((doc: any) => Number(doc.version) || 1)) + 1;
   const archivedAt = new Date().toISOString();
   const preserved = currentDocs.map((doc: any) =>
     family(doc) && !doc.is_archived
-      ? { ...doc, is_archived: true, archived_at: archivedAt }
+      ? { ...doc, is_archived: true, archived_at: archivedAt, doc_type: docType === "w9" ? "w9" : doc.doc_type }
       : doc
   );
   return [...preserved, { ...nextDoc, version, is_archived: false, archived_at: null }];
