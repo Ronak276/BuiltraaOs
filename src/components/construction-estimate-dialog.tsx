@@ -210,6 +210,15 @@ export function ConstructionEstimateDialog({
 
   const submit = async () => {
     setSubmitting(true);
+    let timedOut = false;
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      setSubmitting(false);
+      toast.error("Estimate generation is taking longer than expected. Please check Working Estimates or try again.", {
+        duration: 6000,
+      });
+    }, 75_000);
+
     try {
       const result = await generate({
         data: {
@@ -231,10 +240,17 @@ export function ConstructionEstimateDialog({
           plan_files: planFiles,
         },
       });
-      onCreated(result.estimateId);
+      clearTimeout(timeoutTimer);
+      if (!timedOut) {
+        onCreated(result.estimateId);
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to generate estimate");
+      clearTimeout(timeoutTimer);
+      if (!timedOut) {
+        toast.error(err instanceof Error ? err.message : "Failed to generate estimate");
+      }
     } finally {
+      clearTimeout(timeoutTimer);
       setSubmitting(false);
     }
   };

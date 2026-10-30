@@ -8,7 +8,7 @@ import { MODEL } from "@/lib/ai-model";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
-const SYSTEM = `You are the Hivesta Construction estimating engine, a cost-plus GC. Produce a concise but complete single-family residential construction estimate using THESE 16 categories in order: 1) Preliminary Soft Cost, 2) Land & Site Improvement, 3) Plumbing, 4) Foundation, 5) Framing, 6) Roofing, 7) Electrical, 8) HVAC, 9) Insulation & Drywall, 10) Carpentry & Countertops, 11) Handyman Services, 12) Windows & Doors, 13) Paint & Wallcovering, 14) Flooring & Tile, 15) Appliances, 16) Exterior Works.
+const SYSTEM = `You are the Hivesta Construction estimating engine, a cost-plus GC. Produce a concise, high-speed single-family residential construction estimate using THESE 16 categories in exact order: 1) Preliminary Soft Cost, 2) Land & Site Improvement, 3) Plumbing, 4) Foundation, 5) Framing, 6) Roofing, 7) Electrical, 8) HVAC, 9) Insulation & Drywall, 10) Carpentry & Countertops, 11) Handyman Services, 12) Windows & Doors, 13) Paint & Wallcovering, 14) Flooring & Tile, 15) Appliances, 16) Exterior Works.
 
 Use these REAL parametric unit costs as your baseline, scaling by the provided SF and counts:
 
@@ -28,7 +28,12 @@ Use these REAL parametric unit costs as your baseline, scaling by the provided S
 - Landscaping (sod + basic) ~$5,500.
 - Preliminary soft costs (arch plans, permits/impact fees, builder's risk, dumpster, FPL hookup, cameras, etc.) ~$18,000-22,000.
 
-Scale SF-driven items by the provided building SF. Scale fixture/count items by bed/bath/garage counts. For Premium finish, increase finish categories (counters, cabinets, fixtures, flooring) ~25-40%. Produce realistic qty/unit/unit_cost per line so category and grand totals are credible. All-in should land roughly $95-115/SF depending on finish and region. The Hivesta cost basis below is FLORIDA-derived: for a Florida deal these numbers apply directly; for a California or Pacific-NW (WA/OR) deal, treat the output as a REGIONAL ESTIMATE pending regional cost data (those markets run higher than Florida) and say so in benchmark_basis. Use ONLY 2-4 concise line items per category, keep descriptions short, target roughly 40-55 total line items, and keep notes to one short sentence only when needed.
+Scale SF-driven items by the provided building SF. Scale fixture/count items by bed/bath/garage counts. For Premium finish, increase finish categories (counters, cabinets, fixtures, flooring) ~25-40%. Produce realistic qty/unit/unit_cost per line so category and grand totals are credible. All-in should land roughly $95-115/SF depending on finish and region. The Hivesta cost basis below is FLORIDA-derived: for a Florida deal these numbers apply directly; for a California or Pacific-NW (WA/OR) deal, treat the output as a REGIONAL ESTIMATE pending regional cost data (those markets run higher than Florida) and say so in benchmark_basis.
+
+SPEED & CONCISENESS RULES (critical for fast generation):
+- Produce EXACTLY 2 concise, quantified line items per category (total 32 line items across all 16 categories).
+- Keep descriptions under 12 words. Do not write lengthy paragraphs or derivations in descriptions.
+- Keep notes to at most one short sentence.
 
 HIVESTA_COST_BASIS (real historical FLORIDA unit costs — this cost basis is Florida-derived; benchmark against these when the item matches):
 - Foundation stem wall ~$17.60/SF; Framing+decking ~$3.14/SF; lumber+straps ~$2.75/SF; Termite ~$0.17/SF
@@ -40,7 +45,7 @@ HIVESTA_COST_BASIS (real historical FLORIDA unit costs — this cost basis is Fl
 
 QUANTITY DISCIPLINE (critical — every line must be quantified):
 - NEVER dump a scope into a lump sum just because it is easier. Each line item must carry a real, defensible qty in a real unit: SF, LF, SQ (roofing square), CY, EA, HR, TON, or DAY.
-- "LS" with qty 1 is allowed ONLY for scopes that genuinely have no measurable unit (permits, impact fees, builder's risk insurance, utility hookup fees). Aim for at most 4-6 LS lines in the entire estimate. Subcontracted trades (electrical, HVAC, plumbing, insulation, drywall, paint, cabinets, windows, doors, flooring) are NOT LS — express them per SF, per fixture, per opening, or per EA and let qty x unit_cost produce the trade total.
+- "LS" with qty 1 is allowed ONLY for scopes that genuinely have no measurable unit (permits, impact fees, builder's risk insurance, utility hookup fees). Subcontracted trades (electrical, HVAC, plumbing, insulation, drywall, paint, cabinets, windows, doors, flooring) are NOT LS — express them per SF, per fixture, per opening, or per EA and let qty x unit_cost produce the trade total.
 - Use the QUANTITY BASIS supplied in the user message. Those figures are computed from the client's inputs (and, when present, measured off their uploaded plan set) — use them verbatim as your qty values rather than inventing new ones. Only deviate when the plan takeoff gives a more precise measured number, and say so in the notes.
 - unit_cost must be the cost for ONE unit, so qty x unit_cost equals the line total. Never put a whole-trade total in unit_cost against a qty of 1 when a unit basis exists.
 
@@ -54,7 +59,7 @@ For EACH line item, set benchmark_flag by comparing your unit_cost to a reasonab
 - If the item matches a HIVESTA_COST_BASIS item, benchmark against it: for a Florida deal set benchmark_basis like 'vs Hivesta FL actuals'; for a non-Florida deal set benchmark_basis like 'regional estimate pending regional data (Hivesta FL basis)'.
 - If not in the basis, reason from typical regional construction costs and set benchmark_basis like 'regional estimate pending regional data'.
 - benchmark_flag: 'in_range' if within ~10% of the benchmark, 'high' if meaningfully above, 'low' if meaningfully below.
-Keep benchmark_basis very short (max ~8 words).
+Keep benchmark_basis very short (max ~4 words).
 
 You MUST call emit_estimate.`;
 
@@ -67,6 +72,7 @@ const EMIT_ESTIMATE_TOOL = {
     properties: {
       categories: {
         type: "array",
+        description: "The 16 standard construction categories in order, each with exactly 2 concise line items.",
         items: {
           type: "object",
           properties: {
@@ -80,31 +86,22 @@ const EMIT_ESTIMATE_TOOL = {
                   qty: { type: "number" },
                   unit: { type: "string" },
                   unit_cost: { type: "number" },
-                  type: {
-                    type: "string",
-                    enum: ["Service", "Material", "Labor", "Material & Labor", "Product"],
-                  },
-                  benchmark_flag: {
-                    type: "string",
-                    enum: ["high", "in_range", "low"],
-                  },
-                  benchmark_basis: {
-                    type: "string",
-                    description: "Short basis (max ~8 words), e.g. 'vs Hivesta actuals' or 'typical CA range'",
-                  },
+                  type: { type: "string", enum: ["Material & Labor", "Labor", "Material", "Product", "Service", "Allowance"] },
+                  benchmark_flag: { type: "string", enum: ["high", "in_range", "low"] },
+                  benchmark_basis: { type: "string" }
                 },
-                required: ["description", "qty", "unit", "unit_cost", "type", "benchmark_flag", "benchmark_basis"],
-              },
-            },
+                required: ["description", "qty", "unit", "unit_cost", "type"]
+              }
+            }
           },
-          required: ["name", "line_items"],
-        },
+          required: ["name", "line_items"]
+        }
       },
-      notes: { type: "string" },
+      notes: { type: "string" }
     },
-    required: ["categories"],
-  },
-} as const;
+    required: ["categories"]
+  }
+};
 
 export const ConstructionParamsSchema = z.object({
   name: z.string().min(1).max(200),
@@ -266,7 +263,7 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
     },
     body: JSON.stringify({
       model: MODEL,
-      max_tokens: 7500,
+      max_tokens: 4500,
       system: SYSTEM,
       tools: [EMIT_ESTIMATE_TOOL],
       tool_choice: { type: "tool", name: EMIT_ESTIMATE_TOOL.name },
@@ -298,18 +295,33 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
     );
   }
 
+  let resolvedProjectId = data.project_id ?? null;
+  if (!resolvedProjectId && data.deal_id) {
+    try {
+      const { data: dealRow } = await (supabase as any)
+        .from("deals")
+        .select("project_id")
+        .eq("id", data.deal_id)
+        .maybeSingle();
+      if (dealRow?.project_id) {
+        resolvedProjectId = dealRow.project_id;
+      }
+    } catch {}
+  }
+
   const estimateInsertStartedAt = Date.now();
   const { data: estimate, error: estErr } = await supabase
     .from("estimates")
     .insert({
       name: data.name,
       owner_id: userId,
+      status: "draft",
       tax_pct: 0,
       margin_pct: 15,
       estimate_type: "construction",
       params: data as never,
       notes: result.notes ?? null,
-      project_id: data.project_id ?? null,
+      project_id: resolvedProjectId,
       deal_id: data.deal_id ?? null,
     })
     .select()
@@ -394,7 +406,8 @@ export const generateConstructionEstimate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => ConstructionParamsSchema.parse(input))
   .handler(async ({ data, context }) => {
-    const { estimateId } = await buildConstructionEstimate(data, context.supabase, context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { estimateId } = await buildConstructionEstimate(data, supabaseAdmin as any, context.userId);
     return { estimateId };
   });
 
