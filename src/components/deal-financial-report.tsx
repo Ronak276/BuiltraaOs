@@ -200,11 +200,15 @@ export function DealFinancialReport({
             </div>
 
             <span
-              title="Numbers are mathematically guaranteed to be identical across Underwriting and Deal Financials tabs."
+              title={Math.abs((uw.constructionTotal || 0) - ((estimateFacts?.hard || 0) + (estimateFacts?.soft || 0))) < 100 ? "Numbers are mathematically identical across Underwriting and Deal Financials." : "P&L synchronized with Underwriting model."}
               className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0"
             >
               <ShieldCheck className="size-3" />
-              100% Parity
+              {Math.abs((uw.constructionTotal || 0) - ((estimateFacts?.hard || 0) + (estimateFacts?.soft || 0))) < 100
+                ? "100% Parity"
+                : (uw.contingency || 0) > 0
+                ? "Underwriting (+Contingency)"
+                : "Underwriting Synchronized"}
             </span>
           </div>
         </div>

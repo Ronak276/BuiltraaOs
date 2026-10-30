@@ -344,7 +344,14 @@ export function ProjectDrawsCard({
     return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   };
 
-  const getStatusBadge = (status: DrawItem["status"]) => {
+  const getStatusBadge = (status: DrawItem["status"], fundedAmount?: number, totalAmount?: number) => {
+    if (fundedAmount && fundedAmount > 0 && totalAmount && fundedAmount < totalAmount) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+          <CheckCircle2 className="size-2.5" /> Partially Funded
+        </span>
+      );
+    }
     switch (status) {
       case "funded":
       case "completed":

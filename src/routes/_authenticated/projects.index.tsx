@@ -58,11 +58,84 @@ function ProjectsIndex() {
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   const { data: projects = [], isLoading } = useQuery({
-    queryKey: ["projects"],
+    queryKey: ["projects_index_enriched"],
     queryFn: async () => {
-      const { data, error } = await supabase.from("projects").select("*").order("created_at", { ascending: false });
+      const { data: projs, error } = await supabase
+        .from("projects")
+        .select("*")
+        .order("created_at", { ascending: false });
       if (error) throw error;
-      return data;
+      if (!projs || projs.length === 0) return [];
+
+      const estimateIds = projs.map((p) => p.estimate_id).filter(Boolean);
+      const dealIds = projs.map((p) => p.deal_id || p.source_deal_id).filter(Boolean);
+
+      const [estimatesRes, dealsRes] = await Promise.all([
+        estimateIds.length > 0
+          ? supabase.from("estimates").select("id, params, total_cost, grand_total").in("id", estimateIds)
+          : Promise.resolve({ data: [] }),
+        dealIds.length > 0
+          ? supabase.from("deals").select("id, lifecycle, status, arv_estimate").in("id", dealIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      const estMap = new Map((estimatesRes.data || []).map((e: any) => [e.id, e]));
+      const dealMap = new Map((dealsRes.data || []).map((d: any) => [d.id, d]));
+
+      const estItemsSums = new Map<string, number>();
+      if (estimateIds.length > 0) {
+        try {
+          const { data: items } = await supabase
+            .from("estimate_items")
+            .select("estimate_id, unit_cost, quantity, markup_pct")
+            .in("estimate_id", estimateIds);
+          for (const it of items || []) {
+            const qty = Number(it.quantity) || 1;
+            const cost = Number(it.unit_cost) || 0;
+            const markup = 1 + (Number(it.markup_pct) || 0) / 100;
+            const line = qty * cost * markup;
+            estItemsSums.set(it.estimate_id, (estItemsSums.get(it.estimate_id) || 0) + line);
+          }
+        } catch {}
+      }
+
+      return projs.map((p) => {
+        const est = p.estimate_id ? estMap.get(p.estimate_id) : null;
+        const deal = (p.deal_id || p.source_deal_id) ? dealMap.get(p.deal_id || p.source_deal_id) : null;
+
+        let effectivePhase = p.current_phase || p.phase || "Pre-Construction";
+        if (effectivePhase === "Pre-Construction" && deal?.lifecycle && deal.lifecycle !== "pipeline") {
+          const LIFECYCLE_MAP: Record<string, string> = {
+            preconstruction: "Pre-Construction",
+            permitting: "Permitting",
+            construction: "Under Construction",
+            disposition: "Disposition",
+            completed: "Completed",
+          };
+          effectivePhase = LIFECYCLE_MAP[deal.lifecycle] || effectivePhase;
+        }
+
+        let budget = Number(p.budget_allocated) || 0;
+        if (budget === 0 && p.estimate_id) {
+          const itemsSum = estItemsSums.get(p.estimate_id) || 0;
+          if (itemsSum > 0) {
+            budget = Math.round(itemsSum);
+          } else if (est) {
+            const params = (est.params || {}) as Record<string, any>;
+            budget = Number(est.grand_total || est.total_cost || params.total_cost || params.grand_total || 0);
+          }
+        }
+        if (budget === 0 && p.contract_value) {
+          budget = Number(p.contract_value);
+        }
+
+        return {
+          ...p,
+          phase: effectivePhase,
+          effectivePhase,
+          effectiveBudget: budget,
+        };
+      });
     },
   });
 
@@ -312,7 +385,7 @@ function ProjectsIndex() {
 
                         {/* Budget */}
                         <td className="py-3 px-4 whitespace-nowrap font-mono text-xs font-semibold text-foreground">
-                          {formatUSD(Number(p.budget_allocated), { decimals: 0 })}
+                          {formatUSD(Number((p as any).effectiveBudget ?? p.budget_allocated), { decimals: 0 })}
                         </td>
 
                         {/* Progress */}

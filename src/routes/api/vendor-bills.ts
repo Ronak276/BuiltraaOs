@@ -33,11 +33,8 @@ export const Route = createFileRoute("/api/vendor-bills")({
                   const list = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
                   if (Array.isArray(list)) {
                     for (const b of list) {
-                      const matchId = vendorId && b.vendor_id === vendorId;
-                      const matchName =
-                        vendorName &&
-                        b.vendor_name &&
-                        b.vendor_name.toLowerCase().trim() === vendorName.toLowerCase().trim();
+                      const matchId = Boolean(vendorId && b.vendor_id === vendorId);
+                      const matchName = Boolean(!vendorId && !b.vendor_id && vendorName && b.vendor_name && b.vendor_name.toLowerCase().trim() === vendorName.toLowerCase().trim());
 
                       if ((matchId || matchName) && !allBills.some((existing) => existing.id === b.id)) {
                         allBills.push({

@@ -23,7 +23,7 @@ const itemVariant: Variants = {
 import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag, Receipt, Building2, Contact } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { loadCompanyBranding } from "@/lib/company-branding";
+import { loadCompanyBranding, getCachedCompanyBranding } from "@/lib/company-branding";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BrandLogo } from "@/components/brand-logo";
@@ -252,6 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { data: branding } = useQuery({
     queryKey: ["company-branding"],
     queryFn: loadCompanyBranding,
+    initialData: () => getCachedCompanyBranding() ?? undefined,
     staleTime: 300_000,
   });
 
@@ -295,9 +296,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
-                  {branding?.name || "Company Name"}
-                </p>
+                {branding?.name ? (
+                  <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
+                    {branding.name}
+                  </p>
+                ) : (
+                  <div className="h-3.5 w-24 bg-muted/60 animate-pulse rounded my-0.5" />
+                )}
                 <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider truncate">
                   Workspace Settings →
                 </p>
@@ -342,9 +347,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold font-display truncate text-foreground">
-                      {branding?.name || "Company Name"}
-                    </p>
+                    {branding?.name ? (
+                      <p className="text-xs font-bold font-display truncate text-foreground">
+                        {branding.name}
+                      </p>
+                    ) : (
+                      <div className="h-3.5 w-24 bg-muted/60 animate-pulse rounded my-0.5" />
+                    )}
                     <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Settings
                     </p>

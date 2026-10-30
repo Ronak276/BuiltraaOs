@@ -35,6 +35,25 @@ async function toDataUrl(path: string): Promise<string | null> {
   }
 }
 
+export function getCachedCompanyBranding(): CompanyBranding | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem("buildbuddy:company_branding");
+    if (raw) return JSON.parse(raw);
+    const name = localStorage.getItem("buildbuddy:company_name");
+    if (name) {
+      return {
+        name,
+        legalName: null,
+        contactLines: [],
+        license: null,
+        logoDataUrl: null,
+      };
+    }
+  } catch {}
+  return null;
+}
+
 export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
@@ -141,13 +160,22 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       ? `License ${licenseNum}${licenseState ? ` (${licenseState})` : ""}`
       : null;
 
-    return {
+    const branding: CompanyBranding = {
       name: name || dbaName || "Company Name",
       legalName: legalName && legalName !== name ? legalName : null,
       contactLines,
       license,
       logoDataUrl: logoPath ? await toDataUrl(logoPath) : null,
     };
+
+    if (typeof window !== "undefined" && branding.name && branding.name !== "Company Name") {
+      try {
+        localStorage.setItem("buildbuddy:company_branding", JSON.stringify(branding));
+        localStorage.setItem("buildbuddy:company_name", branding.name);
+      } catch {}
+    }
+
+    return branding;
   } catch (err) {
     console.warn("[loadCompanyBranding] Error resolving branding:", err);
     return null;

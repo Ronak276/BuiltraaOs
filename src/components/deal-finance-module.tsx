@@ -228,10 +228,22 @@ export function DealFinanceModule({
                 <CircleDollarSign className="size-3.5" />
                 Finance Module
               </span>
-              <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-muted-foreground">
-                <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
-                Exact Parity with Underwriting &amp; Estimate
-              </Badge>
+              {Math.abs((uw.constructionTotal || 0) - (originalBudget || 0)) < 100 ? (
+                <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/5">
+                  <CheckCircle2 className="size-3 text-emerald-500" />
+                  Exact Parity with Underwriting &amp; Estimate
+                </Badge>
+              ) : (uw.contingency || 0) > 0 && Math.abs((uw.constructionTotal - uw.contingency) - (originalBudget || 0)) < 100 ? (
+                <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/5" title="Underwriting model includes contingency on top of estimate baseline budget">
+                  <CheckCircle2 className="size-3 text-amber-500" />
+                  Underwriting (+Contingency Reserve)
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-muted-foreground border-border bg-muted/20">
+                  <SlidersHorizontal className="size-3 text-muted-foreground" />
+                  Synchronized with Underwriting Model
+                </Badge>
+              )}
             </div>
             <h2 className="font-display font-bold text-xl lg:text-2xl text-foreground tracking-tight">
               Financial Overview &amp; Forecast

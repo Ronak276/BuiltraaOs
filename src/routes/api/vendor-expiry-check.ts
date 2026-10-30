@@ -129,7 +129,17 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
               });
             }
 
-            if (expiringDocs.length === 0) continue;
+            if (expiringDocs.length === 0) {
+              if (targetVendorId) {
+                expiringDocs.push({
+                  type: "General Compliance & Annual Vendor Documents",
+                  date: new Date().toISOString().split("T")[0],
+                  days: 0,
+                });
+              } else {
+                continue;
+              }
+            }
 
             // 5.24 Check if automated reminders are enabled for this vendor
             if (!targetVendorId && compliance.auto_reminders_enabled === false) {

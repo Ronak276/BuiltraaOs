@@ -607,6 +607,9 @@ function VendorsPanel() {
       if (!res.ok) throw new Error(data.error || "Failed to dispatch renewal notice");
       toast.success(`✉️ Compliance renewal notice sent to ${targetVendor.email}!`);
       setFormTermsRenewalStatus("renewal_requested");
+      if (data.lastRenewalSentAt) {
+        setEditingTermsVendor((prev) => prev ? { ...prev, last_renewal_notice_sent_at: data.lastRenewalSentAt, reminder_sent_at: data.lastRenewalSentAt, renewal_reminder_count: (prev.renewal_reminder_count || 0) + 1 } : null);
+      }
       await refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to dispatch renewal notice");

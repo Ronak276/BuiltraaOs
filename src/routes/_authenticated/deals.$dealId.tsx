@@ -1131,12 +1131,18 @@ function DealDetail() {
   const rawDecision = (form.decision as string | null) ?? null;
   const linkedProjectId = ((deal as any)?.project_id ?? existingProject?.id ?? null) as string | null;
   const rawLifecycle = ((deal as any)?.lifecycle ?? "pipeline") as DealLifecycle;
-  const isDealActive = rawLifecycle !== "pipeline" || (deal as any)?.converted_to_project === true || !!linkedProjectId;
-  const dealLifecycle: DealLifecycle = rawLifecycle !== "pipeline" ? rawLifecycle : isDealActive ? "construction" : "pipeline";
+  const isDealActive = rawLifecycle !== "pipeline" || (deal as any)?.converted_to_project === true;
+  const projectPhaseName = ((existingProject?.current_phase || existingProject?.phase || "").toLowerCase());
+  const dealLifecycle: DealLifecycle =
+    rawLifecycle !== "pipeline"
+      ? rawLifecycle
+      : isDealActive
+      ? (projectPhaseName.includes("permit") ? "permitting" : projectPhaseName.includes("construct") ? "construction" : "preconstruction")
+      : "pipeline";
 
-  // When a deal is active (e.g. Under Construction, Permitting, Pre-Construction), the pipeline stage is completed (Decision: Go)
-  const currentStage: PipelineStage = isDealActive ? "Decision" : rawStage;
-  const decision: string | null = isDealActive ? (rawDecision || "Go") : rawDecision;
+  // Stage bar reflects actual deal stage unless explicitly converted to project
+  const currentStage: PipelineStage = isDealActive && rawStage === "Decision" ? "Decision" : rawStage;
+  const decision: string | null = rawDecision;
 
   if (isLoading) {
     return (
