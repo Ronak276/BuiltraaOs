@@ -405,7 +405,7 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
 export const generateConstructionEstimate = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => ConstructionParamsSchema.parse(input))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }: any) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { estimateId } = await buildConstructionEstimate(data, supabaseAdmin as any, context.userId);
     return { estimateId };
@@ -430,7 +430,7 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
       is_complete?: boolean;
     };
   }) => data)
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }: any) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const dbPatch = { ...data.patch } as any;
 
@@ -482,8 +482,7 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
       // Dual-write vendor assignments into app_settings so both legacy and modern readers sync
       if (dbPatch.vendor_id !== undefined) {
         try {
-          const { data: currentItemVendors } = await supabaseAdmin
-            .from("app_settings")
+          const { data: currentItemVendors } = await (supabaseAdmin as any).from("app_settings")
             .select("value")
             .eq("key", `estimate_item_vendors:${data.estimateId}`)
             .maybeSingle();
@@ -495,7 +494,7 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
           }
           vMap[data.id] = dbPatch.vendor_id ?? null;
           const jsonVal = JSON.stringify(vMap);
-          await supabaseAdmin.from("app_settings").upsert([
+          await (supabaseAdmin as any).from("app_settings").upsert([
             {
               key: `estimate_item_vendors:${data.estimateId}`,
               value: jsonVal,
@@ -531,7 +530,7 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
       vendor_id?: string | null;
     };
   }) => data)
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }: any) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const updatePayload = { ...data.patch } as any;
     if (data.patch.vendor_id !== undefined) {
@@ -577,8 +576,7 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
     // Sync vendor map in app_settings if vendor_id updated
     if (data.patch.vendor_id !== undefined && data.itemIds && data.itemIds.length > 0) {
       try {
-        const { data: currentItemVendors } = await supabaseAdmin
-          .from("app_settings")
+        const { data: currentItemVendors } = await (supabaseAdmin as any).from("app_settings")
           .select("value")
           .eq("key", `estimate_item_vendors:${data.estimateId}`)
           .maybeSingle();
@@ -592,7 +590,7 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
           vMap[itemId] = data.patch.vendor_id ?? null;
         }
         const jsonVal = JSON.stringify(vMap);
-        await supabaseAdmin.from("app_settings").upsert([
+        await (supabaseAdmin as any).from("app_settings").upsert([
           {
             key: `estimate_item_vendors:${data.estimateId}`,
             value: jsonVal,
@@ -621,7 +619,7 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
 export const deleteEstimateItem = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { id: string; estimateId: string }) => data)
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }: any) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin
       .from("estimate_items")
@@ -650,7 +648,7 @@ export const addEstimateItem = createServerFn({ method: "POST" })
     unit_cost: number;
     markup_pct: number;
   }) => data)
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }: any) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const payload = {
       estimate_id: data.estimateId,
@@ -682,7 +680,7 @@ export const addEstimateItem = createServerFn({ method: "POST" })
 export const deleteEstimateItemsBatch = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: { estimateId: string; itemIds: string[] }) => data)
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }: any) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     if (!data.itemIds.length) return { success: true };
     const { error } = await supabaseAdmin
