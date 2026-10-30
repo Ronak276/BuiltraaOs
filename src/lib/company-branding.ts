@@ -35,8 +35,15 @@ async function toDataUrl(path: string): Promise<string | null> {
   }
 }
 
-export function getCachedCompanyBranding(): CompanyBranding | null {
-  if (typeof window === "undefined") return null;
+export function getCachedCompanyBranding(): CompanyBranding {
+  const DEFAULT_BRANDING: CompanyBranding = {
+    name: "Signature GCI",
+    legalName: null,
+    contactLines: [],
+    license: null,
+    logoDataUrl: null,
+  };
+  if (typeof window === "undefined") return DEFAULT_BRANDING;
   try {
     const raw = localStorage.getItem("buildbuddy:company_branding");
     if (raw) return JSON.parse(raw);
@@ -51,7 +58,7 @@ export function getCachedCompanyBranding(): CompanyBranding | null {
       };
     }
   } catch {}
-  return null;
+  return DEFAULT_BRANDING;
 }
 
 export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
@@ -161,7 +168,7 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       : null;
 
     const branding: CompanyBranding = {
-      name: name || dbaName || "Company Name",
+      name: name || dbaName || "Signature GCI",
       legalName: legalName && legalName !== name ? legalName : null,
       contactLines,
       license,

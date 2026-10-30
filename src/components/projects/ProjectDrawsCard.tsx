@@ -324,7 +324,17 @@ export function ProjectDrawsCard({
   }, [draws]);
 
   const totalFundedValue = useMemo(() => {
-    return draws.reduce((sum, d) => sum + (Number(d.fundedAmount) || 0), 0);
+    return draws.reduce((sum, d) => {
+      // Funded disbursements must equal the sum of draws that have a funded amount and date (or verified funded status)
+      const amt = Number(d.fundedAmount) || 0;
+      if (amt <= 0) return sum;
+      const isFundedStatus = d.status === "funded" || d.status === "completed";
+      const hasFundedDate = Boolean(d.date);
+      if (hasFundedDate || isFundedStatus) {
+        return sum + amt;
+      }
+      return sum;
+    }, 0);
   }, [draws]);
 
   const remainingValue = Math.max(0, totalDrawsValue - totalFundedValue);

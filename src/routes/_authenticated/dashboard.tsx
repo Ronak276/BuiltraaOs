@@ -385,9 +385,10 @@ function Dashboard() {
   // ============= KPIs =============
   const kpis = useMemo(() => {
     // Pipeline deals: lifecycle is 'pipeline' and decision is not Pass or Hold
+    // Pipeline deals: exactly matching Portfolio Pipeline tab count
     const pipelineDeals = deals.filter((d) => lifecycleOfDeal(d) === "pipeline");
     const activePipelineDeals = pipelineDeals.filter((d) => d.decision !== "Hold" && d.decision !== "Pass");
-    const inPipeline = activePipelineDeals.length;
+    const inPipeline = pipelineDeals.length;
 
     // Ready for Decision: pipeline deals at stage 'Decision' with no decision yet
     const readyForDecision = pipelineDeals.filter((d) => d.status === "Decision" && !d.decision).length;
@@ -590,7 +591,7 @@ function Dashboard() {
   // ============ Section blocks (rendered in persona order) ============
   const pipelineKpis = (
     <>
-      <KpiCard label="Deals in Pipeline" value={kpis.inPipeline} icon={Briefcase} to="/deals" />
+      <KpiCard label="Pipeline Deals" value={kpis.inPipeline} icon={Briefcase} to="/deals" />
       <KpiCard label="Ready for Decision" value={kpis.readyForDecision} icon={CheckCircle2} accent to="/deals" />
       {isPro && (
         <KpiCard label="Pipeline Value" value={moneyCompact(kpis.pipelineValue)} icon={DollarSign} mono accent to="/deals" />

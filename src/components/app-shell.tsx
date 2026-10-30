@@ -296,13 +296,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                {branding?.name ? (
-                  <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
-                    {branding.name}
+                <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
+                    {branding?.name || "Signature GCI"}
                   </p>
-                ) : (
-                  <div className="h-3.5 w-24 bg-muted/60 animate-pulse rounded my-0.5" />
-                )}
                 <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider truncate">
                   Workspace Settings →
                 </p>
@@ -347,13 +343,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    {branding?.name ? (
-                      <p className="text-xs font-bold font-display truncate text-foreground">
-                        {branding.name}
+                    <p className="text-xs font-bold font-display truncate text-foreground">
+                        {branding?.name || "Signature GCI"}
                       </p>
-                    ) : (
-                      <div className="h-3.5 w-24 bg-muted/60 animate-pulse rounded my-0.5" />
-                    )}
                     <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Settings
                     </p>
