@@ -23,7 +23,7 @@ const itemVariant: Variants = {
 import { LayoutDashboard, CalendarDays, Calculator, MessageSquare, Settings, LogOut, Plus, Target, Store, Home, Menu, X, Truck, ClipboardList, Tag, Receipt, Building2, Contact } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { loadCompanyBranding, getCachedCompanyBranding } from "@/lib/company-branding";
+import { loadCompanyBranding, getCachedCompanyBranding, clearCachedCompanyBranding } from "@/lib/company-branding";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BrandLogo } from "@/components/brand-logo";
@@ -182,6 +182,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [navigate, qc]);
 
   const signOut = async () => {
+    clearCachedCompanyBranding();
     await qc.cancelQueries();
     qc.clear();
     await supabase.auth.signOut();
@@ -297,7 +298,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-bold font-display truncate text-foreground group-hover:text-primary transition">
-                    {branding?.name || "Signature GCI"}
+                    {branding?.name || "Company Workspace"}
                   </p>
                 <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider truncate">
                   Workspace Settings →
@@ -344,7 +345,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold font-display truncate text-foreground">
-                        {branding?.name || "Signature GCI"}
+                        {branding?.name || "Company Workspace"}
                       </p>
                     <p className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
                       Settings

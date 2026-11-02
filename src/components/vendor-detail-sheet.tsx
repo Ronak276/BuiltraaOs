@@ -213,7 +213,7 @@ export function VendorDetailSheet({
       const json = await res.json();
       if (!res.ok || !json.fileUrl) {
         const errorMsg = json.rejectionReason || json.error || "The document was not accepted by AI verification.";
-        setAdminUploadRejection({ docType, reason: errorMsg });
+        setAdminUploadRejection({ docType: effectiveType, reason: errorMsg });
         throw new Error(errorMsg);
       }
       // The upload endpoint persists the document metadata and compliance

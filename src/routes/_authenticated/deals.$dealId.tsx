@@ -644,8 +644,9 @@ function DealDetail() {
 
   const { data: existingProject } = useQuery({
     queryKey: ["project", "by-deal", dealId],
-    enabled: !!deal,
+    enabled: Boolean(deal && dealId && dealId.trim()),
     queryFn: async () => {
+      if (!dealId || !dealId.trim()) return null;
       const { data, error } = await supabase
         .from("projects")
         .select("id, name")
@@ -658,8 +659,9 @@ function DealDetail() {
 
   const { data: dealLinks } = useQuery({
     queryKey: ["deal", "links", dealId],
-    enabled: !!deal,
+    enabled: Boolean(deal && dealId && dealId.trim()),
     queryFn: async () => {
+      if (!dealId || !dealId.trim()) return { estimateId: null, scheduleId: null };
       const [est, sched] = await Promise.all([
         supabase.from("estimates").select("id").eq("deal_id", dealId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
         supabase.from("schedules").select("id").eq("deal_id", dealId).order("created_at", { ascending: false }).limit(1).maybeSingle(),

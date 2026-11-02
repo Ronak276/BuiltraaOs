@@ -35,15 +35,17 @@ async function toDataUrl(path: string): Promise<string | null> {
   }
 }
 
-export function getCachedCompanyBranding(): CompanyBranding {
-  const DEFAULT_BRANDING: CompanyBranding = {
-    name: "Signature GCI",
-    legalName: null,
-    contactLines: [],
-    license: null,
-    logoDataUrl: null,
-  };
-  if (typeof window === "undefined") return DEFAULT_BRANDING;
+export function clearCachedCompanyBranding(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("buildbuddy:company_branding");
+    localStorage.removeItem("buildbuddy:company_name");
+    localStorage.removeItem("buildbuddy:company_branding_user");
+  } catch {}
+}
+
+export function getCachedCompanyBranding(): CompanyBranding | null {
+  if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem("buildbuddy:company_branding");
     if (raw) return JSON.parse(raw);
@@ -58,7 +60,7 @@ export function getCachedCompanyBranding(): CompanyBranding {
       };
     }
   } catch {}
-  return DEFAULT_BRANDING;
+  return null;
 }
 
 export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
@@ -96,8 +98,9 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       }
     }
 
-    // If no company exists, return null safely
+    // If no company exists, return null safely and clear stale cache
     if (!data) {
+      clearCachedCompanyBranding();
       return null;
     }
 
@@ -168,7 +171,7 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       : null;
 
     const branding: CompanyBranding = {
-      name: name || dbaName || "Signature GCI",
+      name: name || dbaName || "Company Workspace",
       legalName: legalName && legalName !== name ? legalName : null,
       contactLines,
       license,
@@ -179,6 +182,9 @@ export async function loadCompanyBranding(): Promise<CompanyBranding | null> {
       try {
         localStorage.setItem("buildbuddy:company_branding", JSON.stringify(branding));
         localStorage.setItem("buildbuddy:company_name", branding.name);
+        if (user?.id) {
+          localStorage.setItem("buildbuddy:company_branding_user", user.id);
+        }
       } catch {}
     }
 

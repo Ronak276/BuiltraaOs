@@ -64,7 +64,7 @@ const DEFAULTS = {
   bathrooms: "2",
   roof_type: "Shingle" as "Shingle" | "Metal" | "Tile" | "Flat",
   finish_level: "Standard" as "Standard" | "Premium",
-  region: "Altadena, CA",
+  region: "",
 };
 
 export function ConstructionEstimateDialog({
