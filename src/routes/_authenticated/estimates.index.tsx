@@ -521,14 +521,14 @@ function EstimatesIndex() {
                     .insert({
                       owner_id: auth.user.id,
                       name: "Custom Blank Estimate",
-                      grand_total: 0,
+                      
                       status: "draft",
                     })
                     .select("id")
                     .single();
                   if (error) throw error;
                   qc.invalidateQueries({ queryKey: ["estimates"] });
-                  setCreateOpen(false);
+                  setKind(null);
                   navigate({ to: "/estimates/$estimateId", params: { estimateId: data.id } });
                 } catch (err: any) {
                   toast.error(err.message || "Failed to create blank estimate");
