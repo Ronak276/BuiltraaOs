@@ -36,3 +36,7 @@ dist-ssr
 supabase/.temp/
 scratch/
 output/
+
+# Audit and test report deliverables
+BuildOS_*.pdf
+
