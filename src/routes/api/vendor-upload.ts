@@ -189,8 +189,23 @@ export const Route = createFileRoute("/api/vendor-upload")({
                     fileName: file.name,
                     attemptedAt: new Date().toISOString(),
                   };
+                  const existingAudits = Array.isArray((inviteRecord as any).audit_events) ? [...(inviteRecord as any).audit_events] : [];
+                  existingAudits.unshift({
+                    id: `aud_${crypto.randomUUID()}`,
+                    action: `Document Rejected (${docType.toUpperCase()})`,
+                    description: review.rejectionReason || "Document rejected by AI verification.",
+                    status: "rejected",
+                    created_at: new Date().toISOString(),
+                    actor: "AI Verification Engine",
+                    metadata: {
+                      docType,
+                      fileName: file.name,
+                      rejectionCodes: review.rejectionCodes || [],
+                    },
+                  });
                   const patchUpdates: Record<string, any> = {
                     upload_reviews: currentReviews,
+                    audit_events: existingAudits,
                   };
                   if (review.expirationDate) {
                     if (docType === "coi") patchUpdates.coi_expiration_date = review.expirationDate;

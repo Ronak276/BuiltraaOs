@@ -2955,6 +2955,46 @@ export function VendorDetailSheet({
                     </h4>
 
                     <div className="relative border-l-2 border-border ml-3 pl-5 space-y-6">
+                      {/* Custom Audit & Upload Events (Upload attempts, AI verification, Rejections) */}
+                      {Array.isArray((vendor as any).audit_events) &&
+                        (vendor as any).audit_events.map((evt: any) => (
+                          <div key={evt.id} className="relative">
+                            <div
+                              className={`absolute -left-[27px] top-1 size-3 rounded-full border-2 border-background ${
+                                evt.status === "rejected"
+                                  ? "bg-destructive ring-2 ring-destructive/20"
+                                  : evt.status === "success"
+                                    ? "bg-emerald-500 ring-2 ring-emerald-500/20"
+                                    : "bg-blue-500 ring-2 ring-blue-500/20"
+                              }`}
+                            />
+                            <div className="text-xs">
+                              <span
+                                className={`font-semibold flex items-center gap-1.5 ${
+                                  evt.status === "rejected"
+                                    ? "text-destructive"
+                                    : evt.status === "success"
+                                      ? "text-foreground font-bold"
+                                      : "text-blue-600 dark:text-blue-400"
+                                }`}
+                              >
+                                {evt.action}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground block mt-0.5">
+                                {new Date(evt.created_at).toLocaleString()}
+                              </span>
+                              <p className={`text-xs mt-1 ${evt.status === "rejected" ? "text-destructive/90 bg-destructive/10 p-2 rounded-md border border-destructive/20 font-medium" : "text-muted-foreground"}`}>
+                                {evt.description}
+                              </p>
+                              {evt.actor && (
+                                <span className="text-[10px] text-muted-foreground/80 block mt-1">
+                                  Actor: <span className="font-mono">{evt.actor}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+
                       {/* Event 1: Last Profile Update */}
                       {vendor.updated_at && (
                         <div className="relative">
