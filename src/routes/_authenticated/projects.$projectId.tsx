@@ -1516,8 +1516,11 @@ function SectionC({
       if (derived > 0) return derived;
     }
 
-    // If explicit margin was 0 or unassigned, default to typical builder target margin of 18%
-    return estimateMargin != null && estimateMargin > 0 ? estimateMargin : 18;
+    if (effectiveBuildCost && effectiveBuildCost > 0) {
+      return estimateMargin != null && estimateMargin > 0 ? estimateMargin : 18;
+    }
+
+    return null;
   }, [estimateMargin, underwriting, deal, contractVal, effectiveBuildCost, estimateItems]);
 
   const variance = effectiveBuildCost != null ? effectiveBuildCost - actuals : null;
@@ -1612,9 +1615,13 @@ function SectionC({
           <div className="text-[11px] text-muted-foreground mt-0.5">Progress toward baseline budget</div>
         </div>
         <div className="border border-border/80 bg-background/50 rounded-xl p-4">
-          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Change Orders & Contingency</div>
-          <div className="text-base font-bold font-mono text-emerald-400 mt-1">Baseline Active</div>
-          <div className="text-[11px] text-muted-foreground mt-0.5">No pending cost overruns flagged</div>
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Change Orders &amp; Contingency</div>
+          <div className="text-base font-bold font-mono text-emerald-400 mt-1">
+            {effectiveBuildCost && effectiveBuildCost > 0 ? "Baseline Active" : "No Baseline Yet"}
+          </div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">
+            {effectiveBuildCost && effectiveBuildCost > 0 ? "No pending cost overruns flagged" : "Set up estimate or budget to activate baseline"}
+          </div>
         </div>
       </div>
 

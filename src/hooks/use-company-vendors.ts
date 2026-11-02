@@ -312,6 +312,12 @@ export function useVendorActions() {
   };
 
   const remove = async (id: string) => {
+    // Optimistic cache update so rows vanish immediately
+    qc.setQueryData<CompanyVendor[]>(["company-vendors"], (old) => {
+      if (!old) return [];
+      return old.filter((v) => v.id !== id);
+    });
+
     try {
       const res = await fetch("/api/vendor-save", {
         method: "POST",
@@ -324,11 +330,44 @@ export function useVendorActions() {
       }
     } catch (err) {
       console.error("[useVendorActions remove] Error:", err);
+      invalidate();
       throw err;
     }
 
     invalidate();
   };
 
-  return { create, update, remove, invalidate };
+  const removeMany = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    // Optimistic cache update
+    qc.setQueryData<CompanyVendor[]>(["company-vendors"], (old) => {
+      if (!old) return [];
+      return old.filter((v) => !idSet.has(v.id));
+    });
+
+    try {
+      await Promise.all(
+        ids.map(async (id) => {
+          const res = await fetch("/api/vendor-save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "delete", id }),
+          });
+          if (!res.ok) {
+            const err = await res.json();
+            throw new Error(err.error || "Failed to delete vendor");
+          }
+        })
+      );
+    } catch (err) {
+      console.error("[useVendorActions removeMany] Error:", err);
+      invalidate();
+      throw err;
+    }
+
+    invalidate();
+  };
+
+  return { create, update, remove, removeMany, invalidate };
 }

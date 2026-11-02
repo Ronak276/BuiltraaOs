@@ -190,8 +190,17 @@ export function TradeSelector({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-72 p-0 z-[100] shadow-xl border border-border bg-popover rounded-xl"
+        className="w-72 p-0 z-[9999] shadow-xl border border-border bg-popover rounded-xl"
         align="start"
+        sideOffset={4}
+        onPointerDownOutside={(e) => {
+          e.preventDefault();
+          setOpen(false);
+        }}
+        onEscapeKeyDown={(e) => {
+          e.stopPropagation();
+          setOpen(false);
+        }}
       >
         <Command>
           <CommandInput
@@ -293,7 +302,7 @@ function DirectoryPage() {
 
 function VendorsPanel() {
   const { data: vendors = [], isLoading, refetch } = useCompanyVendors();
-  const { create, update, remove } = useVendorActions();
+  const { create, update, remove, removeMany } = useVendorActions();
   const [drafts, setDrafts] = useState<Record<string, Partial<CompanyVendor>>>({});
   const [q, setQ] = useState("");
 
@@ -694,13 +703,8 @@ function VendorsPanel() {
     setIsBulkDeleting(true);
     try {
       const idsToDelete = Array.from(selectedVendorIds);
-      const BATCH_SIZE = 5;
-      for (let i = 0; i < idsToDelete.length; i += BATCH_SIZE) {
-        const batch = idsToDelete.slice(i, i + BATCH_SIZE);
-        await Promise.all(batch.map((id) => remove(id)));
-      }
       setSelectedVendorIds(new Set());
-      await refetch();
+      await removeMany(idsToDelete);
       toast.success(`Successfully removed ${count} vendor(s) from directory!`);
     } catch (err: any) {
       toast.error(err.message || "Failed to delete vendors");

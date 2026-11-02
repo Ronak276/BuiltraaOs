@@ -215,14 +215,14 @@ STRICT EXTRACTION RULES:
    - "tax_amount": Tax dollar amount (e.g. 2550.00)
    - "grand_total": Total invoice amount or Balance Due (e.g. 27550.00). CRITICAL: This is the TOTAL payable amount (Subtotal + Tax), NOT just the tax amount.
 
-2. Extract EVERY line item in the document:
+2. Extract ONLY line items explicitly present in the document. NEVER invent or hallucinate arbitrary items, fake unit rates, or placeholder lines:
    - "description": Exact description printed
    - "spineCategory": "ACQ" | "PRE" | "CON" | "FIN" | "HOLD" | "DIS" | "REV"
    - "subcategory": Matched subcategory name (e.g. "Finishes / Painting", "Drywall", "Framing", "Concrete", "Plumbing")
    - "costCode": Assigned cost code (e.g. ACQ-100, 06-1000, 09-2000, FIN-400, HOLD-500)
-   - "quantity": Number (default 1)
+   - "quantity": Number (or null / 1 if not stated)
    - "unit": Unit of measure (e.g. ea, pcs, sqft, ls, mo)
-   - "unitCost": Unit price (number or null)
+   - "unitCost": Unit price printed in document (number or null). Never extrapolate an artificial unit cost.
    - "total": Total amount printed (number)
    - "confidence": Float between 0.0 and 1.0
    - "is_excluded": Boolean (true if escrow impound or loan principal payoff)

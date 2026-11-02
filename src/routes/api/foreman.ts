@@ -732,7 +732,7 @@ export const Route = createFileRoute("/api/foreman")({
           }
 
           const cleanedAddress = rawText
-            .replace(/^(I want to add a new deal\s*—\s*|Start a new deal\s*—\s*I have a property to feasibility-check\s*\.?\s*|Add deal:?\s*)/i, "")
+            .replace(/^(I want to add a new deal\s*—\s*|Start a new deal\s*—\s*I have a property to feasibility-check\s*\.?\s*|Add deal:?\s*|Start a new deal[:\s—-]*(?:I have a property to\s*)?)/i, "")
             .trim();
 
           if (!cleanedAddress || cleanedAddress.length < 3) {

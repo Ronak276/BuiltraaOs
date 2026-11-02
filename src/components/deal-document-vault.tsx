@@ -328,7 +328,8 @@ export function DealDocumentVault({
   const byId = new Map(rows.map((r) => [r.id, r]));
   const children = rows.filter((r) => r.parent_id === cwd);
   const folders = children.filter((r) => r.kind === "folder");
-  const files = children.filter((r) => r.kind === "file");
+  const allFiles = rows.filter((r) => r.kind === "file");
+  const files = cwd === null ? allFiles : children.filter((r) => r.kind === "file");
 
   // Breadcrumb trail from root to cwd
   const trail: DocRow[] = [];

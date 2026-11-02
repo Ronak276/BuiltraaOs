@@ -62,8 +62,9 @@ export function CreateProjectDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error("Please enter a project name");
+    const cleanName = name.trim();
+    if (!cleanName || cleanName.length < 2) {
+      toast.error("Please enter a valid project name (at least 2 characters)");
       return;
     }
 
@@ -213,9 +214,8 @@ export function CreateProjectDialog({
                 <div>
                   <p className="font-semibold text-foreground flex items-center gap-1">
                     Multi-Lot Community
-                    <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 text-amber-600 font-mono">S11</span>
                   </p>
-                  <p className="text-[10px] text-muted-foreground font-normal">Subdivision (Kent 9/14)</p>
+                  <p className="text-[10px] text-muted-foreground font-normal">Subdivision / Plat development</p>
                 </div>
               </button>
             </div>
@@ -321,7 +321,7 @@ export function CreateProjectDialog({
             </Button>
             <Button
               type="submit"
-              disabled={submitting || !name.trim()}
+              disabled={submitting || name.trim().length < 2}
               className="text-xs font-display font-bold uppercase tracking-wider"
             >
               {submitting ? (
