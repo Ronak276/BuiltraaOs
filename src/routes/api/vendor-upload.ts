@@ -176,6 +176,32 @@ export const Route = createFileRoute("/api/vendor-upload")({
               review = null;
             }
             if (review && !review.accepted) {
+              // Persist rejection reason and attempted dates to database record so vendor sees them on re-login
+              if (token && inviteRecord) {
+                try {
+                  const currentReviews = (inviteRecord as any).upload_reviews || {};
+                  currentReviews[docType] = {
+                    accepted: false,
+                    rejectionReason: review.rejectionReason,
+                    rejectionCodes: review.rejectionCodes || [],
+                    confidence: review.confidence,
+                    evidence: review.evidence || [],
+                    fileName: file.name,
+                    attemptedAt: new Date().toISOString(),
+                  };
+                  const patchUpdates: Record<string, any> = {
+                    upload_reviews: currentReviews,
+                  };
+                  if (review.expirationDate) {
+                    if (docType === "coi") patchUpdates.coi_expiration_date = review.expirationDate;
+                    if (docType === "license") patchUpdates.license_expiration_date = review.expirationDate;
+                  }
+                  await updateVendorProfile(token, patchUpdates as any);
+                } catch (persErr) {
+                  console.warn("[api/vendor-upload] Failed to persist rejection state:", persErr);
+                }
+              }
+
               return Response.json(
                 {
                   accepted: false,
@@ -231,7 +257,19 @@ export const Route = createFileRoute("/api/vendor-upload")({
               evidence: review.evidence,
             };
             const documents = appendDocumentVersion(currentDocs, nextDoc);
-            const updates: Record<string, unknown> = { documents };
+            const currentReviews = (inviteRecord as any).upload_reviews || {};
+            currentReviews[docType] = {
+              accepted: true,
+              rejectionReason: null,
+              confidence: review.confidence,
+              policyNumber: review.policyNumber,
+              insurerName: review.insurerName,
+              licenseNumber: review.licenseNumber,
+              evidence: review.evidence || [],
+              fileName: file.name,
+              attemptedAt: new Date().toISOString(),
+            };
+            const updates: Record<string, unknown> = { documents, upload_reviews: currentReviews };
             if (docType === "w9") Object.assign(updates, { w9_url: fileUrl, w9_name: file.name, w9_is_vendor_supplied: true });
             if (docType === "coi") Object.assign(updates, { coi_url: fileUrl, coi_name: file.name, coi_expiration_date: review.expirationDate, coi_is_vendor_supplied: true });
             if (docType === "license") Object.assign(updates, { license_url: fileUrl, license_name: file.name, license_expiration_date: review.expirationDate, license_number: review.licenseNumber || inviteRecord.license_number, license_is_vendor_supplied: true });

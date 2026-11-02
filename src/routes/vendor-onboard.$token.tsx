@@ -382,6 +382,13 @@ function VendorOnboardingPage() {
   useEffect(() => {
     if (recordData) {
       setFormData(recordData);
+      // Hydrate persisted upload reviews from database so rejection reasons and dates survive re-login
+      if ((recordData as any).upload_reviews) {
+        setUploadReviews((prev) => ({
+          ...prev,
+          ...(recordData as any).upload_reviews,
+        }));
+      }
       if (isAlreadyRegistered) {
         setAuthMode((prev) => (prev === "reset" ? "reset" : "login"));
       }
@@ -569,6 +576,13 @@ function VendorOnboardingPage() {
       const fileUrl = upJson.fileUrl as string;
       const path = (upJson.storagePath as string) || "";
       const detectedExpirationDate = upJson.expirationDate || expirationDate || null;
+      if (expirationDate) {
+        setFormData((prev) => ({
+          ...prev,
+          ...(docType === "coi" ? { coi_expiration_date: expirationDate } : {}),
+          ...(docType === "license" ? { license_expiration_date: expirationDate } : {}),
+        }));
+      }
       const detectedLicenseNumber: string | null = upJson.licenseNumber || null;
 
       const docExpiry = getExpiryStatus(detectedExpirationDate);

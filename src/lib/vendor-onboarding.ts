@@ -82,6 +82,24 @@ export interface VendorOnboardingRecord {
   deposit_pct?: number | null;
   net_days?: number | null;
   deposit_policy_note?: string | null;
+  // Persisted upload attempts and reviews (even when rejected)
+  upload_reviews?: Partial<
+    Record<
+      "w9" | "coi" | "license",
+      {
+        accepted: boolean;
+        confidence?: number | null;
+        policyNumber?: string | null;
+        insurerName?: string | null;
+        licenseNumber?: string | null;
+        evidence?: string[];
+        rejectionReason?: string | null;
+        rejectionCodes?: string[];
+        fileName?: string;
+        attemptedAt?: string;
+      }
+    >
+  >;
   // All documents list
   documents: VendorDocumentItem[];
   // Assigned projects
