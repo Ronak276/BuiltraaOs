@@ -1,3 +1,4 @@
+import { matchVendorSmart } from "@/lib/vendor-matching";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Dialog,
@@ -193,6 +194,8 @@ export function EstimateUploadBillDialog({
   const [amount, setAmount] = useState("");
   const [billDate, setBillDate] = useState(today());
   const [reference, setReference] = useState("");
+  const [paymentStatus, setPaymentStatus] = useState<"paid" | "unpaid">("unpaid");
+  const [unmatchedVendorWarning, setUnmatchedVendorWarning] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);

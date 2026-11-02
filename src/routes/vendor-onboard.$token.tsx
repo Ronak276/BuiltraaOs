@@ -339,6 +339,7 @@ function VendorOnboardingPage() {
     setIsLoggingOut(true);
     try {
       await supabase.auth.signOut();
+
       // Immediately clear dashboard and switch to sign-in view
       setSubmittedSuccess(false);
       setIsSignUpStep(true);
@@ -1269,18 +1270,16 @@ function VendorOnboardingPage() {
               </div>
 
               <div
-                className={`p-2 sm:p-2.5 rounded-xl border flex items-center gap-2 sm:gap-2.5 min-w-0 ${
-                  complianceEval.isApproved
+                className={`p-2 sm:p-2.5 rounded-xl border flex items-center gap-2 sm:gap-2.5 min-w-0 ${complianceEval.isApproved
                     ? "border-emerald-500/30 bg-emerald-500/10"
                     : "border-border bg-card"
-                }`}
+                  }`}
               >
                 <div
-                  className={`size-5 sm:size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                    complianceEval.isApproved
+                  className={`size-5 sm:size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${complianceEval.isApproved
                       ? "bg-emerald-500 text-white"
                       : "bg-muted text-muted-foreground"
-                  }`}
+                    }`}
                 >
                   {complianceEval.isApproved ? <Check className="size-2.5 sm:size-3" /> : "3"}
                 </div>
@@ -1295,18 +1294,16 @@ function VendorOnboardingPage() {
               </div>
 
               <div
-                className={`p-2 sm:p-2.5 rounded-xl border flex items-center gap-2 sm:gap-2.5 min-w-0 ${
-                  complianceEval.isApproved
+                className={`p-2 sm:p-2.5 rounded-xl border flex items-center gap-2 sm:gap-2.5 min-w-0 ${complianceEval.isApproved
                     ? "border-emerald-500/30 bg-emerald-500/10"
                     : "border-border bg-card"
-                }`}
+                  }`}
               >
                 <div
-                  className={`size-5 sm:size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                    complianceEval.isApproved
+                  className={`size-5 sm:size-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${complianceEval.isApproved
                       ? "bg-emerald-500 text-white"
                       : "bg-muted text-muted-foreground"
-                  }`}
+                    }`}
                 >
                   {complianceEval.isApproved ? <Check className="size-2.5 sm:size-3" /> : "4"}
                 </div>
@@ -1561,13 +1558,12 @@ function VendorOnboardingPage() {
 
                   return (
                     <div
-                      className={`p-4 rounded-xl border transition-all ${
-                        isRejected
+                      className={`p-4 rounded-xl border transition-all ${isRejected
                           ? "border-destructive/60 bg-destructive/5"
                           : formData.w9_url
                             ? "border-emerald-500/40 bg-emerald-500/5"
                             : "border-border hover:border-primary/40 bg-muted/20"
-                      } flex flex-col justify-between space-y-3`}
+                        } flex flex-col justify-between space-y-3`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between">
@@ -1694,13 +1690,12 @@ function VendorOnboardingPage() {
 
                   return (
                     <div
-                      className={`p-4 rounded-xl border transition-all ${
-                        isRejected || expStatus.isExpired
+                      className={`p-4 rounded-xl border transition-all ${isRejected || expStatus.isExpired
                           ? "border-destructive/60 bg-destructive/5"
                           : formData.coi_url
                             ? "border-emerald-500/40 bg-emerald-500/5"
                             : "border-border hover:border-primary/40 bg-muted/20"
-                      } flex flex-col justify-between space-y-3`}
+                        } flex flex-col justify-between space-y-3`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between">
@@ -1792,11 +1787,10 @@ function VendorOnboardingPage() {
                             <span>Expiration Date *</span>
                             {formData.coi_expiration_date && (
                               <span
-                                className={`text-[9px] font-mono ${
-                                  expStatus.isExpired
+                                className={`text-[9px] font-mono ${expStatus.isExpired
                                     ? "text-destructive font-bold"
                                     : "text-emerald-500 font-bold"
-                                }`}
+                                  }`}
                               >
                                 {expStatus.isExpired ? "Expired!" : "Active"}
                               </span>
@@ -1880,13 +1874,12 @@ function VendorOnboardingPage() {
 
                   return (
                     <div
-                      className={`p-4 rounded-xl border transition-all ${
-                        isRejected || (hasLic && isLicExpired)
+                      className={`p-4 rounded-xl border transition-all ${isRejected || (hasLic && isLicExpired)
                           ? "border-destructive/60 bg-destructive/5"
                           : hasLic
                             ? "border-emerald-500/40 bg-emerald-500/5"
                             : "border-border hover:border-primary/40 bg-muted/20"
-                      } flex flex-col justify-between space-y-3`}
+                        } flex flex-col justify-between space-y-3`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between">
@@ -1987,11 +1980,10 @@ function VendorOnboardingPage() {
                             <span>Expiration Date *</span>
                             {formData.license_expiration_date && (
                               <span
-                                className={`text-[9px] font-mono ${
-                                  isLicExpired
+                                className={`text-[9px] font-mono ${isLicExpired
                                     ? "text-destructive font-bold"
                                     : "text-emerald-500 font-bold"
-                                }`}
+                                  }`}
                               >
                                 {isLicExpired ? "Expired!" : "Active"}
                               </span>
@@ -2298,11 +2290,10 @@ function VendorOnboardingPage() {
                                   </td>
                                   <td className="px-3.5 py-2.5 text-center">
                                     <Badge
-                                      className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${
-                                        isPaid
+                                      className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${isPaid
                                           ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                                           : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
-                                      }`}
+                                        }`}
                                     >
                                       {isPaid ? "Paid" : "Pending Payment"}
                                     </Badge>
@@ -2348,11 +2339,10 @@ function VendorOnboardingPage() {
 
             {/* Main Submit Bar */}
             <div
-              className={`p-4 sm:p-6 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 transition-all ${
-                complianceEval.isApproved
+              className={`p-4 sm:p-6 rounded-2xl border shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 transition-all ${complianceEval.isApproved
                   ? "bg-emerald-500/5 border-emerald-500/30"
                   : "bg-card border-border"
-              }`}
+                }`}
             >
               <div className="space-y-1 text-left min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -2384,11 +2374,10 @@ function VendorOnboardingPage() {
                   size="lg"
                   disabled={isSubmitting}
                   variant={complianceEval.isApproved ? "outline" : "default"}
-                  className={`gap-2 min-h-[46px] px-6 sm:px-8 font-bold shadow-sm w-full sm:w-auto cursor-pointer ${
-                    complianceEval.isApproved
+                  className={`gap-2 min-h-[46px] px-6 sm:px-8 font-bold shadow-sm w-full sm:w-auto cursor-pointer ${complianceEval.isApproved
                       ? "border-emerald-500/40 hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                       : ""
-                  }`}
+                    }`}
                 >
                   {isSubmitting ? (
                     <>
@@ -2430,11 +2419,10 @@ function VendorOnboardingPage() {
                 <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
-                        formData.w9_url
+                      className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${formData.w9_url
                           ? "bg-emerald-500 text-white"
                           : "bg-muted text-muted-foreground"
-                      }`}
+                        }`}
                     >
                       {formData.w9_url ? <Check className="size-3" /> : "1"}
                     </div>
@@ -2463,11 +2451,10 @@ function VendorOnboardingPage() {
                 <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
-                        formData.coi_url && !complianceEval.expired.length
+                      className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${formData.coi_url && !complianceEval.expired.length
                           ? "bg-emerald-500 text-white"
                           : "bg-muted text-muted-foreground"
-                      }`}
+                        }`}
                     >
                       {formData.coi_url && !complianceEval.expired.length ? (
                         <Check className="size-3" />
@@ -2514,15 +2501,14 @@ function VendorOnboardingPage() {
                     <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
-                            isLicRejected
+                          className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${isLicRejected
                               ? "bg-destructive text-white"
                               : hasLicDoc
                                 ? isExpired
                                   ? "bg-destructive text-white"
                                   : "bg-emerald-500 text-white"
                                 : "bg-muted text-muted-foreground"
-                          }`}
+                            }`}
                         >
                           {isLicRejected ? (
                             <AlertTriangle className="size-3" />
@@ -3155,11 +3141,10 @@ function VendorOnboardingPage() {
                       <div className="p-3 rounded-xl border border-border bg-card flex items-center justify-between gap-3 text-xs">
                         <div className="flex items-center gap-3">
                           <div
-                            className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
-                              formData.w9_url
+                            className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${formData.w9_url
                                 ? "bg-emerald-500/10 text-emerald-600"
                                 : "bg-muted text-muted-foreground"
-                            }`}
+                              }`}
                           >
                             <FileText className="size-4" />
                           </div>
@@ -3218,13 +3203,12 @@ function VendorOnboardingPage() {
                       <div className="p-3 rounded-xl border border-border bg-card flex items-center justify-between gap-3 text-xs">
                         <div className="flex items-center gap-3">
                           <div
-                            className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
-                              formData.coi_url
+                            className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${formData.coi_url
                                 ? exp.isExpired
                                   ? "bg-destructive/10 text-destructive"
                                   : "bg-emerald-500/10 text-emerald-600"
                                 : "bg-muted text-muted-foreground"
-                            }`}
+                              }`}
                           >
                             <ShieldCheck className="size-4" />
                           </div>
@@ -3302,13 +3286,12 @@ function VendorOnboardingPage() {
                       <div className="p-3 rounded-xl border border-border bg-card flex items-center justify-between gap-3 text-xs">
                         <div className="flex items-center gap-3">
                           <div
-                            className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${
-                              formData.license_number || formData.license_url
+                            className={`size-9 rounded-lg flex items-center justify-center shrink-0 ${formData.license_number || formData.license_url
                                 ? licExp.isExpired
                                   ? "bg-destructive/10 text-destructive"
                                   : "bg-emerald-500/10 text-emerald-600"
                                 : "bg-muted text-muted-foreground"
-                            }`}
+                              }`}
                           >
                             <HardHat className="size-4" />
                           </div>
@@ -3626,11 +3609,10 @@ function VendorOnboardingPage() {
                                     </td>
                                     <td className="px-3.5 py-2.5 text-center whitespace-nowrap">
                                       <Badge
-                                        className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${
-                                          isPaid
+                                        className={`capitalize text-[10px] py-0.5 px-2 font-semibold ${isPaid
                                             ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                                             : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
-                                        }`}
+                                          }`}
                                       >
                                         {isPaid ? "Paid" : "Not Paid"}
                                       </Badge>
