@@ -33,15 +33,15 @@ export const FEASIBILITY_CODE_REV = "2026-09-21.1-zoning-fix";
 export const WEB_SEARCH_TOOL = {
   type: "web_search_20250305",
   name: "web_search",
-  max_uses: 3,
+  max_uses: 2,
 } as const;
 
 export const WEB_FETCH_TOOL = {
   type: "web_fetch_20250910",
   name: "web_fetch",
-  max_uses: 3,
+  max_uses: 1,
   // Cap each fetched page's content to prevent token overflow during pause turns
-  max_content_tokens: 8000,
+  max_content_tokens: 3000,
 } as const;
 
 // Initial feasibility is a single, narrowly-scoped, web-grounded pass:
@@ -289,7 +289,7 @@ export function buildInitialFeasibilityStreamRequest(address: string): Record<st
     model: MODEL,
     // 16384: provides abundant output headroom for Sonnet 4.5's native thinking
     // blocks + server tool use + structured JSON emit without risk of truncation.
-    max_tokens: 16384,
+    max_tokens: 4096,
     stream: true,
     system: INITIAL_FEASIBILITY_SYSTEM,
     tools: [WEB_SEARCH_TOOL, WEB_FETCH_TOOL, INITIAL_FEASIBILITY_TOOL],
@@ -308,7 +308,7 @@ export function buildInitialFeasibilityStreamRequest(address: string): Record<st
 export function buildFallbackResearchRequest(address: string): Record<string, unknown> {
   return {
     model: MODEL,
-    max_tokens: 16384,
+    max_tokens: 4096,
     system: INITIAL_FEASIBILITY_SYSTEM,
     tools: [WEB_SEARCH_TOOL, WEB_FETCH_TOOL, INITIAL_FEASIBILITY_TOOL],
     tool_choice: { type: "auto" },

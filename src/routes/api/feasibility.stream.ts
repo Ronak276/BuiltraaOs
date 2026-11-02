@@ -524,7 +524,7 @@ export const Route = createFileRoute("/api/feasibility/stream")({
                 }
               };
 
-              // Watchdog timer: If streaming takes more than 45 seconds without completion,
+              // Watchdog timer: If streaming takes more than 18 seconds without completion,
               // abort streaming and trigger fallback completion to prevent hanging jobs forever.
               let streamTimeoutId: NodeJS.Timeout | null = null;
               let isTimedOut = false;
@@ -555,10 +555,10 @@ export const Route = createFileRoute("/api/feasibility/stream")({
                 const timeoutPromise = new Promise<void>((resolve) => {
                   streamTimeoutId = setTimeout(() => {
                     isTimedOut = true;
-                    console.warn(`[feasibility.stream] 45s watchdog expired for "${address}". Aborting stream and running fallback.`);
+                    console.warn(`[feasibility.stream] 18s watchdog expired for "${address}". Aborting stream and running fallback.`);
                     try { reader.cancel(); } catch {}
                     resolve();
-                  }, 45000);
+                  }, 18000);
                 });
 
                 await Promise.race([streamPromise, timeoutPromise]);
