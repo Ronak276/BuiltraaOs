@@ -695,7 +695,7 @@ export function FloatingChat() {
                         </div>
                         <button
                           onClick={() => handleConfirm(m.draftCard!.id)}
-                          disabled={isLoading}
+                          disabled={isLoading && !pendingFeasibility}
                           className="w-full brand-gradient text-white font-display font-bold text-xs uppercase tracking-wider py-2.5 rounded-lg hover:opacity-95 transition disabled:opacity-50"
                         >
                           Confirm &amp; Continue to Payment
@@ -812,7 +812,7 @@ export function FloatingChat() {
                 }}
                 placeholder={orderContext ? `Reply to ${assistantName}…` : `Message ${assistantName} — or ask to upload a document…`}
                 rows={1}
-                disabled={isLoading}
+                disabled={isLoading && !pendingFeasibility}
                 className="flex-1 bg-transparent text-sm resize-none focus:outline-none px-2 py-1.5 max-h-32 placeholder:text-muted-foreground/70"
               />
               <button
@@ -848,7 +848,7 @@ const FOREMAN_SUGGESTIONS: { icon: typeof Building2; title: string; description:
     icon: Calculator,
     title: "Run feasibility",
     description: "On a deal in your pipeline",
-    prompt: "Run feasibility on my latest deal",
+    prompt: "Run full feasibility for: ",
   },
   {
     icon: GitCompare,

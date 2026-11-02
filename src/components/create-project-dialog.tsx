@@ -45,6 +45,7 @@ export function CreateProjectDialog({
   const [name, setName] = useState("");
   const [phase, setPhase] = useState<string>("Pre-Construction");
   const [description, setDescription] = useState("");
+  const [address, setAddress] = useState("");
   const [lotCount, setLotCount] = useState<number>(3);
   const [allocationBasis, setAllocationBasis] = useState<AllocationBasis>("even");
   const [submitting, setSubmitting] = useState(false);
@@ -55,6 +56,7 @@ export function CreateProjectDialog({
       setName("");
       setPhase("Pre-Construction");
       setDescription("");
+      setAddress("");
       setLotCount(3);
       setAllocationBasis("even");
     }
@@ -105,7 +107,7 @@ export function CreateProjectDialog({
       const { data: linkedDeal, error: dealError } = await supabase
         .from("deals")
         .insert({
-          address: name.trim(),
+          address: address.trim() || name.trim(),
           owner_id: user.id,
           status: "New",
           lifecycle: "pipeline",
@@ -233,6 +235,21 @@ export function CreateProjectDialog({
               onChange={(e) => setName(e.target.value)}
               disabled={submitting}
               autoFocus
+              className="bg-background"
+            />
+          </div>
+
+          {/* Project Address */}
+          <div className="space-y-1.5">
+            <Label htmlFor="project-address" className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+              Property Address (Optional)
+            </Label>
+            <Input
+              id="project-address"
+              placeholder="e.g. 1020 E 93rd Ave, Tampa, FL 33612"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              disabled={submitting}
               className="bg-background"
             />
           </div>
