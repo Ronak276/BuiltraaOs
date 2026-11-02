@@ -169,63 +169,99 @@ export function FloatingChat() {
       }
     });
 
-    qc.invalidateQueries({ queryKey: ["deals"] });
-    qc.invalidateQueries({ queryKey: ["deal", dealId] });
+    // Immediately stop the spinner and clear pending state
     setPendingFeasibility(null);
     setStatus("idle");
+    setStatusLabel("");
+
+    // Invalidate deal queries so the UI refreshes with latest data
+    qc.invalidateQueries({ queryKey: ["deals"] });
+    qc.invalidateQueries({ queryKey: ["deal", dealId] });
 
     if (result.type === "complete") {
-      try {
-        const { data: updatedDeal } = await supabase
-          .from("deals")
-          .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
-          .eq("id", dealId)
-          .maybeSingle();
-
-        if (updatedDeal) {
-          const { deliverFeasibilityReport } = await import("@/lib/feasibility-report");
-          await deliverFeasibilityReport({
-            dealId,
-            address: updatedDeal.address,
-            city: updatedDeal.city,
-            state: updatedDeal.state,
-            lotSizeSf: updatedDeal.lot_size_sf,
-            zoningCode: updatedDeal.zoning_code,
-            maxBuildableSf: updatedDeal.max_buildable_sf,
-            feasibilityData: (updatedDeal.feasibility_data as Record<string, unknown>) || {},
-          });
-        }
-      } catch (deliverErr) {
-        console.warn("Could not auto-deliver feasibility report from floating chat:", deliverErr);
-      }
-
       toast.success("Feasibility analysis complete!", {
-        description: "Zoning and development standards have been analyzed and delivered to Foreman Deliverables.",
+        description: "Zoning and development standards have been analyzed.",
       });
-      if (result.summary) {
-        const { data: dealRow } = await supabase
-          .from("deals")
-          .select("address, zoning_code")
-          .eq("id", dealId)
-          .maybeSingle();
 
+      // 1. Render the summary message immediately in the chat — no async gate
+      if (result.summary) {
         setMessages((m) => [
           ...m,
           {
             id: crypto.randomUUID(),
             role: "assistant",
             text: result.summary ?? "",
-            dealCard: dealRow?.address
-              ? {
-                  id: dealId,
-                  address: dealRow.address,
-                  zoning_code: dealRow.zoning_code ?? null,
-                }
-              : undefined,
+            dealCard: undefined, // will be patched by the deal query below
           },
         ]);
         if (threadId) void persistChatMessage(threadId, "assistant", result.summary);
+
+        // Patch the deal card in once the DB row is available (non-blocking)
+        void supabase
+          .from("deals")
+          .select("address, zoning_code")
+          .eq("id", dealId)
+          .maybeSingle()
+          .then(({ data: dealRow }) => {
+            if (dealRow?.address) {
+              setMessages((prev) => {
+                const copy = [...prev];
+                const last = copy[copy.length - 1];
+                if (last && last.role === "assistant" && last.text === result.summary) {
+                  copy[copy.length - 1] = {
+                    ...last,
+                    dealCard: {
+                      id: dealId,
+                      address: dealRow.address,
+                      zoning_code: dealRow.zoning_code ?? null,
+                    },
+                  };
+                }
+                return copy;
+              });
+            }
+          });
       }
+
+      // 2. Deliver branded PDF in the background — wait 2s for DB propagation
+      void (async () => {
+        try {
+          // Small delay to ensure the server-side DB write has propagated
+          await new Promise((r) => setTimeout(r, 2000));
+
+          const { data: updatedDeal } = await supabase
+            .from("deals")
+            .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
+            .eq("id", dealId)
+            .maybeSingle();
+
+          if (updatedDeal && updatedDeal.feasibility_data && typeof updatedDeal.feasibility_data === "object") {
+            const fd = updatedDeal.feasibility_data as Record<string, unknown>;
+            // Only generate PDF if we have meaningful data (not just a job envelope)
+            const hasData = fd.zoning_code || fd.zoning_description || fd.normalized_address;
+            if (!hasData && fd.job) {
+              console.warn("[floating-chat] Skipping PDF — feasibility_data still contains only the job envelope");
+              return;
+            }
+
+            const { deliverFeasibilityReport } = await import("@/lib/feasibility-report");
+            await deliverFeasibilityReport({
+              dealId,
+              address: updatedDeal.address,
+              city: updatedDeal.city,
+              state: updatedDeal.state,
+              lotSizeSf: updatedDeal.lot_size_sf,
+              zoningCode: updatedDeal.zoning_code,
+              maxBuildableSf: updatedDeal.max_buildable_sf,
+              feasibilityData: fd,
+            });
+            qc.invalidateQueries({ queryKey: ["deal", dealId] });
+          }
+        } catch (deliverErr) {
+          console.warn("Background feasibility report delivery notice:", deliverErr);
+        }
+      })();
+
       return;
     }
 
@@ -472,11 +508,15 @@ export function FloatingChat() {
       if (threadId) void persistChatMessage(threadId, "assistant", assistantText);
 
       if (data.queued_feasibility_deal_id) {
+        // pollFeasibility manages its own status/spinner lifecycle
         void pollFeasibility(data.queued_feasibility_deal_id);
+      } else {
+        setStatus("idle");
       }
 
     } catch (err) {
       setPendingFeasibility(null);
+      setStatus("idle");
       const rawMsg = err instanceof Error ? err.message : String(err);
       const isHtml = rawMsg.includes("<!doctype") || rawMsg.includes("<html") || rawMsg.includes("This page didn't load");
       if (isHtml) {
@@ -484,8 +524,6 @@ export function FloatingChat() {
       } else {
         toast.error("Foreman notification", { description: rawMsg });
       }
-    } finally {
-      if (!pendingFeasibility) setStatus("idle");
     }
   };
 
