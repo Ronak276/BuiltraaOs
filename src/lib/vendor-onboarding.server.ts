@@ -28,7 +28,7 @@ function getLogoData(): Buffer | null {
  */
 export async function getVendorContext(vendorId: string, companyId?: string | null, vendorName?: string | null) {
   let companyName = "Apex Construction";
-  let companyEmail = "support@buildos.app";
+  let companyEmail = process.env.SMTP_USER || process.env.GMAIL_USER || "support@signaturegci.com";
   let companyPhone = "";
 
   // 1. Resolve Company Details Dynamically
@@ -425,7 +425,7 @@ export async function sendVendorOnboardingEmail(params: {
 
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 20px; margin-bottom: 26px;">
         <h4 style="margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #1e293b; text-transform: uppercase; letter-spacing: 0.04em;">
-          Required Compliance Credentials (DB16):
+          Required Compliance Credentials:
         </h4>
         <ul style="margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.8; color: #475569;">
           <li><strong>Current W-9 Form</strong> (Signed within current tax year)</li>
@@ -442,7 +442,7 @@ export async function sendVendorOnboardingEmail(params: {
 
       <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; margin-top: 24px; font-size: 12px; color: #9ca3af; text-align: center;">
         <p style="margin: 0 0 4px;">Sent by ${params.companyName} via BuildOS Vendor Management</p>
-        <p style="margin: 0;">If you have questions, contact <a href="mailto:${params.companyEmail || 'support@buildos.app'}" style="color: #6b7280;">${params.companyEmail || 'support@buildos.app'}</a>.</p>
+        <p style="margin: 0;">If you have questions, contact <a href="mailto:${params.companyEmail || process.env.SMTP_USER || 'support@signaturegci.com'}" style="color: #6b7280;">${params.companyEmail || process.env.SMTP_USER || 'support@signaturegci.com'}</a>.</p>
       </div>
     </div>
   `;
@@ -656,6 +656,63 @@ export async function updateVendorOnboardingSubmission(
     } catch {}
   } catch (err) {
     console.error("[updateVendorOnboardingSubmission] Error saving state:", err);
+  }
+
+  // Append submission audit event
+  const currentAudits = Array.isArray((merged as any).audit_events) ? [...(merged as any).audit_events] : [];
+  currentAudits.unshift({
+    id: `aud_${crypto.randomUUID()}`,
+    action: "Vendor Credentials Submitted",
+    description: evalResult.isApproved
+      ? "All mandatory compliance documents approved and verified."
+      : "Vendor submitted credentials for compliance review.",
+    status: evalResult.isApproved ? "success" : "info",
+    created_at: new Date().toISOString(),
+    actor: merged.vendor_name || "Trade Partner",
+    metadata: {
+      onboarding_status: merged.onboarding_status,
+      compliance_status: merged.compliance_status,
+    },
+  });
+  merged.audit_events = currentAudits;
+
+  // Persist updated audits to app_settings
+  try {
+    await (supabaseAdmin as any).from("app_settings").upsert(
+      {
+        key: `vendor_compliance:${merged.vendor_id}`,
+        value: JSON.stringify(merged),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "key" }
+    );
+  } catch {}
+
+  // Item 7: Dispatch GC Notification on submission
+  try {
+    const notifyEmail = process.env.SMTP_USER || process.env.GMAIL_USER || "support@signaturegci.com";
+    await sendEmail({
+      to: notifyEmail,
+      subject: `🔔 Vendor Credentials Submitted: ${merged.vendor_name || "Trade Partner"}`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+          <h2 style="color: #1e293b; margin-top: 0;">Trade Partner Submission Alert</h2>
+          <p style="color: #475569; font-size: 14px; line-height: 1.6;">
+            <strong>${merged.vendor_name}</strong> has submitted onboarding credentials and compliance documents for review.
+          </p>
+          <div style="background-color: #f8fafc; padding: 12px 16px; border-radius: 6px; margin: 16px 0; font-size: 13px;">
+            <p style="margin: 4px 0;"><strong>Trade:</strong> ${merged.trade_category || "General"}</p>
+            <p style="margin: 4px 0;"><strong>Contact:</strong> ${merged.contact_name || merged.email}</p>
+            <p style="margin: 4px 0;"><strong>Status:</strong> ${merged.onboarding_status === "approved" ? "Approved & Compliant" : "Docs In / Pending Review"}</p>
+          </div>
+          <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">
+            Log in to BuildOS to inspect attached W-9, COI, and State Trade License in the Document Vault.
+          </p>
+        </div>
+      `,
+    });
+  } catch (notifyErr) {
+    console.warn("[updateVendorOnboardingSubmission] Notification dispatch error:", notifyErr);
   }
 
   return { success: true, record: merged, isApproved: evalResult.isApproved };

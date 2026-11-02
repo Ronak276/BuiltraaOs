@@ -83,6 +83,15 @@ export interface VendorOnboardingRecord {
   net_days?: number | null;
   deposit_policy_note?: string | null;
   // Persisted upload attempts and reviews (even when rejected)
+  audit_events?: Array<{
+    id: string;
+    action: string;
+    description: string;
+    status: 'success' | 'rejected' | 'info';
+    created_at: string;
+    actor?: string;
+    metadata?: Record<string, any>;
+  }>;
   upload_reviews?: Partial<
     Record<
       "w9" | "coi" | "license",

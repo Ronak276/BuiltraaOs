@@ -339,15 +339,16 @@ function VendorOnboardingPage() {
     setIsLoggingOut(true);
     try {
       await supabase.auth.signOut();
+      // Immediately clear dashboard and switch to sign-in view
+      setSubmittedSuccess(false);
+      setIsSignUpStep(true);
+      setAuthMode("login");
+      setIsProfileModalOpen(false);
       toast.success("Signed out of vendor portal.");
-      // Reload page so all state is cleared and login gate re-appears cleanly
-      setTimeout(() => {
-        window.location.reload();
-      }, 800);
     } catch (err: any) {
       toast.error(err?.message || "Failed to log out");
+    } finally {
       setIsLoggingOut(false);
-      setIsProfileModalOpen(false);
     }
   };
 
@@ -409,8 +410,8 @@ function VendorOnboardingPage() {
     const email = formData.email || recordData?.email;
 
     if (authMode === "reset") {
-      if (signupPassword.length < 6) {
-        toast.error("Password must be at least 6 characters.");
+      if (signupPassword.length < 8) {
+        toast.error("Password must be at least 8 characters.");
         return;
       }
       if (signupPassword !== confirmPassword) {
@@ -453,8 +454,8 @@ function VendorOnboardingPage() {
     }
 
     if (authMode === "signup") {
-      if (signupPassword.length < 6) {
-        toast.error("Password must be at least 6 characters.");
+      if (signupPassword.length < 8) {
+        toast.error("Password must be at least 8 characters.");
         return;
       }
       if (signupPassword !== confirmPassword) {
@@ -696,7 +697,7 @@ function VendorOnboardingPage() {
 
       // Create permanent Supabase Auth account if password was specified
       const emailToRegister = formData.email || recordData?.email;
-      if (password && password.length >= 6 && emailToRegister) {
+      if (password && password.length >= 8 && emailToRegister) {
         try {
           const { error: signUpError } = await supabase.auth.signUp({
             email: emailToRegister,
@@ -801,7 +802,7 @@ function VendorOnboardingPage() {
             </h1>
             <p className="text-xs text-muted-foreground leading-relaxed">
               {authMode === "signup"
-                ? `Set up your password for ${recordData.vendor_name} to access your private portal, upload DB16 compliance documents, and view assigned projects.`
+                ? `Set up your password for ${recordData.vendor_name} to access your private portal, upload compliance documents, and view assigned projects.`
                 : authMode === "reset"
                   ? `Set a new password for ${recordData.vendor_name} to sign in directly.`
                   : `Enter your password to sign in and access your vendor portal.`}
@@ -848,15 +849,23 @@ function VendorOnboardingPage() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Email Address</Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold">Email Address</Label>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/25">
+                  <CheckCircle2 className="size-3 text-emerald-500" /> Verified via Invite
+                </span>
+              </div>
               <div className="relative">
                 <Mail className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   disabled
                   value={recordData.email}
-                  className="pl-9 text-xs bg-muted/40 font-medium"
+                  className="pl-9 text-xs bg-muted/40 font-medium border-emerald-500/30"
                 />
               </div>
+              <p className="text-[10px] text-muted-foreground">
+                Email ownership confirmed via one-time secure onboarding invite dispatch.
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -1051,7 +1060,7 @@ function VendorOnboardingPage() {
             {complianceEval.isApproved ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 gap-1 sm:gap-1.5 py-0.5 sm:py-1 px-1.5 sm:px-3 text-[10px] sm:text-xs font-semibold whitespace-nowrap shadow-xs">
                 <CheckCircle2 className="size-3 sm:size-3.5 text-emerald-500 shrink-0" />
-                <span className="hidden sm:inline">Approved DB16</span>
+                <span className="hidden sm:inline">Approved</span>
                 <span className="sm:hidden">Approved</span>
               </Badge>
             ) : complianceEval.complianceStatus === "action_required" ? (
@@ -1196,7 +1205,7 @@ function VendorOnboardingPage() {
                   <Sparkles className="size-3 text-primary shrink-0" /> Vendor Onboarding Portal
                 </Badge>
                 <span className="text-[11px] sm:text-xs text-muted-foreground font-mono">
-                  S16 &amp; DB16 Standard
+                  Mandatory Compliance Standard
                 </span>
               </div>
               <h1 className="text-xl sm:text-2xl md:text-3xl font-bold font-display tracking-tight text-foreground break-words">
@@ -1445,7 +1454,7 @@ function VendorOnboardingPage() {
                   >
                     <span>Contractor License # *</span>
                     <span className="text-[10px] text-primary font-mono font-normal">
-                      DB16 Requirement
+                      Mandatory Requirement
                     </span>
                   </Label>
                   <Input
@@ -1514,7 +1523,7 @@ function VendorOnboardingPage() {
                         variant="outline"
                         className="text-[9px] sm:text-[10px] uppercase font-mono border-primary/30 text-primary"
                       >
-                        DB16 Mandatory
+                        Mandatory
                       </Badge>
                     </h3>
                     <p className="text-[11px] sm:text-xs text-muted-foreground">
@@ -1566,7 +1575,11 @@ function VendorOnboardingPage() {
                             <FileText className="size-4 text-primary" />
                             <span>1. W-9 Form</span>
                           </div>
-                          {isRejected ? (
+                          {uploadingDocType === "w9" ? (
+                            <Badge className="bg-blue-500 text-white text-[10px] gap-1 px-1.5 py-0.5 animate-pulse">
+                              <Loader2 className="size-2.5 animate-spin" /> Verifying...
+                            </Badge>
+                          ) : isRejected ? (
                             <Badge className="bg-destructive text-white text-[10px] gap-1 px-1.5 py-0.5">
                               <AlertCircle className="size-2.5" /> Rejected
                             </Badge>
@@ -1603,7 +1616,7 @@ function VendorOnboardingPage() {
                         )}
 
                         {/* AI Approved Verification Card */}
-                        {!isRejected && formData.w9_url && (
+                        {!isRejected && uploadingDocType !== "w9" && formData.w9_url && (
                           <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 space-y-1 text-xs text-emerald-800 dark:text-emerald-300">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
@@ -1695,7 +1708,11 @@ function VendorOnboardingPage() {
                             <ShieldCheck className="size-4 text-primary" />
                             <span>2. COI Insurance</span>
                           </div>
-                          {isRejected ? (
+                          {uploadingDocType === "coi" ? (
+                            <Badge className="bg-blue-500 text-white text-[10px] gap-1 px-1.5 py-0.5 animate-pulse">
+                              <Loader2 className="size-2.5 animate-spin" /> Verifying...
+                            </Badge>
+                          ) : isRejected ? (
                             <Badge className="bg-destructive text-white text-[10px] gap-1 px-1.5 py-0.5">
                               <AlertCircle className="size-2.5" /> Rejected
                             </Badge>
@@ -1742,7 +1759,7 @@ function VendorOnboardingPage() {
                         )}
 
                         {/* AI Approved Verification Card */}
-                        {!isRejected && formData.coi_url && !expStatus.isExpired && (
+                        {!isRejected && uploadingDocType !== "coi" && formData.coi_url && !expStatus.isExpired && (
                           <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 space-y-1 text-xs text-emerald-800 dark:text-emerald-300">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
@@ -1877,7 +1894,11 @@ function VendorOnboardingPage() {
                             <HardHat className="size-4 text-primary" />
                             <span>3. Trade License</span>
                           </div>
-                          {isRejected ? (
+                          {uploadingDocType === "license" ? (
+                            <Badge className="bg-blue-500 text-white text-[10px] gap-1 px-1.5 py-0.5 animate-pulse">
+                              <Loader2 className="size-2.5 animate-spin" /> Verifying...
+                            </Badge>
+                          ) : isRejected ? (
                             <Badge className="bg-destructive text-white text-[10px] gap-1 px-1.5 py-0.5">
                               <AlertCircle className="size-2.5" /> Rejected
                             </Badge>
@@ -1933,7 +1954,7 @@ function VendorOnboardingPage() {
                         )}
 
                         {/* AI Approved Verification Card */}
-                        {!isRejected && formData.license_url && !isLicExpired && (
+                        {!isRejected && uploadingDocType !== "license" && formData.license_url && !isLicExpired && (
                           <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 space-y-1 text-xs text-emerald-800 dark:text-emerald-300">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
@@ -2340,7 +2361,7 @@ function VendorOnboardingPage() {
                   </span>
                   {complianceEval.isApproved ? (
                     <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                      <CheckCircle2 className="size-4 shrink-0" /> All DB16 Criteria Met (Active &amp;
+                      <CheckCircle2 className="size-4 shrink-0" /> All Criteria Met (Active &amp;
                       Approved)
                     </span>
                   ) : (
@@ -2737,7 +2758,7 @@ function VendorOnboardingPage() {
                   <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                     {complianceEval.isApproved ? (
                       <Badge className="text-[10px] sm:text-[11px] py-0.5 px-2 bg-emerald-500/15 text-emerald-600 border-emerald-500/30 gap-1 shrink-0">
-                        <CheckCircle2 className="size-3" /> Approved DB16
+                        <CheckCircle2 className="size-3" /> Approved
                       </Badge>
                     ) : (
                       <Badge
