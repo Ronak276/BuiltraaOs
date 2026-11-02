@@ -1844,7 +1844,8 @@ function VendorOnboardingPage() {
                   const rejectionMsg = uploadErrors.license || licReview?.rejectionReason;
                   const licExpiry = getExpiryStatus(formData.license_expiration_date);
                   const isLicExpired = licExpiry.isExpired;
-                  const hasLic = !!(formData.license_url || formData.license_number);
+                  const hasLicDoc = !!(formData.license_url || licDoc?.file_url);
+                  const hasLic = hasLicDoc;
 
                   return (
                     <div
@@ -2464,8 +2465,14 @@ function VendorOnboardingPage() {
 
                 {/* License Item */}
                 {(() => {
+                  const licDoc = formData.documents?.find((d) => d.doc_type === "license");
+                  const licReview = uploadReviews.license || (licDoc ? {
+                    accepted: licDoc.status === "valid",
+                    rejectionReason: licDoc.rejection_reason,
+                  } : null);
+                  const isLicRejected = licReview?.accepted === false || !!uploadErrors.license;
                   const licSt = getExpiryStatus(formData.license_expiration_date);
-                  const hasLic = !!(formData.license_number || formData.license_url);
+                  const hasLicDoc = !!(formData.license_url || licDoc?.file_url);
                   const isExpired = licSt.isExpired;
 
                   return (
@@ -2473,14 +2480,18 @@ function VendorOnboardingPage() {
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
                           className={`size-6 rounded-full flex items-center justify-center text-xs shrink-0 ${
-                            hasLic
-                              ? isExpired
-                                ? "bg-destructive text-white"
-                                : "bg-emerald-500 text-white"
-                              : "bg-muted text-muted-foreground"
+                            isLicRejected
+                              ? "bg-destructive text-white"
+                              : hasLicDoc
+                                ? isExpired
+                                  ? "bg-destructive text-white"
+                                  : "bg-emerald-500 text-white"
+                                : "bg-muted text-muted-foreground"
                           }`}
                         >
-                          {hasLic ? (
+                          {isLicRejected ? (
+                            <AlertTriangle className="size-3" />
+                          ) : hasLicDoc ? (
                             isExpired ? (
                               <AlertTriangle className="size-3" />
                             ) : (
@@ -2500,7 +2511,11 @@ function VendorOnboardingPage() {
                           </p>
                         </div>
                       </div>
-                      {hasLic ? (
+                      {isLicRejected ? (
+                        <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0 px-1.5 shrink-0">
+                          Rejected
+                        </Badge>
+                      ) : hasLicDoc ? (
                         isExpired ? (
                           <Badge className="bg-destructive/15 text-destructive border-destructive/30 text-[10px] py-0 px-1.5 shrink-0">
                             Expired
@@ -2519,7 +2534,7 @@ function VendorOnboardingPage() {
                           variant="outline"
                           className="text-amber-600 border-amber-500/30 text-[10px] py-0 px-1.5 shrink-0"
                         >
-                          Pending
+                          {formData.license_number ? "Pending Document" : "Pending"}
                         </Badge>
                       )}
                     </div>

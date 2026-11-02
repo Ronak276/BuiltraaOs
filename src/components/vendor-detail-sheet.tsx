@@ -1984,7 +1984,7 @@ export function VendorDetailSheet({
                                     ? "bg-destructive/10 text-destructive border border-destructive/20"
                                     : licStatus.isExpiringSoon
                                       ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                                      : vendor.license_number || vendor.license_url
+                                      : vendor.license_url || licDoc?.file_url
                                         ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
                                         : "bg-muted text-muted-foreground border border-border"
                                 }`}
@@ -2058,7 +2058,7 @@ export function VendorDetailSheet({
                           </div>
 
                           {/* AI Verification Report Sub-Card */}
-                          {(licDoc || vendor.license_url || vendor.license_number) && (
+                          {((licDoc && licDoc.file_url) || vendor.license_url) && (
                             <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5 text-xs">
                               <div className="flex items-center justify-between">
                                 <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">

@@ -67,6 +67,14 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -152,12 +160,6 @@ export function TradeSelector({
     return value;
   }, [value]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return COMMON_TRADES;
-    return COMMON_TRADES.filter((t) => t.toLowerCase().includes(q));
-  }, [search]);
-
   const trimmedSearch = search.trim();
   const isCustom =
     trimmedSearch.length > 0 &&
@@ -188,61 +190,50 @@ export function TradeSelector({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-64 p-2 z-[100] shadow-xl border border-border bg-popover rounded-xl"
+        className="w-72 p-0 z-[100] shadow-xl border border-border bg-popover rounded-xl"
         align="start"
       >
-        <div className="relative mb-2">
-          <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && trimmedSearch) {
-                e.preventDefault();
-                handleSelect(trimmedSearch);
-              }
-            }}
+        <Command>
+          <CommandInput
             placeholder="Search trade or type custom..."
-            className="h-8 text-xs pl-8 pr-2 bg-muted/30"
-            autoFocus
+            value={search}
+            onValueChange={setSearch}
+            className="h-9 text-xs"
           />
-        </div>
-        <div className="max-h-56 overflow-y-auto space-y-0.5 text-xs">
-          {isCustom && (
-            <button
-              type="button"
-              onClick={() => handleSelect(trimmedSearch)}
-              className="w-full text-left px-2 py-1.5 rounded-md hover:bg-primary/10 text-primary font-medium flex items-center justify-between transition-colors"
-            >
-              <span className="truncate">Add custom: &ldquo;{trimmedSearch}&rdquo;</span>
-              <Plus className="size-3.5 shrink-0" />
-            </button>
-          )}
-          {filtered.map((trade) => {
-            const isSelected =
-              value?.toLowerCase() === trade.toLowerCase() ||
-              (value?.toLowerCase() === "general" && trade === "General / Miscellaneous");
-            return (
-              <button
-                key={trade}
-                type="button"
-                onClick={() => handleSelect(trade)}
-                className={cn(
-                  "w-full text-left px-2 py-1.5 rounded-md hover:bg-muted flex items-center justify-between transition-colors text-foreground",
-                  isSelected && "bg-primary/10 text-primary font-semibold",
-                )}
-              >
-                <span className="truncate">{trade}</span>
-                {isSelected && <Check className="size-3.5 text-primary shrink-0" />}
-              </button>
-            );
-          })}
-          {filtered.length === 0 && !isCustom && (
-            <div className="py-3 text-center text-xs text-muted-foreground">
+          <CommandList className="max-h-60 overflow-y-auto p-1">
+            <CommandEmpty className="py-2.5 text-center text-xs text-muted-foreground">
               No matching trades
-            </div>
-          )}
-        </div>
+            </CommandEmpty>
+            <CommandGroup>
+              {isCustom && (
+                <CommandItem
+                  value={trimmedSearch}
+                  onSelect={() => handleSelect(trimmedSearch)}
+                  className="text-xs text-primary font-medium cursor-pointer flex items-center justify-between"
+                >
+                  <span className="truncate">Add custom: &ldquo;{trimmedSearch}&rdquo;</span>
+                  <Plus className="size-3.5 shrink-0" />
+                </CommandItem>
+              )}
+              {COMMON_TRADES.map((trade) => {
+                const isSelected =
+                  value?.toLowerCase() === trade.toLowerCase() ||
+                  (value?.toLowerCase() === "general" && trade === "General / Miscellaneous");
+                return (
+                  <CommandItem
+                    key={trade}
+                    value={trade}
+                    onSelect={() => handleSelect(trade)}
+                    className="text-xs cursor-pointer flex items-center justify-between"
+                  >
+                    <span className="truncate">{trade}</span>
+                    {isSelected && <Check className="size-3.5 text-primary shrink-0" />}
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
       </PopoverContent>
     </Popover>
   );
@@ -3120,6 +3111,10 @@ function CreateVendorDialog({
       toast.error("Vendor / Company Name is required");
       return;
     }
+    if (!category.trim()) {
+      toast.error("Trade / Category is required");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -3127,7 +3122,7 @@ function CreateVendorDialog({
       await onSubmit(
         {
           name: name.trim(),
-          category: category.trim() || "general",
+          category: category.trim(),
           contact_name: contactName.trim() || null,
           phone: phone.trim() || null,
           email: email.trim() || null,
@@ -3445,7 +3440,7 @@ function CreateVendorDialog({
               variant="secondary"
               size="sm"
               onClick={() => void handleSubmit(true)}
-              disabled={isSubmitting || !name.trim()}
+              disabled={isSubmitting || !name.trim() || !category.trim()}
               className="h-9 px-4 text-xs font-semibold gap-1.5 cursor-pointer"
             >
               {isSubmitting ? <Loader2 className="size-3 animate-spin" /> : <Plus className="size-3" />}
@@ -3455,7 +3450,7 @@ function CreateVendorDialog({
             <Button
               type="submit"
               size="sm"
-              disabled={isSubmitting || !name.trim()}
+              disabled={isSubmitting || !name.trim() || !category.trim()}
               className="h-9 px-5 text-xs font-semibold gap-1.5 shadow-sm cursor-pointer"
             >
               {isSubmitting ? (

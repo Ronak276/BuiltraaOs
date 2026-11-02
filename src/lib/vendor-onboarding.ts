@@ -221,9 +221,10 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   const hasLicenseNum = !!rec.license_number?.trim();
   const licExp = rec.license_expiration_date || licDoc?.expiration_date;
 
-  if (!hasLicenseDoc && !hasLicenseNum) {
-    missing.push("Contractor License / License Number");
-  } else if (hasLicenseDoc && !licExp) {
+  // A valid uploaded document is strictly required before showing Verified
+  if (!hasLicenseDoc) {
+    missing.push("Contractor License Document");
+  } else if (!licExp) {
     missing.push("License Expiration Date");
   } else if (licExp) {
     const status = getExpiryStatus(licExp);
