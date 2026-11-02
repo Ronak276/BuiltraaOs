@@ -397,7 +397,10 @@ export async function autoPostInvoiceToEstimate({
       document_name: docItem.name,
       document_url: docItem.url || null,
       storage_path: docItem.storage_path,
-      status: "unpaid",
+      status: extraction?.isPaid ? "paid" : "unpaid",
+      paid_date: extraction?.paidDate || null,
+      check_number: extraction?.checkNumber || null,
+      payment_method: extraction?.paymentMethod || (extraction?.checkNumber ? "check" : null),
       notes: "Categorized by Foreman AI",
       created_at: new Date().toISOString(),
     };
