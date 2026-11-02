@@ -159,7 +159,8 @@ export function DealDocumentVault({
           const foremanFolderId = foremanFolder?.id || null;
 
           dealJsonDocs = rawDocs.map((d: any) => {
-            const kind = d.kind ?? (d.type === "folder" ? "folder" : "file");
+            const rawKind = (d.kind ?? d.type ?? "").toLowerCase();
+            const kind: "folder" | "file" = rawKind === "folder" ? "folder" : "file";
             let parent_id = d.parent_id ?? null;
             if (!parent_id && kind === "file" && (d.folder?.toLowerCase() === "foreman" || d.folder?.toLowerCase() === "foreman deliverables")) {
               parent_id = foremanFolderId;
@@ -903,44 +904,50 @@ export function DealDocumentVault({
   };
 
   const openFile = async (row: DocRow) => {
-    if (!row.storage_path) {
-      if (row.url) {
-        window.open(row.url, "_blank", "noopener");
-        return;
-      }
-      return;
-    }
-
     const isFeasibilityReport =
       row.name?.toLowerCase().includes("feasibility") ||
       row.storage_path?.toLowerCase().includes("feasibility");
 
-    try {
-      const { data, error } = await supabase.storage
-        .from(BUCKET)
-        .createSignedUrl(row.storage_path, 60 * 10);
-      if (!error && data?.signedUrl) {
-        window.open(data.signedUrl, "_blank", "noopener");
-        return;
-      }
+    // 1. If explicit web URL exists, open it directly
+    if (row.url) {
+      window.open(row.url, "_blank", "noopener");
+      return;
+    }
 
-      // If signedUrl failed and path has em-dash or unicode dashes, try sanitized / encoded paths
-      if (row.storage_path.includes("–") || row.storage_path.includes("—")) {
-        const sanitizedPath = row.storage_path
-          .replace(/[–—]/g, "_")
-          .replace(/\s+/g, "_");
-        const { data: altData } = await supabase.storage
+    // 2. If storage path exists, attempt signed URL
+    if (row.storage_path) {
+      try {
+        const { data, error } = await supabase.storage
           .from(BUCKET)
-          .createSignedUrl(sanitizedPath, 60 * 10);
-        if (altData?.signedUrl) {
-          window.open(altData.signedUrl, "_blank", "noopener");
+          .createSignedUrl(row.storage_path, 60 * 10);
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, "_blank", "noopener");
           return;
         }
-      }
 
-      // If file has an issue opening from remote storage and is a feasibility report, regenerate from deal data
-      if (isFeasibilityReport && dealId) {
-        toast.info("Generating report preview...");
+        // Try sanitized path if unicode em-dash present
+        if (row.storage_path.includes("–") || row.storage_path.includes("—")) {
+          const sanitizedPath = row.storage_path
+            .replace(/[–—]/g, "_")
+            .replace(/\s+/g, "_");
+          const { data: altData } = await supabase.storage
+            .from(BUCKET)
+            .createSignedUrl(sanitizedPath, 60 * 10);
+          if (altData?.signedUrl) {
+            window.open(altData.signedUrl, "_blank", "noopener");
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn("[openFile] Storage signed URL error:", e);
+      }
+    }
+
+    // 3. If file has no storage_path or storage retrieval failed, and it is a feasibility report:
+    // Generate and open the PDF preview instantly from deal data!
+    if (isFeasibilityReport && dealId) {
+      toast.info("Opening feasibility report...");
+      try {
         const { data: currentDeal } = await supabase
           .from("deals")
           .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
@@ -963,43 +970,20 @@ export function DealDocumentVault({
           window.open(blobUrl, "_blank", "noopener");
           return;
         }
+      } catch (genErr) {
+        console.error("[openFile] Feasibility PDF generation fallback failed:", genErr);
       }
+    }
 
+    if (row.storage_path) {
       const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(row.storage_path);
       if (pub?.publicUrl) {
         window.open(pub.publicUrl, "_blank", "noopener");
         return;
       }
-      return toast.error(error?.message ?? "Could not open file");
-    } catch (e) {
-      if (isFeasibilityReport && dealId) {
-        try {
-          const { data: currentDeal } = await supabase
-            .from("deals")
-            .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
-            .eq("id", dealId)
-            .maybeSingle();
-
-          if (currentDeal) {
-            const { buildFeasibilityReportPdf } = await import("@/lib/feasibility-report");
-            const blob = await buildFeasibilityReportPdf({
-              dealId: currentDeal.id,
-              address: currentDeal.address || "Subject property",
-              city: currentDeal.city,
-              state: currentDeal.state,
-              lotSizeSf: currentDeal.lot_size_sf,
-              zoningCode: currentDeal.zoning_code,
-              maxBuildableSf: currentDeal.max_buildable_sf,
-              feasibilityData: currentDeal.feasibility_data,
-            });
-            const blobUrl = URL.createObjectURL(blob);
-            window.open(blobUrl, "_blank", "noopener");
-            return;
-          }
-        } catch {}
-      }
-      toast.error("Could not open file");
     }
+
+    toast.error("Could not open file");
   };
 
   /* Folders that are valid move targets (exclude self + own descendants). */
