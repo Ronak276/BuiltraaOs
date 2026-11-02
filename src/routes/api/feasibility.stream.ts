@@ -524,24 +524,48 @@ export const Route = createFileRoute("/api/feasibility/stream")({
                 }
               };
 
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split("\n");
-                buffer = lines.pop() || "";
+              // Watchdog timer: If streaming takes more than 45 seconds without completion,
+              // abort streaming and trigger fallback completion to prevent hanging jobs forever.
+              let streamTimeoutId: NodeJS.Timeout | null = null;
+              let isTimedOut = false;
 
-                let currentEventType = "";
-                for (const line of lines) {
-                  const trimmed = line.trim();
-                  if (!trimmed) continue;
-                  if (trimmed.startsWith("event: ")) {
-                    currentEventType = trimmed.slice(7).trim();
-                  } else if (trimmed.startsWith("data: ")) {
-                    handleEvent(currentEventType, trimmed.slice(6));
+              const readWithTimeout = async () => {
+                const streamPromise = (async () => {
+                  while (true) {
+                    if (isTimedOut) break;
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split("\n");
+                    buffer = lines.pop() || "";
+
+                    let currentEventType = "";
+                    for (const line of lines) {
+                      const trimmed = line.trim();
+                      if (!trimmed) continue;
+                      if (trimmed.startsWith("event: ")) {
+                        currentEventType = trimmed.slice(7).trim();
+                      } else if (trimmed.startsWith("data: ")) {
+                        handleEvent(currentEventType, trimmed.slice(6));
+                      }
+                    }
                   }
-                }
-              }
+                })();
+
+                const timeoutPromise = new Promise<void>((resolve) => {
+                  streamTimeoutId = setTimeout(() => {
+                    isTimedOut = true;
+                    console.warn(`[feasibility.stream] 45s watchdog expired for "${address}". Aborting stream and running fallback.`);
+                    try { reader.cancel(); } catch {}
+                    resolve();
+                  }, 45000);
+                });
+
+                await Promise.race([streamPromise, timeoutPromise]);
+                if (streamTimeoutId) clearTimeout(streamTimeoutId);
+              };
+
+              await readWithTimeout();
 
               if (emitted) {
                 await finishComplete(emitted);

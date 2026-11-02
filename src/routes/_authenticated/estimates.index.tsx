@@ -512,11 +512,32 @@ function EstimatesIndex() {
               </div>
             </button>
             <button
-              disabled
-              className="border border-border p-4 text-left opacity-50 cursor-not-allowed"
+              onClick={async () => {
+                try {
+                  const { data: auth } = await supabase.auth.getUser();
+                  if (!auth.user) throw new Error("Sign in required");
+                  const { data, error } = await supabase
+                    .from("estimates")
+                    .insert({
+                      owner_id: auth.user.id,
+                      name: "Custom Blank Estimate",
+                      grand_total: 0,
+                      status: "draft",
+                    })
+                    .select("id")
+                    .single();
+                  if (error) throw error;
+                  qc.invalidateQueries({ queryKey: ["estimates"] });
+                  setCreateOpen(false);
+                  navigate({ to: "/estimates/$estimateId", params: { estimateId: data.id } });
+                } catch (err: any) {
+                  toast.error(err.message || "Failed to create blank estimate");
+                }
+              }}
+              className="border border-border p-4 text-left hover:border-primary transition group cursor-pointer"
             >
-              <div className="font-display font-bold uppercase text-sm">Blank Estimate</div>
-              <div className="text-xs text-muted-foreground mt-1">Coming soon.</div>
+              <div className="font-display font-bold uppercase text-sm group-hover:text-primary transition">Blank Estimate</div>
+              <div className="text-xs text-muted-foreground mt-1">Start with an empty budget sheet to add custom trade lines directly.</div>
             </button>
           </div>
         </DialogContent>

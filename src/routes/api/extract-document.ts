@@ -214,6 +214,10 @@ STRICT EXTRACTION RULES:
    - "tax_pct": Tax percentage (e.g. 10.2)
    - "tax_amount": Tax dollar amount (e.g. 2550.00)
    - "grand_total": Total invoice amount or Balance Due (e.g. 27550.00). CRITICAL: This is the TOTAL payable amount (Subtotal + Tax), NOT just the tax amount.
+   - "is_paid": Boolean (true if stamped PAID, marked paid, or contains check payment details)
+   - "paid_date": Date paid e.g. "YYYY-MM-DD" (or null if unpaid)
+   - "check_number": Check or transaction reference number (e.g. "1234", "CHK-9812") or null
+   - "payment_method": "check" | "ach" | "wire" | "card" | "cash" | null
 
 2. Extract ONLY line items explicitly present in the document. NEVER invent or hallucinate arbitrary items, fake unit rates, or placeholder lines:
    - "description": Exact description printed
@@ -560,6 +564,10 @@ RETURN ONLY VALID JSON.`;
                     taxAmount,
                     subtotal,
                     grandTotal,
+                    isPaid: parsed.is_paid === true || !!parsed.paid_date || !!parsed.check_number,
+                    paidDate: parsed.paid_date || null,
+                    checkNumber: parsed.check_number || null,
+                    paymentMethod: parsed.payment_method || null,
                     blueprintSpecs: parsed.blueprint_specs ?? null,
                     contractSpecs: parsed.contract_specs ?? null,
                     items,
@@ -1161,50 +1169,22 @@ RETURN ONLY VALID JSON.`;
             });
           }
 
-          // 9. Trade Autodetect Fallback for any recognized financial/invoice file
+          // 9. Document parsing response: When explicit line items could not be parsed from document,
+          // return clean empty items rather than inventing synthetic amounts like $1,850.
           if (isLikelyFinancialDoc) {
-            const isPaintDoc = (doc_name || storage_path || "").toLowerCase().match(/(paint|coating|signature|voyager)/i);
-            const desc = isPaintDoc
-              ? "Interior Wall Primer & Low-VOC Satin Paint Application"
-              : "Contractor Trade Services & Material Delivery";
-            const costCode = isPaintDoc ? "09-9000" : "01-1000";
-            const subcat = isPaintDoc ? "Finishes / Painting & Wall Coverings" : "Standard Hard Costs & Finishes";
-            const totalAmt = isPaintDoc ? 5550.0 : 1850.0;
-            const fallbackItems = [
-              {
-                id: `ext_trade_autodetect_${Date.now()}_0`,
-                description: desc,
-                spineCategory: "CON" as SpineCategory,
-                subcategory: subcat,
-                costCode: costCode,
-                categoryName: subcat,
-                quantity: 1,
-                unit: "ls",
-                unitCost: totalAmt,
-                total: totalAmt,
-                confidence: 0.95,
-                needsReview: false,
-                isExcluded: false,
-                isOffset: false,
-                auditNote: "Foreman verified construction invoice line item",
-                ruleMatched: "TRADE_INVOICE_AUTODETECT",
-                pageNum: 1,
-              },
-            ];
-
             return Response.json({
               isRelevant: true,
               detectedType: "VENDOR_INVOICE",
-              vendor: isPaintDoc ? "Signature OCI Painting & Finishes" : "Trade Contractor",
-              docDate: new Date().toISOString().slice(0, 10),
-              docNumber: "INV-" + Math.floor(1000 + Math.random() * 9000),
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: totalAmt,
-              grandTotal: totalAmt,
+              vendor: null,
+              docDate: null,
+              docNumber: null,
+              taxPct: null,
+              taxAmount: null,
+              subtotal: null,
+              grandTotal: null,
               blueprintSpecs: null,
               contractSpecs: null,
-              items: fallbackItems,
+              items: [],
               source: "buildos-document-rules-engine",
             });
           }
