@@ -910,20 +910,94 @@ export function DealDocumentVault({
       }
       return;
     }
+
+    const isFeasibilityReport =
+      row.name?.toLowerCase().includes("feasibility") ||
+      row.storage_path?.toLowerCase().includes("feasibility");
+
     try {
       const { data, error } = await supabase.storage
         .from(BUCKET)
         .createSignedUrl(row.storage_path, 60 * 10);
-      if (error || !data?.signedUrl) {
-        const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(row.storage_path);
-        if (pub?.publicUrl) {
-          window.open(pub.publicUrl, "_blank", "noopener");
+      if (!error && data?.signedUrl) {
+        window.open(data.signedUrl, "_blank", "noopener");
+        return;
+      }
+
+      // If signedUrl failed and path has em-dash or unicode dashes, try sanitized / encoded paths
+      if (row.storage_path.includes("–") || row.storage_path.includes("—")) {
+        const sanitizedPath = row.storage_path
+          .replace(/[–—]/g, "_")
+          .replace(/\s+/g, "_");
+        const { data: altData } = await supabase.storage
+          .from(BUCKET)
+          .createSignedUrl(sanitizedPath, 60 * 10);
+        if (altData?.signedUrl) {
+          window.open(altData.signedUrl, "_blank", "noopener");
           return;
         }
-        return toast.error(error?.message ?? "Could not open file");
       }
-      window.open(data.signedUrl, "_blank", "noopener");
+
+      // If file has an issue opening from remote storage and is a feasibility report, regenerate from deal data
+      if (isFeasibilityReport && dealId) {
+        toast.info("Generating report preview...");
+        const { data: currentDeal } = await supabase
+          .from("deals")
+          .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
+          .eq("id", dealId)
+          .maybeSingle();
+
+        if (currentDeal) {
+          const { buildFeasibilityReportPdf } = await import("@/lib/feasibility-report");
+          const blob = await buildFeasibilityReportPdf({
+            dealId: currentDeal.id,
+            address: currentDeal.address || "Subject property",
+            city: currentDeal.city,
+            state: currentDeal.state,
+            lotSizeSf: currentDeal.lot_size_sf,
+            zoningCode: currentDeal.zoning_code,
+            maxBuildableSf: currentDeal.max_buildable_sf,
+            feasibilityData: currentDeal.feasibility_data,
+          });
+          const blobUrl = URL.createObjectURL(blob);
+          window.open(blobUrl, "_blank", "noopener");
+          return;
+        }
+      }
+
+      const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(row.storage_path);
+      if (pub?.publicUrl) {
+        window.open(pub.publicUrl, "_blank", "noopener");
+        return;
+      }
+      return toast.error(error?.message ?? "Could not open file");
     } catch (e) {
+      if (isFeasibilityReport && dealId) {
+        try {
+          const { data: currentDeal } = await supabase
+            .from("deals")
+            .select("id, address, city, state, lot_size_sf, zoning_code, max_buildable_sf, feasibility_data")
+            .eq("id", dealId)
+            .maybeSingle();
+
+          if (currentDeal) {
+            const { buildFeasibilityReportPdf } = await import("@/lib/feasibility-report");
+            const blob = await buildFeasibilityReportPdf({
+              dealId: currentDeal.id,
+              address: currentDeal.address || "Subject property",
+              city: currentDeal.city,
+              state: currentDeal.state,
+              lotSizeSf: currentDeal.lot_size_sf,
+              zoningCode: currentDeal.zoning_code,
+              maxBuildableSf: currentDeal.max_buildable_sf,
+              feasibilityData: currentDeal.feasibility_data,
+            });
+            const blobUrl = URL.createObjectURL(blob);
+            window.open(blobUrl, "_blank", "noopener");
+            return;
+          }
+        } catch {}
+      }
       toast.error("Could not open file");
     }
   };

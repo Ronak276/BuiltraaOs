@@ -174,7 +174,8 @@ export async function deliverFeasibilityReport(opts: {
   const stamp = new Date().toISOString().slice(0, 10);
   const cleanAddr = (opts.address || "Subject property").replace(/[^a-zA-Z0-9._-]/g, "_");
   const fileName = `Feasibility Report — ${cleanAddr} — ${stamp}.pdf`;
-  const path = `${uid || "system"}/${opts.dealId}/foreman/${Date.now()}-${fileName}`;
+  const safeFileName = `Feasibility_Report_${cleanAddr}_${stamp}.pdf`;
+  const path = `${uid || "system"}/${opts.dealId}/foreman/${Date.now()}-${safeFileName}`;
 
   let storagePath: string | null = path;
   try {
