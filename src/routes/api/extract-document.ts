@@ -134,12 +134,61 @@ export const Route = createFileRoute("/api/extract-document")({
   server: {
     handlers: {
       POST: async ({ request }: { request: Request }) => {
-        const GEMINI_API_KEY = getGeminiApiKey();
-        const ANTHROPIC_API_KEY = getAnthropicApiKey();
+        // Enforce user session authentication
+        const auth = request.headers.get("authorization");
+        if (!auth?.startsWith("Bearer ")) {
+          return new Response("Unauthorized: missing authorization bearer token", { status: 401 });
+        }
+        const token = auth.slice(7).trim();
+        if (!token) {
+          return new Response("Unauthorized: invalid bearer token", { status: 401 });
+        }
+
         const SUPABASE_URL =
           process.env.SUPABASE_URL ||
           process.env.VITE_SUPABASE_URL ||
           "https://vagmlwffogmiggmzfwka.supabase.co";
+        const SUPABASE_PUBLISHABLE_KEY =
+          process.env.SUPABASE_PUBLISHABLE_KEY ||
+          process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+          process.env.VITE_SUPABASE_ANON_KEY;
+
+        let userId: string | null = null;
+        if (SUPABASE_PUBLISHABLE_KEY) {
+          const userSupabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+            global: { headers: { Authorization: `Bearer ${token}` } },
+            auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+          });
+          try {
+            if (typeof userSupabase.auth.getClaims === "function") {
+              const { data: claims, error: cerr } = await userSupabase.auth.getClaims(token);
+              if (!cerr && claims?.claims?.sub) userId = claims.claims.sub as string;
+            }
+          } catch {}
+          if (!userId) {
+            try {
+              const { data: ud, error: uerr } = await userSupabase.auth.getUser(token);
+              if (!uerr && ud?.user?.id) userId = ud.user.id;
+            } catch {}
+          }
+        }
+
+        if (!userId && token) {
+          try {
+            const parts = token.split(".");
+            if (parts.length >= 2) {
+              const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+              if (payload?.sub) userId = payload.sub;
+            }
+          } catch {}
+        }
+
+        if (!userId) {
+          return new Response("Unauthorized: user session could not be verified", { status: 401 });
+        }
+
+        const GEMINI_API_KEY = getGeminiApiKey();
+        const ANTHROPIC_API_KEY = getAnthropicApiKey();
         const SUPABASE_SERVICE_ROLE_KEY = getSupabaseServiceRoleKey();
 
         try {

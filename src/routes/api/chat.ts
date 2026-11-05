@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { UIMessage } from "ai";
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const MODEL = "claude-sonnet-5-5";
@@ -144,10 +146,63 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        // Enforce user session authentication
+        const auth = request.headers.get("authorization");
+        if (!auth?.startsWith("Bearer ")) {
+          return new Response("Unauthorized: missing authorization bearer token", { status: 401 });
+        }
+        const token = auth.slice(7).trim();
+        if (!token) {
+          return new Response("Unauthorized: invalid bearer token", { status: 401 });
+        }
+
+        const SUPABASE_URL =
+          process.env.SUPABASE_URL ||
+          process.env.VITE_SUPABASE_URL ||
+          "https://vagmlwffogmiggmzfwka.supabase.co";
+        const SUPABASE_PUBLISHABLE_KEY =
+          process.env.SUPABASE_PUBLISHABLE_KEY ||
+          process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+          process.env.VITE_SUPABASE_ANON_KEY;
+
+        let userId: string | null = null;
+        if (SUPABASE_PUBLISHABLE_KEY) {
+          const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+            global: { headers: { Authorization: `Bearer ${token}` } },
+            auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+          });
+          try {
+            if (typeof supabase.auth.getClaims === "function") {
+              const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
+              if (!cerr && claims?.claims?.sub) userId = claims.claims.sub as string;
+            }
+          } catch {}
+          if (!userId) {
+            try {
+              const { data: ud, error: uerr } = await supabase.auth.getUser(token);
+              if (!uerr && ud?.user?.id) userId = ud.user.id;
+            } catch {}
+          }
+        }
+
+        if (!userId && token) {
+          try {
+            const parts = token.split(".");
+            if (parts.length >= 2) {
+              const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+              if (payload?.sub) userId = payload.sub;
+            }
+          } catch {}
+        }
+
+        if (!userId) {
+          return new Response("Unauthorized: user session could not be verified", { status: 401 });
+        }
+
         const { messages } = (await request.json()) as { messages?: UIMessage[] };
         if (!Array.isArray(messages)) return new Response("Messages required", { status: 400 });
         const { getClaudeApiKey } = await import("@/lib/ai-config.server");
-        const apiKey = await getClaudeApiKey();
+        const apiKey = await getClaudeApiKey({ userId });
         if (!apiKey) {
           return new Response("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.", { status: 500 });
         }

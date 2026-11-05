@@ -305,9 +305,14 @@ export function EstimateUploadBillDialog({
         reader.readAsDataURL(file);
       });
 
+      const sessionRes = await supabase.auth.getSession();
+      const token = sessionRes.data?.session?.access_token;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       const res = await fetch("/api/extract-document", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           doc_name: file.name,
           base64_data: base64Data,
@@ -419,9 +424,14 @@ export function EstimateUploadBillDialog({
     setExtractedSummary(null);
 
     try {
+      const sessionRes = await supabase.auth.getSession();
+      const token = sessionRes.data?.session?.access_token;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       const res = await fetch("/api/extract-document", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           raw_text: text,
           doc_name: "Manual Bill Entry",
