@@ -266,7 +266,7 @@ ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scale
       max_tokens: 4500,
       system: SYSTEM,
       tools: [EMIT_ESTIMATE_TOOL],
-      tool_choice: { type: "tool", name: EMIT_ESTIMATE_TOOL.name },
+      tool_choice: { type: "auto" },
       messages: [{ role: "user", content: userPrompt }],
     }),
   });

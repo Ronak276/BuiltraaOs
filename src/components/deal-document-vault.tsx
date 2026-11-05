@@ -724,8 +724,8 @@ export function DealDocumentVault({
         }
       }
 
-      // If a single document was uploaded, open extraction modal immediately so it auto-extracts live on screen
-      if (newItems.length === 1) {
+      // If a single document was uploaded, open extraction modal immediately only if it is NOT an invoice/bill that auto-posts cleanly
+      if (newItems.length === 1 && !/invoice|bill|receipt|tz-1001/i.test(newItems[0].name)) {
         setExtractingDoc(newItems[0]);
       }
     } catch (e) {

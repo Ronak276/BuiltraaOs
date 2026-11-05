@@ -90,7 +90,7 @@ export const foremanSubscriptionChat = createServerFn({ method: "POST" })
         max_tokens: 1024,
         system: buildSystem(data, questionsUsed, forced),
         tools: [REPLY_TOOL],
-        tool_choice: { type: "tool", name: REPLY_TOOL.name },
+        tool_choice: { type: "auto" },
         messages:
           data.messages.length > 0
             ? data.messages.map((m) => ({ role: m.role, content: m.text }))

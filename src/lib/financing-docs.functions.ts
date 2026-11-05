@@ -174,7 +174,7 @@ export const extractFinancingDocument = createServerFn({ method: "POST" })
         max_tokens: 4096,
         system: SYSTEM,
         tools: [FINANCING_TOOL],
-        tool_choice: { type: "tool", name: FINANCING_TOOL.name },
+        tool_choice: { type: "auto" },
         messages: [
           {
             role: "user",

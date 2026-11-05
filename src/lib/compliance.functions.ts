@@ -364,7 +364,7 @@ export const reviewCompliancePremiums = createServerFn({ method: "POST" })
         max_tokens: 4096,
         system: SYSTEM,
         tools: [REVIEW_TOOL],
-        tool_choice: { type: "tool", name: REVIEW_TOOL.name },
+        tool_choice: { type: "auto" },
         messages: [
           {
             role: "user",

@@ -144,7 +144,7 @@ export const extractHoldingDocument = createServerFn({ method: "POST" })
         max_tokens: 4096,
         system: HOLDING_SYSTEM,
         tools: [HOLDING_TOOL],
-        tool_choice: { type: "tool", name: HOLDING_TOOL.name },
+        tool_choice: { type: "auto" },
         messages: [
           {
             role: "user",

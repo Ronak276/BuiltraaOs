@@ -19,7 +19,7 @@ export const getAiConfigStatus = createServerFn({ method: "GET" })
       source: meta.source,
       tableReady,
       defaultModel: MODEL,
-      fallbackModel: "claude-sonnet-4-5",
+      fallbackModel: "claude-sonnet-5-5",
     };
   });
 

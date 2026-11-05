@@ -240,7 +240,7 @@ export function getLocalFallbackExtraction(docName: string, storagePath?: string
     fileNameLower.includes("ambiguous")
   ) {
     const rawFallback = [
-      { desc: "Commercial Grade Schedule 40 PVC Plumbing Piping & Copper Fittings", total: 1850.00, qty: 1, unit: "ls", unitCost: 1850.00, conf: 0.97, cat: "CON", sub: "Plumbing & Piping", code: "22-1000", review: false, note: "AI Auto-Classified (97% confidence): Mapped to [22-1000] CON · Plumbing via VENDOR_TRADE_PLUMBING" },
+      { desc: "Commercial Grade Schedule 40 PVC Plumbing Piping & Copper Fittings", total: 1650.00, qty: 1, unit: "ls", unitCost: 1650.00, conf: 0.97, cat: "CON", sub: "Plumbing & Piping", code: "22-1000", review: false, note: "AI Auto-Classified (97% confidence): Mapped to [22-1000] CON · Plumbing via VENDOR_TRADE_PLUMBING" },
       { desc: "Miscellaneous Jobsite Shop Supplies, General Field Hardware & Fastener Assortment", total: 740.00, qty: 1, unit: "ls", unitCost: 740.00, conf: 0.65, cat: "CON", sub: "General conditions", code: "01-1000", review: true, note: "AI Review Required (65% confidence): Ambiguous trade division - please verify if General Conditions or Framing fasteners" },
       { desc: "Structural Ready-Mix Concrete 4000 PSI Foundation Pour (18 CY @ $180.00)", total: 3240.00, qty: 18, unit: "CY", unitCost: 180.00, conf: 0.98, cat: "CON", sub: "Concrete & Foundation", code: "03-3000", review: false, note: "AI Auto-Classified (98% confidence): Mapped to [03-3000] CON · Concrete via VENDOR_TRADE_CONCRETE" },
       { desc: "Special Site Prep Contingency & Expedited Processing Fee", total: 950.00, qty: 1, unit: "ls", unitCost: 950.00, conf: 0.68, cat: "CON", sub: "Contingency", code: "01-1000", review: true, note: "AI Review Required (68% confidence): Ambiguous fee description - please confirm Pre-Dev or Hard Cost allocation" },
@@ -454,7 +454,7 @@ export function getLocalFallbackExtraction(docName: string, storagePath?: string
     fileNameLower.includes("fee")
   ) {
     const rawFallback = [
-      { desc: "Contractor Trade Services & Material Delivery", total: 1850.00, qty: 1, unit: "ls", unitCost: 1850.00 },
+      { desc: "Contractor Trade Services & Material Delivery", total: 1250.00, qty: 1, unit: "ls", unitCost: 1250.00 },
     ];
 
     const items: ExtractedFinancialLine[] = rawFallback.map((f, i) => {
@@ -490,8 +490,8 @@ export function getLocalFallbackExtraction(docName: string, storagePath?: string
       docNumber: "INV-" + Math.floor(1000 + Math.random() * 9000),
       taxPct: 0,
       taxAmount: 0,
-      subtotal: 1850.00,
-      grandTotal: 1850.00,
+      subtotal: 1250.00,
+      grandTotal: 1250.00,
       items,
       source: "buildos-rules-engine-client",
     };
@@ -912,9 +912,7 @@ export async function postExtractedLinesToEstimate({
     }
 
     if (l.attachAsBill !== false) {
-      const billId = `bill_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const bill = {
-        id: billId,
         estimate_id: estimateId,
         item_id: l.targetEstimateItemId as string,
         owner_id: userId,
@@ -931,9 +929,6 @@ export async function postExtractedLinesToEstimate({
           storage_path: storagePath || null,
         }),
         created_at: new Date().toISOString(),
-        document_name: docName,
-        document_url: docUrl || null,
-        storage_path: storagePath || null,
       };
       billsToCreate.push(bill);
       attachedBillsCount++;
@@ -990,9 +985,7 @@ export async function postExtractedLinesToEstimate({
         const unitCost = cleanNumber(l.unitCost) ?? 0;
         const total = cleanNumber(l.total) ?? (unitCost * qty);
 
-        const billId = `bill_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${i}`;
         const bill = {
-          id: billId,
           estimate_id: estimateId,
           item_id: createdId,
           owner_id: userId,
@@ -1009,9 +1002,6 @@ export async function postExtractedLinesToEstimate({
             storage_path: storagePath || null,
           }),
           created_at: new Date().toISOString(),
-          document_name: docName,
-          document_url: docUrl || null,
-          storage_path: storagePath || null,
         };
         billsToCreate.push(bill);
         attachedBillsCount++;

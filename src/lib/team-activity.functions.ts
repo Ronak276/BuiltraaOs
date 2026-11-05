@@ -247,7 +247,7 @@ Write like a short note to the business owner. Say who is carrying load, who has
             model: MODEL,
             max_tokens: 1500,
             tools: [TOOL],
-            tool_choice: { type: "tool", name: TOOL.name },
+            tool_choice: { type: "auto" },
             messages: [{ role: "user", content: prompt }],
           }),
         });

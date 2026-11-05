@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
 export const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-export const MODEL = "claude-sonnet-4-5";
+export const MODEL = "claude-sonnet-5-5";
 export const ANTHROPIC_VERSION = "2023-06-01";
 
 // Bump on every behavioral change to the feasibility pass. Stamped into the
@@ -357,7 +357,7 @@ export function buildForcedEmitFromResponse(
     max_tokens: 8192,
     system: INITIAL_FEASIBILITY_SYSTEM,
     tools: [INITIAL_FEASIBILITY_TOOL],
-    tool_choice: { type: "tool", name: INITIAL_FEASIBILITY_TOOL.name },
+    tool_choice: { type: "auto" },
     messages: [
       { role: "user", content: `Subject parcel: ${address}` },
       { role: "assistant", content: findings },

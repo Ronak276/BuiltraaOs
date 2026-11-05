@@ -131,7 +131,7 @@ async function callAnthropicForcedTool(opts: {
       max_tokens: 4096,
       system: opts.system,
       tools: [opts.tool],
-      tool_choice: { type: "tool", name: opts.tool.name },
+      tool_choice: { type: "auto" },
       messages: [{ role: "user", content: opts.userText }],
     }),
   });

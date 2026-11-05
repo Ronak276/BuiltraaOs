@@ -170,7 +170,7 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
 async function executeFeasibilityFallback(apiKey: string, address: string, modelName: string): Promise<Record<string, unknown> | null> {
   try {
     const reqBody = buildFallbackResearchRequest(address);
-    reqBody.model = modelName || "claude-sonnet-4-5";
+    reqBody.model = modelName || "claude-sonnet-5-5";
 
     const res = await callAnthropicWithPauseTurns(apiKey, reqBody);
     if (res?.content && Array.isArray(res.content)) {
@@ -180,7 +180,7 @@ async function executeFeasibilityFallback(apiKey: string, address: string, model
       }
 
       const forcedReq = buildForcedEmitFromResponse(address, res.content);
-      forcedReq.model = modelName || "claude-sonnet-4-5";
+      forcedReq.model = modelName || "claude-sonnet-5-5";
       const forcedRes = await callAnthropicNonStreaming(apiKey, forcedReq);
 
       const forcedToolBlock = forcedRes?.content?.find((b: any) => b.type === "tool_use" && b.name === INITIAL_FEASIBILITY_TOOL.name);
@@ -401,12 +401,13 @@ export const Route = createFileRoute("/api/feasibility/stream")({
               close();
             };
 
-            let selectedModel = "claude-sonnet-4-5";
+            let selectedModel = "claude-sonnet-5-5";
 
             try {
               emit({ type: "status", message: "Starting zoning research with Claude…" });
 
               const anthropicModels = [
+                "claude-sonnet-5-5",
                 "claude-sonnet-4-5",
               ];
 

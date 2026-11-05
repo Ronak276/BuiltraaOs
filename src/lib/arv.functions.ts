@@ -17,7 +17,7 @@ import {
  * web_search_20250305 / web_fetch_20250910) — do not fold onto the shared
  * MODEL constant without re-verifying web tooling.
  */
-const ARV_MODEL = "claude-sonnet-4-5";
+const ARV_MODEL = "claude-sonnet-5-5";
 
 const Input = z.object({ dealId: z.string().uuid() });
 
@@ -262,7 +262,7 @@ export const runPlatformArv = createServerFn({ method: "POST" })
           max_tokens: 4096,
           system: SYSTEM,
           tools: [ARV_TOOL],
-          tool_choice: { type: "tool", name: ARV_TOOL.name },
+          tool_choice: { type: "auto" },
           messages: [
             { role: "user", content: userText },
             {

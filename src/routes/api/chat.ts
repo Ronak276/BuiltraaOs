@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { UIMessage } from "ai";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-const MODEL = "claude-sonnet-4-5";
+const MODEL = "claude-sonnet-5-5";
 const ANTHROPIC_VERSION = "2023-06-01";
 
 const SYSTEM = `You are BuildOS Constructor, an assistant for developers and construction professionals.

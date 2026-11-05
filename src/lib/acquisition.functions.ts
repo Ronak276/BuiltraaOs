@@ -257,7 +257,7 @@ export const extractPurchaseContract = createServerFn({ method: "POST" })
         system:
           "You extract business terms from US residential real-estate purchase contracts. Read only the supplied contract document. Do NOT browse the web. Return null for any field that is not explicitly present. Always submit your output via the provided tool.",
         tools: [EXTRACT_TOOL],
-        tool_choice: { type: "tool", name: EXTRACT_TOOL.name },
+        tool_choice: { type: "auto" },
         messages: [
           {
             role: "user",
@@ -499,7 +499,7 @@ export const extractSettlementStatement = createServerFn({ method: "POST" })
           max_tokens: 8192,
           system: SETTLEMENT_SYSTEM,
           tools: [SETTLEMENT_TOOL],
-          tool_choice: { type: "tool", name: SETTLEMENT_TOOL.name },
+          tool_choice: { type: "auto" },
           messages: [
             {
               role: "user",

@@ -295,7 +295,7 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
           max_tokens: 4096,
           system: SYSTEM_PROMPT,
           tools: [DAILY_LOG_TOOL],
-          tool_choice: { type: "tool", name: DAILY_LOG_TOOL.name },
+          tool_choice: { type: "auto" },
           messages: [{ role: "user", content: userBlocks }],
         }),
       });

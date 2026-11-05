@@ -244,7 +244,7 @@ Call emit_draw_labels now.`;
             max_tokens: 2000,
             system: SYSTEM,
             tools: [DRAW_TOOL],
-            tool_choice: { type: "tool", name: DRAW_TOOL.name },
+            tool_choice: { type: "auto" },
             messages: [{ role: "user", content: userPrompt }],
           }),
         });

@@ -645,7 +645,7 @@ export async function runBriefingModel(snapshot: AccountSnapshot): Promise<Brief
       max_tokens: 8192,
       system: SYSTEM_PROMPT,
       tools: [BRIEFING_TOOL],
-      tool_choice: { type: "tool", name: "emit_briefing" },
+      tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",

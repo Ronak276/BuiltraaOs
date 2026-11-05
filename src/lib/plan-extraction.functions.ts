@@ -176,7 +176,7 @@ export const extractPlanSet = createServerFn({ method: "POST" })
         max_tokens: 4096,
         system: SYSTEM,
         tools: [TAKEOFF_TOOL],
-        tool_choice: { type: "tool", name: TAKEOFF_TOOL.name },
+        tool_choice: { type: "auto" },
         messages: [{ role: "user", content }],
       }),
     });

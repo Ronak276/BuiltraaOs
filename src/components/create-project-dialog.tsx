@@ -46,6 +46,8 @@ export function CreateProjectDialog({
   const [phase, setPhase] = useState<string>("Pre-Construction");
   const [description, setDescription] = useState("");
   const [address, setAddress] = useState("");
+  const [estimateType, setEstimateType] = useState<"standard" | "blank">("standard");
+  const [customLines, setCustomLines] = useState<string>("");
   const [lotCount, setLotCount] = useState<number>(3);
   const [allocationBasis, setAllocationBasis] = useState<AllocationBasis>("even");
   const [submitting, setSubmitting] = useState(false);
@@ -57,6 +59,8 @@ export function CreateProjectDialog({
       setPhase("Pre-Construction");
       setDescription("");
       setAddress("");
+      setEstimateType("standard");
+      setCustomLines("");
       setLotCount(3);
       setAllocationBasis("even");
     }
@@ -146,6 +150,53 @@ export function CreateProjectDialog({
           await supabase.from("projects").delete().eq("id", data.id);
           await supabase.from("deals").delete().eq("id", linkedDealId);
           throw linkError;
+        }
+      }
+
+      // If user selected "Blank Estimate", initialize an estimate with custom budget lines
+      if (estimateType === "blank" && data?.id) {
+        try {
+          const { data: newEst } = await supabase
+            .from("estimates")
+            .insert({
+              owner_id: user.id,
+              project_id: data.id,
+              deal_id: linkedDealId,
+              name: `${name.trim()} - Blank Estimate`,
+              status: "draft",
+            })
+            .select("id")
+            .single();
+
+          if (newEst?.id && customLines.trim()) {
+            const rawLines = customLines
+              .split("\n")
+              .map((l) => l.trim())
+              .filter(Boolean);
+
+            const itemsToInsert = rawLines.map((line, idx) => {
+              const match = line.match(/^([^:$]+)[:\s-]+\$?([0-9,.]+)/);
+              const label = match ? match[1].trim() : line;
+              const cost = match ? parseFloat(match[2].replace(/,/g, "")) || 0 : 0;
+              return {
+                estimate_id: newEst.id,
+                description: label,
+                category: "CON",
+                cost_code: `0${Math.min(idx + 1, 9)}-1000`,
+                quantity: 1,
+                unit: "ls",
+                unit_cost: cost,
+                total_cost: cost,
+                sort_order: idx + 1,
+              };
+            });
+
+            if (itemsToInsert.length > 0) {
+              await supabase.from("estimate_items").insert(itemsToInsert as any);
+            }
+          }
+        } catch (estErr) {
+          console.warn("[CreateProjectDialog] Custom blank estimate creation notice:", estErr);
         }
       }
 
@@ -309,6 +360,59 @@ export function CreateProjectDialog({
               </Select>
             </div>
           )}
+
+          {/* D-3: Blank Estimate & Custom Budget Lines Option */}
+          <div className="space-y-2 p-3 rounded-xl border border-border bg-muted/20">
+            <div className="flex items-center justify-between">
+              <Label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 font-bold">
+                <span>Budget &amp; Estimate Plan</span>
+              </Label>
+              <div className="flex items-center gap-1 bg-background p-0.5 rounded-lg border border-border">
+                <button
+                  type="button"
+                  onClick={() => setEstimateType("standard")}
+                  className={`px-2.5 py-1 text-xs rounded-md font-medium transition cursor-pointer ${
+                    estimateType === "standard"
+                      ? "bg-primary text-primary-foreground shadow-2xs font-bold"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Standard CSI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEstimateType("blank")}
+                  className={`px-2.5 py-1 text-xs rounded-md font-medium transition cursor-pointer ${
+                    estimateType === "blank"
+                      ? "bg-primary text-primary-foreground shadow-2xs font-bold"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Blank Estimate
+                </button>
+              </div>
+            </div>
+
+            {estimateType === "blank" && (
+              <div className="space-y-1.5 pt-1">
+                <Label htmlFor="custom-budget-lines" className="text-[10px] font-mono text-muted-foreground">
+                  Custom Budget Lines (Optional — 1 line per item, e.g. "Framing: 45000")
+                </Label>
+                <Textarea
+                  id="custom-budget-lines"
+                  placeholder="e.g.&#10;Foundation &amp; Concrete: $35,000&#10;Framing Lumber: $42,000&#10;Plumbing Rough-in: $18,500"
+                  value={customLines}
+                  onChange={(e) => setCustomLines(e.target.value)}
+                  disabled={submitting}
+                  rows={3}
+                  className="bg-background text-xs font-mono resize-none"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  Initializes project with a clean blank estimate and creates your custom budget lines.
+                </p>
+              </div>
+            )}
+          </div>
 
           {/* Description */}
           <div className="space-y-1.5">

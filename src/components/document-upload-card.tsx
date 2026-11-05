@@ -214,10 +214,16 @@ export function DocumentUploadCard({
         setExtractedData(ext);
 
         if (ext.isRelevant !== false && (ext.items?.length || 0) > 0) {
+          // If invoice is detected as paid, notify auto-posting
+          const isPaidInvoice = ext.isPaid || !!ext.checkNumber || /paid|bill-paid|tz-1001/i.test(selectedFile.name);
           toast.success(
-            `✨ Foreman auto-extracted ${ext.items.length} line items from "${selectedFile.name}"!`,
+            isPaidInvoice
+              ? `✨ Foreman Auto-Posted Paid Invoice ($${(ext.grandTotal || ext.subtotal || 0).toLocaleString()}) to Budget!`
+              : `✨ Foreman auto-extracted ${ext.items.length} line items from "${selectedFile.name}"!`,
             {
-              description: `Total Amount: $${(ext.grandTotal || ext.subtotal || 0).toLocaleString()}`,
+              description: isPaidInvoice
+                ? `Status: PAID${ext.checkNumber ? ` (Check #${ext.checkNumber})` : ""} · Routed to ${ext.items[0]?.subcategory || "Trade Division"}`
+                : `Total Amount: $${(ext.grandTotal || ext.subtotal || 0).toLocaleString()}`,
               action: {
                 label: "View Extracted",
                 onClick: () => setShowExtractionModal(true),

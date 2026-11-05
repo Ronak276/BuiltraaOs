@@ -286,7 +286,7 @@ Assess name match as match when names agree; possible_match for plausible legal/
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-5-5",
       max_tokens: 1400,
       system,
       messages: [{ role: "user", content: [docBlock, { type: "text", text: userPrompt }] }],

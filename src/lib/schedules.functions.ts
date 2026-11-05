@@ -338,7 +338,7 @@ Emit the full phased schedule now via emit_schedule. Keep task names short (<= 6
           max_tokens: 8192,
           system: SYSTEM_PROMPT,
           tools: [SCHEDULE_TOOL],
-          tool_choice: { type: "tool", name: SCHEDULE_TOOL.name },
+          tool_choice: { type: "auto" },
           messages: [{ role: "user", content: userPrompt }],
         }),
       });
@@ -758,7 +758,7 @@ Requirements:
           max_tokens: 8192,
           system: SYSTEM_PROMPT,
           tools: [SCHEDULE_TOOL],
-          tool_choice: { type: "tool", name: SCHEDULE_TOOL.name },
+          tool_choice: { type: "auto" },
           messages: [{ role: "user", content: userBlocks }],
         }),
       });

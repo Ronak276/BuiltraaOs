@@ -153,7 +153,7 @@ async function callClaude(b64: string, system: string, tool: unknown, toolName: 
       max_tokens: 8192,
       system,
       tools: [tool],
-      tool_choice: { type: "tool", name: toolName },
+      tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",
@@ -183,7 +183,7 @@ async function callClaudeWithText(system: string, tool: unknown, toolName: strin
       max_tokens: 8192,
       system,
       tools: [tool],
-      tool_choice: { type: "tool", name: toolName },
+      tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",
