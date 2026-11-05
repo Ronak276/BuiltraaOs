@@ -478,16 +478,28 @@ export async function getVendorOnboardingByToken(token: string): Promise<VendorO
     if (data?.value) {
       const inviteRecord = JSON.parse(data.value) as VendorOnboardingRecord;
       if (inviteRecord.vendor_id) {
-        // Verify vendor still exists in vendors table
-        const { data: vendorExists } = await (supabaseAdmin as any)
-          .from("vendors")
+        // Verify vendor still exists in company_vendors or vendors table
+        let vendorExists = false;
+        const { data: cvExists } = await (supabaseAdmin as any)
+          .from("company_vendors")
           .select("id")
           .eq("id", inviteRecord.vendor_id)
           .maybeSingle();
 
+        if (cvExists) {
+          vendorExists = true;
+        } else {
+          const { data: vExists } = await (supabaseAdmin as any)
+            .from("vendors")
+            .select("id")
+            .eq("id", inviteRecord.vendor_id)
+            .maybeSingle();
+          if (vExists) vendorExists = true;
+        }
+
         if (!vendorExists) {
           console.warn(
-            `[getVendorOnboardingByToken] Vendor ${inviteRecord.vendor_id} no longer exists. Purging stale token vendor_invite:${token}`
+            `[getVendorOnboardingByToken] Vendor ${inviteRecord.vendor_id} no longer exists in company_vendors or vendors. Purging stale token vendor_invite:${token}`
           );
           try {
             await (supabaseAdmin as any)

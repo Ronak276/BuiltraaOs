@@ -176,6 +176,10 @@ export function TradeSelector({
       <PopoverTrigger asChild>
         <button
           type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen((prev) => !prev);
+          }}
           className={cn(
             "h-8 text-xs px-2.5 py-1 rounded-md w-full shadow-2xs transition-all font-normal flex items-center justify-between gap-1.5 text-left cursor-pointer",
             "bg-background/80 hover:bg-background focus:bg-background",
@@ -194,7 +198,7 @@ export function TradeSelector({
         align="start"
         sideOffset={4}
         onPointerDownOutside={(e) => {
-          e.preventDefault();
+          e.stopPropagation();
           setOpen(false);
         }}
         onEscapeKeyDown={(e) => {
@@ -218,6 +222,11 @@ export function TradeSelector({
                 <CommandItem
                   value={trimmedSearch}
                   onSelect={() => handleSelect(trimmedSearch)}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleSelect(trimmedSearch);
+                  }}
                   className="text-xs text-primary font-medium cursor-pointer flex items-center justify-between"
                 >
                   <span className="truncate">Add custom: &ldquo;{trimmedSearch}&rdquo;</span>
@@ -233,6 +242,11 @@ export function TradeSelector({
                     key={trade}
                     value={trade}
                     onSelect={() => handleSelect(trade)}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      handleSelect(trade);
+                    }}
                     className="text-xs cursor-pointer flex items-center justify-between"
                   >
                     <span className="truncate">{trade}</span>
