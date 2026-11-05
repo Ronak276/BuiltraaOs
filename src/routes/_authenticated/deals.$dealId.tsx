@@ -1249,6 +1249,16 @@ function DealDetail() {
 
         {/* hero: address / project name (editable) + location subline */}
         <div className="group">
+          {deal.model_name && (
+            <div className="mb-1 flex items-center gap-2">
+              <span className="text-xs font-mono font-bold tracking-wider uppercase text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20">
+                Custom Deal
+              </span>
+              <span className="text-sm font-semibold text-foreground">
+                {deal.model_name}
+              </span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2 group/title">
               <h1

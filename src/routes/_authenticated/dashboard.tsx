@@ -337,10 +337,7 @@ function Dashboard() {
     if (["preconstruction", "permitting", "construction", "disposition", "completed"].includes(raw)) {
       return raw;
     }
-    // Respect explicit pipeline lifecycle if set
-    if (d.lifecycle === "pipeline") {
-      return "pipeline";
-    }
+    // Check converted_to_project / project_id first, exactly matching deals.index.tsx
     if (Boolean(d.converted_to_project) || Boolean(d.project_id)) {
       // Find linked project's actual phase if available
       const linked = projects.find((p) => p.id === d.project_id || (p as any).deal_id === d.id);
@@ -348,6 +345,10 @@ function Dashboard() {
         return "construction";
       }
       return "preconstruction";
+    }
+    // Respect explicit pipeline lifecycle if set
+    if (d.lifecycle === "pipeline") {
+      return "pipeline";
     }
     return "pipeline";
   }, [projects]);

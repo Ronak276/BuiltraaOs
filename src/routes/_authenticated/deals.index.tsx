@@ -51,6 +51,7 @@ type Decision = "Go" | "Pass" | "Hold" | null;
 type Deal = {
   id: string;
   address: string;
+  model_name?: string | null;
   city: string | null;
   state: string | null;
   status: Stage;
@@ -285,7 +286,7 @@ function DeveloperDealsPage() {
       const { data, error } = await supabase
         .from("deals")
         .select(
-          "id, address, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
+          "id, address, model_name, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
         )
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -873,8 +874,13 @@ function BoardCard({
 
       <div className="pl-4 pr-3 py-3">
         <h4 className="font-display font-bold text-[15px] leading-snug text-foreground group-hover:text-primary truncate">
-          {deal.address}
+          {deal.model_name || deal.address}
         </h4>
+        {deal.model_name && deal.address && (
+          <p className="text-[11px] text-muted-foreground/80 truncate">
+            {deal.address}
+          </p>
+        )}
         {(deal.city || deal.state) && (
           <p className="mt-1 text-xs text-muted-foreground flex items-center gap-1">
             <MapPin className="size-3 shrink-0" />

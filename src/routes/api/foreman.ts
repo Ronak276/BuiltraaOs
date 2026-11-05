@@ -125,11 +125,12 @@ function routePersona(userText: string): PersonaKey | null {
 const TOOLS = [
   {
     name: "create_deal",
-    description: "Create a new deal record for a property address. Returns the new deal_id. Ask the user for or infer the city, state (2-letter code), and APN (Assessor Parcel Number) when creating a deal — include them whenever known.",
+    description: "Create a new deal record for a property address. Returns the new deal_id. If the user provides a custom deal name or project title (e.g. 'Balsam Fix-and-Flip', 'Cape Coral Villa'), pass it in deal_name so it is preserved. Ask the user for or infer the city, state (2-letter code), and APN (Assessor Parcel Number) when creating a deal — include them whenever known.",
     input_schema: {
       type: "object",
       properties: {
         address: { type: "string" },
+        deal_name: { type: "string", description: "Custom title or project nickname for the deal provided by the user" },
         city: { type: "string", description: "City the property is in" },
         state: { type: "string", description: "2-letter state code, e.g. CA" },
         apn: { type: "string", description: "Assessor Parcel Number if known" },
@@ -857,7 +858,7 @@ export const Route = createFileRoute("/api/foreman")({
                 // waiting for the model to separately decide to call
                 // run_feasibility — that second call was discretionary and
                 // could simply not happen.
-                const input = block.input as { address: string; city?: string; state?: string; apn?: string };
+                const input = block.input as { address: string; deal_name?: string; city?: string; state?: string; apn?: string };
                 // Repro instrumentation for the single-deal-per-chat bug: a log
                 // line here confirms from Worker logs that a second address in a
                 // resumed thread actually reaches create_deal (vs. the model
@@ -865,6 +866,7 @@ export const Route = createFileRoute("/api/foreman")({
                 // with transcript length. Remove once the fix is confirmed.
                 console.log("[foreman] create_deal fired", {
                   address: input.address,
+                  deal_name: input.deal_name,
                   incomingTurns: body.messages.length,
                 });
                 const envelope = createFeasibilityJob(input.address);
@@ -873,6 +875,7 @@ export const Route = createFileRoute("/api/foreman")({
                   .insert({
                     owner_id: userId,
                     address: input.address,
+                    model_name: input.deal_name ?? null,
                     city: input.city ?? null,
                     state: input.state ?? null,
                     apn: input.apn ?? null,
@@ -885,7 +888,7 @@ export const Route = createFileRoute("/api/foreman")({
                 createdDealId = data.id;
                 justCreatedDealId = data.id;
                 queuedFeasibilityDealId = data.id;
-                out = { deal_id: data.id, feasibility: "queued_automatically" };
+                out = { deal_id: data.id, deal_name: input.deal_name || null, feasibility: "queued_automatically" };
               } else if (block.name === "run_feasibility") {
                 const input = block.input as { deal_id: string; address: string; force?: boolean };
                 const { data: existingDeal, error: dealErr } = await supabase
@@ -942,17 +945,34 @@ export const Route = createFileRoute("/api/foreman")({
                 const input = (block.input ?? {}) as { status_filter?: string };
                 let q = supabase
                   .from("deals")
-                  .select("id, address, city, state, status, decision, zoning_code, arv_estimate, max_buildable_sf, strategy, feasibility_data")
-                  .order("created_at", { ascending: false })
-                  .limit(20);
+                  .select("id, address, city, state, status, decision, zoning_code, arv_estimate, max_buildable_sf, strategy, feasibility_data, model_name, lifecycle, is_parent, created_at")
+                  .order("created_at", { ascending: false });
                 if (input.status_filter) q = q.eq("status", input.status_filter);
                 const { data, error } = await q;
                 if (error) throw error;
-                const mappedDeals = (data ?? []).map((d) => {
+                
+                // Deduplicate by address and filter to active pipeline deals to match the Deals Board count
+                const seenAddresses = new Set<string>();
+                const uniqueDeals: typeof data = [];
+                for (const d of data ?? []) {
+                  // Only count active pipeline deals (not converted to project or completed/hold unless requested)
+                  const lc = (d as any).lifecycle || "pipeline";
+                  if (lc !== "pipeline") continue;
+                  
+                  const normalizedAddr = (d.address || "").toLowerCase().trim();
+                  if (normalizedAddr && seenAddresses.has(normalizedAddr)) {
+                    continue; // skip duplicate address test deals (e.g. Kent duplicates)
+                  }
+                  if (normalizedAddr) seenAddresses.add(normalizedAddr);
+                  uniqueDeals.push(d);
+                }
+
+                const mappedDeals = uniqueDeals.map((d) => {
                   const fd = d.feasibility_data as any;
                   const feasibilityStatus = fd?.job?.status ?? (d.zoning_code ? "complete" : "none");
                   return {
                     id: d.id,
+                    deal_name: (d as any).model_name || null,
                     address: d.address,
                     city: d.city,
                     state: d.state,
@@ -965,7 +985,7 @@ export const Route = createFileRoute("/api/foreman")({
                     feasibility_status: feasibilityStatus,
                   };
                 });
-                out = { deals: mappedDeals };
+                out = { deals: mappedDeals, total_active_pipeline_deals: mappedDeals.length };
               } else if (block.name === "get_service") {
                 const input = block.input as { service_id: string };
                 const { data, error } = await supabase
