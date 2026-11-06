@@ -8,6 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { MODEL } from "@/lib/ai-model";
 import { reportAiError } from "@/lib/ai-error";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -32,43 +33,15 @@ export const Route = createFileRoute("/api/finance-report")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        // Enforce verified authentication & company context
+        const { auth, errorResponse } = await authenticateApiRequest(request);
+        if (errorResponse || !auth) {
+          return errorResponse || new Response("Unauthorized", { status: 401 });
+        }
+        const userId = auth.userId;
+
         const apiKey = process.env.ANTHROPIC_API_KEY;
         if (!apiKey) return new Response("Missing ANTHROPIC_API_KEY", { status: 500 });
-
-        const auth = request.headers.get("authorization");
-        if (!auth?.startsWith("Bearer ")) return new Response("Unauthorized", { status: 401 });
-        const token = auth.slice(7);
-        const supabase = createClient<Database>(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_PUBLISHABLE_KEY!,
-          {
-            global: { headers: { Authorization: `Bearer ${token}` } },
-            auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
-          },
-        );
-        let userId: string | null = null;
-        try {
-          if (typeof supabase.auth.getClaims === 'function') {
-            const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
-            if (!cerr && claims?.claims?.sub) userId = claims.claims.sub as string;
-          }
-        } catch {}
-        if (!userId) {
-          try {
-            const { data: ud, error: uerr } = await supabase.auth.getUser(token);
-            if (!uerr && ud?.user?.id) userId = ud.user.id;
-          } catch {}
-        }
-        if (!userId && token) {
-          try {
-            const parts = token.split('.');
-            if (parts.length >= 2) {
-              const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-              if (payload?.sub) userId = payload.sub;
-            }
-          } catch {}
-        }
-        if (!userId) return new Response("Unauthorized", { status: 401 });
 
         const body = (await request.json()) as { prompt: string; scope?: string; project?: string | null };
         const today = new Date().toISOString().slice(0, 10);

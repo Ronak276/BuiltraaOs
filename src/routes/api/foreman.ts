@@ -11,6 +11,7 @@ import { parseFreeFormAddress } from "@/lib/address-validation";
 import { geocodeAddress } from "@/lib/geocoder";
 import { getClaudeApiKey } from "@/lib/ai-config.server";
 import { createVendorInviteRecord, sendVendorOnboardingEmail } from "@/lib/vendor-onboarding.server";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -550,6 +551,13 @@ export const Route = createFileRoute("/api/foreman")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        // Enforce verified authentication & company context
+        const { auth, errorResponse } = await authenticateApiRequest(request);
+        if (errorResponse || !auth) {
+          return errorResponse || new Response("Unauthorized", { status: 401 });
+        }
+        const userId = auth.userId;
+
         const SUPABASE_URL =
           process.env.SUPABASE_URL ||
           process.env.VITE_SUPABASE_URL ||
@@ -560,37 +568,12 @@ export const Route = createFileRoute("/api/foreman")({
         if (!SUPABASE_PUBLISHABLE_KEY) {
           return new Response("Missing SUPABASE_PUBLISHABLE_KEY", { status: 500 });
         }
-        const auth = request.headers.get("authorization");
-        if (!auth?.startsWith("Bearer ")) return new Response("Unauthorized", { status: 401 });
-        const token = auth.slice(7);
+        const token = request.headers.get("authorization")!.slice(7).trim();
 
         const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
           global: { headers: { Authorization: `Bearer ${token}` } },
           auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
         });
-        let userId: string | null = null;
-        try {
-          if (typeof supabase.auth.getClaims === 'function') {
-            const { data: claims, error: cerr } = await supabase.auth.getClaims(token);
-            if (!cerr && claims?.claims?.sub) userId = claims.claims.sub as string;
-          }
-        } catch {}
-        if (!userId) {
-          try {
-            const { data: ud, error: uerr } = await supabase.auth.getUser(token);
-            if (!uerr && ud?.user?.id) userId = ud.user.id;
-          } catch {}
-        }
-        if (!userId && token) {
-          try {
-            const parts = token.split('.');
-            if (parts.length >= 2) {
-              const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-              if (payload?.sub) userId = payload.sub;
-            }
-          } catch {}
-        }
-        if (!userId) return new Response("Unauthorized", { status: 401 });
 
         const body = (await request.json()) as {
           messages: AnyMsg[];
