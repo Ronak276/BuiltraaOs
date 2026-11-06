@@ -197,6 +197,7 @@ export function TradeSelector({
         className="w-72 p-0 z-[9999] shadow-xl border border-border bg-popover rounded-xl"
         align="start"
         sideOffset={4}
+        style={{ pointerEvents: "auto" }}
         onPointerDownOutside={(e) => {
           e.stopPropagation();
           setOpen(false);
@@ -213,7 +214,14 @@ export function TradeSelector({
             onValueChange={setSearch}
             className="h-9 text-xs"
           />
-          <CommandList className="max-h-60 overflow-y-auto p-1">
+          <CommandList
+            className="max-h-60 overflow-y-auto p-1 overscroll-contain"
+            style={{
+              WebkitOverflowScrolling: "touch",
+              touchAction: "pan-y",
+              pointerEvents: "auto",
+            }}
+          >
             <CommandEmpty className="py-2.5 text-center text-xs text-muted-foreground">
               No matching trades
             </CommandEmpty>
@@ -222,8 +230,7 @@ export function TradeSelector({
                 <CommandItem
                   value={trimmedSearch}
                   onSelect={() => handleSelect(trimmedSearch)}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
+                  onClick={(e) => {
                     e.stopPropagation();
                     handleSelect(trimmedSearch);
                   }}
@@ -242,8 +249,7 @@ export function TradeSelector({
                     key={trade}
                     value={trade}
                     onSelect={() => handleSelect(trade)}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
+                    onClick={(e) => {
                       e.stopPropagation();
                       handleSelect(trade);
                     }}
