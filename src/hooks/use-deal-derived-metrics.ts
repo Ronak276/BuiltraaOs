@@ -83,12 +83,17 @@ export function useDealDerivedMetrics(dealId: string | null | undefined, constru
       const acqExtras =
         (Number(acq?.commission_fees ?? 0) || 0) + (Number(acq?.other_acquisition_costs ?? 0) || 0);
 
+      const fd = ((deal.feasibility_data ?? {}) as Record<string, unknown>);
+      const uwOverrides = (fd.underwriting_overrides ?? {}) as Record<string, unknown>;
+      const landFinanced = uwOverrides.land_financed === "1" || uwOverrides.land_financed === true;
+
       const budget = computeDealBudget({
         purchase,
         acqExtras,
         construction,
         months: months ?? ASSUMPTIONS.defaultMonths,
         arv: arv ?? 0,
+        landFinanced,
       });
 
       return {

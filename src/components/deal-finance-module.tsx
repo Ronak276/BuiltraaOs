@@ -705,8 +705,12 @@ export function DealFinanceModule({
 
           <div className="p-3 rounded-xl border border-border/70 bg-muted/20 space-y-1">
             <div className="text-[11px] text-muted-foreground font-mono uppercase">Construction Total</div>
-            <div className="font-display font-bold text-base text-foreground font-mono">{money(uw.constructionTotal)}</div>
-            <div className="text-[10px] text-muted-foreground truncate">Hard + Soft + Cont.</div>
+            <div className="font-display font-bold text-base text-foreground font-mono">
+              {money(hasLiveEstimate && projectedFinalCost > 0 ? projectedFinalCost : uw.constructionTotal)}
+            </div>
+            <div className="text-[10px] text-muted-foreground truncate">
+              {hasLiveEstimate ? "Live Estimate Forecast" : "Hard + Soft + Cont."}
+            </div>
           </div>
 
           <div className="p-3 rounded-xl border border-border/70 bg-muted/20 space-y-1">
@@ -732,7 +736,11 @@ export function DealFinanceModule({
           <div>
             <div className="text-xs text-muted-foreground">Total Project Development Cost</div>
             <div className="text-xl font-display font-extrabold text-foreground font-mono mt-0.5">
-              {money(uw.totalCost)}
+              {money(
+                hasLiveEstimate && projectedFinalCost > 0
+                  ? uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales
+                  : uw.totalCost
+              )}
             </div>
           </div>
           <div className="h-8 w-px bg-border hidden sm:block" />
@@ -748,20 +756,38 @@ export function DealFinanceModule({
             <div
               className={`text-xl font-display font-extrabold font-mono mt-0.5 ${
                 uw.arv > 0
-                  ? uw.profit >= 0
+                  ? (
+                      hasLiveEstimate && projectedFinalCost > 0
+                        ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
+                        : uw.profit
+                    ) >= 0
                     ? "text-emerald-600 dark:text-emerald-400"
                     : "text-rose-600 dark:text-rose-400"
                   : "text-muted-foreground"
               }`}
             >
-              {uw.arv > 0 ? money(uw.profit) : "—"}
+              {uw.arv > 0
+                ? money(
+                    hasLiveEstimate && projectedFinalCost > 0
+                      ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
+                      : uw.profit
+                  )
+                : "—"}
             </div>
           </div>
           <div className="h-8 w-px bg-border hidden sm:block" />
           <div>
             <div className="text-xs text-muted-foreground">Net Margin on ARV</div>
             <div className="text-xl font-display font-extrabold text-foreground font-mono mt-0.5">
-              {uw.arv > 0 ? `${uw.margin.toFixed(1)}%` : "—"}
+              {uw.arv > 0
+                ? `${(
+                    ((hasLiveEstimate && projectedFinalCost > 0
+                      ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
+                      : uw.profit) /
+                      uw.arv) *
+                    100
+                  ).toFixed(1)}%`
+                : "—"}
             </div>
           </div>
         </div>

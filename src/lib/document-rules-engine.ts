@@ -228,12 +228,16 @@ export function detectDocumentTypeWithConfidence(docName: string, textSample?: s
 } {
   const raw = detectDocumentType(docName, textSample);
 
-  // If no specific type detected, return null — don't force a tag
-  if (raw === "OTHER" || raw === "CONTRACT") {
+  // Check if raw matches any of our canonical 5 doc types
+  const candidateType = raw as Canonical5DocType;
+  const def = candidateType ? CANONICAL_5_DOC_TYPES[candidateType] : undefined;
+
+  // If no canonical definition exists (e.g. "OTHER", "CONTRACT", "W9", or unclassified)
+  if (!def) {
     // Check if any vendor-invoice keywords match before defaulting
     const s = `${docName} ${textSample || ""}`.toLowerCase();
     const vendorDef = CANONICAL_5_DOC_TYPES.VENDOR_INVOICE;
-    const matchCount = vendorDef.keywords.filter((kw) => s.includes(kw)).length;
+    const matchCount = vendorDef?.keywords ? vendorDef.keywords.filter((kw) => s.includes(kw)).length : 0;
     if (matchCount > 0) {
       const confidence = Math.min(0.99, Math.max(0.85, 0.85 + matchCount * 0.05));
       return {
@@ -249,15 +253,12 @@ export function detectDocumentTypeWithConfidence(docName: string, textSample?: s
     };
   }
 
-  const type: Canonical5DocType = raw as Canonical5DocType;
-  const def = CANONICAL_5_DOC_TYPES[type];
-
   const s = `${docName} ${textSample || ""}`.toLowerCase();
-  const matchCount = def.keywords.filter((kw) => s.includes(kw)).length;
+  const matchCount = def.keywords ? def.keywords.filter((kw) => s.includes(kw)).length : 0;
   const confidence = Math.min(0.99, Math.max(0.85, 0.85 + matchCount * 0.05));
 
   return {
-    type,
+    type: candidateType,
     confidence,
     reason: `Matched ${def.shortLabel} keyword patterns (${Math.round(confidence * 100)}% AI confidence)`,
   };

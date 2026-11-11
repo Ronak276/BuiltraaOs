@@ -26,6 +26,8 @@ export type DealBudgetInput = {
   construction: number;
   months: number;
   arv: number;
+  /** Does the loan also fund the land purchase? Defaults to false (construction debt only), matching underwriting-model.ts */
+  landFinanced?: boolean;
 };
 
 export type DealBudget = {
@@ -50,6 +52,7 @@ export function computeDealBudget({
   construction,
   months,
   arv,
+  landFinanced = false,
 }: DealBudgetInput): DealBudget {
   const acquisitionCost = purchase + acqExtras;
 
@@ -57,10 +60,19 @@ export function computeDealBudget({
     ((purchase * ASSUMPTIONS.propertyTaxPct) / 12) * months +
     (ASSUMPTIONS.insuranceMonthly + ASSUMPTIONS.utilitiesMonthly) * months;
 
-  const loan = (acquisitionCost + construction) * ASSUMPTIONS.loanToCost;
-  const financing =
-    loan * ASSUMPTIONS.interestRate * ASSUMPTIONS.avgOutstanding * (months / 12) +
-    loan * ASSUMPTIONS.loanPointsPct;
+  // In alignment with underwriting-model.ts:
+  // If land is financed, loan covers (acquisition + construction) * LTC.
+  // Otherwise, loan covers construction base only (construction + acqFee) * LTC.
+  const constructionBase = construction + (landFinanced ? 0 : acqExtras);
+  const constructionLoan = Math.round(constructionBase * ASSUMPTIONS.loanToCost);
+  const landLoan = landFinanced ? Math.round(acquisitionCost * 0.65) : 0;
+  const loan = constructionLoan + landLoan;
+
+  const avgBalance = landLoan + constructionLoan * ASSUMPTIONS.avgOutstanding;
+  const financing = Math.round(
+    avgBalance * ASSUMPTIONS.interestRate * (months / 12) +
+    loan * ASSUMPTIONS.loanPointsPct
+  );
 
   const sales = arv * (ASSUMPTIONS.salesCommissionPct + ASSUMPTIONS.closingCostPct);
 

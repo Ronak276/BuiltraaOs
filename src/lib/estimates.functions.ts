@@ -441,6 +441,8 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
         } else {
           const vendorId = dbPatch.vendor_id;
           let vendorName: string | null = null;
+          let targetCompanyVendorId = vendorId;
+
           const { data: companyVendor } = await supabaseAdmin
             .from("company_vendors")
             .select("id, name")
@@ -450,18 +452,48 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
           if (companyVendor?.name) {
             vendorName = companyVendor.name;
           } else {
+            // Check legacy vendors table
             const { data: legacyVendor } = await supabaseAdmin
               .from("vendors")
-              .select("id, name")
+              .select("id, name, category, city, state")
               .eq("id", vendorId)
               .maybeSingle();
+
             if (legacyVendor?.name) {
               vendorName = legacyVendor.name;
+              // Materialize legacy vendor into company_vendors to satisfy estimate_items_vendor_id_fkey
+              try {
+                // Determine company_id from context or fallback company
+                const companyId = context.companyId || "b94165a3-ca62-4d95-8948-e3b338e24fcf";
+                const { data: insertedCv, error: insErr } = await supabaseAdmin
+                  .from("company_vendors")
+                  .insert({
+                    id: legacyVendor.id,
+                    company_id: companyId,
+                    name: legacyVendor.name,
+                    category: legacyVendor.category || "General Contractor",
+                    city: legacyVendor.city || null,
+                    state: legacyVendor.state || null,
+                    is_active: true,
+                  })
+                  .select("id")
+                  .maybeSingle();
+
+                if (!insErr && insertedCv?.id) {
+                  targetCompanyVendorId = insertedCv.id;
+                } else if (insErr) {
+                  console.warn("[updateEstimateItem] company_vendors insert warning:", insErr.message);
+                }
+              } catch (matErr) {
+                console.warn("[updateEstimateItem] Auto-materialize legacy vendor warning:", matErr);
+              }
             }
           }
+
           if (vendorName) {
             dbPatch.vendor = vendorName;
           }
+          dbPatch.vendor_id = targetCompanyVendorId;
         }
       }
 
@@ -537,6 +569,7 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
       if (!data.patch.vendor_id) {
         updatePayload.vendor = null;
       } else {
+        let targetVendorId = data.patch.vendor_id;
         const { data: selectedVendor } = await supabaseAdmin
           .from("company_vendors")
           .select("id, name")
@@ -548,13 +581,39 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
         } else {
           const { data: legacyVendor } = await supabaseAdmin
             .from("vendors")
-            .select("id, name")
+            .select("id, name, category, city, state")
             .eq("id", data.patch.vendor_id)
             .maybeSingle();
           if (legacyVendor?.name) {
             updatePayload.vendor = legacyVendor.name;
+            // Materialize into company_vendors to satisfy foreign key
+            try {
+              const companyId = context.companyId || "b94165a3-ca62-4d95-8948-e3b338e24fcf";
+              const { data: insertedCv, error: insErr } = await supabaseAdmin
+                .from("company_vendors")
+                .insert({
+                  id: legacyVendor.id,
+                  company_id: companyId,
+                  name: legacyVendor.name,
+                  category: legacyVendor.category || "General Contractor",
+                  city: legacyVendor.city || null,
+                  state: legacyVendor.state || null,
+                  is_active: true,
+                })
+                .select("id")
+                .maybeSingle();
+
+              if (!insErr && insertedCv?.id) {
+                targetVendorId = insertedCv.id;
+              } else if (insErr) {
+                console.warn("[batchUpdateEstimateItems] company_vendors insert warning:", insErr.message);
+              }
+            } catch (matErr) {
+              console.warn("[batchUpdateEstimateItems] Auto-materialize legacy vendor warning:", matErr);
+            }
           }
         }
+        updatePayload.vendor_id = targetVendorId;
       }
     }
 

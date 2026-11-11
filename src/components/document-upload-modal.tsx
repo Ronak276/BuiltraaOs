@@ -353,7 +353,7 @@ export function DocumentUploadModal({
                       </div>
                       {(() => {
                         const aiClassification = detectDocumentTypeWithConfidence(file.name);
-                        if (!aiClassification.type) return null;
+                        if (!aiClassification.type || !CANONICAL_5_DOC_TYPES[aiClassification.type]) return null;
                         const docDef = CANONICAL_5_DOC_TYPES[aiClassification.type];
                         return (
                           <div className="flex items-center gap-2 mt-1">

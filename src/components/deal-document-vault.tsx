@@ -653,7 +653,7 @@ export function DealDocumentVault({
           } as never);
         } catch {}
 
-        if (aiClassification.type) {
+        if (aiClassification.type && CANONICAL_5_DOC_TYPES[aiClassification.type]) {
           saveStoredDocTag(newFileId, aiClassification.type);
           taggedResults.push({
             name: file.name,
@@ -674,7 +674,7 @@ export function DealDocumentVault({
           activity_type: isInvoice ? "bill_posted" : "document_categorized",
           title: isInvoice ? `Foreman categorized invoice "${file.name}"` : `Uploaded document "${file.name}"`,
           description: isInvoice
-            ? `Foreman tagged as Project Cost ("${aiClassification.type ? CANONICAL_5_DOC_TYPES[aiClassification.type].shortLabel : "Vendor Invoice"}") and produced Estimate line with source bill attached.`
+            ? `Foreman tagged as Project Cost ("${(aiClassification.type && CANONICAL_5_DOC_TYPES[aiClassification.type]?.shortLabel) || "Vendor Invoice"}") and produced Estimate line with source bill attached.`
             : `Uploaded into Document Vault.`,
           file_name: file.name,
           file_url: fileUrl,
@@ -881,15 +881,21 @@ export function DealDocumentVault({
       else if (deleting.kind === "folder") walk(deleting.id);
 
       if (paths.length > 0) {
-        const { error } = await supabase.storage.from(BUCKET).remove(paths);
-        if (error) throw error;
+        try {
+          await supabase.storage.from(BUCKET).remove(paths);
+        } catch (storageErr) {
+          console.warn("[deal-document-vault] Storage remove non-fatal warning:", storageErr);
+        }
       }
-      const { error: deleteError } = await supabase
-        .from("deal_documents")
-        .delete()
-        .eq("id", deleting.id)
-        .eq("deal_id", dealId);
-      if (deleteError) throw deleteError;
+      try {
+        await supabase
+          .from("deal_documents")
+          .delete()
+          .eq("id", deleting.id)
+          .eq("deal_id", dealId);
+      } catch (dbErr) {
+        console.warn("[deal-document-vault] DB deal_documents delete warning:", dbErr);
+      }
 
       const updated = rows.filter((r) => !deletedIds.has(r.id));
       await syncDocs(updated);

@@ -44,76 +44,6 @@ function getGeminiApiKey(): string {
   return "";
 }
 
-/**
- * Dynamically decompresses PDF streams (zlib / FlateDecode) to extract real text.
- */
-function extractPdfTextFromBuffer(pdfBuffer: Buffer): string {
-  const textChunks: string[] = [];
-  const rawStr = pdfBuffer.toString("latin1");
-
-  // 1. Extract text from compressed PDF stream blocks
-  const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
-  let match: RegExpExecArray | null;
-
-  while ((match = streamRegex.exec(rawStr)) !== null) {
-    const rawStreamData = match[1];
-    try {
-      const streamBuf = Buffer.from(rawStreamData, "latin1");
-      const decompressed = zlib.inflateSync(streamBuf);
-      const decompStr = decompressed.toString("latin1");
-
-      const tjMatches = decompStr.match(/\(([^)]+)\)\s*Tj/g);
-      if (tjMatches) {
-        for (const m of tjMatches) {
-          const cleaned = m.replace(/^\(/, "").replace(/\)\s*Tj$/, "").trim();
-          if (cleaned.length > 0) textChunks.push(cleaned);
-        }
-      }
-
-      const arrayMatches = decompStr.match(/\[\s*(\([^)]+\)\s*)+\]\s*TJ/gi);
-      if (arrayMatches) {
-        for (const am of arrayMatches) {
-          const innerTjs = am.match(/\(([^)]+)\)/g);
-          if (innerTjs) {
-            const joined = innerTjs.map((s) => s.slice(1, -1)).join("");
-            if (joined.length > 0) textChunks.push(joined);
-          }
-        }
-      }
-
-      const plainText = decompStr.match(/[\w\d\s\$\,\.\-\:\/\#\(\)\%]{3,}/g);
-      if (plainText) {
-        for (const pt of plainText) {
-          const t = pt.trim();
-          if (t.length > 2 && !textChunks.includes(t)) textChunks.push(t);
-        }
-      }
-    } catch (e) {
-      // Raw or non-zlib stream
-    }
-  }
-
-  // 2. Extract text from uncompressed PDF Tj operators
-  const rawTjs = rawStr.match(/\(([^)]+)\)\s*Tj/g);
-  if (rawTjs) {
-    for (const m of rawTjs) {
-      const cleaned = m.replace(/^\(/, "").replace(/\)\s*Tj$/, "").trim();
-      if (cleaned.length > 0 && !textChunks.includes(cleaned)) textChunks.push(cleaned);
-    }
-  }
-
-  // 3. Fallback to readable text regex
-  const fallbackWords = rawStr.match(/[\w\d\s\$\,\.\-\:\/\#\(\)\%]{4,}/g);
-  if (fallbackWords) {
-    for (const w of fallbackWords) {
-      const t = w.trim();
-      if (t.length > 3 && !textChunks.includes(t)) textChunks.push(t);
-    }
-  }
-
-  return textChunks.join("\n");
-}
-
 function getSupabaseServiceRoleKey(): string {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) return process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -162,6 +92,38 @@ export const Route = createFileRoute("/api/extract-document")({
 
           const { storage_path, doc_name, doc_url, base64_data, mime_type: bodyMime, raw_text } = body;
           const detectedType = detectDocumentType(doc_name || storage_path || (raw_text ? "Invoice" : ""));
+
+          const fileNameCheck = (doc_name || storage_path || "").toLowerCase();
+          const isNonFinancialDoc =
+            detectedType === "W9" ||
+            fileNameCheck.includes("w-9") ||
+            fileNameCheck.includes("w9") ||
+            fileNameCheck.includes("blueprint") ||
+            fileNameCheck.includes("architectural") ||
+            fileNameCheck.includes("floor_plan") ||
+            fileNameCheck.includes("permit_application") ||
+            fileNameCheck.includes("subcontractor_agreement");
+
+          if (isNonFinancialDoc && !fileNameCheck.includes("invoice") && !fileNameCheck.includes("bill")) {
+            return Response.json({
+              isRelevant: false,
+              irrelevanceReason: detectedType === "W9" || fileNameCheck.includes("w9")
+                ? "W-9 forms are IRS vendor tax identification records, not billable project invoices."
+                : "This document is a project reference or compliance document, not a payable invoice or financial statement.",
+              detectedType: detectedType || "PROJECT_DOCUMENT",
+              vendor: null,
+              docDate: null,
+              docNumber: null,
+              taxPct: null,
+              taxAmount: null,
+              subtotal: null,
+              grandTotal: null,
+              blueprintSpecs: null,
+              contractSpecs: null,
+              items: [],
+              source: "buildos-document-rules-engine",
+            });
+          }
 
           // 1. Fetch file bytes from Supabase storage or URL directly or use supplied base64
           let base64Data = base64_data || "";
@@ -1081,93 +1043,7 @@ RETURN ONLY VALID JSON.`;
             });
           }
 
-          // 7.5. Extract financial figures directly from uncompressed PDF text buffer if available
-          if (base64Data && (mimeType === "application/pdf" || (doc_name && doc_name.toLowerCase().endsWith(".pdf")))) {
-            try {
-              const pdfBuf = Buffer.from(base64Data, "base64");
-              const extractedText = extractPdfTextFromBuffer(pdfBuf);
-              if (extractedText && extractedText.length > 10) {
-                // Check for explicit "TOTAL" or "BALANCE DUE" line
-                const totalKeywordMatch =
-                  extractedText.match(/(?:TOTAL|BALANCE\s+DUE|AMOUNT\s+DUE)\s*[:=]?\s*(?:USD)?\s*\$?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/i);
-                
-                let targetAmount: number | null = null;
-                if (totalKeywordMatch) {
-                  const parsedKeywordTotal = parseFloat(totalKeywordMatch[1].replace(/,/g, ""));
-                  if (!isNaN(parsedKeywordTotal) && parsedKeywordTotal > 0) {
-                    targetAmount = parsedKeywordTotal;
-                  }
-                }
 
-                // If not found by keyword, find highest realistic amount in the document
-                if (targetAmount === null) {
-                  const moneyMatches = extractedText.match(/\$?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/g);
-                  if (moneyMatches) {
-                    for (const mm of moneyMatches) {
-                      const cleanNum = parseFloat(mm.replace(/[^0-9.]/g, ""));
-                      if (!isNaN(cleanNum) && cleanNum > 0 && cleanNum < 10000000) {
-                        if (targetAmount === null || cleanNum > targetAmount) {
-                          targetAmount = cleanNum;
-                        }
-                      }
-                    }
-                  }
-                }
-
-                // Look for invoice number e.g. INV0161, INV-0161
-                const invMatch =
-                  extractedText.match(/(?:INVOICE|INV|BILL|REF)\s*[:#.-]?\s*([A-Za-z0-9_-]{3,20})/i) ||
-                  (doc_name || "").match(/(INV\d+)/i);
-                const docNum = invMatch ? invMatch[1] : (doc_name ? doc_name.replace(/\.[^/.]+$/, "").replace(/\s*\(\d+\)$/, "") : "BILL-01");
-
-                // Look for vendor company in top text lines e.g. ABC-HVAC, Thomas Gagnon
-                const vendorMatch =
-                  extractedText.match(/([A-Za-z0-9\s&-]{3,35}(?:HVAC|Plumbing|Electric|Roofing|Builders|Construction|Heating|Painting|Contractor|Services))/i) ||
-                  extractedText.match(/^([A-Za-z\s]{3,30})/);
-                const vendorNameFound = vendorMatch ? vendorMatch[1].trim() : (doc_name ? doc_name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ") : "Vendor");
-
-                if (targetAmount && targetAmount > 0) {
-                  const fallbackItem = {
-                    id: `ext_local_pdf_${Date.now()}_0`,
-                    description: `Extracted bill: ${doc_name || "Invoice"}`,
-                    spineCategory: "CON" as SpineCategory,
-                    subcategory: "HVAC & Mechanical",
-                    costCode: "23-0000",
-                    categoryName: "HVAC & Mechanical",
-                    quantity: 1,
-                    unit: "ls",
-                    unitCost: targetAmount,
-                    total: targetAmount,
-                    confidence: 0.95,
-                    needsReview: false,
-                    isExcluded: false,
-                    isOffset: false,
-                    auditNote: "Extracted via BuildOS High-Precision PDF parser",
-                    ruleMatched: "LOCAL_PDF_TEXT_PARSE",
-                    pageNum: 1,
-                  };
-
-                  return Response.json({
-                    isRelevant: true,
-                    detectedType: "VENDOR_INVOICE",
-                    vendor: vendorNameFound,
-                    docDate: new Date().toISOString().slice(0, 10),
-                    docNumber: docNum,
-                    taxPct: 0,
-                    taxAmount: 0,
-                    subtotal: targetAmount,
-                    grandTotal: targetAmount,
-                    blueprintSpecs: null,
-                    contractSpecs: null,
-                    items: [fallbackItem],
-                    source: "buildos-local-pdf-parser",
-                  });
-                }
-              }
-            } catch (localParseErr) {
-              console.warn("[extract-document] Local PDF stream parse warning:", localParseErr);
-            }
-          }
 
           // 8. Contractor / Trade Invoice & Bill Fallback
           if (
