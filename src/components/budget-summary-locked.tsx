@@ -1,16 +1,20 @@
 import * as React from "react";
 import { TrendingUp, TrendingDown, Minus, Lock } from "lucide-react";
-import { type ChangeOrder, computeBudgetTotals } from "@/hooks/use-change-orders";
+import { type ChangeOrder, computeBudgetTotals, getItemCost } from "@/hooks/use-change-orders";
 
 interface BudgetSummaryLockedProps {
   lineItems: {
     id: string;
     description?: string;
     category_name?: string;
-    cost_total?: number;
-    total?: number;
+    cost_total?: number | string | null;
+    total?: number | string | null;
+    unit_cost?: number | string | null;
+    quantity?: number | string | null;
+    markup_pct?: number | string | null;
   }[];
   changeOrders: ChangeOrder[];
+  taxesAndMargins?: { taxPct?: number | string | null; marginPct?: number | string | null };
 }
 
 function money(n: number) {
@@ -28,8 +32,8 @@ function DeltaCell({ amount }: { amount: number }) {
   );
 }
 
-export function BudgetSummaryLocked({ lineItems, changeOrders }: BudgetSummaryLockedProps) {
-  const totals = computeBudgetTotals(lineItems, changeOrders);
+export function BudgetSummaryLocked({ lineItems, changeOrders, taxesAndMargins }: BudgetSummaryLockedProps) {
+  const totals = computeBudgetTotals(lineItems, changeOrders, taxesAndMargins);
   const approvedCOs = changeOrders.filter((co) => co.status === "approved");
 
   // Group line items by category
@@ -37,7 +41,7 @@ export function BudgetSummaryLocked({ lineItems, changeOrders }: BudgetSummaryLo
   for (const item of lineItems) {
     const cat = item.category_name || "Other";
     if (!categoryMap[cat]) categoryMap[cat] = { original: 0, impact: 0 };
-    categoryMap[cat].original += item.cost_total ?? item.total ?? 0;
+    categoryMap[cat].original += getItemCost(item);
   }
 
   // Assign approved CO impacts to categories via line_item_id match
@@ -52,6 +56,20 @@ export function BudgetSummaryLocked({ lineItems, changeOrders }: BudgetSummaryLo
       if (!categoryMap["Other"]) categoryMap["Other"] = { original: 0, impact: 0 };
       categoryMap["Other"].impact += co.cost_impact;
     }
+  }
+
+  // Add tax & margin as informational rows if present so category breakdown matches Grand Total
+  const taxPct = Number(taxesAndMargins?.taxPct ?? 0);
+  const marginPct = Number(taxesAndMargins?.marginPct ?? 0);
+  const subtotalCost = totals.subtotal;
+  const taxAmt = subtotalCost * (taxPct / 100);
+  const marginAmt = (subtotalCost + taxAmt) * (marginPct / 100);
+
+  if (taxAmt > 0) {
+    categoryMap[`Tax (${taxPct}%)`] = { original: taxAmt, impact: 0 };
+  }
+  if (marginAmt > 0) {
+    categoryMap[`Margin (${marginPct}%)`] = { original: marginAmt, impact: 0 };
   }
 
   const rows = Object.entries(categoryMap).filter(([, v]) => v.original > 0 || v.impact !== 0);

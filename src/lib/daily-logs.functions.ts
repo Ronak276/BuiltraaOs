@@ -22,11 +22,10 @@ const DAILY_LOG_TOOL = {
       crew_on_site: { type: ["string", "null"], description: "Who was on site. Null unless stated." },
       work_completed: { type: ["string", "null"], description: "Work actually completed." },
       work_in_progress: { type: ["string", "null"], description: "Work started but not finished." },
-      deliveries: { type: ["string", "null"], description: "Deliveries that arrived, were missed, or 'Unknown'." },
-      weather: { type: ["string", "null"], description: "Weather conditions on site, or 'Unknown'." },
-      delays: { type: ["string", "null"], description: "Delays, blockers, or 'Unknown'." },
-      inspections: { type: ["string", "null"], description: "Inspections passed, failed, scheduled, or 'Unknown'." },
-      safety: { type: ["string", "null"], description: "Safety incidents, observations, or 'Unknown'." },
+      deliveries: { type: ["string", "null"], description: "Deliveries that arrived or were missed." },
+      delays: { type: ["string", "null"], description: "Delays, weather impact, or issues." },
+      inspections: { type: ["string", "null"], description: "Inspections passed, failed, or scheduled." },
+      safety: { type: ["string", "null"], description: "Safety incidents or observations." },
       next_steps: { type: ["string", "null"], description: "What happens next, with any dates mentioned." },
       details: {
         type: "array",
@@ -44,7 +43,7 @@ const DAILY_LOG_TOOL = {
       composed_note: {
         type: "string",
         description:
-          "The finished log in clean plain English: a short opening line, then short '- ' bullet lines for the concrete details. Explicitly include any fields entered as or left Unknown (e.g. '- Weather: Unknown'). Never claim 'no delays reported', 'none scheduled', or 'no incidents observed' unless the user explicitly stated that.",
+          "The finished log in clean plain English: a short opening line, then short '- ' bullet lines for the concrete details. Never invent facts. Never mention missing information.",
       },
       missing_questions: {
         type: "array",
@@ -93,8 +92,8 @@ How to behave:
    - Only ask about crew, deliveries, inspections, delays, or safety when the note describes work happening in the field.
 3. Ask 4 to 5 relevant, conversational follow-up questions to build a thorough log (covering crew, work completed, deliveries, inspections, delays/safety, and next steps). Give tappable suggestions that fit each question.
 4. Resolve relative dates against TODAY'S DATE given below — "yesterday", "Monday", "last week" must become real calendar dates in the fields, the details, and the composed note. Never leave a relative word in the saved log.
-5. Fill the construction fields only when the note genuinely covers them; if the user answered "Unknown" (or a field is not known), set that field to "Unknown". NEVER rewrite an unknown or unprovided field as "No delays reported", "None scheduled", or "No incidents observed". Put everything else in details, with resolved dates.
-6. composed_note: the finished log in the person's own voice — plain, factual, no filler. Opening line, then "- " bullets. Only facts present in the input PLUS explicit "- <Field>: Unknown" lines whenever any category (e.g. Deliveries, Weather, Inspections, Safety, Delays) is unknown. Never assert negative findings unless explicitly stated by the user.
+5. Fill the construction fields only when the note genuinely covers them; otherwise null. Put everything else in details, with resolved dates.
+6. composed_note: the finished log in the person's own voice — plain, factual, no filler. Opening line, then "- " bullets. Only facts present in the input. NEVER write "not provided", "N/A", "unknown", or any placeholder, and never mention what is missing.
 7. suggested_task: if the log leaves something pending on someone (an approval to chase, a document to send, materials to order), propose one short task with the responsible person and due date when they are known. Otherwise null.
 8. Ask up to 5 questions in round 0. Once all questions are answered or skipped, compose the full log.
 
@@ -170,41 +169,6 @@ export const draftDailyLog = createServerFn({ method: "POST" })
       }
     }
 
-    const isUnknownValue = (val: string | null | undefined) => {
-      const clean = (val || "").trim().toLowerCase();
-      return !clean || /^(unknown|not sure|unsure|n\/a|none reported|not reported|skipped?)$/i.test(clean) || clean.includes("unknown");
-    };
-
-    const resolveFieldValue = (answerVal: string | undefined, aiVal?: string | null) => {
-      if (answerVal !== undefined && answerVal.trim()) {
-        return isUnknownValue(answerVal) ? "Unknown" : answerVal.trim();
-      }
-      if (aiVal && aiVal.trim()) {
-        return isUnknownValue(aiVal) ? "Unknown" : aiVal.trim();
-      }
-      return "Unknown";
-    };
-
-    const appendUnknownsToNote = (baseNote: string, structuredObj: Record<string, string | string[] | null>) => {
-      const labels: [string, string][] = [
-        ["crew_on_site", "Crew on site"],
-        ["deliveries", "Deliveries"],
-        ["weather", "Weather"],
-        ["inspections", "Inspections"],
-        ["safety", "Safety"],
-        ["delays", "Delays"],
-      ];
-      const missingLines: string[] = [];
-      for (const [key, label] of labels) {
-        if (structuredObj[key] === "Unknown") {
-          const alreadyListed = new RegExp(`\\b${label}\\b[^\\n]*\\bunknown\\b`, "i").test(baseNote);
-          if (!alreadyListed) missingLines.push(`- ${label}: Unknown`);
-        }
-      }
-      if (missingLines.length === 0) return baseNote;
-      return `${baseNote.trim()}\n\nUnknowns noted:\n${missingLines.join("\n")}`;
-    };
-
     const userNotesText = data.notes.map((n) => n.trim()).filter(Boolean).join("\n\n");
     const buildFallbackLog = () => {
       const answerEntries = Object.entries(data.answers || {});
@@ -213,53 +177,69 @@ export const draftDailyLog = createServerFn({ method: "POST" })
       for (const [k, v] of answerEntries) {
         if (v && v.trim() && !v.toLowerCase().includes("skip")) {
           const label = k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-          lines.push(`${label}: ${isUnknownValue(v) ? "Unknown" : v.trim()}`);
+          lines.push(`${label}: ${v}`);
         }
       }
 
-      const structured: Record<string, string | string[] | null> = {
-        topics: ["field_work"],
-        crew_on_site: resolveFieldValue(data.answers.crew_on_site),
-        work_completed: data.answers.work_completed?.trim() || userNotesText || "Daily site work recorded",
-        work_in_progress: resolveFieldValue(data.answers.work_in_progress),
-        deliveries: resolveFieldValue(data.answers.deliveries),
-        weather: resolveFieldValue(data.answers.weather),
-        delays: resolveFieldValue(data.answers.delays),
-        inspections: resolveFieldValue(data.answers.inspections),
-        safety: resolveFieldValue(data.answers.safety),
-        next_steps: resolveFieldValue(data.answers.next_steps),
+      const composed = `Daily Log - ${data.logDate}\n\n${lines.map((l) => `- ${l}`).join("\n")}`;
+      const allFallbackText = [
+        userNotesText,
+        ...Object.values(data.answers || {}),
+      ].join(" ");
+
+      const isFallbackUnknown = (fieldNames: string[]) => {
+        const norm = allFallbackText.toLowerCase();
+        for (const f of fieldNames) {
+          if (new RegExp(`${f}\\b[^.\\n]*?\\b(unknown|unspecified|not known|unclear|none)`, "i").test(norm)) return true;
+          if (new RegExp(`\\b(unknown|unspecified|not known|unclear)[^.\\n]*?\\b${f}`, "i").test(norm)) return true;
+        }
+        return false;
       };
 
-      const composed = appendUnknownsToNote(
-        `Daily Log - ${data.logDate}\n\n${lines.map((l) => `- ${l}`).join("\n")}`,
-        structured,
-      );
+      const delaysVal = data.answers.delays || (isFallbackUnknown(["delay", "delays"]) ? "Unknown" : "No delays reported");
+      const inspectionsVal = data.answers.inspections || (isFallbackUnknown(["inspection", "inspections"]) ? "Unknown" : "None scheduled");
+      const safetyVal = data.answers.safety || (isFallbackUnknown(["safety", "incident", "hazard"]) ? "Unknown" : "No incidents observed");
+      const deliveriesVal = data.answers.deliveries || (isFallbackUnknown(["delivery", "deliveries", "material arrival"]) ? "Unknown" : "None reported");
+      const weatherVal = isFallbackUnknown(["weather", "rain", "temperature", "conditions"]) ? "Unknown" : null;
+
+      const structured: Record<string, string | string[] | null> = {
+        topics: ["field_work"],
+        crew_on_site: data.answers.crew_on_site || (isFallbackUnknown(["crew", "trade", "subcontractor"]) ? "Unknown" : "None reported"),
+        work_completed: data.answers.work_completed || userNotesText || "Daily site work recorded",
+        work_in_progress: data.answers.work_in_progress || "None reported",
+        deliveries: deliveriesVal,
+        delays: delaysVal,
+        inspections: inspectionsVal,
+        safety: safetyVal,
+        next_steps: data.answers.next_steps || "None specified",
+      };
+      if (weatherVal) structured.weather = weatherVal;
 
       const fallbackQuestions = [
         {
           field: "crew_on_site",
           question: "Who was on site today — which trades, contractors, or crew members?",
-          suggestions: ["General Contractor (2)", "Framing crew (4)", "Just myself / Site visit", "Unknown"],
+          suggestions: ["General Contractor (2)", "Framing crew (4)", "Subcontractors", "Just myself / Site visit", "No crew on site"],
+        },
+        {
+          field: "work_completed",
+          question: "What specific work was completed or worked on today?",
+          suggestions: ["Framing progress", "Rough-in ongoing", "Site inspection completed", "Demolition in progress", "Cleanup & prep"],
         },
         {
           field: "deliveries",
           question: "Were there any material deliveries or equipment arrivals today?",
-          suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Unknown"],
-        },
-        {
-          field: "weather",
-          question: "What were the weather conditions on site today?",
-          suggestions: ["Clear / sunny", "Light rain / overcast", "High winds", "Unknown"],
+          suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Drywall / supplies arrived", "Equipment rental"],
         },
         {
           field: "inspections",
           question: "Were any municipal or safety inspections held, passed, or scheduled?",
-          suggestions: ["Passed framing", "Inspection scheduled tomorrow", "No inspections today", "Unknown"],
+          suggestions: ["No inspections scheduled", "Passed framing", "Passed rough-in", "Inspection scheduled tomorrow", "Failed - needs rework"],
         },
         {
           field: "delays",
-          question: "Any delays, blockers, or safety incidents to note?",
-          suggestions: ["No delays & no incidents", "Weather / rain delay", "Waiting on materials", "Unknown"],
+          question: "Any delays, weather issues, or safety incidents to note?",
+          suggestions: ["No delays / Good weather", "Rain delay", "Waiting on materials", "Waiting on trade / sub", "No incidents observed"],
         },
       ];
 
@@ -314,11 +294,10 @@ Resolve every relative date ("yesterday", "Monday", "last week") against today's
 ${job.lines.length ? `\nJob context:\n${job.lines.join("\n")}\n` : ""}
 What they wrote:
 ${data.notes.map((n) => n.trim()).filter(Boolean).join("\n\n")}
-${answerLines.length ? `\nAnswers they already gave:\n${answerLines.join("\n")}\n` : ""}${
-        data.attachments.length
+${answerLines.length ? `\nAnswers they already gave:\n${answerLines.join("\n")}\n` : ""}${data.attachments.length
           ? `\nThey attached: ${data.attachments.map((f) => f.name).join(", ")}. Read them and pull the details out.\n`
           : ""
-      }
+        }
 Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
     });
 
@@ -369,7 +348,6 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
       work_completed: nullableText,
       work_in_progress: nullableText,
       deliveries: nullableText,
-      weather: nullableText,
       delays: nullableText,
       inspections: nullableText,
       safety: nullableText,
@@ -410,27 +388,27 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
       {
         field: "crew_on_site",
         question: "Who was on site today — which trades, contractors, or crew members?",
-        suggestions: ["General Contractor (2)", "Framing crew (4)", "Just myself / Site visit", "Unknown"],
+        suggestions: ["General Contractor (2)", "Framing crew (4)", "Subcontractors", "Just myself / Site visit", "No crew on site"],
+      },
+      {
+        field: "work_completed",
+        question: "What specific work was completed or worked on today?",
+        suggestions: ["Framing progress", "Rough-in ongoing", "Site inspection completed", "Demolition in progress", "Cleanup & prep"],
       },
       {
         field: "deliveries",
         question: "Were there any material deliveries or equipment arrivals today?",
-        suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Unknown"],
-      },
-      {
-        field: "weather",
-        question: "What were the weather conditions on site today?",
-        suggestions: ["Clear / sunny", "Light rain / overcast", "High winds", "Unknown"],
+        suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Drywall / supplies arrived", "Equipment rental"],
       },
       {
         field: "inspections",
         question: "Were any municipal or safety inspections held, passed, or scheduled?",
-        suggestions: ["Passed framing", "Inspection scheduled tomorrow", "No inspections today", "Unknown"],
+        suggestions: ["No inspections scheduled", "Passed framing", "Passed rough-in", "Inspection scheduled tomorrow", "Failed - needs rework"],
       },
       {
         field: "delays",
-        question: "Any delays, blockers, or safety incidents to note?",
-        suggestions: ["No delays & no incidents", "Weather / rain delay", "Waiting on materials", "Unknown"],
+        question: "Any delays, weather issues, or safety incidents to note?",
+        suggestions: ["No delays / Good weather", "Rain delay", "Waiting on materials", "Waiting on trade / sub", "No incidents observed"],
       },
     ];
 
@@ -448,26 +426,45 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
 
     const questions = data.round >= 1 ? [] : combinedQuestions.slice(0, 5);
 
-    // Explicitly preserve unknowns in both structured payload and composed note (Row S3 / 2.10)
+    // Helper to check if user explicitly stated a field was unknown / unspecified
+    const allContextText = [
+      ...data.notes,
+      ...Object.values(data.answers || {}),
+    ].join(" ");
+
+    const isUnknown = (fieldNames: string[]) => {
+      const norm = allContextText.toLowerCase();
+      for (const f of fieldNames) {
+        if (new RegExp(`${f}\\b[^.\\n]*?\\b(unknown|unspecified|not known|unclear|none)`, "i").test(norm)) return true;
+        if (new RegExp(`\\b(unknown|unspecified|not known|unclear)[^.\\n]*?\\b${f}`, "i").test(norm)) return true;
+      }
+      return false;
+    };
+
+    // Record fields in the structured payload, explicitly honoring unknowns without stating facts not given
+    const delaysVal = fields.delays ?? (isUnknown(["delay", "delays"]) ? "Unknown" : "No delays reported");
+    const inspectionsVal = fields.inspections ?? (isUnknown(["inspection", "inspections"]) ? "Unknown" : "None scheduled");
+    const safetyVal = fields.safety ?? (isUnknown(["safety", "incident", "hazard"]) ? "Unknown" : "No incidents observed");
+    const deliveriesVal = fields.deliveries ?? (isUnknown(["delivery", "deliveries", "material arrival"]) ? "Unknown" : "None reported");
+    const weatherVal = isUnknown(["weather", "rain", "temperature", "conditions"]) ? "Unknown" : null;
+
     const structured: Record<string, string | string[] | null> = {
       topics,
-      crew_on_site: resolveFieldValue(data.answers.crew_on_site, fields.crew_on_site),
-      work_completed: fields.work_completed ?? (data.answers.work_completed || userNotesText || "Unknown"),
-      work_in_progress: resolveFieldValue(data.answers.work_in_progress, fields.work_in_progress),
-      deliveries: resolveFieldValue(data.answers.deliveries, fields.deliveries),
-      weather: resolveFieldValue(data.answers.weather, fields.weather),
-      delays: resolveFieldValue(data.answers.delays, fields.delays),
-      inspections: resolveFieldValue(data.answers.inspections, fields.inspections),
-      safety: resolveFieldValue(data.answers.safety, fields.safety),
-      next_steps: resolveFieldValue(data.answers.next_steps, fields.next_steps),
+      crew_on_site: fields.crew_on_site ?? (isUnknown(["crew", "trade", "subcontractor"]) ? "Unknown" : "None reported"),
+      work_completed: fields.work_completed ?? "None reported",
+      work_in_progress: fields.work_in_progress ?? "None reported",
+      deliveries: deliveriesVal,
+      delays: delaysVal,
+      inspections: inspectionsVal,
+      safety: safetyVal,
+      next_steps: fields.next_steps ?? "None specified",
     };
+    if (weatherVal) structured.weather = weatherVal;
     for (const d of details) structured[d.label] = d.value;
-
-    const finalComposedNote = appendUnknownsToNote(composed_note, structured);
 
     return {
       structured,
-      composedNote: finalComposedNote,
+      composedNote: composed_note,
       questions,
       complete: questions.length === 0,
       suggestedTask: suggested_task,

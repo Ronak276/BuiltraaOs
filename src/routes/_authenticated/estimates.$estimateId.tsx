@@ -2460,7 +2460,11 @@ function EstimateDetail() {
 
         {/* S2 Change Orders Section */}
         <div className="no-print">
-          <ChangeOrdersSection estimateId={estimateId} lineItems={localItems} />
+          <ChangeOrdersSection
+            estimateId={estimateId}
+            lineItems={localItems}
+            taxesAndMargins={{ taxPct: estimate?.tax_pct, marginPct: estimate?.margin_pct }}
+          />
         </div>
 
         <div className="no-print">
@@ -3725,7 +3729,15 @@ function LockBudgetButton({ estimateId }: { estimateId: string }) {
 
 // ─── S2: Change Orders Section ─────────────────────────────────────────────────
 
-function ChangeOrdersSection({ estimateId, lineItems }: { estimateId: string; lineItems: any[] }) {
+function ChangeOrdersSection({
+  estimateId,
+  lineItems,
+  taxesAndMargins,
+}: {
+  estimateId: string;
+  lineItems: any[];
+  taxesAndMargins?: { taxPct?: number | string | null; marginPct?: number | string | null };
+}) {
   const { data: lockState } = useEstimateLock(estimateId);
   const { data: cos = [] } = useChangeOrders(estimateId);
   const [activeTab, setActiveTab] = useState<"cos" | "budget">("cos");
@@ -3733,7 +3745,7 @@ function ChangeOrdersSection({ estimateId, lineItems }: { estimateId: string; li
 
   const isLocked = lockState?.is_locked ?? false;
   const pendingCount = cos.filter((c) => c.status === "pending").length;
-  const totals = computeBudgetTotals(lineItems, cos);
+  const totals = computeBudgetTotals(lineItems, cos, taxesAndMargins);
 
   // Only show section if locked or has COs
   if (!isLocked && cos.length === 0) return null;
@@ -3809,7 +3821,7 @@ function ChangeOrdersSection({ estimateId, lineItems }: { estimateId: string; li
       {activeTab === "cos" ? (
         <ChangeOrdersPanel estimateId={estimateId} />
       ) : (
-        <BudgetSummaryLocked lineItems={lineItems} changeOrders={cos} />
+        <BudgetSummaryLocked lineItems={lineItems} changeOrders={cos} taxesAndMargins={taxesAndMargins} />
       )}
 
       {/* CO Dialog — no specific line item */}

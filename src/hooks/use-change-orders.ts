@@ -8,12 +8,13 @@ import {
   approveChangeOrder,
   rejectChangeOrder,
   computeBudgetTotals,
+  getItemCost,
   type ChangeOrder,
   type EstimateLockState,
 } from "@/lib/change-orders.functions";
 
 export type { ChangeOrder, EstimateLockState };
-export { computeBudgetTotals };
+export { computeBudgetTotals, getItemCost };
 
 export function useEstimateLock(estimateId: string) {
   return useQuery({

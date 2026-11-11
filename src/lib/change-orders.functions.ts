@@ -225,16 +225,52 @@ export const rejectChangeOrder = createServerFn({ method: "POST" })
 
 // ─── Budget Math ──────────────────────────────────────────────────────────────
 
+export function getItemCost(item: {
+  cost_total?: number | string | null;
+  total?: number | string | null;
+  unit_cost?: number | string | null;
+  quantity?: number | string | null;
+  markup_pct?: number | string | null;
+}): number {
+  if (item.cost_total != null && Number.isFinite(Number(item.cost_total)) && Number(item.cost_total) > 0) {
+    return Number(item.cost_total);
+  }
+  if (item.total != null && Number.isFinite(Number(item.total)) && Number(item.total) > 0) {
+    return Number(item.total);
+  }
+  const qty = Number(item.quantity ?? 1);
+  const uc = Number(item.unit_cost ?? 0);
+  const markup = Number(item.markup_pct ?? 0);
+  const base = (Number.isFinite(qty) ? qty : 1) * (Number.isFinite(uc) ? uc : 0);
+  const total = base * (1 + (Number.isFinite(markup) ? markup : 0) / 100);
+  return Number.isFinite(total) ? total : 0;
+}
+
 export function computeBudgetTotals(
-  lineItems: { cost_total?: number; total?: number; category_name?: string }[],
-  changeOrders: ChangeOrder[]
+  lineItems: {
+    cost_total?: number | string | null;
+    total?: number | string | null;
+    unit_cost?: number | string | null;
+    quantity?: number | string | null;
+    markup_pct?: number | string | null;
+    category_name?: string;
+  }[],
+  changeOrders: ChangeOrder[],
+  taxesAndMargins?: { taxPct?: number | string | null; marginPct?: number | string | null }
 ) {
   const approvedCOs = changeOrders.filter((co) => co.status === "approved");
   const pendingCOs = changeOrders.filter((co) => co.status === "pending");
-  const originalTotal = lineItems.reduce((sum, item) => sum + (item.cost_total ?? item.total ?? 0), 0);
+  const subtotal = lineItems.reduce((sum, item) => sum + getItemCost(item), 0);
+  const taxPct = Number(taxesAndMargins?.taxPct ?? 0);
+  const marginPct = Number(taxesAndMargins?.marginPct ?? 0);
+  const tax = subtotal * (taxPct / 100);
+  const margin = (subtotal + tax) * (marginPct / 100);
+  const originalTotal = subtotal + tax + margin;
+
   const approvedChangeTotal = approvedCOs.reduce((sum, co) => sum + co.cost_impact, 0);
   const pendingChangeTotal = pendingCOs.reduce((sum, co) => sum + co.cost_impact, 0);
   return {
+    subtotal,
     originalTotal,
     approvedChangeTotal,
     pendingChangeTotal,
