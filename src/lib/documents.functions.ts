@@ -30,6 +30,9 @@ export const DEFAULT_DOCUMENT_FOLDERS = [
   "Contracts & Legal",
   "Permits & Compliance",
   "Surveys & Environmental",
+  "Foreman Deliverables",
+  "Feasibility & Zoning",
+  "ARV & Valuation",
 ] as const;
 
 /**
@@ -58,6 +61,25 @@ export function saveDealCustomFolders(dealId: string, folders: string[]): void {
 export function autoDetectDocumentFolder(filename: string, category?: string): string {
   const name = filename.toLowerCase();
   const ext = filename.split(".").pop()?.toLowerCase() || "";
+
+  if (
+    name.includes("feasibility") ||
+    name.includes("zoning") ||
+    name.includes("buildable") ||
+    name.includes("land_use")
+  ) {
+    return "Foreman Deliverables";
+  }
+
+  if (
+    name.includes("arv") ||
+    name.includes("valuation") ||
+    name.includes("comp_analysis") ||
+    name.includes("after_repair") ||
+    name.includes("appraisal")
+  ) {
+    return "Foreman Deliverables";
+  }
 
   if (
     name.includes("receipt") ||

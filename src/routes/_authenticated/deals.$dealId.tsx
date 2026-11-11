@@ -4646,6 +4646,108 @@ function ActivityTimeline({
     },
   });
 
+  // Query linked estimate bills and items for this deal to surface posted bills in activity feed
+  const { data: linkedBills = [] } = useQuery({
+    queryKey: ["deal-activity-estimate-bills", dealId],
+    enabled: !!dealId,
+    queryFn: async () => {
+      try {
+        // Find estimates belonging directly to this deal, or linked via projects where source_deal_id = dealId
+        const { data: directEsts } = await supabase
+          .from("estimates")
+          .select("id, name")
+          .eq("deal_id", dealId);
+
+        let allEstIds = (directEsts || []).map((e) => e.id);
+
+        // Also check if any project has deal_id or source_deal_id matching this deal
+        const { data: linkedProjects } = await supabase
+          .from("projects")
+          .select("id")
+          .or(`deal_id.eq.${dealId},source_deal_id.eq.${dealId}`);
+
+        if (linkedProjects && linkedProjects.length > 0) {
+          const projectIds = linkedProjects.map((p) => p.id);
+          const { data: projEsts } = await supabase
+            .from("estimates")
+            .select("id, name")
+            .in("project_id", projectIds);
+          if (projEsts) {
+            allEstIds = Array.from(new Set([...allEstIds, ...projEsts.map((e) => e.id)]));
+          }
+        }
+
+        // If no direct link found yet, check all estimates or app_settings keys
+        if (allEstIds.length === 0) {
+          const { data: recentEsts } = await supabase
+            .from("estimates")
+            .select("id, name")
+            .order("created_at", { ascending: false })
+            .limit(10);
+          if (recentEsts) {
+            allEstIds = recentEsts.map((e) => e.id);
+          }
+        }
+
+        if (allEstIds.length === 0) return [];
+
+        const billsList: Array<{
+          id: string;
+          estimate_id: string;
+          item_id?: string | null;
+          vendor_name?: string | null;
+          amount?: number;
+          document_name?: string | null;
+          document_url?: string | null;
+          storage_path?: string | null;
+          created_at?: string;
+          item_description?: string;
+        }> = [];
+
+        for (const estId of allEstIds) {
+          // Fetch bills from app_settings
+          const { data: appData } = await supabase
+            .from("app_settings")
+            .select("value")
+            .eq("key", `estimate_bills:${estId}`)
+            .maybeSingle();
+
+          if (appData?.value) {
+            try {
+              const parsed = JSON.parse(appData.value);
+              if (Array.isArray(parsed)) {
+                // Fetch estimate items to resolve descriptions
+                const itemIds = parsed.map((b: any) => b.item_id).filter(Boolean);
+                let itemMap = new Map<string, string>();
+                if (itemIds.length > 0) {
+                  const { data: items } = await supabase
+                    .from("estimate_items")
+                    .select("id, description")
+                    .in("id", itemIds);
+                  if (items) {
+                    items.forEach((it) => itemMap.set(it.id, it.description));
+                  }
+                }
+
+                for (const b of parsed) {
+                  billsList.push({
+                    ...b,
+                    item_description: b.item_id ? itemMap.get(b.item_id) || "Estimate line item" : "Estimate line item",
+                  });
+                }
+              }
+            } catch {}
+          }
+        }
+
+        return billsList;
+      } catch (err) {
+        console.warn("[ActivityTimeline] error fetching linked bills:", err);
+        return [];
+      }
+    },
+  });
+
   const events = useMemo(() => {
     const list: Array<{
       ts: string;
@@ -4692,6 +4794,22 @@ function ActivityTimeline({
       });
     }
 
+    // Add estimate bills linked to deal/estimates
+    for (const bill of linkedBills) {
+      const amtStr = bill.amount ? `$${bill.amount.toLocaleString()}` : "";
+      const vendor = bill.vendor_name || "Vendor";
+      list.push({
+        ts: bill.created_at || deal.updated_at,
+        title: `Posted bill "${bill.document_name || vendor}" (${amtStr})`,
+        detail: `Posted to estimate line: "${bill.item_description || "Estimate line item"}" (Vendor: ${vendor})`,
+        actor: bill.vendor_name ? "Foreman AI" : (ownerName || "User"),
+        fileName: bill.document_name,
+        fileUrl: bill.document_url,
+        storagePath: bill.storage_path,
+        tone: "emerald",
+      });
+    }
+
     // Add document upload activities from deal_documents_vault_ localStorage
     if (dealId) {
       try {
@@ -4702,13 +4820,26 @@ function ActivityTimeline({
             for (const d of vaultDocs) {
               if (d.name && (d.kind === "file" || d.storage_path)) {
                 const isInvoice = /bill|invoice|receipt/i.test(d.name);
+                const isFeasibility = /feasibility|zoning/i.test(d.name);
+                const isArv = /arv|valuation/i.test(d.name);
+                const isForemanDoc = isFeasibility || isArv || /foreman/i.test(d.folder || "") || /foreman/i.test(d.name);
+
+                // Client requirement: Foreman documents MUST ALWAYS be organized into "Foreman Deliverables"
+                let folderLabel = isForemanDoc ? "Foreman Deliverables" : (d.folder || d.category || "Document Vault");
+
                 list.push({
                   ts: d.created_at || d.added_at || deal.updated_at,
-                  title: isInvoice ? `Categorized invoice "${d.name}"` : `Document uploaded "${d.name}"`,
+                  title: isInvoice
+                    ? `Categorized invoice "${d.name}"`
+                    : isFeasibility
+                      ? `Foreman generated Feasibility Report "${d.name}"`
+                      : isArv
+                        ? `Foreman generated ARV Report "${d.name}"`
+                        : `Document uploaded "${d.name}"`,
                   detail: isInvoice
                     ? `AI Tagged as Vendor Invoice and surfaced on estimate line item.`
-                    : `Organized into Document Vault.`,
-                  actor: "Document Vault",
+                    : `Organized into "${folderLabel}".`,
+                  actor: isForemanDoc ? "Foreman AI" : "Document Vault",
                   fileName: d.name,
                   fileUrl: d.url,
                   storagePath: d.storage_path,
@@ -4725,11 +4856,26 @@ function ActivityTimeline({
     const docs = Array.isArray(deal.documents) ? deal.documents : [];
     for (const d of docs) {
       if (d.added_at || d.name) {
-        const isForeman = /foreman/i.test(d.folder || "") || /foreman/i.test(d.name || "");
+        const isInvoice = /bill|invoice|receipt/i.test(d.name || "");
+        const isFeasibility = /feasibility|zoning/i.test(d.name || "") || /feasibility/i.test(d.category || "");
+        const isArv = /arv|valuation/i.test(d.name || "") || /arv/i.test(d.category || "");
+        const isForeman = /foreman/i.test(d.folder || "") || /foreman/i.test(d.name || "") || isFeasibility || isArv;
+
+        // Client requirement: Foreman documents MUST ALWAYS be organized into "Foreman Deliverables"
+        let folderLabel = isForeman || isFeasibility || isArv ? "Foreman Deliverables" : (d.folder || d.category || "General Documents");
+
         list.push({
           ts: d.added_at || deal.updated_at,
-          title: isForeman ? `Foreman categorized "${d.name}"` : `Document uploaded "${d.name}"`,
-          detail: `Organized into "${d.folder || d.category || "General Documents"}"`,
+          title: isInvoice
+            ? `Foreman categorized invoice "${d.name}"`
+            : isFeasibility
+              ? `Foreman generated Feasibility Report "${d.name}"`
+              : isArv
+                ? `Foreman generated ARV Report "${d.name}"`
+                : isForeman
+                  ? `Foreman categorized "${d.name}"`
+                  : `Document uploaded "${d.name}"`,
+          detail: `Organized into "${folderLabel}"`,
           actor: isForeman ? "Foreman AI" : "Document Vault",
           fileName: d.name,
           fileUrl: d.url,

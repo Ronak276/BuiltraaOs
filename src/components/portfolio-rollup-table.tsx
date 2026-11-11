@@ -77,26 +77,36 @@ export function PortfolioRollupTable({
     setActivePhase(lifecycleFilter);
   }, [lifecycleFilter]);
 
-  // Process rows using 100% existing P&L data
+  // Process rows using 100% existing P&L data synchronized with Deal Finance & Underwriting
   const rows = useMemo<ProjectPositionRow[]>(() => {
     return allDealsFinance.map((f) => {
       const lines = dealCostLines(f);
-      const totalBudget = lines.reduce((s, l) => s + l.baseline, 0) || f.uw.totalCost;
-      const actual = lines.reduce((s, l) => s + l.toDate, 0);
-      const costToComplete = lines.reduce((s, l) => s + l.toComplete, 0);
-      const projectedCost =
-        lines.reduce((s, l) => s + (l.toDate + l.toComplete), 0) || totalBudget;
+      const linesBaseline = lines.reduce((s, l) => s + l.baseline, 0);
+      const linesToDate = lines.reduce((s, l) => s + l.toDate, 0);
+      const linesToComplete = lines.reduce((s, l) => s + l.toComplete, 0);
+
+      // Total development budget & projected cost: prefer full development stack from Underwriting (f.uw.totalCost)
+      // to ensure exact parity with Deal Finance module ($2,469,919) and avoid omitting financing/holding/contingency.
+      const totalBudget = f.uw?.totalCost > 0 ? f.uw.totalCost : (linesBaseline || 0);
+      const actual = linesToDate;
+      const projectedCost = f.uw?.totalCost > 0 ? f.uw.totalCost : (linesBaseline || (linesToDate + linesToComplete));
+      const costToComplete = Math.max(0, projectedCost - actual);
       const variance = projectedCost - totalBudget;
 
       const committedBills =
         f.bills?.reduce((s, b) => s + (Number(b.amount) || 0), 0) ?? 0;
-      const committedAcq = f.uw.settlementVerified ? f.uw.acquisitionTotal : (Number(f.uw.land) || 0);
+      const committedAcq = f.uw?.settlementVerified ? f.uw.acquisitionTotal : (Number(f.uw?.land) || 0);
       const committedTasks = f.tasks?.reduce((s, t) => s + (Number(t.amount) || 0), 0) ?? 0;
       const committed = Math.max(actual, committedBills + committedAcq, committedTasks);
 
-      const arv = Number(f.deal.arv) || f.uw.arv || 0;
-      const projectedProfit = arv > 0 ? arv - projectedCost : f.uw.profit;
-      const projectedMargin = arv > 0 ? (projectedProfit / arv) * 100 : f.uw.margin;
+      const arv = Number(f.deal.arv) || f.uw?.arv || 0;
+      // Net profit and margin must match Finance Module ($2,469,919 development cost & -73.5% margin)
+      const projectedProfit = f.uw?.profit !== undefined && f.uw.profit !== null && arv === (f.uw.arv || 0)
+        ? f.uw.profit
+        : (arv > 0 ? arv - projectedCost : (f.uw?.profit ?? 0));
+      const projectedMargin = f.uw?.margin !== undefined && f.uw.margin !== null && arv === (f.uw.arv || 0)
+        ? f.uw.margin
+        : (arv > 0 ? (projectedProfit / arv) * 100 : (f.uw?.margin ?? 0));
 
       // Normalize lifecycle
       let rawLc = (f.deal.lifecycle || "pipeline").toLowerCase().replace(/[-_\s]/g, "");
