@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import {
   FileSpreadsheet,
   AlertTriangle,
+  AlertCircle,
   CheckCircle2,
   Upload,
   Loader2,
@@ -53,6 +54,8 @@ export interface ParsedVendorRow {
   isDuplicate: boolean;
   duplicateReasons: string[];
   matchedVendor?: CompanyVendor;
+  isInvalid?: boolean;
+  invalidReasons?: string[];
   selected: boolean;
 }
 
@@ -79,7 +82,7 @@ export function VendorImportDialog({
   const [parseError, setParseError] = useState<string | null>(null);
   const [rows, setRows] = useState<ParsedVendorRow[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterTab, setFilterTab] = useState<"all" | "new" | "duplicates">("all");
+  const [filterTab, setFilterTab] = useState<"all" | "new" | "duplicates" | "invalid">("all");
   const [duplicateStrategy, setDuplicateStrategy] = useState<"skip" | "update" | "all">("skip");
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ current: number; total: number }>({
@@ -170,7 +173,10 @@ export function VendorImportDialog({
             ""
           ).toString().trim();
 
-          if (!name) continue; // Skip empty row without name
+          const invalidReasons: string[] = [];
+          if (!name) {
+            invalidReasons.push("Missing required vendor/company name");
+          }
 
           const category = (
             rowNorm["tradecategory"] ||
@@ -188,6 +194,13 @@ export function VendorImportDialog({
 
           const phone = (rowNorm["phone"] || rowNorm["phonenumber"] || "").toString().trim();
           const email = (rowNorm["email"] || rowNorm["emailaddress"] || "").toString().trim();
+
+          // Validate email format if provided
+          if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            invalidReasons.push(`Invalid email format: "${email}"`);
+          }
+
+          const isInvalid = invalidReasons.length > 0;
           const city = (rowNorm["city"] || "").toString().trim();
           const state = (rowNorm["state"] || "").toString().trim();
           const licenseNumber = (
@@ -269,7 +282,7 @@ export function VendorImportDialog({
 
           parsedList.push({
             id: `row-${i}-${crypto.randomUUID().slice(0, 6)}`,
-            name,
+            name: name || "— (Missing Name)",
             category: category || "general",
             contact_name: contactName,
             phone,
@@ -285,7 +298,9 @@ export function VendorImportDialog({
             isDuplicate,
             duplicateReasons,
             matchedVendor,
-            selected: true,
+            isInvalid,
+            invalidReasons,
+            selected: !isInvalid,
           });
         }
 
@@ -314,14 +329,16 @@ export function VendorImportDialog({
 
   // Derived metrics
   const totalCount = rows.length;
-  const duplicateCount = useMemo(() => rows.filter((r) => r.isDuplicate).length, [rows]);
-  const newCount = totalCount - duplicateCount;
+  const invalidCount = useMemo(() => rows.filter((r) => r.isInvalid).length, [rows]);
+  const duplicateCount = useMemo(() => rows.filter((r) => r.isDuplicate && !r.isInvalid).length, [rows]);
+  const newCount = useMemo(() => rows.filter((r) => !r.isDuplicate && !r.isInvalid).length, [rows]);
 
   // Filtered rows for table preview
   const displayRows = useMemo(() => {
     return rows.filter((row) => {
-      if (filterTab === "new" && row.isDuplicate) return false;
-      if (filterTab === "duplicates" && !row.isDuplicate) return false;
+      if (filterTab === "new" && (row.isDuplicate || row.isInvalid)) return false;
+      if (filterTab === "duplicates" && (!row.isDuplicate || row.isInvalid)) return false;
+      if (filterTab === "invalid" && !row.isInvalid) return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
@@ -379,6 +396,11 @@ export function VendorImportDialog({
         await Promise.all(
           batch.map(async (row) => {
             try {
+              if (row.isInvalid) {
+                skippedCount++;
+                return;
+              }
+
               if (row.isDuplicate) {
                 if (duplicateStrategy === "skip") {
                   skippedCount++;
@@ -563,7 +585,7 @@ export function VendorImportDialog({
           {!isParsing && !parseError && !importDoneSummary && rows.length > 0 && (
             <>
               {/* Metric summary badges */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="p-3 rounded-xl border border-border bg-card/60 flex items-center justify-between shadow-2xs">
                   <div>
                     <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
@@ -596,12 +618,29 @@ export function VendorImportDialog({
                 )}>
                   <div>
                     <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 uppercase tracking-wider">
-                      Duplicates Detected
+                      Duplicates
                     </span>
                     <p className="text-xl font-bold text-amber-600 dark:text-amber-400 mt-0.5">{duplicateCount}</p>
                   </div>
                   <div className="p-2 rounded-lg bg-amber-500/20 text-amber-600 dark:text-amber-400">
                     <AlertTriangle className="size-4" />
+                  </div>
+                </div>
+
+                <div className={cn(
+                  "p-3 rounded-xl border flex items-center justify-between shadow-2xs transition-colors",
+                  invalidCount > 0
+                    ? "border-rose-500/40 bg-rose-500/10"
+                    : "border-border bg-card/60 opacity-60"
+                )}>
+                  <div>
+                    <span className="text-[11px] font-medium text-rose-700 dark:text-rose-400 uppercase tracking-wider">
+                      Invalid Rows
+                    </span>
+                    <p className="text-xl font-bold text-rose-600 dark:text-rose-400 mt-0.5">{invalidCount}</p>
+                  </div>
+                  <div className="p-2 rounded-lg bg-rose-500/20 text-rose-600 dark:text-rose-400">
+                    <AlertCircle className="size-4" />
                   </div>
                 </div>
               </div>
@@ -742,6 +781,20 @@ export function VendorImportDialog({
                       Duplicates ({duplicateCount})
                     </button>
                   )}
+                  {invalidCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilterTab("invalid")}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg font-medium transition-colors",
+                        filterTab === "invalid"
+                          ? "bg-rose-600 text-white shadow-2xs"
+                          : "bg-rose-500/10 text-rose-700 dark:text-rose-400 hover:bg-rose-500/20",
+                      )}
+                    >
+                      Invalid ({invalidCount})
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -868,7 +921,25 @@ export function VendorImportDialog({
                           </td>
 
                           <td className="px-3 py-2 align-middle">
-                            {row.isDuplicate ? (
+                            {row.isInvalid ? (
+                              <div className="space-y-1">
+                                <Badge
+                                  variant="outline"
+                                  className="border-rose-500/50 bg-rose-500/15 text-rose-800 dark:text-rose-300 gap-1 text-[10px] py-0.5"
+                                >
+                                  <AlertCircle className="size-3 shrink-0 text-rose-600 dark:text-rose-400" />
+                                  Invalid
+                                </Badge>
+                                {row.invalidReasons?.map((reason, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="text-[10px] text-rose-700 dark:text-rose-400 leading-tight max-w-[220px]"
+                                  >
+                                    ⛔ {reason}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : row.isDuplicate ? (
                               <div className="space-y-1">
                                 <Badge
                                   variant="outline"
