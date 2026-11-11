@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { getAllSubcategories } from "@/lib/cost-categories";
 import {
   uploadDocumentToProjectOrDeal,
   autoDetectDocumentFolder,
@@ -97,6 +98,8 @@ export function DocumentUploadCard({
   const [category, setCategory] = useState<ConstructionDocCategory>(
     prompt.category || "Blueprints & Plans"
   );
+  const [costCode, setCostCode] = useState<string>("");
+  const costCodeOptions = useMemo(() => getAllSubcategories(), []);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -178,6 +181,7 @@ export function DocumentUploadCard({
         dealId: selectedProject.deal_id,
         projectId: selectedProject.project_id,
         category,
+        ...(costCode ? { costCode } : {}),
       });
 
       clearInterval(progressTimer);
@@ -525,6 +529,32 @@ export function DocumentUploadCard({
                       {CATEGORIES.map((cat) => (
                         <SelectItem key={cat} value={cat} className="text-xs">
                           {cat}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Cost Code Picker (Optional — FIX 2.14) */}
+                <div className="space-y-1">
+                  <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                    Cost Code (Optional)
+                  </label>
+                  <Select
+                    value={costCode || "__AUTO__"}
+                    onValueChange={(val) => setCostCode(val === "__AUTO__" ? "" : val)}
+                    disabled={isUploading}
+                  >
+                    <SelectTrigger className="h-8 text-xs bg-background font-mono">
+                      <SelectValue placeholder="Auto-detect from extraction" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__AUTO__" className="text-xs font-mono">
+                        Auto-detect from extraction
+                      </SelectItem>
+                      {costCodeOptions.map((c) => (
+                        <SelectItem key={c.defaultCostCode} value={c.defaultCostCode} className="text-xs font-mono">
+                          {c.defaultCostCode} · {c.name}
                         </SelectItem>
                       ))}
                     </SelectContent>

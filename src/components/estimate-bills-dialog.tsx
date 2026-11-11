@@ -76,7 +76,11 @@ export function EstimateBillsDialog({
   const [amount, setAmount] = useState("");
   const [billDate, setBillDate] = useState(today());
   const [reference, setReference] = useState("");
+  const [billStatus, setBillStatus] = useState<"unpaid" | "paid" | "committed">("unpaid");
+  const [linkedPoId, setLinkedPoId] = useState<string>("");
   const [saving, setSaving] = useState(false);
+
+  const itemPos = bills.filter((b) => ["committed", "po", "subcontract"].includes((b.status || "").toLowerCase()));
 
   // Attached document state for new bill
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -85,7 +89,12 @@ export function EstimateBillsDialog({
   const [selectedStoragePath, setSelectedStoragePath] = useState<string | null>(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
-  const total = bills.reduce((s, b) => s + Number(b.amount ?? 0), 0);
+  const committedTotal = bills
+    .filter((b) => ["committed", "po", "subcontract"].includes((b.status || "").toLowerCase()))
+    .reduce((s, b) => s + Number(b.amount ?? 0), 0);
+  const total = bills
+    .filter((b) => !["void", "committed", "po", "subcontract"].includes((b.status || "").toLowerCase()))
+    .reduce((s, b) => s + Number(b.amount ?? 0), 0);
 
   // ---------- Query Categorized Documents from Deal & Foreman ----------
   const { data: categorizedDocs = [], refetch: refetchDocs } = useQuery({
@@ -314,6 +323,7 @@ export function EstimateBillsDialog({
 
     const selectedVendor = vendors.find((v) => v.id === vendorId) ?? null;
     const terms = getVendorBillTerms(billDate, selectedVendor);
+    const linkedPo = linkedPoId ? itemPos.find((p) => p.id === linkedPoId) ?? null : null;
     const ok = await create({
       itemId,
       amount: value,
@@ -325,6 +335,9 @@ export function EstimateBillsDialog({
       vendorId,
       vendorName: finalVendorName,
       reference: reference.trim() || null,
+      status: billStatus,
+      poId: linkedPo?.id ?? null,
+      poReference: linkedPo ? linkedPo.reference || `PO ${money(Number(linkedPo.amount ?? 0))}` : null,
       documentName: finalDocName,
       documentUrl: finalDocUrl,
       storagePath: finalStoragePath,
@@ -335,6 +348,8 @@ export function EstimateBillsDialog({
       setVendorId(null);
       setAmount("");
       setReference("");
+      setLinkedPoId("");
+      setBillStatus("unpaid");
       setSelectedFile(null);
       setSelectedDocName(null);
       setSelectedDocUrl(null);
@@ -374,6 +389,11 @@ export function EstimateBillsDialog({
           <span className="text-muted-foreground">
             Billed <span className="tabular-nums text-accent-yellow">{money(total)}</span>
           </span>
+          {committedTotal > 0 && (
+            <span className="text-muted-foreground">
+              Committed (PO/Sub) <span className="tabular-nums text-purple-500 font-semibold">{money(committedTotal)}</span>
+            </span>
+          )}
           <span className="text-muted-foreground">
             Remaining{" "}
             <span
@@ -465,6 +485,32 @@ export function EstimateBillsDialog({
                       {b.reference && (
                         <span className="text-muted-foreground"> · {b.reference}</span>
                       )}
+                      {b.po_reference && (
+                        <span className="rounded bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.2 text-[9px] font-mono font-semibold text-purple-500">
+                          Linked {b.po_reference}
+                        </span>
+                      )}
+                      {["committed", "po", "subcontract"].includes((b.status || "").toLowerCase()) && (() => {
+                        const billedVsPo = bills
+                          .filter((x) => x.po_id === b.id && (x.status || "").toLowerCase() !== "void")
+                          .reduce((s, x) => s + Number(x.amount ?? 0), 0);
+                        const openPo = Math.max(0, Number(b.amount ?? 0) - billedVsPo);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBillStatus("paid");
+                              setLinkedPoId(b.id);
+                              if (b.vendor_id) setVendorId(b.vendor_id);
+                              setAmount(String(openPo > 0 ? openPo : Number(b.amount ?? 0)));
+                            }}
+                            className="rounded bg-primary/10 border border-primary/30 px-1.5 py-0.5 text-[9px] font-mono font-semibold text-primary hover:bg-primary/20 transition"
+                            title="Log a partial or full invoice against this PO"
+                          >
+                            + Bill PO ({money(openPo)} open)
+                          </button>
+                        );
+                      })()}
                       {b.payment_terms && (
                         <span className="text-muted-foreground">
                           · {b.deposit_pct != null ? `${b.deposit_pct}% deposit · ` : ""}{b.payment_terms}{b.due_date ? ` · due ${b.due_date}` : ""}
@@ -491,14 +537,21 @@ export function EstimateBillsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void update(b.id, { status: b.status === "paid" ? "unpaid" : "paid" })}
+                      title="Click to cycle status (Unpaid → Paid → Committed PO)"
+                      onClick={() => {
+                        const cur = (b.status || "unpaid").toLowerCase();
+                        const next = cur === "unpaid" ? "paid" : cur === "paid" ? "committed" : "unpaid";
+                        void update(b.id, { status: next });
+                      }}
                       className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition ${
                         b.status === "paid"
                           ? "border-emerald-500/40 text-emerald-500 bg-emerald-500/10 font-semibold"
-                          : "border-border text-muted-foreground hover:border-border/80"
+                          : ["committed", "po", "subcontract"].includes((b.status || "").toLowerCase())
+                            ? "border-purple-500/40 text-purple-500 bg-purple-500/10 font-semibold"
+                            : "border-border text-muted-foreground hover:border-border/80"
                       }`}
                     >
-                      {b.status}
+                      {["committed", "po", "subcontract"].includes((b.status || "").toLowerCase()) ? "Committed PO" : b.status}
                     </button>
                     <span className="w-24 shrink-0 text-right font-mono tabular-nums font-bold text-foreground">
                       {money(Number(b.amount ?? 0))}
@@ -578,7 +631,7 @@ export function EstimateBillsDialog({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 w-full min-w-0">
               <div className="space-y-1 min-w-0">
                 <Label className="text-[10px] font-mono uppercase tracking-wider">Vendor</Label>
                 <div className="rounded-md border border-input bg-card overflow-hidden">
@@ -598,19 +651,51 @@ export function EstimateBillsDialog({
                 />
               </div>
               <div className="space-y-1 min-w-0">
+                <Label className="text-[10px] font-mono uppercase tracking-wider">Entry Type / Status</Label>
+                <select
+                  value={billStatus}
+                  onChange={(e) => setBillStatus(e.target.value as "unpaid" | "paid" | "committed")}
+                  className="flex h-9 w-full rounded-md border border-input bg-card px-2.5 py-1 text-xs font-mono shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring min-w-0"
+                >
+                  <option value="unpaid">Unpaid Bill (Actual)</option>
+                  <option value="paid">Paid Bill (Actual)</option>
+                  <option value="committed">Committed (PO / Subcontract)</option>
+                </select>
+              </div>
+              <div className="space-y-1 min-w-0">
                 <Label className="text-[10px] font-mono uppercase tracking-wider">Date</Label>
                 <Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="bg-card w-full min-w-0 font-mono text-xs" />
               </div>
               <div className="space-y-1 min-w-0">
-                <Label className="text-[10px] font-mono uppercase tracking-wider">Invoice # / Ref</Label>
+                <Label className="text-[10px] font-mono uppercase tracking-wider">Invoice # / PO Ref</Label>
                 <Input
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
-                  placeholder="e.g. INV-1042"
+                  placeholder="e.g. PO-1042"
                   className="bg-card w-full min-w-0 font-mono text-xs"
                 />
               </div>
             </div>
+
+            {billStatus !== "committed" && itemPos.length > 0 && (
+              <div className="space-y-1">
+                <Label className="text-[10px] font-mono uppercase tracking-wider text-purple-500">
+                  Link Invoice to Original PO (Optional)
+                </Label>
+                <select
+                  value={linkedPoId}
+                  onChange={(e) => setLinkedPoId(e.target.value)}
+                  className="flex h-8 w-full rounded-md border border-purple-500/30 bg-card px-2.5 py-1 text-xs font-mono"
+                >
+                  <option value="">None (Standalone invoice)</option>
+                  {itemPos.map((po) => (
+                    <option key={po.id} value={po.id}>
+                      {po.reference || "PO"} · {po.vendor_name || "Vendor"} · {money(Number(po.amount ?? 0))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="flex justify-end pt-1">
               <Button

@@ -4,6 +4,8 @@ import { TopBar, PrimaryButton } from "@/components/app-shell";
 import {
   SpineCategory,
   SPINE_CATEGORIES,
+  CSI_COST_CODES,
+  EXCLUDED_CATEGORIES,
   SubcategoryDef,
   getAllSubcategories,
   getCustomCostCodes,
@@ -113,19 +115,40 @@ export function CostCodesPage() {
   const [formIsExcluded, setFormIsExcluded] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 
-  // Combine canonical and custom
+  // Combine canonical spine, 16 CSI hard-cost divisions (CON), explicit exclusions, and custom overrides
   const allSubcategories = useMemo(() => {
-    const canonical: SubcategoryDef[] = [];
+    const byId = new Map<string, SubcategoryDef>();
     for (const cat of Object.values(SPINE_CATEGORIES)) {
-      canonical.push(...cat.subcategories);
+      for (const sub of cat.subcategories) {
+        byId.set(sub.id, sub);
+      }
     }
-    return [...canonical, ...customCodes];
+    for (const csi of CSI_COST_CODES) {
+      const id = `csi_${csi.code.replace(/[^a-z0-9]/gi, "_")}`;
+      byId.set(id, {
+        id,
+        name: csi.category,
+        category: "CON",
+        defaultCostCode: csi.code,
+        typicalDocuments: ["Vendor invoices", "Subcontracts", "POs"],
+        description: `CSI MasterFormat Division ${csi.division} — hard construction trade mapping.`,
+      });
+    }
+    for (const excl of EXCLUDED_CATEGORIES) {
+      byId.set(excl.id, excl);
+    }
+    for (const custom of customCodes) {
+      byId.set(custom.id, custom);
+    }
+    return Array.from(byId.values());
   }, [customCodes]);
 
   // Filtered List
   const filteredList = useMemo(() => {
     return allSubcategories.filter((it) => {
-      const matchesCat = activeCategory === "ALL" || it.category === activeCategory;
+      const matchesCat =
+        activeCategory === "ALL" ||
+        (activeCategory === "EXCLUDED" ? Boolean(it.isExcluded) : it.category === activeCategory);
       const q = searchQuery.toLowerCase().trim();
       const matchesQuery =
         !q ||
@@ -142,7 +165,11 @@ export function CostCodesPage() {
 
   const openAddModal = () => {
     setEditingCode(null);
-    setFormCategory(activeCategory !== "ALL" ? (activeCategory as SpineCategory) : "CON");
+    setFormCategory(
+      activeCategory !== "ALL" && activeCategory !== "EXCLUDED"
+        ? (activeCategory as SpineCategory)
+        : "CON",
+    );
     setFormCode("");
     setFormName("");
     setFormDescription("");
@@ -243,8 +270,24 @@ export function CostCodesPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const rows = parseCSVText(text);
+      let rows: string[][];
+      if (/\.xlsx?$/i.test(file.name)) {
+        const XLSX = await import("xlsx");
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: "array" });
+        const firstSheet = wb.SheetNames[0];
+        if (!firstSheet) {
+          toast.error("Workbook contains no sheets.");
+          return;
+        }
+        const rawRows = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[firstSheet], { header: 1, defval: "" });
+        rows = rawRows
+          .map((r) => (Array.isArray(r) ? r.map((cell) => String(cell ?? "").trim()) : []))
+          .filter((r) => r.some((cell) => cell.length > 0));
+      } else {
+        const text = await file.text();
+        rows = parseCSVText(text);
+      }
       if (rows.length < 2) {
         toast.error("File appears empty — expected a header row plus data rows.");
         return;
@@ -422,6 +465,19 @@ export function CostCodesPage() {
                 </button>
               );
             })}
+            <button
+              onClick={() => setActiveCategory("EXCLUDED")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
+                activeCategory === "EXCLUDED"
+                  ? "bg-purple-600 text-white shadow-sm"
+                  : "bg-card border border-purple-500/30 text-purple-400 hover:bg-purple-500/10"
+              }`}
+            >
+              <span>EXCLUDED</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeCategory === "EXCLUDED" ? "bg-white/20 text-white" : "bg-purple-500/15 text-purple-400"}`}>
+                {allSubcategories.filter((s) => s.isExcluded).length}
+              </span>
+            </button>
           </div>
 
           <div className="relative w-full sm:w-72 shrink-0">

@@ -345,27 +345,27 @@ export function DailyLogChat({
             {
               field: "crew_on_site",
               question: "Who was on site today — which trades, contractors, or crew members?",
-              suggestions: ["General Contractor (2)", "Framing crew (4)", "Subcontractors", "Just myself / Site visit", "No crew on site"],
-            },
-            {
-              field: "work_completed",
-              question: "What specific work was completed or worked on site today?",
-              suggestions: ["Framing progress", "Rough-in ongoing", "Site inspection completed", "Demolition in progress", "Cleanup & prep"],
+              suggestions: ["General Contractor (2)", "Framing crew (4)", "Just myself / Site visit", "Unknown"],
             },
             {
               field: "deliveries",
               question: "Were there any material deliveries or equipment arrivals today?",
-              suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Drywall / supplies arrived", "Equipment rental"],
+              suggestions: ["No deliveries today", "Lumber delivered", "Concrete pour", "Unknown"],
+            },
+            {
+              field: "weather",
+              question: "What were the weather conditions on site today?",
+              suggestions: ["Clear / sunny", "Light rain / overcast", "High winds", "Unknown"],
             },
             {
               field: "inspections",
               question: "Were any municipal or safety inspections held or scheduled?",
-              suggestions: ["No inspections scheduled", "Passed framing", "Passed rough-in", "Inspection scheduled tomorrow", "Failed - needs rework"],
+              suggestions: ["Passed framing", "Inspection scheduled tomorrow", "No inspections today", "Unknown"],
             },
             {
               field: "delays",
-              question: "Any delays, weather issues, or safety incidents to note?",
-              suggestions: ["No delays / Good weather", "Rain delay", "Waiting on materials", "Waiting on trade / sub", "No incidents observed"],
+              question: "Any delays, blockers, or safety incidents to note?",
+              suggestions: ["No delays & no incidents", "Weather / rain delay", "Waiting on materials", "Unknown"],
             },
           ];
 
@@ -433,9 +433,9 @@ export function DailyLogChat({
   const skipQuestion = async () => {
     const q = questions[qIndex];
     if (!q) return;
-    echo("⏭️ Skipped this question");
+    echo("⏭️ Unknown / Skipped");
     setInput("");
-    const nextAnswers = { ...answers, [q.field]: "None reported" };
+    const nextAnswers = { ...answers, [q.field]: "Unknown" };
     setAnswers(nextAnswers);
 
     if (qIndex + 1 < questions.length) {
@@ -482,19 +482,44 @@ export function DailyLogChat({
         user.email?.split("@")[0] ||
         "Team member";
 
-      // Ensure all unmentioned fields name unknowns explicitly in structured record
-      const finalStructured: Record<string, string | string[] | null> = {
-        topics: structured.topics || ["field_work"],
-        crew_on_site: structured.crew_on_site || "None reported",
-        work_completed: structured.work_completed || draftNote.slice(0, 100),
-        work_in_progress: structured.work_in_progress || "None reported",
-        deliveries: structured.deliveries || "None reported",
-        delays: structured.delays || "No delays reported",
-        inspections: structured.inspections || "None scheduled",
-        safety: structured.safety || "No incidents observed",
-        next_steps: structured.next_steps || "None specified",
-        ...structured,
+      // Ensure all unmentioned or unknown fields name unknowns explicitly in structured record & saved note
+      const pickVal = (val: unknown) => {
+        if (typeof val !== "string" || !val.trim()) return "Unknown";
+        return val.trim();
       };
+      const finalStructured: Record<string, string | string[] | null> = {
+        ...structured,
+        topics: structured.topics || ["field_work"],
+        crew_on_site: pickVal(structured.crew_on_site),
+        work_completed: typeof structured.work_completed === "string" && structured.work_completed.trim()
+          ? structured.work_completed.trim()
+          : draftNote.slice(0, 100),
+        work_in_progress: pickVal(structured.work_in_progress),
+        deliveries: pickVal(structured.deliveries),
+        weather: pickVal(structured.weather),
+        delays: pickVal(structured.delays),
+        inspections: pickVal(structured.inspections),
+        safety: pickVal(structured.safety),
+        next_steps: typeof structured.next_steps === "string" && structured.next_steps.trim()
+          ? structured.next_steps.trim()
+          : "Unknown",
+      };
+
+      const unknownFieldLabels: [string, string][] = [
+        ["crew_on_site", "Crew on site"],
+        ["deliveries", "Deliveries"],
+        ["weather", "Weather"],
+        ["inspections", "Inspections"],
+        ["safety", "Safety"],
+        ["delays", "Delays"],
+      ];
+      let savedNote = draftNote.trim();
+      const missingUnknownBullets = unknownFieldLabels
+        .filter(([k, label]) => finalStructured[k] === "Unknown" && !new RegExp(`\\b${label}\\b[^\\n]*\\bunknown\\b`, "i").test(savedNote))
+        .map(([, label]) => `- ${label}: Unknown`);
+      if (missingUnknownBullets.length > 0) {
+        savedNote = `${savedNote}\n\nUnknowns noted:\n${missingUnknownBullets.join("\n")}`;
+      }
 
       let targetProjectId = job?.kind === "project" ? job.id : null;
       let targetDealId = job?.kind === "deal" ? job.id : null;
@@ -531,7 +556,7 @@ export function DailyLogChat({
           deal_id: targetDealId,
           log_date: logDate,
           author_name: authorName,
-          notes: draftNote.trim(),
+          notes: savedNote,
           structured: finalStructured,
           status: "posted",
         })
@@ -759,12 +784,22 @@ export function DailyLogChat({
                       {s}
                     </button>
                   ))}
+                  {!currentQuestion?.suggestions?.some((s) => /^unknown$/i.test(s.trim())) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void submitAnswer("Unknown")}
+                      className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-700 dark:text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50 font-medium shadow-2xs"
+                    >
+                      Unknown
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void skipQuestion()}
                     className="rounded-full border border-dashed border-border bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition disabled:opacity-50 font-medium flex items-center gap-1 ml-auto sm:ml-0"
-                    title="Skip this question"
+                    title="Mark Unknown / skip this question"
                   >
                     <ChevronRight className="size-3" />
                     <span>Skip this question</span>
@@ -886,42 +921,26 @@ export function DailyLogChat({
 
             {/* Explicit Unknowns Structured Record Display */}
             <div className="grid grid-cols-2 gap-2 text-[11px] font-mono bg-muted/20 p-2.5 rounded-lg border border-border">
-              <div>
-                <span className="text-muted-foreground">Crew on site:</span>{" "}
-                <span className="font-semibold text-foreground">
-                  {String(structured.crew_on_site || "None reported")}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Delays:</span>{" "}
-                <span className="font-semibold text-foreground">
-                  {String(structured.delays || "No delays reported")}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Inspections:</span>{" "}
-                <span className="font-semibold text-foreground">
-                  {String(structured.inspections || "None scheduled")}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Safety:</span>{" "}
-                <span className="font-semibold text-foreground">
-                  {String(structured.safety || "No incidents observed")}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Deliveries:</span>{" "}
-                <span className="font-semibold text-foreground">
-                  {String(structured.deliveries || "None reported")}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Next steps:</span>{" "}
-                <span className="font-semibold text-foreground">
-                  {String(structured.next_steps || "None specified")}
-                </span>
-              </div>
+              {[
+                ["Crew on site", structured.crew_on_site],
+                ["Weather", structured.weather],
+                ["Deliveries", structured.deliveries],
+                ["Inspections", structured.inspections],
+                ["Safety", structured.safety],
+                ["Delays", structured.delays],
+                ["Next steps", structured.next_steps],
+              ].map(([label, rawVal]) => {
+                const display = typeof rawVal === "string" && rawVal.trim() ? rawVal.trim() : "Unknown";
+                const isUnknown = display.toLowerCase() === "unknown";
+                return (
+                  <div key={String(label)}>
+                    <span className="text-muted-foreground">{label}:</span>{" "}
+                    <span className={`font-semibold ${isUnknown ? "text-amber-600 dark:text-amber-400" : "text-foreground"}`}>
+                      {display}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
             {suggestedTask && job?.kind === "project" && (

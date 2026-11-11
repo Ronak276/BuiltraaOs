@@ -29,6 +29,8 @@ export type LineCosting = {
   billsCount: number;
   paidTotal: number;
   unpaidTotal: number;
+  committed: number;
+  committedCount: number;
   actual: number;
   actualRemaining: number;
   variance: number;
@@ -55,6 +57,8 @@ export type BillsIndex = Record<
     total: number;
     paidTotal?: number;
     unpaidTotal?: number;
+    committedTotal?: number;
+    committedCount?: number;
     count: number;
     voidCount?: number;
   }
@@ -65,6 +69,8 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
   const bill = bills?.[item.id];
   const billsTotal = bill?.total ?? 0;
   const billsCount = bill?.count ?? 0;
+  const committed = bill?.committedTotal ?? 0;
+  const committedCount = bill?.committedCount ?? 0;
   const actualFromBills = billsCount > 0;
   const typedActual = num(item.actual_cost);
   const isComplete = !!item.is_complete;
@@ -77,7 +83,8 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
   const typedCtc = item.cost_to_complete === null || item.cost_to_complete === undefined
     ? null
     : num(item.cost_to_complete);
-  const costToComplete = isComplete ? 0 : (typedCtc ?? Math.max(estimated - actual, 0));
+  const unbilledCommitted = Math.max(0, committed - billsTotal);
+  const costToComplete = isComplete ? 0 : (typedCtc ?? Math.max(estimated - actual, unbilledCommitted, 0));
 
   const projectedCost = actual + costToComplete;
   const variance = estimated - actual;
@@ -94,6 +101,8 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
     billsCount,
     paidTotal,
     unpaidTotal,
+    committed,
+    committedCount,
     actual,
     actualRemaining: estimated - actual,
     variance,
@@ -112,6 +121,7 @@ export function deriveLineCosting(item: CostingItem, bills?: BillsIndex): LineCo
 export type CostingRollup = {
   estimated: number;
   actual: number;
+  committed: number;
   variance: number;
   variancePct: number;
   costToComplete: number;
@@ -130,6 +140,7 @@ export function rollupCosting(items: CostingItem[], bills?: BillsIndex): Costing
   const base: CostingRollup = {
     estimated: 0,
     actual: 0,
+    committed: 0,
     variance: 0,
     variancePct: 0,
     costToComplete: 0,
@@ -147,11 +158,12 @@ export function rollupCosting(items: CostingItem[], bills?: BillsIndex): Costing
     const c = deriveLineCosting(item, bills);
     base.estimated += c.estimated;
     base.actual += c.actual;
+    base.committed += c.committed;
     base.costToComplete += c.costToComplete;
     base.projectedCost += c.projectedCost;
     base.billsCount += c.billsCount;
     if (c.isComplete) base.completeCount += 1;
-    if (c.actual !== 0 || c.billsCount > 0 || c.isComplete || item.cost_to_complete != null) {
+    if (c.actual !== 0 || c.committed !== 0 || c.billsCount > 0 || c.isComplete || item.cost_to_complete != null) {
       base.hasActivity = true;
     }
   }

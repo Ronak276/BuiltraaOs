@@ -54,6 +54,7 @@ import {
   getStoredDocTag,
   saveStoredDocTag,
 } from "@/lib/document-rules-engine";
+import { getAllSubcategories } from "@/lib/cost-categories";
 import { DocumentExtractionModal } from "@/components/document-extraction-modal";
 import { EstimateUploadBillDialog } from "@/components/estimate-upload-bill-dialog";
 import { logDealActivity } from "@/lib/activity-logger";
@@ -384,7 +385,9 @@ export function DealDocumentVault({
   };
 
   const [activeTypeFilter, setActiveTypeFilter] = useState<string>("ALL");
+  const [uploadCostCode, setUploadCostCode] = useState<string>("");
   const [extractingDoc, setExtractingDoc] = useState<DocRow | null>(null);
+  const allCostCodeOptions = useMemo(() => getAllSubcategories(), []);
   const [tagVersion, setTagVersion] = useState(0);
   const [extractingDocIds, setExtractingDocIds] = useState<Set<string>>(new Set());
   const [extractionVersion, setExtractionVersion] = useState(0);
@@ -474,9 +477,20 @@ export function DealDocumentVault({
     return map;
   }, [attachedBills]);
 
+  const isInternalReportName = (name: string) =>
+    /\b(arv|after\s+repair\s+value|feasibility|initial\s+feasibility|zoning)\s+report\b|\bplan\s+set\b|\bblueprint\b/i.test(
+      name.replace(/[_.-]/g, " "),
+    );
+
   const getRowDocTag = (row: DocRow): Canonical5DocType | null => {
     const stored = getStoredDocTag(row.id);
-    if (stored) return stored;
+    if (stored) {
+      // Clear legacy false-positive "VENDOR_INVOICE" tags on internal ARV/Feasibility reports
+      if (stored === "VENDOR_INVOICE" && isInternalReportName(row.name)) {
+        return null;
+      }
+      return stored;
+    }
     return detectDocumentTypeWithConfidence(row.name).type;
   };
 
@@ -492,6 +506,46 @@ export function DealDocumentVault({
       return { ...stored, isRelevant: true };
     }
     return stored;
+  };
+
+  const getRowConfidence = (row: DocRow): number | null => {
+    const ext = getDocExtraction(row);
+    if (ext?.items && ext.items.length > 0) {
+      const vals = ext.items
+        .map((i: any) => (typeof i.confidence === "number" ? i.confidence : null))
+        .filter((v): v is number => v !== null);
+      if (vals.length > 0) {
+        const minConf = Math.min(...vals);
+        return minConf;
+      }
+    }
+    const det = detectDocumentTypeWithConfidence(row.name);
+    return det.confidence > 0 ? det.confidence : null;
+  };
+
+  const rowNeedsReview = (row: DocRow): boolean => {
+    // 2.20 FIX: Once a document/bill has been matched & attached to an estimate line, it leaves the Review Queue.
+    const isAttached =
+      attachedBillsByDoc.has(row.name.toLowerCase().trim()) ||
+      (row.storage_path ? attachedBillsByDoc.has(row.storage_path.toLowerCase().trim()) : false) ||
+      attachedBillsByDoc.has(row.id);
+    if (isAttached) return false;
+
+    const ext = getDocExtraction(row);
+    if (ext?.items && ext.items.some((i: any) => i.needsReview || (typeof i.confidence === "number" && i.confidence < 0.85))) {
+      return true;
+    }
+    const det = detectDocumentTypeWithConfidence(row.name);
+    return det.confidence > 0 && det.confidence < 0.85;
+  };
+
+  const getRowCostCode = (row: DocRow): string | null => {
+    if ((row as any).cost_code) return String((row as any).cost_code);
+    try {
+      return localStorage.getItem(`doc-cost-code:${row.id}`);
+    } catch {
+      return null;
+    }
   };
 
   const triggerBackgroundExtraction = async (doc: DocRow) => {
@@ -510,7 +564,9 @@ export function DealDocumentVault({
 
       // Persist to document list
       setExtractionVersion((v) => v + 1);
-      const isInvoice = /bill|invoice|receipt|paint|drywall|signature|draw/i.test(doc.name) || tag === "VENDOR_INVOICE";
+      const isInvoice =
+        !isInternalReportName(doc.name) &&
+        (/bill|invoice|receipt|paint|drywall|signature|draw/i.test(doc.name) || tag === "VENDOR_INVOICE");
       const totalAmount = extracted.grandTotal || extracted.subtotal || (extracted.items ? extracted.items.reduce((s: number, i: any) => s + (Number(i.total) || 0), 0) : 0);
 
       const updated = rows.map((r) =>
@@ -632,7 +688,7 @@ export function DealDocumentVault({
         const aiClassification = detectDocumentTypeWithConfidence(file.name);
         const newFileId = crypto.randomUUID();
 
-        const newDoc: DocRow = {
+        const newDoc: DocRow & { cost_code?: string } = {
           id: newFileId,
           deal_id: dealId,
           parent_id: cwd,
@@ -643,7 +699,13 @@ export function DealDocumentVault({
           size_bytes: file.size,
           created_at: new Date().toISOString(),
           url: fileUrl,
+          ...(uploadCostCode ? { cost_code: uploadCostCode } : {}),
         };
+        if (uploadCostCode) {
+          try {
+            localStorage.setItem(`doc-cost-code:${newFileId}`, uploadCostCode);
+          } catch {}
+        }
 
         // Try inserting into deal_documents table if it exists
         try {
@@ -667,7 +729,9 @@ export function DealDocumentVault({
         }
         newItems.push(newDoc);
 
-        const isInvoice = /bill|invoice|receipt/i.test(file.name) || aiClassification.type === "VENDOR_INVOICE";
+        const isInvoice =
+          !isInternalReportName(file.name) &&
+          (/bill|invoice|receipt/i.test(file.name) || aiClassification.type === "VENDOR_INVOICE");
         await logDealActivity({
           deal_id: dealId,
           actor: "Foreman AI",
@@ -1021,6 +1085,7 @@ export function DealDocumentVault({
 
   const filteredFiles = files.filter((f) => {
     if (activeTypeFilter === "ALL") return true;
+    if (activeTypeFilter === "NEEDS_REVIEW") return rowNeedsReview(f);
     const tag = getRowDocTag(f);
     return tag === activeTypeFilter;
   });
@@ -1029,19 +1094,19 @@ export function DealDocumentVault({
 
   return (
     <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-1">
-        <div>
-          <h2 className="font-display font-bold text-lg mb-1 flex items-center gap-2">
-            Document Vault
-            <span className="text-[10px] font-mono font-normal uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center gap-1">
-              <Sparkles className="size-3" /> AI Auto-Tagged &amp; Auto-Extracted
+      <div className="flex flex-col gap-3 mb-2">
+        <div className="min-w-0">
+          <h2 className="font-display font-bold text-lg mb-1 flex flex-wrap items-center gap-2">
+            <span>Document Vault</span>
+            <span className="text-[10px] font-mono font-normal uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+              <Sparkles className="size-3 shrink-0" /> AI Auto-Tagged &amp; Auto-Extracted
             </span>
           </h2>
           <p className="text-sm text-muted-foreground">
             Feasibility reports, ALTA statements, invoices, and lender documents for this deal. Automatically classified across 5 canonical cost rules and pre-extracted in background.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {files.some((f) => !getDocExtraction(f) && !extractingDocIds.has(f.id)) && (
             <button
               type="button"
@@ -1076,6 +1141,20 @@ export function DealDocumentVault({
             <Receipt className="size-3.5" />
             <span>+ Enter Bill Manually</span>
           </button>
+          <select
+            value={uploadCostCode}
+            onChange={(e) => setUploadCostCode(e.target.value)}
+            aria-label="Default Cost Code for Upload"
+            title="Optional: pick a cost code to tag uploaded files (R1/FIX)"
+            className="h-9 rounded-lg border border-border bg-card px-2.5 text-[11px] font-mono text-foreground max-w-[190px] truncate"
+          >
+            <option value="">Auto-Detect Cost Code</option>
+            {allCostCodeOptions.map((c) => (
+              <option key={c.defaultCostCode} value={c.defaultCostCode}>
+                {c.defaultCostCode} · {c.name}
+              </option>
+            ))}
+          </select>
           <button
             onClick={() => fileRef.current?.click()}
             disabled={uploading}
@@ -1095,7 +1174,7 @@ export function DealDocumentVault({
       </div>
 
       {/* 5 Canonical Rule Sets Filter Pills Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto py-2.5 my-1 border-b border-border/60">
+      <div className="flex flex-wrap items-center gap-1.5 py-2.5 my-1 border-b border-border/60">
         <button
           type="button"
           onClick={() => setActiveTypeFilter("ALL")}
@@ -1127,6 +1206,28 @@ export function DealDocumentVault({
             </button>
           );
         })}
+        {(() => {
+          const reviewCount = files.filter((f) => rowNeedsReview(f)).length;
+          const isActive = activeTypeFilter === "NEEDS_REVIEW";
+          return (
+            <button
+              type="button"
+              onClick={() => setActiveTypeFilter(isActive ? "ALL" : "NEEDS_REVIEW")}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium transition shrink-0 flex items-center gap-1.5 border ${
+                isActive
+                  ? "bg-amber-500/20 text-amber-500 border-amber-500/40 ring-1 ring-amber-500/40 font-semibold"
+                  : reviewCount > 0
+                    ? "border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    : "border-transparent bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground"
+              }`}
+              title="Documents or extracted lines flagged with <85% confidence for review"
+            >
+              <AlertTriangle className="size-3 shrink-0" />
+              <span>Review Queue</span>
+              <span className="text-[10px] opacity-80 font-mono">({reviewCount})</span>
+            </button>
+          );
+        })()}
       </div>
 
       {/* Breadcrumbs */}
@@ -1225,17 +1326,58 @@ export function DealDocumentVault({
                     </span>
                   </button>
 
+                  {/* Cost Code Badge & Confidence / Review Queue Indicators */}
+                  {row.kind === "file" && getRowCostCode(row) && (
+                    <span
+                      className="px-1.5 py-0.5 rounded bg-muted border border-border text-[10px] font-mono font-semibold text-foreground shrink-0"
+                      title="Assigned Cost Code"
+                    >
+                      {getRowCostCode(row)}
+                    </span>
+                  )}
+                  {row.kind === "file" && rowNeedsReview(row) && (
+                    <button
+                      type="button"
+                      onClick={() => setExtractingDoc(row)}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/25 flex items-center gap-1 shrink-0 transition"
+                      title="Low confidence classification or extracted lines (<85%) — click to review"
+                    >
+                      <AlertTriangle className="size-3 shrink-0" />
+                      <span>Review Queue</span>
+                    </button>
+                  )}
+
                   {/* AI Document Tag Badge */}
+                  {row.kind === "file" && !docDef && isInternalReportName(row.name) && (
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-slate-500/30 bg-slate-500/10 text-slate-500 dark:text-slate-300 flex items-center gap-1 shrink-0"
+                      title="Generated Foreman / Project Report (Non-Cost Document)"
+                    >
+                      <FileText className="size-3 shrink-0" />
+                      <span>
+                        {/\barv\b/i.test(row.name.replace(/[_.-]/g, " "))
+                          ? "ARV Report"
+                          : /\bfeasibility\b/i.test(row.name.replace(/[_.-]/g, " "))
+                            ? "Feasibility Report"
+                            : "Project Report"}
+                      </span>
+                    </span>
+                  )}
                   {row.kind === "file" && docDef && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
                           className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border flex items-center gap-1 shrink-0 transition hover:scale-105 ${docDef.badgeClass}`}
-                          title={`AI Document Tag: ${docDef.label} (Click to re-classify)`}
+                          title={`AI Document Tag: ${docDef.label}${getRowConfidence(row) != null ? ` (${Math.round(getRowConfidence(row)! * 100)}% confidence)` : ""} (Click to re-classify)`}
                         >
                           <Sparkles className="size-3 shrink-0" />
                           <span>{docDef.shortLabel}</span>
+                          {getRowConfidence(row) != null && (
+                            <span className="font-mono text-[9px] opacity-80">
+                              {Math.round(getRowConfidence(row)! * 100)}%
+                            </span>
+                          )}
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-64">

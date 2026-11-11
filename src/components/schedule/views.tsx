@@ -451,6 +451,7 @@ export function GanttView({
   hasPhotosMap,
   onOpen,
   onMove,
+  onLinkTasks,
 }: {
   groups: Grouped[];
   tasks: ScheduleTask[];
@@ -459,11 +460,13 @@ export function GanttView({
   hasPhotosMap?: Record<string, boolean>;
   onOpen: (t: ScheduleTask) => void;
   onMove: (t: ScheduleTask, newStart: string, newDuration: number) => void;
+  onLinkTasks?: (predecessorId: string, successorId: string) => void;
 }) {
   const DAY_PX = 18;
   const ROW_H = 30;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ id: string; mode: "move" | "resize"; x0: number; delta: number } | null>(null);
+  const [linkingFrom, setLinkingFrom] = useState<string | null>(null);
 
   const { minStart, totalDays } = useMemo(() => {
     if (!tasks.length) return { minStart: todayISO(), totalDays: 30 };
@@ -645,19 +648,45 @@ export function GanttView({
                           />
                         )}
                         <div
-                          onPointerDown={(e) => onPointerDown(e, t, "move")}
+                          onPointerDown={(e) => {
+                            if (linkingFrom && linkingFrom !== t.id) {
+                              e.stopPropagation();
+                              onLinkTasks?.(linkingFrom, t.id);
+                              setLinkingFrom(null);
+                              return;
+                            }
+                            onPointerDown(e, t, "move");
+                          }}
                           onPointerMove={onPointerMove}
                           onPointerUp={() => onPointerUp(t)}
                           onDoubleClick={() => onOpen(t)}
                           className={cn(
-                            "absolute rounded-sm border cursor-grab active:cursor-grabbing flex items-center px-1.5",
+                            "group/bar absolute rounded-sm border cursor-grab active:cursor-grabbing flex items-center px-1.5",
                             m?.barClass,
+                            linkingFrom === t.id && "ring-2 ring-accent-yellow",
+                            linkingFrom && linkingFrom !== t.id && "hover:ring-2 hover:ring-primary cursor-crosshair",
                             isScheduleTaskComplete(t) && "opacity-60",
                           )}
                           style={{ left, width: barW, top: 5, height: ROW_H - 16 }}
-                          title={`${t.name} · ${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}`}
+                          title={linkingFrom ? (linkingFrom === t.id ? "Click again to cancel linking" : "Click to set as dependent successor") : `${t.name} · ${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}`}
                         >
                           <span className="text-[9px] text-white/90 truncate">{t.name}</span>
+                          {onLinkTasks && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                setLinkingFrom((prev) => (prev === t.id ? null : t.id));
+                              }}
+                              title={linkingFrom === t.id ? "Cancel linking" : "Connect dependency to another task"}
+                              className={cn(
+                                "absolute -right-2.5 top-1/2 -translate-y-1/2 size-3 rounded-full border border-background bg-accent-yellow text-black text-[8px] font-bold flex items-center justify-center shadow-xs transition z-10",
+                                linkingFrom === t.id ? "opacity-100 scale-110" : "opacity-0 group-hover/bar:opacity-100",
+                              )}
+                            >
+                              +
+                            </button>
+                          )}
                           <span
                             onPointerDown={(e) => onPointerDown(e, t, "resize")}
                             className="absolute right-0 top-0 h-full w-2 cursor-ew-resize"
@@ -674,7 +703,7 @@ export function GanttView({
       </div>
       <div className="px-3 py-2 border-t border-border text-[10px] font-mono uppercase text-muted-foreground flex items-center gap-3 flex-wrap">
         <span className="inline-flex items-center gap-1"><Flag className="size-3" /> dashed = baseline</span>
-        <span>drag a bar to move it · drag its right edge to change duration · linked tasks follow</span>
+        <span>drag a bar to move · drag right edge to resize · hover bar &amp; click + dot to link dependencies</span>
       </div>
     </div>
   );

@@ -887,9 +887,22 @@ export async function postExtractedLinesToEstimate({
     return null;
   };
 
-  const filteredLines = lines.filter((l) => {
+  const isSalesTaxLine = (l: ExtractedFinancialLine) => {
     const desc = (l.description || "").toLowerCase();
-    return !l.isExcluded && !desc.includes("tax") && !desc.includes("vat");
+    const isPropertyOrTransferTax =
+      l.spineCategory === "HOLD" ||
+      l.spineCategory === "ACQ" ||
+      l.costCode === "HOLD-500" ||
+      l.costCode === "ACQ-120" ||
+      /\b(property\s*tax|ad\s*valorem|real\s*estate\s*tax|transfer\s*tax|stamp\s*tax|intangible\s*tax|proration)\b/.test(
+        desc,
+      );
+    if (isPropertyOrTransferTax) return false;
+    return /\b(sales\s*tax|vat)\b/.test(desc) || /^tax$/.test(desc.trim());
+  };
+
+  const filteredLines = lines.filter((l) => {
+    return !l.isExcluded && !isSalesTaxLine(l);
   });
 
   // Separate lines into those targeting existing estimate items vs new estimate items
@@ -1032,7 +1045,7 @@ export async function postExtractedLinesToEstimate({
     }
   }
 
-  const finalTaxPct = taxPct ?? (lines.some((l) => (l.description || "").toLowerCase().includes("tax")) ? 8 : null);
+  const finalTaxPct = taxPct ?? (lines.some((l) => isSalesTaxLine(l)) ? 8 : null);
   if (finalTaxPct != null) {
     await supabase
       .from("estimates")

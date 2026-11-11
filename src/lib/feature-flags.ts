@@ -20,7 +20,7 @@ export const LAUNCH_FLAGS = {
   /**
    * Document extraction review queue alerts and unverified review workflows.
    */
-  REVIEW_QUEUE: false,
+  REVIEW_QUEUE: true,
 } as const;
 
 export type LaunchFeature = keyof typeof LAUNCH_FLAGS;

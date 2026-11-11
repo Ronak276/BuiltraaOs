@@ -531,11 +531,13 @@ export async function uploadDealDocument({
   dealId,
   category = "Other",
   folder,
+  costCode,
 }: {
   file: File;
   dealId: string;
   category?: ConstructionDocCategory;
   folder?: string;
+  costCode?: string;
 }): Promise<DealDocumentItem> {
   const { data: userData, error: authErr } = await supabase.auth.getUser();
   if (authErr || !userData?.user) {
@@ -566,7 +568,7 @@ export async function uploadDealDocument({
     .from("deal-files")
     .createSignedUrl(storagePath, 60 * 60 * 24 * 365);
 
-  const docItem: DealDocumentItem = {
+  const docItem: DealDocumentItem & { cost_code?: string } = {
     id: `doc_${timestamp}_${Math.random().toString(36).slice(2, 7)}`,
     name: file.name,
     size: file.size,
@@ -576,6 +578,7 @@ export async function uploadDealDocument({
     storage_path: storagePath,
     added_at: new Date().toISOString(),
     url: signedData?.signedUrl || undefined,
+    ...(costCode ? { cost_code: costCode } : {}),
   };
 
   // 3. Fetch existing deal documents
@@ -815,6 +818,7 @@ export async function uploadDocumentToProjectOrDeal({
   projectId,
   category = "Other",
   folder,
+  costCode,
 }: {
   file: File;
   targetId?: string;
@@ -822,6 +826,7 @@ export async function uploadDocumentToProjectOrDeal({
   projectId?: string | null;
   category?: ConstructionDocCategory;
   folder?: string;
+  costCode?: string;
 }): Promise<{ docItem: DealDocumentItem; targetType: "deal" | "project"; targetId: string }> {
   // Check if dealId or targetId refers to a deal
   const resolvedDealId = dealId || targetId;
@@ -838,6 +843,7 @@ export async function uploadDocumentToProjectOrDeal({
         dealId: resolvedDealId,
         category,
         folder,
+        costCode,
       });
       return { docItem: doc, targetType: "deal", targetId: resolvedDealId };
     }
@@ -859,6 +865,7 @@ export async function uploadDocumentToProjectOrDeal({
         dealId: targetDeal!,
         category,
         folder,
+        costCode,
       });
       return { docItem: doc, targetType: "deal", targetId: targetDeal! };
     }
@@ -878,7 +885,7 @@ export async function uploadDocumentToProjectOrDeal({
       .from("deal-files")
       .createSignedUrl(path, 60 * 60 * 24 * 365);
 
-    const docItem: DealDocumentItem = {
+    const docItem: DealDocumentItem & { cost_code?: string } = {
       id: `doc_${timestamp}_${Math.random().toString(36).slice(2, 7)}`,
       name: file.name,
       size: file.size,
@@ -888,6 +895,7 @@ export async function uploadDocumentToProjectOrDeal({
       storage_path: path,
       added_at: new Date().toISOString(),
       url: signed?.signedUrl,
+      ...(costCode ? { cost_code: costCode } : {}),
     };
 
     return { docItem, targetType: "project", targetId: resolvedProjId };

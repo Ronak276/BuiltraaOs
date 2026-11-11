@@ -70,6 +70,7 @@ export function useDealUnderwriting({
   // of the build roadmap: contract uploader / ALTA extraction / manual entry).
   const { data: acquisition } = useQuery({
     queryKey: ["deal_acquisition", dealId],
+    enabled: !!dealId,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("deal_acquisition")
@@ -92,6 +93,7 @@ export function useDealUnderwriting({
   /** SF actually being built + hard/soft split + live cost tracking, from the linked estimate. */
   const { data: estimateFacts } = useQuery({
     queryKey: ["deal_uw_estimate", dealId],
+    enabled: !!dealId,
     queryFn: async () => {
       // 1. Direct match on deal_id
       let { data: est, error } = await supabase
@@ -337,6 +339,7 @@ export function useDealUnderwriting({
   /** Build duration from the linked project schedule, when one exists. */
   const { data: scheduleMonths } = useQuery({
     queryKey: ["deal_uw_schedule", dealId],
+    enabled: !!dealId,
     queryFn: async () => {
       const { data: sched, error } = await supabase
         .from("schedules")

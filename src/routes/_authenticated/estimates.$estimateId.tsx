@@ -191,6 +191,7 @@ type ColKey =
   | "markup"
   | "total"
   | "bills"
+  | "committed"
   | "actual_cost"
   | "variance"
   | "actual_remaining"
@@ -212,6 +213,7 @@ const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tr
   { key: "markup", label: "Markup %" },
   { key: "total", label: "Total" },
   { key: "bills", label: "Bills & Invoices", tracking: true },
+  { key: "committed", label: "Committed", tracking: true },
   { key: "actual_cost", label: "Actual Cost", tracking: true },
   { key: "variance", label: "Variance", tracking: true },
   { key: "actual_remaining", label: "Actual Budget Rem.", tracking: true },
@@ -694,6 +696,7 @@ function EstimateDetail() {
     markup: true,
     total: true,
     bills: true,
+    committed: true,
     actual_cost: true,
     variance: true,
     actual_remaining: true,
@@ -876,7 +879,10 @@ function EstimateDetail() {
       vendor_id?: string | null;
     }>
   ) => {
-    if (isBudgetOrLocked) {
+    const trackingOnlyKeys = new Set(["actual_cost", "cost_to_complete", "is_complete", "vendor_id"]);
+    const patchKeys = Object.keys(patch);
+    const isTrackingOnlyPatch = patchKeys.length > 0 && patchKeys.every((k) => trackingOnlyKeys.has(k));
+    if (isBudgetOrLocked && !isTrackingOnlyPatch) {
       toast.error("This budget baseline is locked. Changes must be made through a Change Order.");
       return;
     }
@@ -1513,8 +1519,10 @@ function EstimateDetail() {
                 variant={trackingOn ? "default" : "outline"}
                 onClick={() => setTrackingOn((v) => !v)}
                 className={trackingOn ? "bg-primary text-primary-foreground font-semibold" : "font-semibold"}
+                title="Toggle Cost-to-Complete & Live Cost Tracking view (2.22)"
               >
-                <Layers className="size-3.5 mr-1.5" /> Cost Tracking
+                <Layers className="size-3.5 mr-1.5" />
+                {trackingOn ? "Cost-to-Complete On" : "Cost Tracking / CTC"}
               </Button>
             )}
 
@@ -1561,17 +1569,18 @@ function EstimateDetail() {
                           cost_total: true,
                           total: true,
                           bills: true,
+                          committed: true,
                           actual_cost: true,
                           variance: true,
                           actual_remaining: true,
-                          cost_to_complete: false,
+                          cost_to_complete: true,
                           complete: true,
                           projected_cost: true,
                           projected_remaining: true,
                         }));
                       }}
                     >
-                      Budget Focus
+                      Cost-to-Complete
                     </Button>
                     <Button
                       size="sm"
@@ -1909,6 +1918,7 @@ function EstimateDetail() {
                             </span>
                           </th>
                         )}
+                        {isVisible("committed") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Committed</th>}
                         {isVisible("actual_cost") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Actual Cost</th>}
                         {isVisible("variance") && <th className="px-2 py-1.5 font-medium text-right text-foreground whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Variance</th>}
                         {isVisible("actual_remaining") && <th className="px-2 py-1.5 font-medium text-right whitespace-nowrap" style={{ width: "95px", minWidth: "95px" }}>Actual Rem.</th>}
@@ -2121,8 +2131,11 @@ function EstimateDetail() {
                                                   const isPartial = st === "partial";
                                                   const isVoid = st === "void";
                                                   const isPaid = st === "paid";
+                                                  const isCommitted = st === "committed" || st === "po" || st === "subcontract";
                                                   const pillClass = isVoid
                                                     ? "bg-muted/70 border-border/80 text-muted-foreground/75 line-through opacity-70"
+                                                    : isCommitted
+                                                    ? "bg-purple-500/15 border-purple-500/35 text-purple-600 dark:text-purple-400 hover:bg-purple-500/25"
                                                     : isPartial
                                                     ? "bg-sky-500/15 border-sky-500/35 text-sky-600 dark:text-sky-400 hover:bg-sky-500/25"
                                                     : isPaid
@@ -2221,6 +2234,22 @@ function EstimateDetail() {
                                         </div>
                                       );
                                     })()}
+                                  </td>
+                                )}
+                                {isVisible("committed") && (
+                                  <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap">
+                                    {costing(it).committed > 0 ? (
+                                      <span
+                                        className="block px-1 py-0.5 text-purple-600 dark:text-purple-400 font-semibold whitespace-nowrap"
+                                        title={`Committed via PO/Subcontract (${costing(it).committedCount} record${costing(it).committedCount === 1 ? "" : "s"}). Rolls into Cost to Complete.`}
+                                      >
+                                        {money(costing(it).committed)}
+                                      </span>
+                                    ) : (
+                                      <span className="block px-1 py-0.5 text-muted-foreground/50 whitespace-nowrap">
+                                        $0.00
+                                      </span>
+                                    )}
                                   </td>
                                 )}
                                 {isVisible("actual_cost") && (

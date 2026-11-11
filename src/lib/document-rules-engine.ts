@@ -147,11 +147,46 @@ export function saveStoredDocTag(docId: string, tag: Canonical5DocType): void {
   } catch {}
 }
 
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesKeyword(haystack: string, keyword: string): boolean {
+  const kw = keyword.toLowerCase().trim();
+  if (!kw) return false;
+  const escaped = escapeRegex(kw);
+  // Short acronyms (e.g. "po", "coi") must match whole words on both sides so
+  // "po" never matches inside "report", "proposal", or "deposit".
+  if (kw.length <= 3 && !kw.includes(" ")) {
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, "i").test(haystack);
+  }
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}`, "i").test(haystack);
+}
+
+const NON_FINANCIAL_REPORT_PATTERNS = [
+  "arv report",
+  "after repair value report",
+  "feasibility report",
+  "initial feasibility",
+  "zoning report",
+  "plan set",
+  "architectural plan",
+  "blueprint",
+  "floor plan",
+  "site survey",
+];
+
 /**
  * Detects the document type from document name, headers, and text contents.
  */
 export function detectDocumentType(docName: string, textSample?: string): DetectedDocType {
   const s = `${docName} ${textSample || ""}`.toLowerCase().replace(/[_.-]/g, " ");
+
+  // Non-financial reports (ARV reports, Feasibility reports, Plan sets) should not
+  // fall through into financial / vendor invoice classification.
+  if (NON_FINANCIAL_REPORT_PATTERNS.some((p) => s.includes(p))) {
+    return "OTHER";
+  }
 
   if (
     s.includes("alta") ||
@@ -179,7 +214,7 @@ export function detectDocumentType(docName: string, textSample?: string): Detect
   if (
     s.includes("insurance binder") ||
     s.includes("certificate of insurance") ||
-    s.includes("coi") ||
+    matchesKeyword(s, "coi") ||
     s.includes("builder's risk") ||
     s.includes("builders risk") ||
     s.includes("policy declaration") ||
@@ -226,6 +261,15 @@ export function detectDocumentTypeWithConfidence(docName: string, textSample?: s
   confidence: number;
   reason: string;
 } {
+  const sNormalized = `${docName} ${textSample || ""}`.toLowerCase().replace(/[_.-]/g, " ");
+  if (NON_FINANCIAL_REPORT_PATTERNS.some((p) => sNormalized.includes(p))) {
+    return {
+      type: null,
+      confidence: 0,
+      reason: "Internal analysis or project plan report",
+    };
+  }
+
   const raw = detectDocumentType(docName, textSample);
 
   // Check if raw matches any of our canonical 5 doc types
@@ -234,10 +278,10 @@ export function detectDocumentTypeWithConfidence(docName: string, textSample?: s
 
   // If no canonical definition exists (e.g. "OTHER", "CONTRACT", "W9", or unclassified)
   if (!def) {
-    // Check if any vendor-invoice keywords match before defaulting
+    // Check if any vendor-invoice keywords match using word boundaries before defaulting
     const s = `${docName} ${textSample || ""}`.toLowerCase();
     const vendorDef = CANONICAL_5_DOC_TYPES.VENDOR_INVOICE;
-    const matchCount = vendorDef?.keywords ? vendorDef.keywords.filter((kw) => s.includes(kw)).length : 0;
+    const matchCount = vendorDef?.keywords ? vendorDef.keywords.filter((kw) => matchesKeyword(s, kw)).length : 0;
     if (matchCount > 0) {
       const confidence = Math.min(0.99, Math.max(0.85, 0.85 + matchCount * 0.05));
       return {
@@ -254,7 +298,7 @@ export function detectDocumentTypeWithConfidence(docName: string, textSample?: s
   }
 
   const s = `${docName} ${textSample || ""}`.toLowerCase();
-  const matchCount = def.keywords ? def.keywords.filter((kw) => s.includes(kw)).length : 0;
+  const matchCount = def.keywords ? def.keywords.filter((kw) => matchesKeyword(s, kw)).length : 0;
   const confidence = Math.min(0.99, Math.max(0.85, 0.85 + matchCount * 0.05));
 
   return {
@@ -304,21 +348,30 @@ function classifyDocumentLineRaw(
     d.includes("escrow impound") ||
     d.includes("tax impound") ||
     d.includes("insurance impound") ||
+    d.includes("impound account") ||
     d.includes("initial escrow deposit") ||
     d.includes("aggregate adjustment") ||
     d.includes("cushion") ||
-    d.includes("reserve deposit")
+    d.includes("reserve deposit") ||
+    d.includes("escrow reserve") ||
+    d.includes("tax reserve") ||
+    d.includes("insurance reserve") ||
+    d.includes("interest reserve") ||
+    d.includes("debt service reserve") ||
+    d.includes("construction reserve") ||
+    d.includes("lender holdback") ||
+    d.includes("holdback reserve")
   ) {
     return {
       spineCategory: "FIN",
       subcategory: "Escrow impounds and reserves",
       costCode: "EX-900",
-      confidence: 0.95,
+      confidence: 0.96,
       isExcluded: true,
       isOffset: false,
       needsReview: false,
       ruleMatched: "EXCL_ESCROW_IMPOUND",
-      auditNote: "Excluded: Balance sheet reserve deposit, not project development cost",
+      auditNote: "Excluded: Balance sheet impound/reserve deposit, not project development cost",
     };
   }
 
@@ -326,20 +379,30 @@ function classifyDocumentLineRaw(
     d.includes("payoff of first") ||
     d.includes("payoff of second") ||
     d.includes("loan payoff") ||
+    d.includes("mortgage payoff") ||
+    d.includes("existing loan") ||
     d.includes("principal payoff") ||
     d.includes("principal reduction") ||
-    d.includes("payoff to")
+    d.includes("principal advance") ||
+    d.includes("principal disbursement") ||
+    d.includes("principal draw") ||
+    d.includes("loan principal") ||
+    d.includes("loan advance") ||
+    d.includes("principal balance") ||
+    d.includes("payoff to") ||
+    (/\bpayoff\b/.test(d) && !d.includes("fee") && !d.includes("exit")) ||
+    (d.includes("loan amount") && !d.includes("origination") && !d.includes("fee"))
   ) {
     return {
       spineCategory: "FIN",
       subcategory: "Loan payoffs and principal movement",
       costCode: "EX-910",
-      confidence: 0.95,
+      confidence: 0.96,
       isExcluded: true,
       isOffset: false,
       needsReview: false,
       ruleMatched: "EXCL_LOAN_PAYOFF",
-      auditNote: "Excluded: Loan principal payoff, financing balance transfer",
+      auditNote: "Excluded: Loan principal or payoff balance transfer, not project cost",
     };
   }
 
@@ -535,7 +598,13 @@ function classifyDocumentLineRaw(
       };
     }
 
-    if (d.includes("prepaid interest") || d.includes("interest per day")) {
+    if (
+      d.includes("prepaid interest") ||
+      d.includes("prepaid loan interest") ||
+      d.includes("interim interest") ||
+      d.includes("interest per day") ||
+      (d.includes("prepaid") && d.includes("interest"))
+    ) {
       return {
         spineCategory: "FIN",
         subcategory: "Prepaid loan interest",

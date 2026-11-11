@@ -30,7 +30,7 @@ import { TemplateDialog } from "@/components/schedule/template-dialog";
 import { ScheduleUploadDialog } from "@/components/schedule/schedule-upload-dialog";
 import { ListView, GanttView, CalendarView, type Grouped } from "@/components/schedule/views";
 import {
-  addDays, cascadeFrom, daysBetween, fmtDate, todayISO, parseISO, toISO,
+  addDays, cascadeFrom, daysBetween, fmtDate, todayISO, parseISO, toISO, wouldCycle,
 } from "@/lib/schedule-graph";
 import {
   DEFAULT_FILTERS, isScheduleTaskComplete, TASK_TYPE_META, TASK_TYPES, CATEGORY_COLORS,
@@ -344,6 +344,58 @@ function SchedulePage() {
         ),
       );
       toast.success(`${shifts.length} linked task${shifts.length === 1 ? "" : "s"} rescheduled`);
+    }
+    invalidate();
+  };
+
+  const linkTasksFromGantt = async (predecessorId: string, successorId: string) => {
+    if (!schedule || predecessorId === successorId) return;
+    if (links.some((l) => l.predecessor_id === predecessorId && l.successor_id === successorId)) {
+      toast.info("Dependency already exists");
+      return;
+    }
+    if (wouldCycle(links, predecessorId, successorId)) {
+      toast.error("That would create a circular dependency");
+      return;
+    }
+    const { data, error } = await supabase
+      .from("schedule_task_links")
+      .insert({
+        owner_id: schedule.owner_id,
+        schedule_id: scheduleId,
+        predecessor_id: predecessorId,
+        successor_id: successorId,
+      } as never)
+      .select("*")
+      .single();
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    const insertedLink = (data ?? {
+      id: `temp-${Date.now()}`,
+      owner_id: schedule.owner_id,
+      schedule_id: scheduleId,
+      predecessor_id: predecessorId,
+      successor_id: successorId,
+      lag_days: 0,
+    }) as TaskLink;
+    const nextLinks = [...links, insertedLink];
+    const shifts = cascadeFrom(predecessorId, tasks, nextLinks);
+    if (shifts.length) {
+      await Promise.all(
+        shifts.map((s) =>
+          supabase
+            .from("schedule_tasks")
+            .update({ start_date: s.start_date, end_date: s.end_date } as never)
+            .eq("id", s.id),
+        ),
+      );
+      toast.success(
+        `Dependency linked — ${shifts.length} dependent task${shifts.length === 1 ? "" : "s"} shifted`,
+      );
+    } else {
+      toast.success("Dependency linked");
     }
     invalidate();
   };
@@ -1039,6 +1091,7 @@ function SchedulePage() {
                 onMove={(t, newStart, dur) =>
                   changeDates(t.id, { start_date: newStart, duration_days: dur })
                 }
+                onLinkTasks={linkTasksFromGantt}
               />
             ) : (
               <CalendarView

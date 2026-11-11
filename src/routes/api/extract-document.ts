@@ -44,6 +44,76 @@ function getGeminiApiKey(): string {
   return "";
 }
 
+/**
+ * Dynamically decompresses PDF streams (zlib / FlateDecode) to extract real text.
+ */
+function extractPdfTextFromBuffer(pdfBuffer: Buffer): string {
+  const textChunks: string[] = [];
+  const rawStr = pdfBuffer.toString("latin1");
+
+  // 1. Extract text from compressed PDF stream blocks
+  const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = streamRegex.exec(rawStr)) !== null) {
+    const rawStreamData = match[1];
+    try {
+      const streamBuf = Buffer.from(rawStreamData, "latin1");
+      const decompressed = zlib.inflateSync(streamBuf);
+      const decompStr = decompressed.toString("latin1");
+
+      const tjMatches = decompStr.match(/\(([^)]+)\)\s*Tj/g);
+      if (tjMatches) {
+        for (const m of tjMatches) {
+          const cleaned = m.replace(/^\(/, "").replace(/\)\s*Tj$/, "").trim();
+          if (cleaned.length > 0) textChunks.push(cleaned);
+        }
+      }
+
+      const arrayMatches = decompStr.match(/\[\s*(\([^)]+\)\s*)+\]\s*TJ/gi);
+      if (arrayMatches) {
+        for (const am of arrayMatches) {
+          const innerTjs = am.match(/\(([^)]+)\)/g);
+          if (innerTjs) {
+            const joined = innerTjs.map((s) => s.slice(1, -1)).join("");
+            if (joined.length > 0) textChunks.push(joined);
+          }
+        }
+      }
+
+      const plainText = decompStr.match(/[\w\d\s\$\,\.\-\:\/\#\(\)\%]{3,}/g);
+      if (plainText) {
+        for (const pt of plainText) {
+          const t = pt.trim();
+          if (t.length > 2 && !textChunks.includes(t)) textChunks.push(t);
+        }
+      }
+    } catch (e) {
+      // Raw or non-zlib stream
+    }
+  }
+
+  // 2. Extract text from uncompressed PDF Tj operators
+  const rawTjs = rawStr.match(/\(([^)]+)\)\s*Tj/g);
+  if (rawTjs) {
+    for (const m of rawTjs) {
+      const cleaned = m.replace(/^\(/, "").replace(/\)\s*Tj$/, "").trim();
+      if (cleaned.length > 0 && !textChunks.includes(cleaned)) textChunks.push(cleaned);
+    }
+  }
+
+  // 3. Fallback to readable text regex
+  const fallbackWords = rawStr.match(/[\w\d\s\$\,\.\-\:\/\#\(\)\%]{4,}/g);
+  if (fallbackWords) {
+    for (const w of fallbackWords) {
+      const t = w.trim();
+      if (t.length > 3 && !textChunks.includes(t)) textChunks.push(t);
+    }
+  }
+
+  return textChunks.join("\n");
+}
+
 function getSupabaseServiceRoleKey(): string {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) return process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -403,6 +473,11 @@ RETURN ONLY VALID JSON.`;
                   return null;
                 };
 
+                const effectiveDocType =
+                  (parsed.doc_type as any) && parsed.doc_type !== "OTHER"
+                    ? (parsed.doc_type as any)
+                    : detectedType;
+
                 const items = rawItems.map((it: any, idx: number) => {
                   const desc = String(it.description || it.coverage_type || it.coverageType || it.name || it.item || it.title || it.details || "Extracted Line Item");
                   const calcTotal = ((cleanNum(it.quantity) || 1) * (cleanNum(it.unitCost) || cleanNum(it.rate) || 0)) || null;
@@ -410,7 +485,7 @@ RETURN ONLY VALID JSON.`;
 
                   const ruleClass = classifyDocumentLine(
                     desc,
-                    detectedType,
+                    effectiveDocType,
                     total,
                     parsed.vendor || null
                   );
@@ -419,14 +494,15 @@ RETURN ONLY VALID JSON.`;
                   const isExcluded = it.is_excluded === true || ruleClass.isExcluded;
                   const isOffset = it.is_offset === true || ruleClass.isOffset;
                   const needsReview = conf < 0.85 || ruleClass.needsReview || isExcluded;
+                  const useRuleExclusion = ruleClass.isExcluded;
 
                   return {
                     id: `ext_gemini_${Date.now()}_${idx}`,
                     description: desc,
-                    spineCategory: it.spineCategory || ruleClass.spineCategory,
-                    subcategory: it.subcategory || ruleClass.subcategory,
-                    costCode: it.costCode || ruleClass.costCode,
-                    categoryName: it.subcategory || ruleClass.subcategory,
+                    spineCategory: useRuleExclusion ? ruleClass.spineCategory : (it.spineCategory || ruleClass.spineCategory),
+                    subcategory: useRuleExclusion ? ruleClass.subcategory : (it.subcategory || ruleClass.subcategory),
+                    costCode: useRuleExclusion ? ruleClass.costCode : (isExcluded && !it.costCode ? "EX-900" : (it.costCode || ruleClass.costCode)),
+                    categoryName: useRuleExclusion ? ruleClass.subcategory : (it.subcategory || ruleClass.subcategory),
                     quantity: cleanNum(it.quantity) || 1,
                     unit: String(it.unit || "ea"),
                     unitCost: cleanNum(it.unitCost) ?? cleanNum(it.rate) ?? (total ? total / (cleanNum(it.quantity) || 1) : null),

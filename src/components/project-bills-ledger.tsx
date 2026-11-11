@@ -677,16 +677,19 @@ export function ProjectBillsLedger({
                           const isPaid = st === "paid";
                           const isPartial = st === "partial";
                           const isVoid = st === "void";
+                          const isCommitted = st === "committed" || st === "po" || st === "subcontract";
 
                           return (
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <button
                                   type="button"
-                                  title="Change payment status (Paid, Partial, Unpaid, Void)"
+                                  title="Change payment status (Paid, Partial, Committed PO, Unpaid, Void)"
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold transition cursor-pointer border ${
                                     isPaid
                                       ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25"
+                                      : isCommitted
+                                      ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30 hover:bg-purple-500/25"
                                       : isPartial
                                       ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30 hover:bg-sky-500/25"
                                       : isVoid
@@ -696,6 +699,8 @@ export function ProjectBillsLedger({
                                 >
                                   {isPaid ? (
                                     <CheckCircle2 className="size-2.5" />
+                                  ) : isCommitted ? (
+                                    <FileText className="size-2.5" />
                                   ) : isPartial ? (
                                     <PieChart className="size-2.5" />
                                   ) : isVoid ? (
@@ -706,6 +711,8 @@ export function ProjectBillsLedger({
                                   <span>
                                     {isPaid
                                       ? "PAID"
+                                      : isCommitted
+                                      ? "COMMITTED PO"
                                       : isPartial
                                       ? `PARTIAL (${formatUSD(Number(b.paid_amount || 0), { decimals: 0 })})`
                                       : isVoid
@@ -730,6 +737,14 @@ export function ProjectBillsLedger({
                                 >
                                   <PieChart className="size-3.5 text-sky-500" />
                                   <span>Partial Payment…</span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
+                                  onClick={() => handleSetStatus(b, "committed")}
+                                  className="gap-2 cursor-pointer"
+                                >
+                                  <FileText className="size-3.5 text-purple-500" />
+                                  <span>Committed (PO / Subcontract)</span>
                                 </DropdownMenuItem>
 
                                 <DropdownMenuItem

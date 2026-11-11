@@ -133,9 +133,10 @@ export function DealFinanceModule({
     .filter(Boolean)
     .join(" · ") || "Deal Financial View";
 
-  // Derive exact figures matching Acceptance Criteria
+  // Derive exact figures matching Acceptance Criteria & UW/P&L Parity (R6)
   const roll = estimateFacts?.roll;
   const actualCost = roll?.actual ?? 0;
+  const committedCost = (roll as any)?.committed ?? 0;
 
   // Has a real estimate with priced line items been created?
   const hasLiveEstimate =
@@ -144,22 +145,33 @@ export function DealFinanceModule({
     (roll?.estimated ?? 0) > 0 ||
     !!(estimateFacts as any)?.hasPricedItems;
 
-  const baselineBudget =
-    uw.constructionTotal > 0 ? uw.constructionTotal : uw.hard + uw.soft + uw.contingency;
+  const origHard = uw.hard;
+  const origSoft = uw.soft;
+  const origCont = uw.contingency;
+  const originalBudget = uw.constructionTotal > 0 ? uw.constructionTotal : origHard + origSoft + origCont;
 
-  const originalBudget =
-    hasLiveEstimate && (roll?.estimated ?? 0) > 0 ? roll!.estimated : baselineBudget;
+  const hardSoftBase = origHard + origSoft;
+  const hardShare = hardSoftBase > 0 ? origHard / hardSoftBase : 1;
 
-  const costToComplete =
-    hasLiveEstimate && roll && (roll.costToComplete > 0 || roll.actual > 0)
-      ? roll.costToComplete
-      : Math.max(0, baselineBudget - actualCost);
+  // Forecast delta from line-level tracking (overruns/underruns relative to line estimated baseline)
+  const rawForecastDelta =
+    hasLiveEstimate && roll && roll.estimated > 0 ? Math.round(roll.projectedCost - roll.estimated) : 0;
+  const hardDelta = Math.round(rawForecastDelta * hardShare);
+  const softDelta = rawForecastDelta - hardDelta;
 
-  const projectedFinalCost =
-    hasLiveEstimate && roll && roll.projectedCost > 0
-      ? roll.projectedCost
-      : (baselineBudget > 0 ? baselineBudget : originalBudget);
+  const hardActual = Math.round(actualCost * hardShare);
+  const softActual = actualCost - hardActual;
 
+  const projHard = Math.max(hardActual, origHard + hardDelta);
+  const projSoft = Math.max(softActual, origSoft + softDelta);
+  const projCont = origCont;
+
+  const hardCtc = Math.max(0, projHard - hardActual);
+  const softCtc = Math.max(0, projSoft - softActual);
+  const contCtc = projCont;
+
+  const costToComplete = hardCtc + softCtc + contCtc;
+  const projectedFinalCost = projHard + projSoft + projCont;
   const variance = projectedFinalCost - originalBudget;
 
   // Monthly Cash Flow projection (clean, no complicated charts)
@@ -480,11 +492,13 @@ export function DealFinanceModule({
             </p>
           </div>
           <div className="mt-3 pt-3 border-t border-border/60 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>Percent Disbursed</span>
+            <span>{committedCost > 0 ? "Committed (PO / Sub)" : "Percent Disbursed"}</span>
             <span className="font-semibold font-mono text-foreground">
-              {projectedFinalCost > 0
-                ? `${((actualCost / projectedFinalCost) * 100).toFixed(1)}%`
-                : "0%"}
+              {committedCost > 0
+                ? `${money(committedCost)} · ${projectedFinalCost > 0 ? `${((actualCost / projectedFinalCost) * 100).toFixed(1)}%` : "0%"} paid`
+                : projectedFinalCost > 0
+                  ? `${((actualCost / projectedFinalCost) * 100).toFixed(1)}%`
+                  : "0%"}
             </span>
           </div>
         </div>
@@ -580,23 +594,19 @@ export function DealFinanceModule({
                   <span>Hard Construction Costs</span>
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(hasLiveEstimate && (estimateFacts?.hard ?? 0) > 0 ? estimateFacts!.hard : uw.hard)}
+                  {money(origHard)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(hasLiveEstimate && roll ? Math.round(roll.actual * (uw.hard / (uw.hard + uw.soft || 1))) : 0)}
+                  {money(hardActual)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400">
-                  {money(
-                    hasLiveEstimate && roll && (roll.costToComplete > 0 || roll.actual > 0)
-                      ? Math.round(roll.costToComplete * (uw.hard / (uw.hard + uw.soft || 1)))
-                      : (hasLiveEstimate && (estimateFacts?.hard ?? 0) > 0 ? estimateFacts!.hard : uw.hard)
-                  )}
+                  {money(hardCtc)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-foreground">
-                  {money(hasLiveEstimate && (estimateFacts?.projectedHard ?? 0) > 0 ? estimateFacts!.projectedHard : uw.hard)}
+                  {money(projHard)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money((hasLiveEstimate && (estimateFacts?.projectedHard ?? 0) > 0 ? estimateFacts!.projectedHard : uw.hard) - (hasLiveEstimate && (estimateFacts?.hard ?? 0) > 0 ? estimateFacts!.hard : uw.hard))}
+                  {money(projHard - origHard)}
                 </td>
               </tr>
 
@@ -607,44 +617,40 @@ export function DealFinanceModule({
                   <span>Soft Costs &amp; Permits</span>
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(hasLiveEstimate && (estimateFacts?.soft ?? 0) > 0 ? estimateFacts!.soft : uw.soft)}
+                  {money(origSoft)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money(hasLiveEstimate && roll ? Math.round(roll.actual * (uw.soft / (uw.hard + uw.soft || 1))) : 0)}
+                  {money(softActual)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400">
-                  {money(
-                    hasLiveEstimate && roll && (roll.costToComplete > 0 || roll.actual > 0)
-                      ? Math.round(roll.costToComplete * (uw.soft / (uw.hard + uw.soft || 1)))
-                      : (hasLiveEstimate && (estimateFacts?.soft ?? 0) > 0 ? estimateFacts!.soft : uw.soft)
-                  )}
+                  {money(softCtc)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-foreground">
-                  {money(hasLiveEstimate && (estimateFacts?.projectedSoft ?? 0) > 0 ? estimateFacts!.projectedSoft : uw.soft)}
+                  {money(projSoft)}
                 </td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                  {money((hasLiveEstimate && (estimateFacts?.projectedSoft ?? 0) > 0 ? estimateFacts!.projectedSoft : uw.soft) - (hasLiveEstimate && (estimateFacts?.soft ?? 0) > 0 ? estimateFacts!.soft : uw.soft))}
+                  {money(projSoft - origSoft)}
                 </td>
               </tr>
 
               {/* Contingency */}
-              {uw.contingency > 0 && (
+              {origCont > 0 && (
                 <tr className="hover:bg-muted/20 transition">
                   <td className="px-4 py-3 font-medium text-foreground flex items-center gap-2">
                     <div className="size-2 rounded-full bg-amber-500" />
                     <span>Contingency Reserve</span>
                   </td>
                   <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
-                    {money(uw.contingency)}
+                    {money(origCont)}
                   </td>
                   <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
                     $0
                   </td>
                   <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400">
-                    {money(uw.contingency)}
+                    {money(contCtc)}
                   </td>
                   <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-foreground">
-                    {money(uw.contingency)}
+                    {money(projCont)}
                   </td>
                   <td className="px-4 py-3 text-right font-mono tabular-nums text-muted-foreground">
                     $0

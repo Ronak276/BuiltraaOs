@@ -1572,6 +1572,8 @@ function DealDetail() {
               onSigned={(agreement) => {
                 qc.invalidateQueries({ queryKey: ["owners-rep-signed-agreement", dealId] });
                 qc.invalidateQueries({ queryKey: ["owners-rep-documents", dealId] });
+                qc.invalidateQueries({ queryKey: ["owners-rep-signed-agreement-module"] });
+                qc.invalidateQueries({ queryKey: ["owners-rep-module-documents"] });
                 qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
                 qc.invalidateQueries({ queryKey: ["deal", dealId] });
                 setOwnersRepPending(null);

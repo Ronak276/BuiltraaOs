@@ -51,6 +51,7 @@ import {
 import {
   SpineCategory,
   SPINE_CATEGORIES,
+  EXCLUDED_CATEGORIES,
   getSpineCategory,
   getAllSubcategories,
   findCostCodeForSubcategory,
@@ -356,6 +357,7 @@ export function DocumentExtractionModal({
   const [directVendor, setDirectVendor] = useState<string>("");
   const [directDocNumber, setDirectDocNumber] = useState<string>("");
   const [directDocDate, setDirectDocDate] = useState<string>("");
+  const [directCostCode, setDirectCostCode] = useState<string>("");
   const [isAttachingDirect, setIsAttachingDirect] = useState(false);
   const [hasManuallyEditedDirect, setHasManuallyEditedDirect] = useState(false);
   const [overrideIrrelevantMode, setOverrideIrrelevantMode] = useState(false);
@@ -435,7 +437,7 @@ export function DocumentExtractionModal({
         newItemDescription: customDesc || docName.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " "),
         spineCategory: customSpineCat,
         subcategory: customSubcat,
-        costCode: customCostCode,
+        costCode: customCostCode || (directCostCode.trim() || undefined),
       });
 
       qc.invalidateQueries({ queryKey: ["estimate-bills"] });
@@ -787,11 +789,15 @@ export function DocumentExtractionModal({
                   <FileText className="size-3" /> Project Document / Media
                 </span>
               )}
-              {!isExtracting && docMeta.isRelevant !== false && items.length > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center gap-1">
-                  <CheckCircle2 className="size-3" /> Auto-Extracted
-                </span>
-              )}
+              {!isExtracting && docMeta.isRelevant !== false && items.length > 0 && (() => {
+                const confs = items.map((i) => i.confidence).filter((v): v is number => typeof v === "number");
+                const avgConf = confs.length > 0 ? Math.round((confs.reduce((a, b) => a + b, 0) / confs.length) * 100) : null;
+                return (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 flex items-center gap-1">
+                    <CheckCircle2 className="size-3" /> Auto-Extracted{avgConf != null ? ` · ${avgConf}% Confidence` : ""}
+                  </span>
+                );
+              })()}
               {docMeta.detectedType && (
                 <Badge variant="outline" className="font-mono text-[10px] uppercase text-primary border-primary/30">
                   {docMeta.detectedType.replace(/_/g, " ")}
@@ -923,7 +929,7 @@ export function DocumentExtractionModal({
                 </div>
 
                 {/* Invoice # Input */}
-                <div className="md:col-span-1 space-y-1">
+                <div className="md:col-span-2 space-y-1">
                   <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
                     <Hash className="size-3 text-primary" /> Inv #:
                   </label>
@@ -938,8 +944,37 @@ export function DocumentExtractionModal({
                   />
                 </div>
 
+                {/* Date Input */}
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Calendar className="size-3 text-primary" /> Bill Date:
+                  </label>
+                  <Input
+                    type="date"
+                    value={directDocDate}
+                    onChange={(e) => {
+                      setDirectDocDate(e.target.value);
+                      setHasManuallyEditedDirect(true);
+                    }}
+                    className="h-8 text-xs font-mono bg-card border-border"
+                  />
+                </div>
+
+                {/* Cost Code Override */}
+                <div className="md:col-span-4 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Sparkles className="size-3 text-primary" /> Cost Code (Optional):
+                  </label>
+                  <Input
+                    value={directCostCode}
+                    onChange={(e) => setDirectCostCode(e.target.value)}
+                    placeholder="e.g. CON-320 or PRE-210"
+                    className="h-8 text-xs font-mono bg-card border-border"
+                  />
+                </div>
+
                 {/* Attach Button */}
-                <div className="md:col-span-2 flex items-end">
+                <div className="md:col-span-4 flex items-end">
                   <Button
                     type="button"
                     size="sm"
@@ -1088,7 +1123,7 @@ export function DocumentExtractionModal({
                 </div>
 
                 {/* Invoice # Input */}
-                <div className="md:col-span-1 space-y-1">
+                <div className="md:col-span-2 space-y-1">
                   <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
                     <Hash className="size-3 text-primary" /> Inv #:
                   </label>
@@ -1103,8 +1138,37 @@ export function DocumentExtractionModal({
                   />
                 </div>
 
+                {/* Date Input */}
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Calendar className="size-3 text-primary" /> Bill Date:
+                  </label>
+                  <Input
+                    type="date"
+                    value={directDocDate}
+                    onChange={(e) => {
+                      setDirectDocDate(e.target.value);
+                      setHasManuallyEditedDirect(true);
+                    }}
+                    className="h-8 text-xs font-mono bg-card border-border"
+                  />
+                </div>
+
+                {/* Cost Code Override */}
+                <div className="md:col-span-4 space-y-1">
+                  <label className="text-[10px] font-mono uppercase font-bold text-muted-foreground flex items-center gap-1">
+                    <Sparkles className="size-3 text-primary" /> Cost Code (Optional):
+                  </label>
+                  <Input
+                    value={directCostCode}
+                    onChange={(e) => setDirectCostCode(e.target.value)}
+                    placeholder="e.g. CON-320 or PRE-210"
+                    className="h-8 text-xs font-mono bg-card border-border"
+                  />
+                </div>
+
                 {/* Attach Button */}
-                <div className="md:col-span-2 flex items-end">
+                <div className="md:col-span-4 flex items-end">
                   <Button
                     type="button"
                     size="sm"
@@ -1349,18 +1413,54 @@ export function DocumentExtractionModal({
                               [{it.costCode || catDef.code}]
                             </span>
                             <select
-                              value={cleanSubcategoryLabel(it.subcategory || it.categoryName)}
+                              value={
+                                it.isExcluded
+                                  ? cleanSubcategoryLabel(
+                                      EXCLUDED_CATEGORIES.find((s) => s.defaultCostCode === it.costCode)?.name ||
+                                        it.subcategory ||
+                                        it.categoryName ||
+                                        "Escrow impounds and reserves"
+                                    )
+                                  : cleanSubcategoryLabel(it.subcategory || it.categoryName)
+                              }
                               onChange={(e) => {
                                 const newSub = e.target.value;
                                 updateItem(realIdx, "subcategory", newSub);
+                                const excl = EXCLUDED_CATEGORIES.find(
+                                  (s) => cleanSubcategoryLabel(s.name) === newSub || s.name === newSub
+                                );
+                                if (excl) {
+                                  updateItem(realIdx, "costCode", excl.defaultCostCode);
+                                  updateItem(realIdx, "isExcluded", true);
+                                  return;
+                                }
                                 const targetCat = SPINE_CATEGORIES[it.spineCategory || "CON"];
-                                const found = targetCat?.subcategories.find((s) => s.name === newSub);
-                                if (found) updateItem(realIdx, "costCode", found.defaultCostCode);
+                                const found = targetCat?.subcategories.find(
+                                  (s) => cleanSubcategoryLabel(s.name) === newSub || s.name === newSub
+                                );
+                                if (found) {
+                                  updateItem(realIdx, "costCode", found.defaultCostCode);
+                                  if (it.isExcluded) updateItem(realIdx, "isExcluded", false);
+                                }
                               }}
                               className="h-6 rounded bg-transparent text-[11px] text-foreground font-medium cursor-pointer focus:outline-none max-w-[280px] sm:max-w-xs md:max-w-sm truncate"
                             >
+                              {(it.isExcluded || it.spineCategory === "FIN") &&
+                                EXCLUDED_CATEGORIES.map((sub) => (
+                                  <option
+                                    key={sub.id}
+                                    value={cleanSubcategoryLabel(sub.name)}
+                                    className="bg-card text-foreground text-xs"
+                                  >
+                                    {cleanSubcategoryLabel(sub.name)} (Excluded)
+                                  </option>
+                                ))}
                               {SPINE_CATEGORIES[it.spineCategory || "CON"]?.subcategories.map((sub) => (
-                                <option key={sub.id} value={sub.name} className="bg-card text-foreground text-xs">
+                                <option
+                                  key={sub.id}
+                                  value={cleanSubcategoryLabel(sub.name)}
+                                  className="bg-card text-foreground text-xs"
+                                >
                                   {cleanSubcategoryLabel(sub.name)}
                                 </option>
                               ))}
@@ -1370,7 +1470,7 @@ export function DocumentExtractionModal({
 
                         {/* Top Right Controls */}
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {it.needsReview && (
+                          {!it.isExcluded && it.needsReview && (
                             <Button
                               type="button"
                               size="sm"
@@ -1396,30 +1496,43 @@ export function DocumentExtractionModal({
                         </div>
                       </div>
 
-                      {/* Target Estimate Line Selection */}
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-xl bg-muted/40 border border-border/80 text-xs">
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <Target className="size-3.5 text-primary" />
-                          <span className="text-[10px] font-mono uppercase font-bold text-muted-foreground">
-                            Estimate Line Target:
-                          </span>
+                      {/* Target Estimate Line Selection (skipped for Excluded Non-Cost items) */}
+                      {it.isExcluded ? (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-purple-500/10 border border-purple-500/25 text-[11px] text-purple-300 font-mono">
+                          <span>Excluded Non-Cost — will not post to Estimate, Build Sheet, or Bill Ledger</span>
+                          <button
+                            type="button"
+                            onClick={() => updateItem(realIdx, "isExcluded", false)}
+                            className="text-[10px] underline hover:text-purple-100 shrink-0"
+                          >
+                            Include as cost
+                          </button>
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <SearchableEstimateSelector
-                            value={it.targetEstimateItemId || "NEW"}
-                            onChange={(newId, estItem) => {
-                              updateItem(realIdx, "targetEstimateItemId", newId);
-                              if (estItem) {
-                                if (estItem.description) updateItem(realIdx, "description", estItem.description);
-                                if (estItem.cost_code) updateItem(realIdx, "costCode", estItem.cost_code);
-                                if (estItem.category_name) updateItem(realIdx, "categoryName", estItem.category_name);
-                                if (estItem.line_type) updateItem(realIdx, "subcategory", cleanSubcategoryLabel(estItem.line_type));
-                              }
-                            }}
-                            items={existingEstimateItems}
-                          />
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-xl bg-muted/40 border border-border/80 text-xs">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Target className="size-3.5 text-primary" />
+                            <span className="text-[10px] font-mono uppercase font-bold text-muted-foreground">
+                              Estimate Line Target:
+                            </span>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <SearchableEstimateSelector
+                              value={it.targetEstimateItemId || "NEW"}
+                              onChange={(newId, estItem) => {
+                                updateItem(realIdx, "targetEstimateItemId", newId);
+                                if (estItem) {
+                                  if (estItem.description) updateItem(realIdx, "description", estItem.description);
+                                  if (estItem.cost_code) updateItem(realIdx, "costCode", estItem.cost_code);
+                                  if (estItem.category_name) updateItem(realIdx, "categoryName", estItem.category_name);
+                                  if (estItem.line_type) updateItem(realIdx, "subcategory", cleanSubcategoryLabel(estItem.line_type));
+                                }
+                              }}
+                              items={existingEstimateItems}
+                            />
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       {/* Line Item Description Input */}
                       <div>
@@ -1466,7 +1579,8 @@ export function DocumentExtractionModal({
                         </div>
                       </div>
 
-                      {/* Inline Bill Attachment Box */}
+                      {/* Inline Bill Attachment Box (hidden for Excluded Non-Cost items) */}
+                      {!it.isExcluded && (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-950 dark:text-emerald-200">
                         <div className="flex items-center gap-2 min-w-0">
                           <Paperclip className="size-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1516,6 +1630,7 @@ export function DocumentExtractionModal({
                           </Button>
                         </div>
                       </div>
+                      )}
 
                       {/* 4. Dedicated AI Audit Note Callout */}
                       {it.auditNote && (

@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { BillsIndex } from "@/lib/estimate-costing";
 export { getVendorBillTerms } from "@/lib/vendor-bill-terms";
 
-export type BillPaymentStatus = "paid" | "unpaid" | "partial" | "void";
+export type BillPaymentStatus = "paid" | "unpaid" | "partial" | "committed" | "po" | "subcontract" | "void";
 
 export type EstimateBill = {
   id: string;
@@ -27,12 +27,21 @@ export type EstimateBill = {
   document_name?: string | null;
   document_url?: string | null;
   storage_path?: string | null;
+  po_id?: string | null;
+  po_reference?: string | null;
 };
 
 export const billsKey = (estimateId: string, dealId?: string | null) =>
   ["estimate-bills", estimateId, dealId || "none"] as const;
 
-function unpackDocNotes(notes: string | null): { notes: string | null; docName?: string | null; docUrl?: string | null; storagePath?: string | null } {
+function unpackDocNotes(notes: string | null): {
+  notes: string | null;
+  docName?: string | null;
+  docUrl?: string | null;
+  storagePath?: string | null;
+  poId?: string | null;
+  poReference?: string | null;
+} {
   if (!notes) return { notes: null };
   if (notes.startsWith("{") && notes.endsWith("}")) {
     try {
@@ -42,6 +51,8 @@ function unpackDocNotes(notes: string | null): { notes: string | null; docName?:
         docName: p.document_name ?? p.doc_name ?? null,
         docUrl: p.document_url ?? p.doc_url ?? null,
         storagePath: p.storage_path ?? null,
+        poId: p.po_id ?? null,
+        poReference: p.po_reference ?? null,
       };
     } catch {
       return { notes };
@@ -328,6 +339,8 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
               document_name: r.document_name ?? unpacked.docName ?? null,
               document_url: r.document_url ?? unpacked.docUrl ?? null,
               storage_path: r.storage_path ?? unpacked.storagePath ?? null,
+              po_id: r.po_id ?? unpacked.poId ?? null,
+              po_reference: r.po_reference ?? unpacked.poReference ?? null,
             };
           });
         }
@@ -620,12 +633,25 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
     const map: BillsIndex = {};
     for (const b of bills) {
       const st = (b.status || "unpaid").toLowerCase();
-      const entry = (map[b.item_id] ??= { total: 0, paidTotal: 0, unpaidTotal: 0, count: 0, voidCount: 0 });
+      const entry = (map[b.item_id] ??= {
+        total: 0,
+        paidTotal: 0,
+        unpaidTotal: 0,
+        committedTotal: 0,
+        committedCount: 0,
+        count: 0,
+        voidCount: 0,
+      });
       if (st === "void") {
         entry.voidCount = (entry.voidCount ?? 0) + 1;
         continue;
       }
       const billAmt = Number(b.amount ?? 0);
+      if (st === "committed" || st === "po" || st === "subcontract") {
+        entry.committedTotal = (entry.committedTotal ?? 0) + billAmt;
+        entry.committedCount = (entry.committedCount ?? 0) + 1;
+        continue;
+      }
       entry.total += billAmt;
       entry.count += 1;
 
@@ -691,17 +717,21 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       documentName?: string | null;
       documentUrl?: string | null;
       storagePath?: string | null;
+      poId?: string | null;
+      poReference?: string | null;
     }) {
       const { data: auth } = await supabase.auth.getUser();
       const user = auth.user;
       const billId = crypto.randomUUID();
 
-      const packedNotes = (input.documentName || input.documentUrl || input.storagePath)
+      const packedNotes = (input.documentName || input.documentUrl || input.storagePath || input.poId || input.poReference)
         ? JSON.stringify({
             notes: input.notes ?? null,
             document_name: input.documentName ?? null,
             document_url: input.documentUrl ?? null,
             storage_path: input.storagePath ?? null,
+            po_id: input.poId ?? null,
+            po_reference: input.poReference ?? null,
           })
         : input.notes ?? null;
 
@@ -725,6 +755,8 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         document_name: input.documentName ?? null,
         document_url: input.documentUrl ?? null,
         storage_path: input.storagePath ?? null,
+        po_id: input.poId ?? null,
+        po_reference: input.poReference ?? null,
       };
 
       // Persist directly to database (app_settings)
@@ -802,7 +834,12 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       } catch {/* noop */}
 
       try {
-        await supabase.from("estimate_item_bills").update(patch as any).eq("id", id);
+        const dbPatch: Record<string, unknown> = { ...patch };
+        delete dbPatch.po_id;
+        delete dbPatch.po_reference;
+        if (Object.keys(dbPatch).length > 0) {
+          await supabase.from("estimate_item_bills").update(dbPatch as any).eq("id", id);
+        }
       } catch {}
 
       await refresh();

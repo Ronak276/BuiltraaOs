@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { ASSUMPTIONS, computeDealBudget, monthsBetween, type DealBudget } from "@/lib/deal-budget";
+import type { DealBudget } from "@/lib/deal-budget";
+import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
 
 const num = (v: unknown): number | null => {
   const n = Number(v);
@@ -21,92 +22,83 @@ export type DealDerivedMetrics = {
 };
 
 /**
- * Live view of the numbers a deal card holds, shaped for the estimate's
- * developer metrics. `construction` is supplied by the caller (the estimate's
- * own total) so the budget and the estimate can never drift apart.
+ * Live view of the deal's development budget sourced directly from the single-source-of-truth
+ * `useDealUnderwriting` hook so Estimate Developer Health, Deal Underwriting, Deal P&L, and
+ * Deal Finance stay 100% mathematically identical (zero drift).
  */
-export function useDealDerivedMetrics(dealId: string | null | undefined, construction: number) {
-  return useQuery({
-    queryKey: ["deal-derived-metrics", dealId, Math.round(construction)],
+export function useDealDerivedMetrics(
+  dealId: string | null | undefined,
+  _construction: number,
+): { data: DealDerivedMetrics | null } {
+  const { data: dealMeta } = useQuery({
+    queryKey: ["deal-uw-meta", dealId],
     enabled: !!dealId,
-    queryFn: async (): Promise<DealDerivedMetrics | null> => {
+    queryFn: async () => {
       if (!dealId) return null;
-
-      const [{ data: deal, error: dealErr }, { data: acq }, { data: sched }] = await Promise.all([
-        supabase
-          .from("deals")
-          .select("id, address, max_buildable_sf, arv_estimate, subject_program, feasibility_data")
-          .eq("id", dealId)
-          .maybeSingle(),
-        supabase
-          .from("deal_acquisition")
-          .select("purchase_price, commission_fees, other_acquisition_costs")
-          .eq("deal_id", dealId)
-          .maybeSingle(),
-        supabase
-          .from("schedules")
-          .select("id, start_date")
-          .eq("deal_id", dealId)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      ]);
-      if (dealErr) throw dealErr;
-      if (!deal) return null;
-
-      let months: number | null = null;
-      if (sched?.id) {
-        const { data: tasks } = await supabase
-          .from("schedule_tasks")
-          .select("start_date, end_date")
-          .eq("schedule_id", sched.id);
-        const starts = (tasks ?? []).map((t) => t.start_date).filter(Boolean).sort();
-        const ends = (tasks ?? []).map((t) => t.end_date).filter(Boolean).sort();
-        months = monthsBetween(
-          (starts[0] as string | undefined) ?? (sched.start_date as string | null),
-          (ends[ends.length - 1] as string | undefined) ?? null,
-        );
-      }
-
-      const sp = (deal.subject_program ?? null) as Record<string, { value?: unknown }> | null;
-      const envelope = ((deal.feasibility_data ?? {}) as Record<string, unknown>)["max_buildable_envelope"] as
-        | Record<string, unknown>
-        | undefined;
-
-      const buildableSf =
-        num(sp?.["finished_living_sf"]?.value) ??
-        num(deal.max_buildable_sf) ??
-        num(envelope?.["max_buildable_sf"]);
-
-      const arv = num(deal.arv_estimate);
-      const purchase = Number(acq?.purchase_price ?? 0) || 0;
-      const acqExtras =
-        (Number(acq?.commission_fees ?? 0) || 0) + (Number(acq?.other_acquisition_costs ?? 0) || 0);
-
-      const fd = ((deal.feasibility_data ?? {}) as Record<string, unknown>);
-      const uwOverrides = (fd.underwriting_overrides ?? {}) as Record<string, unknown>;
-      const landFinanced = uwOverrides.land_financed === "1" || uwOverrides.land_financed === true;
-
-      const budget = computeDealBudget({
-        purchase,
-        acqExtras,
-        construction,
-        months: months ?? ASSUMPTIONS.defaultMonths,
-        arv: arv ?? 0,
-        landFinanced,
-      });
-
-      return {
-        dealId: deal.id,
-        address: deal.address,
-        buildableSf,
-        arv,
-        budget,
-        monthsSource: months
-          ? `${months.toFixed(1)} mo from the build schedule`
-          : `${ASSUMPTIONS.defaultMonths} mo assumed (no schedule yet)`,
-        hasAcquisition: purchase > 0 || acqExtras > 0,
-      };
+      const { data, error } = await supabase
+        .from("deals")
+        .select("id, address, max_buildable_sf, arv_estimate, subject_program, feasibility_data")
+        .eq("id", dealId)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
     },
   });
+
+  const fd = (dealMeta?.feasibility_data ?? {}) as Record<string, unknown>;
+  const strategyKey =
+    typeof fd.underwriting_strategy === "string" && fd.underwriting_strategy
+      ? fd.underwriting_strategy
+      : "build_sell";
+
+  const { uw, scheduleMonths, acquisition } = useDealUnderwriting({
+    dealId: dealId ?? "",
+    feasibilityData: (dealMeta?.feasibility_data as Record<string, unknown>) ?? {},
+    maxBuildableSf: dealMeta?.max_buildable_sf ?? null,
+    arvEstimate: dealMeta?.arv_estimate ?? null,
+    strategyKey,
+    dealPurchasePrice: num(fd["purchase_price"]) ?? null,
+  });
+
+  if (!dealId || !dealMeta) {
+    return { data: null };
+  }
+
+  const sp = (dealMeta.subject_program ?? null) as Record<string, { value?: unknown }> | null;
+  const envelope = fd["max_buildable_envelope"] as Record<string, unknown> | undefined;
+  const buildableSf =
+    num(sp?.["finished_living_sf"]?.value) ??
+    num(dealMeta.max_buildable_sf) ??
+    num(envelope?.["max_buildable_sf"]) ??
+    (uw.builtSf > 0 ? uw.builtSf : null);
+
+  const budget: DealBudget = {
+    purchase: uw.land,
+    acqExtras: uw.acqFee,
+    acquisitionCost: uw.acquisitionTotal,
+    construction: uw.constructionTotal,
+    holding: uw.holding,
+    financing: uw.financing,
+    sales: uw.sales,
+    loan: uw.loan,
+    months: uw.months,
+    totalCost: uw.totalCost,
+    profit: uw.profit,
+    roi: uw.roi,
+    margin: uw.margin,
+  };
+
+  return {
+    data: {
+      dealId: dealMeta.id,
+      address: dealMeta.address,
+      buildableSf,
+      arv: uw.arv > 0 ? uw.arv : null,
+      budget,
+      monthsSource: scheduleMonths
+        ? `${scheduleMonths.toFixed(1)} mo from the build schedule`
+        : `${uw.months} mo assumed (no schedule yet)`,
+      hasAcquisition: uw.land > 0 || uw.acqFee > 0 || Boolean(acquisition?.purchase_price),
+    },
+  };
 }

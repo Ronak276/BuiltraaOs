@@ -111,13 +111,19 @@ export function EstimateCostSummary({
       {!isCollapsed && (
         <>
 
-      {/* KPI Metric Cards — Budget, Actual, Variance, Projected */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {/* KPI Metric Cards — Budget, Actual, Committed, Variance, Projected */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
         <Metric label="Estimated Budget" value={money(rollup.estimated)} />
         <Metric
           label="Actual Spend"
           value={money(rollup.actual)}
           tone={rollup.actual > 0 ? "accent" : "default"}
+        />
+        <Metric
+          label="Committed (PO/Sub)"
+          value={money(rollup.committed)}
+          tone={rollup.committed > 0 ? "accent" : "default"}
+          subtext={rollup.committed > 0 ? "Included in CTC" : "No open POs"}
         />
         <Metric
           label="Net Variance"

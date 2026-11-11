@@ -264,6 +264,43 @@ export function DailyLogFeed({
                     {log.notes}
                   </div>
 
+                  {log.structured && (
+                    <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
+                      {(
+                        [
+                          ["crew_on_site", "Crew"],
+                          ["weather", "Weather"],
+                          ["deliveries", "Deliveries"],
+                          ["inspections", "Inspections"],
+                          ["safety", "Safety"],
+                          ["delays", "Delays"],
+                        ] as const
+                      )
+                        .map(([k, label]) => ({ k, label, val: log.structured?.[k] }))
+                        .flatMap((entry) =>
+                          typeof entry.val === "string" && entry.val.trim().length > 0
+                            ? [{ k: entry.k, label: entry.label, val: entry.val }]
+                            : []
+                        )
+                        .map(({ k, label, val }) => {
+                          const isUnknown = val.trim().toLowerCase() === "unknown";
+                          return (
+                            <span
+                              key={k}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-mono ${
+                                isUnknown
+                                  ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                  : "border-border bg-muted/30 text-muted-foreground"
+                              }`}
+                            >
+                              <span className="opacity-75">{label}:</span>
+                              <span className="font-semibold">{val}</span>
+                            </span>
+                          );
+                        })}
+                    </div>
+                  )}
+
                   {files.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border pt-3">
                       {files.map((f) => (

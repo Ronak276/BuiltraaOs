@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NumericInput } from "@/components/ui/numeric-input";
 import { VendorPicker } from "@/components/vendor-picker";
-import { getVendorBillTerms, useBillActions, type EstimateBill } from "@/hooks/use-estimate-bills";
+import { getVendorBillTerms, useBillActions, useEstimateBills, type EstimateBill } from "@/hooks/use-estimate-bills";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { formatUSD } from "@/lib/formatters";
 import { toast } from "sonner";
@@ -51,6 +51,7 @@ export function EstimateEditBillDialog({
   onUpdated?: () => void;
 }) {
   const { update } = useBillActions(estimateId, dealId);
+  const { bills: allEstimateBills = [] } = useEstimateBills(estimateId, dealId);
   const { data: companyVendors = [] } = useCompanyVendors();
   const [amount, setAmount] = useState<string>("");
   const [vendorName, setVendorName] = useState<string>("");
@@ -60,8 +61,16 @@ export function EstimateEditBillDialog({
   const [selectedItemId, setSelectedItemId] = useState<string>("");
   const [status, setStatus] = useState<string>("unpaid");
   const [paidAmount, setPaidAmount] = useState<string>("0");
+  const [poId, setPoId] = useState<string>("");
   const [calendarOpen, setCalendarOpen] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+
+  const availablePos = allEstimateBills.filter(
+    (b) =>
+      b.id !== bill?.id &&
+      ["committed", "po", "subcontract"].includes((b.status || "").toLowerCase()) &&
+      (!selectedItemId || b.item_id === selectedItemId),
+  );
 
   // Synchronize state when the target bill changes or modal opens
   useEffect(() => {
@@ -72,6 +81,7 @@ export function EstimateEditBillDialog({
       setReference(bill.reference || "");
       setBillDate(bill.bill_date ? bill.bill_date.slice(0, 10) : new Date().toISOString().slice(0, 10));
       setSelectedItemId(bill.item_id || "");
+      setPoId(bill.po_id || "");
       const st = bill.status || "unpaid";
       setStatus(st);
       if (st === "partial") {
@@ -109,6 +119,7 @@ export function EstimateEditBillDialog({
           : 0;
       const terms = getVendorBillTerms(billDate, companyVendors.find((v) => v.id === vendorId) ?? null);
 
+      const linkedPo = poId ? availablePos.find((p) => p.id === poId) ?? null : null;
       await update(bill.id, {
         amount: val,
         paid_amount: finalPaidAmount,
@@ -118,6 +129,8 @@ export function EstimateEditBillDialog({
         bill_date: billDate.trim() || new Date().toISOString().slice(0, 10),
         ...terms,
         status,
+        po_id: poId || null,
+        po_reference: linkedPo ? linkedPo.reference || `PO ${formatUSD(Number(linkedPo.amount || 0))}` : null,
         ...(selectedItemId ? { item_id: selectedItemId } : {}),
       } as any);
 
@@ -275,7 +288,7 @@ export function EstimateEditBillDialog({
             <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
               Payment Status
             </Label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -331,6 +344,22 @@ export function EstimateEditBillDialog({
               <button
                 type="button"
                 onClick={() => {
+                  setStatus("committed");
+                  setPaidAmount("0");
+                }}
+                className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-semibold transition border cursor-pointer ${
+                  status === "committed"
+                    ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/40 ring-1 ring-purple-500/30"
+                    : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
+                }`}
+              >
+                <Paperclip className="size-3" />
+                <span>PO</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setStatus("void");
                   setPaidAmount("0");
                 }}
@@ -344,6 +373,43 @@ export function EstimateEditBillDialog({
                 <span>VOID</span>
               </button>
             </div>
+
+            {/* Link Invoice to Original PO (2.21) */}
+            {status !== "committed" && status !== "po" && status !== "subcontract" && status !== "void" && availablePos.length > 0 && (
+              <div className="space-y-1.5 pt-2">
+                <Label className="text-[10px] font-mono uppercase tracking-wider text-purple-500">
+                  Link to Original Purchase Order (PO)
+                </Label>
+                <select
+                  value={poId}
+                  onChange={(e) => setPoId(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-purple-500/30 bg-card px-2.5 py-1 text-xs font-mono shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <option value="">No PO link (standalone invoice)</option>
+                  {availablePos.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.reference || "PO"} · {p.vendor_name || "Vendor"} · {formatUSD(Number(p.amount || 0))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {["committed", "po", "subcontract"].includes(status.toLowerCase()) && (
+              <div className="p-2.5 rounded-lg border border-purple-500/30 bg-purple-500/10 text-[11px] font-mono text-purple-600 dark:text-purple-300 space-y-1">
+                <div>Committed Purchase Order / Subcontract — rolls into Cost to Complete until billed or marked PAID.</div>
+                {(() => {
+                  const linked = allEstimateBills.filter((x) => x.po_id === bill.id && x.status !== "void");
+                  const billed = linked.reduce((s, x) => s + Number(x.amount || 0), 0);
+                  const openBal = Math.max(0, (Number(amount) || 0) - billed);
+                  return linked.length > 0 ? (
+                    <div className="font-semibold">
+                      Linked Invoices: {linked.length} ({formatUSD(billed)}) · Remaining Open PO: {formatUSD(openBal)}
+                    </div>
+                  ) : null;
+                })()}
+              </div>
+            )}
 
             {/* If Partial Status, display Amount Paid field */}
             {status === "partial" && (
