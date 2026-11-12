@@ -3,13 +3,10 @@ import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { addDays, daysBetween, fmtDate, parseISO, todayISO, toISO } from "@/lib/schedule-graph";
 import { isScheduleTaskComplete, TASK_TYPE_META, type ScheduleTask, type TaskLink } from "@/lib/schedule-types";
-import { ChevronDown, ChevronRight, ChevronUp, GripVertical, Flag, Plus, Truck, AlertTriangle, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, GripVertical, Flag, Plus, Truck, AlertTriangle } from "lucide-react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
-import {
-  validateScheduleTask,
-  useScheduleOverrides,
-  type ProjectModelContext,
-} from "@/lib/schedule-validation";
+import { useWorkCalendar } from "@/hooks/use-work-calendar";
+import { validateScheduleTask, type ProjectModelContext } from "@/lib/schedule-validation";
 import { toast } from "sonner";
 
 export type Grouped = { key: string; label: string; items: ScheduleTask[] };
@@ -40,37 +37,30 @@ export function TaskValidationBadge({
   task,
   tasks = [],
   links = [],
-  scheduleId,
   modelContext,
   hasPhotosOrFiles,
 }: {
   task: ScheduleTask;
   tasks?: ScheduleTask[];
   links?: TaskLink[];
-  scheduleId?: string;
   modelContext?: ProjectModelContext | null;
   hasPhotosOrFiles?: boolean;
 }) {
-  const sid = scheduleId || task.schedule_id;
-  const allOverrides = useScheduleOverrides(sid);
-  const overrides = useMemo(() => allOverrides[task.id] || [], [allOverrides, task.id]);
+  const { data: workCalendar } = useWorkCalendar();
 
   const issues = useMemo(() => {
-    return validateScheduleTask({ task, tasks, links, hasPhotosOrFiles, modelContext });
-  }, [task, tasks, links, hasPhotosOrFiles, modelContext]);
+    return validateScheduleTask({ task, tasks, links, hasPhotosOrFiles, modelContext, workCalendar: workCalendar?.calendar });
+  }, [task, tasks, links, hasPhotosOrFiles, modelContext, workCalendar?.calendar]);
 
-  const activeIssues = issues.filter((i) => !overrides.some((o) => o.ruleId === i.ruleId));
-
-  // Active un-overridden flags: display amber alert badge
-  if (activeIssues.length > 0) {
+  if (issues.length > 0) {
     return (
       <span
         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/30 hover:bg-amber-500/25 shrink-0 ml-1.5 cursor-pointer transition-transform hover:scale-105"
-        title={`Schedule Flag (S10): ${activeIssues.map((i) => `${i.title} (${i.description})`).join(" | ")}`}
+        title={`Schedule Flag (S10): ${issues.map((i) => `${i.title} (${i.description})`).join(" | ")}`}
         onClick={(e) => {
           e.stopPropagation();
-          const primary = activeIssues[0];
-          const count = activeIssues.length;
+          const primary = issues[0];
+          const count = issues.length;
           toast.warning(primary.title, {
             description:
               count > 1
@@ -82,27 +72,6 @@ export function TaskValidationBadge({
       >
         <AlertTriangle className="size-3 shrink-0" />
         <span className="hidden sm:inline font-mono text-[9px] uppercase tracking-wider">Flag</span>
-      </span>
-    );
-  }
-
-  // Overridden flags: display green shield badge showing reason on hover
-  if (overrides.length > 0 && issues.length > 0) {
-    const primary = overrides[0];
-    return (
-      <span
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 hover:bg-emerald-500/25 shrink-0 ml-1.5 cursor-pointer transition-transform hover:scale-105"
-        title={`Overridden by ${primary.overriddenBy}: "${primary.reason}" (${primary.timestamp})`}
-        onClick={(e) => {
-          e.stopPropagation();
-          toast.info("Validation Rule Overridden", {
-            description: `"${primary.reason}" — ${primary.overriddenBy} (${primary.timestamp})`,
-            duration: 5000,
-          });
-        }}
-      >
-        <ShieldCheck className="size-3 shrink-0" />
-        <span className="hidden sm:inline font-mono text-[9px] uppercase tracking-wider">Overridden</span>
       </span>
     );
   }
@@ -364,7 +333,6 @@ export function ListView({
                           task={t}
                           tasks={tasks.length > 0 ? tasks : g.items}
                           links={links}
-                          scheduleId={t.schedule_id}
                           modelContext={modelContext}
                           hasPhotosOrFiles={hasPhotosMap ? !!hasPhotosMap[t.id] : undefined}
                         />
@@ -627,7 +595,6 @@ export function GanttView({
                           task={t}
                           tasks={tasks}
                           links={links}
-                          scheduleId={t.schedule_id}
                           modelContext={modelContext}
                           hasPhotosOrFiles={hasPhotosMap ? !!hasPhotosMap[t.id] : undefined}
                         />
@@ -795,7 +762,6 @@ export function CalendarView({
                       task={t}
                       tasks={tasks}
                       links={links}
-                      scheduleId={t.schedule_id}
                       modelContext={modelContext}
                       hasPhotosOrFiles={hasPhotosMap ? !!hasPhotosMap[t.id] : undefined}
                     />

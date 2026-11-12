@@ -337,11 +337,11 @@ export function useDealUnderwriting({
   });
 
   /** Build duration from the linked project schedule, when one exists. */
-  const { data: scheduleMonths } = useQuery({
-    queryKey: ["deal_uw_schedule", dealId],
+  const { data: scheduleInfo } = useQuery({
+    queryKey: ["deal_uw_schedule", dealId, estimateFacts?.estimateId],
     enabled: !!dealId,
     queryFn: async () => {
-      const { data: sched, error } = await supabase
+      const { data: directSchedule, error } = await supabase
         .from("schedules")
         .select("id, start_date")
         .eq("deal_id", dealId)
@@ -349,6 +349,45 @@ export function useDealUnderwriting({
         .limit(1)
         .maybeSingle();
       if (error) throw error;
+      let sched = directSchedule;
+      if (!sched) {
+        const { data: dealRow } = await supabase
+          .from("deals")
+          .select("project_id")
+          .eq("id", dealId)
+          .maybeSingle();
+        let projectId = dealRow?.project_id ?? null;
+        if (!projectId) {
+          const { data: project } = await supabase
+            .from("projects")
+            .select("id")
+            .or(`deal_id.eq.${dealId},source_deal_id.eq.${dealId}`)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          projectId = project?.id ?? null;
+        }
+        if (projectId) {
+          const { data: projectSchedule } = await supabase
+            .from("schedules")
+            .select("id, start_date")
+            .eq("project_id", projectId)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          sched = projectSchedule;
+        }
+      }
+      if (!sched && estimateFacts?.estimateId) {
+        const { data: estimateSchedule } = await supabase
+          .from("schedules")
+          .select("id, start_date")
+          .eq("estimate_id", estimateFacts.estimateId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        sched = estimateSchedule;
+      }
       if (!sched) return null;
       const { data: tasks } = await supabase
         .from("schedule_tasks")
@@ -356,12 +395,17 @@ export function useDealUnderwriting({
         .eq("schedule_id", sched.id);
       const starts = (tasks ?? []).map((t) => t.start_date).filter(Boolean).sort();
       const ends = (tasks ?? []).map((t) => t.end_date).filter(Boolean).sort();
-      return monthsBetween(
-        (starts[0] as string | undefined) ?? (sched.start_date as string | null),
-        (ends[ends.length - 1] as string | undefined) ?? null,
-      );
+      return {
+        exists: true,
+        months: monthsBetween(
+          (starts[0] as string | undefined) ?? (sched.start_date as string | null),
+          (ends[ends.length - 1] as string | undefined) ?? null,
+        ),
+      };
     },
   });
+  const scheduleMonths = scheduleInfo?.months ?? null;
+  const hasLinkedSchedule = scheduleInfo?.exists ?? false;
 
   const fd = (feasibilityData ?? {}) as Record<string, unknown>;
   const county = (fd.county_property_data ?? {}) as Record<string, unknown>;
@@ -511,6 +555,7 @@ export function useDealUnderwriting({
     acquisition,
     estimateFacts,
     scheduleMonths: scheduleMonths ?? null,
+    hasLinkedSchedule,
     envelopeSf,
     defaultLivingSf,
     arv,

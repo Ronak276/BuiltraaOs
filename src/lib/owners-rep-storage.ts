@@ -174,20 +174,17 @@ export async function storeOwnersRepContractInFolder(opts: {
   const storagePrefix = opts.dealId ? opts.dealId : `module_${opts.ownerId}`;
   const storagePath = `agreements/${storagePrefix}/${opts.agreementId}.pdf`;
 
-  // 1. Upload to Supabase deal-files bucket
-  try {
-    const { error: upErr } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .upload(storagePath, opts.pdfBlob, {
-        contentType: "application/pdf",
-        upsert: true,
-      });
+  // 1. The executed PDF is part of signing success: never report success if the
+  // binary cannot be durably stored.
+  const { error: upErr } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(storagePath, opts.pdfBlob, {
+      contentType: "application/pdf",
+      upsert: true,
+    });
 
-    if (upErr) {
-      console.warn("[storeOwnersRepContractInFolder] Storage upload note:", upErr);
-    }
-  } catch (err) {
-    console.warn("[storeOwnersRepContractInFolder] Storage exception:", err);
+  if (upErr) {
+    throw new Error(`Could not store the executed agreement PDF: ${upErr.message}`);
   }
 
   // 2. Insert record into deal_documents under parent_id = folderId if dealId is provided
@@ -206,10 +203,9 @@ export async function storeOwnersRepContractInFolder(opts: {
   };
 
   if (opts.dealId) {
-    try {
-      await supabase.from("deal_documents").insert(fileDoc as never);
-    } catch (err) {
-      console.warn("[storeOwnersRepContractInFolder] deal_documents insert note:", err);
+    const { error: metadataError } = await supabase.from("deal_documents").insert(fileDoc as never);
+    if (metadataError) {
+      throw new Error(`The PDF was uploaded but could not be filed in the deal vault: ${metadataError.message}`);
     }
   }
 

@@ -13,6 +13,7 @@ import {
 import { VendorPicker } from "@/components/vendor-picker";
 import { useAssignableTeam } from "@/hooks/use-assignable-team";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
+import { useWorkCalendar } from "@/hooks/use-work-calendar";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -20,19 +21,14 @@ import {
 } from "@/lib/schedule-graph";
 import {
   Plus, Trash2, Paperclip, MessageSquare, Flag, ArrowRight, ArrowLeft,
-  Loader2, Send, Download, CheckCircle2, AlertTriangle, ShieldAlert, Undo2,
+  Loader2, Send, Download, CheckCircle2, AlertTriangle, ShieldAlert,
 } from "lucide-react";
 import { getScheduleTaskComments, postScheduleTaskComment } from "@/lib/schedules.functions";
 import type { ScheduleTask, TaskLink, ScheduleCategory } from "@/lib/schedule-types";
 import { TASK_TYPE_META, TASK_TYPES } from "@/lib/schedule-types";
 import {
   validateScheduleTask,
-  getTaskOverrides,
-  saveTaskOverride,
-  removeTaskOverride,
   type ValidationIssue,
-  type ValidationOverride,
-  type ValidationRuleId,
   type ProjectModelContext,
 } from "@/lib/schedule-validation";
 
@@ -68,6 +64,7 @@ export function TaskPanel({
   const qc = useQueryClient();
   const team = useAssignableTeam();
   const { data: vendors = [] } = useCompanyVendors();
+  const { data: workCalendar } = useWorkCalendar();
 
   const t = task;
   const checklist: ChecklistItem[] = useMemo(
@@ -112,22 +109,12 @@ export function TaskPanel({
     );
   }, [taskFiles, hasPhotosOrFilesProp]);
 
-  const [overridesTick, setOverridesTick] = useState(0);
-  const [currentUserEmail, setCurrentUserEmail] = useState<string>("Authorized User");
-  const [overrideInputRule, setOverrideInputRule] = useState<ValidationRuleId | null>(null);
-  const [overrideReason, setOverrideReason] = useState<string>("");
-
   const [pendingAssigneeKind, setPendingAssigneeKind] = useState<string | null>(null);
 
   // Reset local kind when task changes
   useEffect(() => {
     setPendingAssigneeKind(null);
   }, [t?.id]);
-
-  const overrides = useMemo(() => {
-    if (!t?.id) return [];
-    return getTaskOverrides(scheduleId, t.id);
-  }, [scheduleId, t?.id, overridesTick]);
 
   const validationIssues = useMemo(() => {
     if (!t) return [];
@@ -137,25 +124,22 @@ export function TaskPanel({
       links,
       hasPhotosOrFiles,
       modelContext,
+      workCalendar: workCalendar?.calendar,
     });
-  }, [t, tasks, links, hasPhotosOrFiles, modelContext]);
-
-  const activeIssues = useMemo(() => {
-    return validationIssues.filter((i) => !overrides.some((o) => o.ruleId === i.ruleId));
-  }, [validationIssues, overrides]);
+  }, [t, tasks, links, hasPhotosOrFiles, modelContext, workCalendar?.calendar]);
 
   // Toast notification whenever active schedule validation issues exist for the current task
   const lastToastedRuleKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!t?.id || activeIssues.length === 0) {
+    if (!t?.id || validationIssues.length === 0) {
       lastToastedRuleKeyRef.current = null;
       return;
     }
-    const currentRuleKey = `${t.id}:${activeIssues.map((i) => i.ruleId).sort().join(",")}`;
+    const currentRuleKey = `${t.id}:${validationIssues.map((i) => i.ruleId).sort().join(",")}`;
     if (lastToastedRuleKeyRef.current !== currentRuleKey) {
       lastToastedRuleKeyRef.current = currentRuleKey;
-      const primaryIssue = activeIssues[0];
-      const count = activeIssues.length;
+      const primaryIssue = validationIssues[0];
+      const count = validationIssues.length;
       toast.warning(primaryIssue.title, {
         description:
           count > 1
@@ -164,36 +148,7 @@ export function TaskPanel({
         duration: 6000,
       });
     }
-  }, [t?.id, activeIssues]);
-
-  const handleApplyOverride = (ruleId: ValidationRuleId) => {
-    if (!t || !overrideReason.trim()) {
-      toast.error("Please provide a reason for the override.");
-      return;
-    }
-    saveTaskOverride(scheduleId, t.id, {
-      ruleId,
-      reason: overrideReason.trim(),
-      overriddenBy: currentUserEmail,
-      timestamp: new Date().toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    });
-    setOverrideInputRule(null);
-    setOverrideReason("");
-    setOverridesTick((c) => c + 1);
-    toast.success("Schedule validation rule overridden");
-  };
-
-  const handleRemoveOverride = (ruleId: ValidationRuleId) => {
-    if (!t) return;
-    removeTaskOverride(scheduleId, t.id, ruleId);
-    setOverridesTick((c) => c + 1);
-    toast.info("Override revoked — rule flag restored");
-  };
+  }, [t?.id, validationIssues]);
 
   // ---- dependency mutations ----
   const addLink = async (dir: "before" | "after", otherId: string) => {
@@ -254,10 +209,10 @@ export function TaskPanel({
                 {variance > 0 ? `${variance}d behind baseline` : variance < 0 ? `${-variance}d ahead` : "On baseline"}
               </span>
             )}
-            {activeIssues.length > 0 && (
+            {validationIssues.length > 0 && (
               <span className="text-[10px] font-mono uppercase border rounded px-2 py-0.5 border-amber-500/40 bg-amber-500/10 text-amber-500 inline-flex items-center gap-1 leading-none font-semibold">
                 <AlertTriangle className="size-3" />
-                {activeIssues.length} rule {activeIssues.length === 1 ? "flag" : "flags"}
+                {validationIssues.length} rule {validationIssues.length === 1 ? "flag" : "flags"}
               </span>
             )}
             <button
@@ -285,45 +240,12 @@ export function TaskPanel({
                   <AlertTriangle className="size-4" /> Schedule Validation Alerts (S10)
                 </div>
                 <span className="text-[10px] font-mono text-muted-foreground">
-                  Warns rather than blocks · Overridable
+                  Resolve the schedule issue or update the company work calendar
                 </span>
               </div>
 
               <div className="space-y-2">
                 {validationIssues.map((issue) => {
-                  const existingOverride = overrides.find((o) => o.ruleId === issue.ruleId);
-                  const isEditingThisOverride = overrideInputRule === issue.ruleId;
-
-                  if (existingOverride) {
-                    return (
-                      <div
-                        key={issue.ruleId}
-                        className="flex items-start justify-between gap-3 p-2.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-xs"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-1.5 font-semibold text-emerald-600">
-                            <CheckCircle2 className="size-3.5" />
-                            <span>{issue.title} (Overridden)</span>
-                          </div>
-                          <p className="text-muted-foreground text-[11px]">
-                            <strong>Reason:</strong> &ldquo;{existingOverride.reason}&rdquo;
-                          </p>
-                          <p className="text-[10px] text-muted-foreground/70 font-mono">
-                            Overridden by {existingOverride.overriddenBy} · {existingOverride.timestamp}
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive"
-                          onClick={() => handleRemoveOverride(issue.ruleId)}
-                        >
-                          <Undo2 className="size-3 mr-1" /> Restore Flag
-                        </Button>
-                      </div>
-                    );
-                  }
-
                   return (
                     <div
                       key={issue.ruleId}
@@ -337,52 +259,7 @@ export function TaskPanel({
                           </div>
                           <p className="text-muted-foreground text-xs mt-0.5">{issue.description}</p>
                         </div>
-                        {!isEditingThisOverride && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 px-2.5 text-xs border-amber-500/40 text-amber-600 hover:bg-amber-500/10 shrink-0"
-                            onClick={() => {
-                              setOverrideInputRule(issue.ruleId);
-                              setOverrideReason("");
-                            }}
-                          >
-                            Override…
-                          </Button>
-                        )}
                       </div>
-
-                      {isEditingThisOverride && (
-                        <div className="mt-2 pt-2 border-t border-amber-500/20 space-y-2">
-                          <label className="text-[11px] font-medium text-foreground block">
-                            Override reason (required — records author &amp; timestamp):
-                          </label>
-                          <Input
-                            value={overrideReason}
-                            onChange={(e) => setOverrideReason(e.target.value)}
-                            placeholder="e.g. Saturday work authorized by PM; site access approved"
-                            className="h-8 text-xs bg-background"
-                            autoFocus
-                          />
-                          <div className="flex items-center gap-2 justify-end">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 text-xs"
-                              onClick={() => setOverrideInputRule(null)}
-                            >
-                              Cancel
-                            </Button>
-                            <Button
-                              size="sm"
-                              className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white"
-                              onClick={() => handleApplyOverride(issue.ruleId)}
-                            >
-                              Save Override
-                            </Button>
-                          </div>
-                        </div>
-                      )}
                     </div>
                   );
                 })}

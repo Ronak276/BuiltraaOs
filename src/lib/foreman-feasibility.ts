@@ -775,14 +775,8 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>): string 
   const addressStatus = typeof feas.address_match_status === "string" && feas.address_match_status.trim()
     ? feas.address_match_status.toUpperCase()
     : null;
-  const researchOutcome = typeof feas.research_outcome === "string" && feas.research_outcome.trim()
-    ? feas.research_outcome.trim()
-    : null;
   const governingAuthority = typeof feas.governing_authority === "string" && feas.governing_authority.trim()
     ? feas.governing_authority.trim()
-    : null;
-  const description = typeof feas.zoning_description === "string" && feas.zoning_description.trim()
-    ? feas.zoning_description.trim()
     : null;
   const plannerNotes = typeof feas.planner_notes === "string" && feas.planner_notes.trim()
     ? feas.planner_notes.trim()
@@ -796,6 +790,7 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>): string 
   const sourceCitationUrls = Array.isArray(feas.source_citation_urls)
     ? (feas.source_citation_urls as string[]).filter((u) => typeof u === "string" && u.trim().length > 0)
     : [];
+  const fieldConfidence = (feas.field_confidence ?? {}) as Record<string, string | undefined>;
   const parcelId = cleanParcelId(feas.parcel_id);
 
   const dim = (value: unknown, suffix = "'") => {
@@ -818,34 +813,44 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>): string 
     cleanDimension(feas.max_buildable_sf) ??
     cleanDimension((feas.derived_envelope as { max_buildable_sf?: number | null } | null | undefined)?.max_buildable_sf);
 
+  const zoningVerified = Boolean(
+    zoningCode && (sourceUrl || sourceCitationUrls.length > 0) &&
+    fieldConfidence.zoning_code?.toLowerCase() === "verified",
+  );
+  const verifiedValue = (value: unknown, confidence?: string) =>
+    cleanDimension(value) !== null && confidence?.toLowerCase() === "verified";
+  const fullDimensionalReview = Boolean(
+    zoningVerified && parcelId &&
+    verifiedValue(county.lot_size_sf, fieldConfidence.lot_size_sf) &&
+    verifiedValue(setbacks.front, fieldConfidence.setbacks_front ?? fieldConfidence.setbacks) &&
+    verifiedValue(setbacks.side, fieldConfidence.setbacks_side ?? fieldConfidence.setbacks) &&
+    verifiedValue(setbacks.rear, fieldConfidence.setbacks_rear ?? fieldConfidence.setbacks) &&
+    verifiedValue(feas.max_height_ft, fieldConfidence.max_height_ft) &&
+    verifiedValue(feas.max_lot_coverage_pct, fieldConfidence.max_lot_coverage_pct),
+  );
+
   const lines: string[] = [];
 
   // Header Title
-  if (zoningCode) {
+  if (fullDimensionalReview) {
     lines.push(`### 📋 Feasibility Summary — Verified (\`${zoningCode}\`)`);
+  } else if (zoningVerified) {
+    lines.push(`### ⚠️ Feasibility Summary — Zoning Verified, Review Incomplete (\`${zoningCode}\`)`);
   } else {
     lines.push("### ⚠️ Feasibility Summary — Preliminary (Zoning Unverified)");
   }
   lines.push("");
 
-  // Crisp Upfront Status (1-2 sentences)
-  const rawOutcome = researchOutcome || (!zoningCode ? description : null);
-  if (rawOutcome) {
-    const cleanOutcome = rawOutcome
-      .replace(/^([A-Z\s/_-]{4,35}:\s*)+/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    const sentences = cleanOutcome
-      .replace(/([.?!])\s+(?=[A-Z0-9])/g, "$1\n")
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const shortSummary = sentences.slice(0, 2).join(" ");
-    if (shortSummary) {
-      lines.push(shortSummary);
-      lines.push("");
-    }
-  }
+  // Avoid provider prose claiming completeness when parcel or dimensional
+  // fields are absent. The structured values below remain the source of truth.
+  lines.push(
+    fullDimensionalReview
+      ? "The parcel identity and core zoning dimensions are verified against cited sources."
+      : zoningVerified
+        ? "Zoning has a cited source. Missing or unverified parcel and dimensional fields remain preliminary."
+        : "Treat all populated values as preliminary until the zoning and parcel sources are confirmed.",
+  );
+  lines.push("");
 
   // Core Metrics List (compact and scannable)
   if (normalizedAddress) {

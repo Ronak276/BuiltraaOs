@@ -182,36 +182,22 @@ export const draftDailyLog = createServerFn({ method: "POST" })
       }
 
       const composed = `Daily Log - ${data.logDate}\n\n${lines.map((l) => `- ${l}`).join("\n")}`;
-      const allFallbackText = [
-        userNotesText,
-        ...Object.values(data.answers || {}),
-      ].join(" ");
-
-      const isFallbackUnknown = (fieldNames: string[]) => {
-        const norm = allFallbackText.toLowerCase();
-        for (const f of fieldNames) {
-          if (new RegExp(`${f}\\b[^.\\n]*?\\b(unknown|unspecified|not known|unclear|none)`, "i").test(norm)) return true;
-          if (new RegExp(`\\b(unknown|unspecified|not known|unclear)[^.\\n]*?\\b${f}`, "i").test(norm)) return true;
-        }
-        return false;
-      };
-
-      const delaysVal = data.answers.delays || (isFallbackUnknown(["delay", "delays"]) ? "Unknown" : "No delays reported");
-      const inspectionsVal = data.answers.inspections || (isFallbackUnknown(["inspection", "inspections"]) ? "Unknown" : "None scheduled");
-      const safetyVal = data.answers.safety || (isFallbackUnknown(["safety", "incident", "hazard"]) ? "Unknown" : "No incidents observed");
-      const deliveriesVal = data.answers.deliveries || (isFallbackUnknown(["delivery", "deliveries", "material arrival"]) ? "Unknown" : "None reported");
-      const weatherVal = isFallbackUnknown(["weather", "rain", "temperature", "conditions"]) ? "Unknown" : null;
+      const delaysVal = data.answers.delays || "Unknown";
+      const inspectionsVal = data.answers.inspections || "Unknown";
+      const safetyVal = data.answers.safety || "Unknown";
+      const deliveriesVal = data.answers.deliveries || "Unknown";
+      const weatherVal = data.answers.weather || "Unknown";
 
       const structured: Record<string, string | string[] | null> = {
         topics: ["field_work"],
-        crew_on_site: data.answers.crew_on_site || (isFallbackUnknown(["crew", "trade", "subcontractor"]) ? "Unknown" : "None reported"),
-        work_completed: data.answers.work_completed || userNotesText || "Daily site work recorded",
-        work_in_progress: data.answers.work_in_progress || "None reported",
+        crew_on_site: data.answers.crew_on_site || "Unknown",
+        work_completed: data.answers.work_completed || userNotesText || "Unknown",
+        work_in_progress: data.answers.work_in_progress || "Unknown",
         deliveries: deliveriesVal,
         delays: delaysVal,
         inspections: inspectionsVal,
         safety: safetyVal,
-        next_steps: data.answers.next_steps || "None specified",
+        next_steps: data.answers.next_steps || "Unknown",
       };
       if (weatherVal) structured.weather = weatherVal;
 
@@ -426,38 +412,23 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
 
     const questions = data.round >= 1 ? [] : combinedQuestions.slice(0, 5);
 
-    // Helper to check if user explicitly stated a field was unknown / unspecified
-    const allContextText = [
-      ...data.notes,
-      ...Object.values(data.answers || {}),
-    ].join(" ");
-
-    const isUnknown = (fieldNames: string[]) => {
-      const norm = allContextText.toLowerCase();
-      for (const f of fieldNames) {
-        if (new RegExp(`${f}\\b[^.\\n]*?\\b(unknown|unspecified|not known|unclear|none)`, "i").test(norm)) return true;
-        if (new RegExp(`\\b(unknown|unspecified|not known|unclear)[^.\\n]*?\\b${f}`, "i").test(norm)) return true;
-      }
-      return false;
-    };
-
     // Record fields in the structured payload, explicitly honoring unknowns without stating facts not given
-    const delaysVal = fields.delays ?? (isUnknown(["delay", "delays"]) ? "Unknown" : "No delays reported");
-    const inspectionsVal = fields.inspections ?? (isUnknown(["inspection", "inspections"]) ? "Unknown" : "None scheduled");
-    const safetyVal = fields.safety ?? (isUnknown(["safety", "incident", "hazard"]) ? "Unknown" : "No incidents observed");
-    const deliveriesVal = fields.deliveries ?? (isUnknown(["delivery", "deliveries", "material arrival"]) ? "Unknown" : "None reported");
-    const weatherVal = isUnknown(["weather", "rain", "temperature", "conditions"]) ? "Unknown" : null;
+    const delaysVal = fields.delays ?? "Unknown";
+    const inspectionsVal = fields.inspections ?? "Unknown";
+    const safetyVal = fields.safety ?? "Unknown";
+    const deliveriesVal = fields.deliveries ?? "Unknown";
+    const weatherVal = fields.weather ?? "Unknown";
 
     const structured: Record<string, string | string[] | null> = {
       topics,
-      crew_on_site: fields.crew_on_site ?? (isUnknown(["crew", "trade", "subcontractor"]) ? "Unknown" : "None reported"),
-      work_completed: fields.work_completed ?? "None reported",
-      work_in_progress: fields.work_in_progress ?? "None reported",
+      crew_on_site: fields.crew_on_site ?? "Unknown",
+      work_completed: fields.work_completed ?? "Unknown",
+      work_in_progress: fields.work_in_progress ?? "Unknown",
       deliveries: deliveriesVal,
       delays: delaysVal,
       inspections: inspectionsVal,
       safety: safetyVal,
-      next_steps: fields.next_steps ?? "None specified",
+      next_steps: fields.next_steps ?? "Unknown",
     };
     if (weatherVal) structured.weather = weatherVal;
     for (const d of details) structured[d.label] = d.value;

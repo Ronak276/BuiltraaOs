@@ -18,7 +18,11 @@ import {
   ownersRepQuote,
   type AgreementSection,
 } from "@/lib/owners-rep-agreement";
-import { signOwnersRepAgreement, type SignedAgreement } from "@/lib/owners-rep.functions";
+import {
+  finalizeOwnersRepAgreement,
+  signOwnersRepAgreement,
+  type SignedAgreement,
+} from "@/lib/owners-rep.functions";
 import type { OwnersRepTier } from "@/components/owners-rep-tiers";
 import { buildOwnersRepAgreementPdf, type ExhibitAProject } from "@/lib/owners-rep-pdf";
 import { supabase } from "@/integrations/supabase/client";
@@ -285,6 +289,7 @@ export function OwnersRepAgreementDialog({
 
       // 2. Generate and store official branded PDF against the account
       let wasStoredInFolder = false;
+      let finalizedAgreement: SignedAgreement;
       try {
         const pdfRes = await buildOwnersRepAgreementPdf(
           sections,
@@ -323,7 +328,18 @@ export function OwnersRepAgreementDialog({
                     tier: `${quote.tier.tierLabel} (${tierPct}%)`,
                   };
                 })
-              : undefined,
+              : propertyAddress
+                ? [{
+                    num: "1",
+                    project: propertyAddress.split(",")[0] || propertyAddress,
+                    address: propertyAddress,
+                    stage: "To be confirmed",
+                    cost: quote.constructionCost
+                      ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
+                      : "TBD — per audit",
+                    tier: `${quote.tier.tierLabel} (${quote.tier.pct < 1 ? (quote.tier.pct * 100).toFixed(1) : quote.tier.pct}%)`,
+                  }]
+                : undefined,
           },
         );
 
@@ -344,12 +360,22 @@ export function OwnersRepAgreementDialog({
           wasStoredInFolder = true;
         } else {
           // Default backup upload
-          const storagePath = `agreements/${agreement.id}.pdf`;
-          await supabase.storage.from("deal-files").upload(storagePath, pdfBlob, {
+          const { data: userAuth } = await supabase.auth.getUser();
+          const ownerId = userAuth?.user?.id;
+          if (!ownerId) throw new Error("Could not identify the agreement owner for storage.");
+          const storagePrefix = dealId ?? `module_${ownerId}`;
+          const storagePath = `agreements/${storagePrefix}/${agreement.id}.pdf`;
+          const { error: uploadError } = await supabase.storage.from("deal-files").upload(storagePath, pdfBlob, {
             contentType: "application/pdf",
             upsert: true,
           });
+          if (uploadError) throw new Error(`Could not store the executed agreement PDF: ${uploadError.message}`);
         }
+
+        // Mark the agreement signed only after its executed PDF is durably stored.
+        finalizedAgreement = await finalizeOwnersRepAgreement({
+          data: { agreementId: agreement.id },
+        });
 
         // Trigger download of signed PDF for the customer
         pdfRes.download(
@@ -357,9 +383,10 @@ export function OwnersRepAgreementDialog({
         );
       } catch (pdfErr) {
         console.warn("Could not save PDF to storage:", pdfErr);
+        throw pdfErr instanceof Error ? pdfErr : new Error("Could not save the executed agreement PDF.");
       }
 
-      return { agreement, wasStoredInFolder };
+      return { agreement: finalizedAgreement, wasStoredInFolder };
     },
     onSuccess: ({ agreement, wasStoredInFolder }) => {
       toast.success("Agreement signed & recorded", {

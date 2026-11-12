@@ -30,9 +30,6 @@ export type SignedAgreement = {
   status: string;
 };
 
-// In-memory fallback cache for agreements across requests within the process
-const signedAgreementsCache = new Map<string, SignedAgreement>();
-
 /** Latest signed agreement for a deal (or for the account when no deal). */
 export const getSignedOwnersRepAgreement = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -60,11 +57,6 @@ export const getSignedOwnersRepAgreement = createServerFn({ method: "POST" })
       /* table might not exist in Supabase schema */
     }
 
-    for (const v of signedAgreementsCache.values()) {
-      if (v.signed_name && (!data.dealId || v.property_address) && (!data.tier || v.tier === data.tier)) {
-        return v;
-      }
-    }
     return null;
   });
 
@@ -118,31 +110,7 @@ export const signOwnersRepAgreement = createServerFn({ method: "POST" })
     const agreementId = crypto.randomUUID();
     const signedAt = new Date().toISOString();
 
-    const fallbackAgreement: SignedAgreement = {
-      id: agreementId,
-      tier: quote.tier.id,
-      tier_label: `${quote.tier.tierLabel} — ${quote.tier.name}`,
-      tier_pct: quote.tier.pct,
-      construction_cost: quote.constructionCost,
-      fee: quote.fee,
-      mobilization_fee: quote.mobilization,
-      onboarding_fee: quote.onboarding,
-      balance: quote.balance,
-      monthly_installment: quote.monthly,
-      installment_count: quote.installments,
-      minimum_applied: quote.minimumApplied,
-      property_address: data.propertyAddress ?? null,
-      sections: sections,
-      initials: data.initials,
-      signed_name: data.signedName.trim(),
-      signed_initials: data.signedInitials.trim().toUpperCase(),
-      signature_data_url: data.signatureDataUrl,
-      signed_at: signedAt,
-      status: "signed",
-    };
-
-    try {
-      const { data: row, error } = await context.supabase
+    const { data: row, error } = await context.supabase
         .from("owners_rep_agreements")
         .insert({
           id: agreementId,
@@ -168,35 +136,35 @@ export const signOwnersRepAgreement = createServerFn({ method: "POST" })
           signature_data_url: data.signatureDataUrl,
           signed_at: signedAt,
           signed_ip: ip,
-          status: "signed",
+        // Signing is not complete until the executed PDF is stored and filed.
+        status: "pending_pdf",
         })
         .select("*")
         .single();
 
-      if (!error && row) {
-        signedAgreementsCache.set(agreementId, row as unknown as SignedAgreement);
-        return row as unknown as SignedAgreement;
-      }
-      console.warn("Note: owners_rep_agreements table insert skipped:", error?.message);
-    } catch (err) {
-      console.warn("Note: Exception on owners_rep_agreements insert:", err);
-    }
+    if (error) throw new Error(`Could not persist the signed agreement: ${error.message}`);
+    if (!row) throw new Error("The signed agreement was not returned from storage.");
+    return row as unknown as SignedAgreement;
+  });
 
-    // Fallback: If table is not in schema cache, register in cache and return successful agreement
-    signedAgreementsCache.set(agreementId, fallbackAgreement);
-    if (data.dealId) {
-      try {
-        await context.supabase.from("deal_documents").insert({
-          deal_id: data.dealId,
-          owner_id: context.userId,
-          name: `Owner's Rep Agreement — ${quote.tier.tierLabel} (${fallbackAgreement.signed_name})`,
-          kind: "legal",
-          storage_path: "",
-          size_bytes: 1024,
-        });
-      } catch {
-        /* ignore */
-      }
-    }
-    return fallbackAgreement;
+/** Promote a signed agreement only after its executed PDF has been stored. */
+export const finalizeOwnersRepAgreement = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { agreementId: string }) => {
+    if (!/^[0-9a-f-]{36}$/i.test(input.agreementId)) throw new Error("Invalid agreement ID.");
+    return input;
+  })
+  .handler(async ({ data, context }) => {
+    const { data: row, error } = await context.supabase
+      .from("owners_rep_agreements")
+      .update({ status: "signed" })
+      .eq("id", data.agreementId)
+      .eq("owner_id", context.userId)
+      .eq("status", "pending_pdf")
+      .select("*")
+      .single();
+
+    if (error) throw new Error(`The PDF was stored, but the agreement could not be finalized: ${error.message}`);
+    if (!row) throw new Error("The agreement could not be finalized after PDF storage.");
+    return row as unknown as SignedAgreement;
   });

@@ -85,7 +85,7 @@ export function ScheduleTrigger({
               </div>
               <div className="text-xs text-muted-foreground mt-0.5">
                 Generated {new Date(existing.created_at).toLocaleDateString()} · starts{" "}
-                {new Date(existing.start_date + "T00:00:00Z").toLocaleDateString()}.
+                {new Date(existing.start_date + "T00:00:00Z").toLocaleDateString(undefined, { timeZone: "UTC" })}.
               </div>
             </div>
           </div>

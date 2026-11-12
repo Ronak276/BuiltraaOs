@@ -126,6 +126,9 @@ import { NumericInput } from "@/components/ui/numeric-input";
 type Category = "labor" | "materials" | "equipment";
 
 const SPINE_ORDER: SpineCategory[] = ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"];
+// A construction estimate can add pre-development, construction and disposition
+// lines. Deal-level acquisition, financing and holding costs stay on the deal.
+const ESTIMATE_CATEGORY_ORDER: SpineCategory[] = ["PRE", "CON", "DIS", "REV"];
 
 export function resolveItemSpineCategory(it: any): SpineCategory {
   const catName = String(it.category_name || "").trim();
@@ -672,7 +675,7 @@ function EstimateDetail() {
         return visibleSpineGroups.filter((g) => g.items.length > 0);
       }
       return visibleSpineGroups.filter(
-        (g) => ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS"].includes(g.code) || g.items.length > 0
+        (g) => ESTIMATE_CATEGORY_ORDER.includes(g.code) || g.items.length > 0,
       );
     }
     return visibleSpineGroups.filter((g) => g.code === activeSpineFilter);
@@ -979,6 +982,7 @@ function EstimateDetail() {
       if (!descCol) throw new Error("Could not find a Description/Item/Name column");
 
       let imported = 0;
+      let skippedNonConstruction = 0;
       for (const row of rows) {
         const description = String(row[descCol] ?? "").trim();
         if (!description) continue;
@@ -989,10 +993,13 @@ function EstimateDetail() {
         const markup = Number(markupCol ? row[markupCol] : (estimate?.margin_pct ?? 0)) || 0;
         const catRaw = String(categoryCol ? row[categoryCol] : "").trim();
 
-        // Resolve category to a spine category name
+        // Construction estimates accept pre-development, construction,
+        // disposition, and revenue lines. Deal-level acquisition, financing,
+        // and holding lines remain in the underwriting model.
         let categoryName = "CON · Construction";
         const catUp = catRaw.toUpperCase();
-        for (const code of ["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"] as const) {
+        let resolvedCode: SpineCategory | null = null;
+        for (const code of SPINE_ORDER) {
           const def = SPINE_CATEGORIES[code];
           if (
             catUp === code ||
@@ -1000,9 +1007,17 @@ function EstimateDetail() {
             catUp.startsWith(`${code}·`) ||
             catRaw.toLowerCase().startsWith(def.name.toLowerCase())
           ) {
-            categoryName = `${def.code} · ${def.name}`;
+            resolvedCode = code;
             break;
           }
+        }
+        if (resolvedCode && !ESTIMATE_CATEGORY_ORDER.includes(resolvedCode)) {
+          skippedNonConstruction++;
+          continue;
+        }
+        if (resolvedCode) {
+          const def = SPINE_CATEGORIES[resolvedCode];
+          categoryName = `${def.code} · ${def.name}`;
         }
 
         try {
@@ -1027,7 +1042,9 @@ function EstimateDetail() {
 
       qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
       await stampEdit();
-      toast.success(`Imported ${imported} line item${imported === 1 ? "" : "s"} from ${file.name}`);
+      toast.success(
+        `Imported ${imported} line item${imported === 1 ? "" : "s"}${skippedNonConstruction ? `; skipped ${skippedNonConstruction} deal-level acquisition/financing/holding line${skippedNonConstruction === 1 ? "" : "s"}` : ""} from ${file.name}`,
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Import failed");
     } finally {
@@ -1455,7 +1472,7 @@ function EstimateDetail() {
               {localItems.length}
             </span>
           </button>
-          {SPINE_ORDER.map((code) => {
+          {ESTIMATE_CATEGORY_ORDER.map((code) => {
             const def = SPINE_CATEGORIES[code];
             const count = spineGroups.find((g) => g.code === code)?.items.length ?? 0;
             const isActive = activeSpineFilter === code;
@@ -3163,7 +3180,7 @@ function CategoryDropdown({
         <span className="truncate font-semibold text-foreground text-xs">{currentDef.shortName}</span>
       </SelectTrigger>
       <SelectContent className="bg-card border-border shadow-lg">
-        {SPINE_ORDER.map((code) => {
+        {ESTIMATE_CATEGORY_ORDER.map((code) => {
           const def = SPINE_CATEGORIES[code];
           return (
             <SelectItem key={code} value={code} className="text-xs py-1.5">
@@ -3405,7 +3422,7 @@ function AddItemDialog({
           <div className="space-y-1.5">
             <Label className="text-xs font-mono uppercase text-muted-foreground">Cost Code Spine Category</Label>
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-              {SPINE_ORDER.map((code) => {
+              {ESTIMATE_CATEGORY_ORDER.map((code) => {
                 const def = SPINE_CATEGORIES[code];
                 const isSel = selectedSpine === code;
                 return (
@@ -3510,8 +3527,8 @@ function ManageCategoriesDialog({
   const [open, setOpen] = useState(false);
   const [selectedToAdd, setSelectedToAdd] = useState<string>("");
 
-  const availableToRestore = SPINE_ORDER.filter((code) => deletedCategories.includes(code));
-  const activeCategories = SPINE_ORDER.filter((code) => !deletedCategories.includes(code));
+  const availableToRestore = ESTIMATE_CATEGORY_ORDER.filter((code) => deletedCategories.includes(code));
+  const activeCategories = ESTIMATE_CATEGORY_ORDER.filter((code) => !deletedCategories.includes(code));
 
   useEffect(() => {
     if (availableToRestore.length > 0) {

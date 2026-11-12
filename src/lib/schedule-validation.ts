@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
 import type { ScheduleTask, TaskLink } from "@/lib/schedule-types";
+import { buildCalendar, DEFAULT_WORK_DAYS, isWorkday, type WorkCalendar } from "@/lib/workdays";
 
 export type ValidationRuleId =
   | "predecessor_conflict"
@@ -14,13 +14,6 @@ export type ValidationIssue = {
   severity: "warning";
 };
 
-export type ValidationOverride = {
-  ruleId: ValidationRuleId;
-  reason: string;
-  overriddenBy: string;
-  timestamp: string;
-};
-
 export type ProjectModelContext = {
   modelName?: string | null;
   stories?: number | null;
@@ -28,19 +21,6 @@ export type ProjectModelContext = {
   hasPool?: boolean;
   propertyType?: string | null;
 };
-
-function isWeekend(dateStr?: string | null): boolean {
-  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
-  // Parse in UTC noon to avoid time zone shift
-  const d = new Date(`${dateStr}T12:00:00Z`);
-  const day = d.getUTCDay();
-  return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
-}
-
-function getDayName(dateStr: string): string {
-  const d = new Date(`${dateStr}T12:00:00Z`);
-  return d.getUTCDay() === 6 ? "Saturday" : "Sunday";
-}
 
 /**
  * Validates a schedule task according to the 4 core S10 rules:
@@ -55,8 +35,10 @@ export function validateScheduleTask(params: {
   links: TaskLink[];
   hasPhotosOrFiles?: boolean;
   modelContext?: ProjectModelContext | null;
+  workCalendar?: WorkCalendar | null;
 }): ValidationIssue[] {
-  const { task, tasks, links, hasPhotosOrFiles = false, modelContext } = params;
+  const { task, tasks, links, hasPhotosOrFiles = false, modelContext, workCalendar } = params;
+  const calendar = workCalendar ?? buildCalendar(DEFAULT_WORK_DAYS, []);
   const issues: ValidationIssue[] = [];
 
   // --------------------------------------------------------------------------
@@ -101,27 +83,27 @@ export function validateScheduleTask(params: {
   }
 
   // --------------------------------------------------------------------------
-  // Rule 2: Task dated on a weekend
+  // Rule 2: Task dated on a non-working company-calendar day
   // --------------------------------------------------------------------------
-  const weekendDates: string[] = [];
-  if (isWeekend(task.start_date)) {
-    weekendDates.push(`${task.start_date} (${getDayName(task.start_date)} start)`);
+  const nonWorkingDates: string[] = [];
+  if (task.start_date && !isWorkday(calendar, task.start_date)) {
+    nonWorkingDates.push(`${task.start_date} start`);
   }
-  if (isWeekend(task.end_date) && task.end_date !== task.start_date) {
-    weekendDates.push(`${task.end_date} (${getDayName(task.end_date)} finish)`);
+  if (task.end_date && task.end_date !== task.start_date && !isWorkday(calendar, task.end_date)) {
+    nonWorkingDates.push(`${task.end_date} finish`);
   }
-  if (task.actual_start && isWeekend(task.actual_start) && task.actual_start !== task.start_date) {
-    weekendDates.push(`${task.actual_start} (actual start)`);
+  if (task.actual_start && task.actual_start !== task.start_date && !isWorkday(calendar, task.actual_start)) {
+    nonWorkingDates.push(`${task.actual_start} actual start`);
   }
-  if (task.actual_end && isWeekend(task.actual_end) && task.actual_end !== task.end_date) {
-    weekendDates.push(`${task.actual_end} (actual finish)`);
+  if (task.actual_end && task.actual_end !== task.end_date && !isWorkday(calendar, task.actual_end)) {
+    nonWorkingDates.push(`${task.actual_end} actual finish`);
   }
 
-  if (weekendDates.length > 0) {
+  if (nonWorkingDates.length > 0) {
     issues.push({
       ruleId: "weekend_date",
-      title: "Weekend Work Scheduled",
-      description: `Task is dated on a weekend: ${weekendDates.join(", ")}. Verify trade and inspection availability.`,
+      title: "Non-working Day Scheduled",
+      description: `Task is dated outside the company's work calendar: ${nonWorkingDates.join(", ")}. Update the company work calendar if work is approved that day.`,
       severity: "warning",
     });
   }
@@ -214,102 +196,4 @@ export function validateScheduleTask(params: {
   return issues;
 }
 
-// ----------------------------------------------------------------------------
-// Local Storage Persistence for Overrides
-// ----------------------------------------------------------------------------
-
-function getStorageKey(scheduleId: string): string {
-  return `buildbuddy:schedule-task-overrides:${scheduleId}`;
-}
-
-export function getAllTaskOverrides(scheduleId: string): Record<string, ValidationOverride[]> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(getStorageKey(scheduleId));
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function getTaskOverrides(scheduleId: string, taskId: string): ValidationOverride[] {
-  const map = getAllTaskOverrides(scheduleId);
-  return map[taskId] || [];
-}
-
-export function saveTaskOverride(
-  scheduleId: string,
-  taskId: string,
-  override: ValidationOverride,
-): void {
-  if (typeof window === "undefined") return;
-  try {
-    const map = getAllTaskOverrides(scheduleId);
-    const list = map[taskId] || [];
-    const filtered = list.filter((o) => o.ruleId !== override.ruleId);
-    filtered.push(override);
-    map[taskId] = filtered;
-    localStorage.setItem(getStorageKey(scheduleId), JSON.stringify(map));
-    window.dispatchEvent(
-      new CustomEvent("buildbuddy:schedule-override-change", {
-        detail: { scheduleId, taskId, override },
-      }),
-    );
-  } catch (err) {
-    console.warn("[schedule-validation] Failed to save override:", err);
-  }
-}
-
-export function removeTaskOverride(
-  scheduleId: string,
-  taskId: string,
-  ruleId: ValidationRuleId,
-): void {
-  if (typeof window === "undefined") return;
-  try {
-    const map = getAllTaskOverrides(scheduleId);
-    if (!map[taskId]) return;
-    map[taskId] = map[taskId].filter((o) => o.ruleId !== ruleId);
-    if (map[taskId].length === 0) delete map[taskId];
-    localStorage.setItem(getStorageKey(scheduleId), JSON.stringify(map));
-    window.dispatchEvent(
-      new CustomEvent("buildbuddy:schedule-override-change", {
-        detail: { scheduleId, taskId, ruleId },
-      }),
-    );
-  } catch (err) {
-    console.warn("[schedule-validation] Failed to remove override:", err);
-  }
-}
-
-/**
- * React hook that returns all overrides for a schedule and reactively updates
- * whenever an override is added or removed.
- */
-export function useScheduleOverrides(scheduleId?: string | null): Record<string, ValidationOverride[]> {
-  const [overrides, setOverrides] = useState<Record<string, ValidationOverride[]>>(() => {
-    return scheduleId ? getAllTaskOverrides(scheduleId) : {};
-  });
-
-  useEffect(() => {
-    if (!scheduleId) return;
-    setOverrides(getAllTaskOverrides(scheduleId));
-
-    const handler = (e: Event) => {
-      const customEvent = e as CustomEvent<{ scheduleId?: string }>;
-      if (!customEvent.detail || customEvent.detail.scheduleId === scheduleId) {
-        setOverrides(getAllTaskOverrides(scheduleId));
-      }
-    };
-
-    window.addEventListener("buildbuddy:schedule-override-change", handler);
-    window.addEventListener("storage", handler);
-    return () => {
-      window.removeEventListener("buildbuddy:schedule-override-change", handler);
-      window.removeEventListener("storage", handler);
-    };
-  }, [scheduleId]);
-
-  return overrides;
-}
 

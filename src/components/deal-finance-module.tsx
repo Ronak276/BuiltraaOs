@@ -108,6 +108,7 @@ export function DealFinanceModule({
     uw: internalUw,
     estimateFacts: internalEstimateFacts,
     scheduleMonths,
+    hasLinkedSchedule,
     acquisition,
   } = useDealUnderwriting({
     dealId,
@@ -809,7 +810,7 @@ export function DealFinanceModule({
             </h3>
           </div>
           <span className="text-[11px] text-muted-foreground">
-            Duration: <strong className="text-foreground">{durationMonths} Months</strong> ({scheduleMonths ? "from schedule" : "estimated"})
+            Duration: <strong className="text-foreground">{durationMonths} Months</strong> ({hasLinkedSchedule ? scheduleMonths ? "from schedule" : "schedule linked, dates incomplete" : "estimated"})
           </span>
         </header>
 

@@ -36,13 +36,17 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((parseISO(b).getTime() - parseISO(a).getTime()) / 86400000);
 }
 export function todayISO(): string {
-  return toISO(new Date());
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 /** Human-friendly short date, e.g. "Mar 4". */
 export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return parseISO(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return parseISO(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 /**

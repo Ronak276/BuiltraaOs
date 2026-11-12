@@ -51,7 +51,7 @@ export function useDealDerivedMetrics(
       ? fd.underwriting_strategy
       : "build_sell";
 
-  const { uw, scheduleMonths, acquisition } = useDealUnderwriting({
+  const { uw, scheduleMonths, hasLinkedSchedule, acquisition } = useDealUnderwriting({
     dealId: dealId ?? "",
     feasibilityData: (dealMeta?.feasibility_data as Record<string, unknown>) ?? {},
     maxBuildableSf: dealMeta?.max_buildable_sf ?? null,
@@ -95,9 +95,11 @@ export function useDealDerivedMetrics(
       buildableSf,
       arv: uw.arv > 0 ? uw.arv : null,
       budget,
-      monthsSource: scheduleMonths
-        ? `${scheduleMonths.toFixed(1)} mo from the build schedule`
-        : `${uw.months} mo assumed (no schedule yet)`,
+      monthsSource: hasLinkedSchedule
+        ? scheduleMonths
+          ? `${scheduleMonths.toFixed(1)} mo from the build schedule`
+          : "Schedule linked; task dates are incomplete"
+        : `${uw.months} mo assumed (no schedule linked)`,
       hasAcquisition: uw.land > 0 || uw.acqFee > 0 || Boolean(acquisition?.purchase_price),
     },
   };

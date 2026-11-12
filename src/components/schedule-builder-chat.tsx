@@ -14,6 +14,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { generateScheduleFromBrief } from "@/lib/schedules.functions";
+import { todayISO } from "@/lib/schedule-graph";
 
 /* ------------------------------------------------------------------ */
 /* Question script                                                     */
@@ -110,8 +111,6 @@ type Step =
 
 type PlanFile = { name: string; mediaType: string; dataBase64: string; size: number };
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
-
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -146,7 +145,7 @@ export function ScheduleBuilderChat({
   const [address, setAddress] = useState<string | null>(null);
   const [planFiles, setPlanFiles] = useState<PlanFile[]>([]);
   const [existingDocIds, setExistingDocIds] = useState<string[]>([]);
-  const [startDate, setStartDate] = useState(todayIso());
+  const [startDate, setStartDate] = useState(todayISO());
   const [freeText, setFreeText] = useState("");
   const [newScheduleId, setNewScheduleId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -195,7 +194,7 @@ export function ScheduleBuilderChat({
     if (!open) return;
     setQIndex(0);
     setFreeText("");
-    setStartDate(todayIso());
+    setStartDate(todayISO());
     setNewScheduleId(null);
     setPlanFiles([]);
     setExistingDocIds([]);

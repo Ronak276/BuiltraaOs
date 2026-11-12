@@ -49,6 +49,7 @@ export function DealFinancialReport({
     uw: internalUw,
     estimateFacts,
     scheduleMonths,
+    hasLinkedSchedule,
     actuals,
   } = useDealUnderwriting({
     dealId,
@@ -302,7 +303,11 @@ export function DealFinancialReport({
 
         {/* Timeline & Parameters Footer */}
         <p className="text-[11px] text-muted-foreground leading-relaxed">
-          Timeline: {scheduleMonths ? `${uw.months.toFixed(1)} mo from project schedule` : `${uw.months.toFixed(1)} mo assumed (no schedule yet)`}.
+          Timeline: {hasLinkedSchedule
+            ? scheduleMonths
+              ? `${uw.months.toFixed(1)} mo from project schedule`
+              : "Schedule linked; task dates are incomplete"
+            : `${uw.months.toFixed(1)} mo assumed (no schedule linked)`}.
           Holding and financing assume {uw.propertyTaxPct.toFixed(1)}% annual property tax, ${uw.insuranceMonthly + uw.utilitiesMonthly}/mo insurance &amp; utilities, and a{" "}
           {uw.ltcPct.toFixed(0)}% loan-to-cost facility.
         </p>

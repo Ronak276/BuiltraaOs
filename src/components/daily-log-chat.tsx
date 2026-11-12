@@ -435,7 +435,7 @@ export function DailyLogChat({
     if (!q) return;
     echo("⏭️ Skipped this question");
     setInput("");
-    const nextAnswers = { ...answers, [q.field]: "None reported" };
+    const nextAnswers = { ...answers, [q.field]: "Unknown" };
     setAnswers(nextAnswers);
 
     if (qIndex + 1 < questions.length) {
@@ -483,43 +483,20 @@ export function DailyLogChat({
         "Team member";
 
       // Helper to check if notes or answers explicitly marked a category unknown
-      const allText = [
-        ...notes,
-        draftNote,
-        ...Object.values(answers || {}),
-      ].join(" ").toLowerCase();
-
-      const isExplicitUnknown = (fieldNames: string[]) => {
-        for (const f of fieldNames) {
-          if (new RegExp(`${f}\\b[^.\\n]*?\\b(unknown|unspecified|not known|unclear|none)`, "i").test(allText)) return true;
-          if (new RegExp(`\\b(unknown|unspecified|not known|unclear)[^.\\n]*?\\b${f}`, "i").test(allText)) return true;
-        }
-        return false;
-      };
-
-      const delaysFallback = isExplicitUnknown(["delay", "delays"]) ? "Unknown" : "No delays reported";
-      const safetyFallback = isExplicitUnknown(["safety", "incident", "hazard"]) ? "Unknown" : "No incidents observed";
-      const inspectionsFallback = isExplicitUnknown(["inspection", "inspections"]) ? "Unknown" : "None scheduled";
-      const deliveriesFallback = isExplicitUnknown(["delivery", "deliveries", "material arrival"]) ? "Unknown" : "None reported";
-      const crewFallback = isExplicitUnknown(["crew", "trade", "subcontractor"]) ? "Unknown" : "None reported";
-      const weatherFallback = isExplicitUnknown(["weather", "rain", "temperature", "conditions"]) ? "Unknown" : null;
-
-      // Ensure all unmentioned fields name unknowns explicitly in structured record
+      // A skipped or unmentioned field is unknown, not evidence that nothing happened.
       const finalStructured: Record<string, string | string[] | null> = {
         topics: structured.topics || ["field_work"],
-        crew_on_site: structured.crew_on_site || crewFallback,
-        work_completed: structured.work_completed || draftNote.slice(0, 100),
-        work_in_progress: structured.work_in_progress || "None reported",
-        deliveries: structured.deliveries || deliveriesFallback,
-        delays: structured.delays || delaysFallback,
-        inspections: structured.inspections || inspectionsFallback,
-        safety: structured.safety || safetyFallback,
-        next_steps: structured.next_steps || "None specified",
+        crew_on_site: structured.crew_on_site || "Unknown",
+        work_completed: structured.work_completed || "Unknown",
+        work_in_progress: structured.work_in_progress || "Unknown",
+        deliveries: structured.deliveries || "Unknown",
+        delays: structured.delays || "Unknown",
+        inspections: structured.inspections || "Unknown",
+        safety: structured.safety || "Unknown",
+        next_steps: structured.next_steps || "Unknown",
         ...structured,
       };
-      if (weatherFallback && !finalStructured.weather) {
-        finalStructured.weather = weatherFallback;
-      }
+      finalStructured.weather ||= "Unknown";
 
       let targetProjectId = job?.kind === "project" ? job.id : null;
       let targetDealId = job?.kind === "deal" ? job.id : null;
@@ -925,11 +902,11 @@ export function DailyLogChat({
                 return false;
               };
 
-              const delaysDisp = String(structured.delays || (isExplicitUnknown(["delay", "delays"]) ? "Unknown" : "No delays reported"));
-              const inspectionsDisp = String(structured.inspections || (isExplicitUnknown(["inspection", "inspections"]) ? "Unknown" : "None scheduled"));
-              const safetyDisp = String(structured.safety || (isExplicitUnknown(["safety", "incident", "hazard"]) ? "Unknown" : "No incidents observed"));
-              const deliveriesDisp = String(structured.deliveries || (isExplicitUnknown(["delivery", "deliveries", "material arrival"]) ? "Unknown" : "None reported"));
-              const crewDisp = String(structured.crew_on_site || (isExplicitUnknown(["crew", "trade", "subcontractor"]) ? "Unknown" : "None reported"));
+              const delaysDisp = String(structured.delays || "Unknown");
+              const inspectionsDisp = String(structured.inspections || "Unknown");
+              const safetyDisp = String(structured.safety || "Unknown");
+              const deliveriesDisp = String(structured.deliveries || "Unknown");
+              const crewDisp = String(structured.crew_on_site || "Unknown");
               const weatherDisp = structured.weather ? String(structured.weather) : (isExplicitUnknown(["weather", "rain", "temperature", "conditions"]) ? "Unknown" : null);
 
               return (
@@ -963,7 +940,7 @@ export function DailyLogChat({
                   <div>
                     <span className="text-muted-foreground">Next steps:</span>{" "}
                     <span className="font-semibold text-foreground">
-                      {String(structured.next_steps || "None specified")}
+                      {String(structured.next_steps || "Unknown")}
                     </span>
                   </div>
                 </div>

@@ -27,7 +27,7 @@ const TYPE_META = {
 } as const;
 
 function fmt(d: string) {
-  return new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 function fmtFullDate(d: string | null | undefined) {
@@ -36,6 +36,7 @@ function fmtFullDate(d: string | null | undefined) {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: "UTC",
   });
 }
 
@@ -153,7 +154,9 @@ export function AttachedSchedule({
                     {stats.total} tasks · {stats.pct}% complete
                   </span>
                   <span className="text-[10px] font-mono text-muted-foreground">
-                    {new Date(s.start_date || s.created_at).toLocaleDateString()}
+                    {s.start_date
+                      ? fmtFullDate(s.start_date)
+                      : new Date(s.created_at).toLocaleDateString()}
                   </span>
                 </li>
               );
