@@ -39,4 +39,5 @@ output/
 
 # Audit and test report deliverables
 BuildOS_*.pdf
+sites/
 
