@@ -9,7 +9,7 @@
 
 Implemented the remaining source-level corrections that could be made from the repository evidence. The changes address false-success agreement signing, missing Exhibit A project details, unknown daily-log fields, feasibility verification labels, schedule warning overrides/calendar behavior, schedule-to-deal reporting links, date-only timezone shifts, and construction-estimate category handling. Existing same-day briefing refresh behavior was confirmed in source and did not need another implementation.
 
-This is a **source completion report, not a production acceptance report**. No build, test suite, interactive browser test, production migration, production payment, or deployment was run. Therefore changed flows still need a build and manual acceptance on the target deployment before they can be marked verified for launch.
+This is a **source completion report, not a production acceptance report**. The local production build succeeded, but no test suite, interactive browser check, production migration, payment, or deployment was run. Changed flows still need manual acceptance on the target deployment before they can be marked verified for launch.
 
 ## Code changes completed
 
@@ -52,7 +52,8 @@ These require deployment, account, test-data, or client evidence that is not ava
 - Confirmed the four schedule warning rule families remain in the validator.
 - Confirmed the briefing UI already includes current-day selection/refresh and previous-day navigation in source.
 - Queried the connected Supabase project listing. Migration/table inspection timed out; stopped without changes.
-- **Not run:** tests, typecheck, build, local browser/interactive verification, published-site checks, migrations, or live financial transactions.
+- **Build:** `npm run build` passed after the remote merge. Vite emitted deprecation and bundle-size warnings, but no build errors.
+- **Not run:** tests, typecheck, local browser/interactive verification, published-site checks, migrations, or live financial transactions.
 
 ## Files changed in this implementation
 
