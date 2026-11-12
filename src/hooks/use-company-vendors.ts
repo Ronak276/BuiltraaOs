@@ -1,3 +1,12 @@
+export interface VendorContact {
+  id: string;
+  name: string;
+  title?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  is_primary?: boolean;
+}
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -29,6 +38,13 @@ export type CompanyVendor = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  // VM-02 Multi-contacts
+  contacts?: VendorContact[];
+  // VM-01 Legal Profile Fields
+  legal_name?: string | null;
+  dba?: string | null;
+  ein?: string | null;
+  service_area?: string | null;
   // S16 & S8 Self-Onboarding, Terms & Compliance Fields
   onboarding_status?: VendorOnboardingStatus;
   compliance_status?: VendorComplianceStatus;

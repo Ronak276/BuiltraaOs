@@ -166,7 +166,18 @@ export function TradeSelector({
     !COMMON_TRADES.some((t) => t.toLowerCase() === trimmedSearch.toLowerCase());
 
   const handleSelect = (trade: string) => {
-    onChange(trade);
+    if (!value || value.trim() === "") {
+      onChange(trade);
+    } else {
+      const existingList = value.split(/,\s*/).map((s) => s.trim()).filter(Boolean);
+      const isAlready = existingList.some((s) => s.toLowerCase() === trade.toLowerCase());
+      if (isAlready) {
+        const filtered = existingList.filter((s) => s.toLowerCase() !== trade.toLowerCase());
+        onChange(filtered.join(", ") || "");
+      } else {
+        onChange([...existingList, trade].join(", "));
+      }
+    }
     setOpen(false);
     setSearch("");
   };
@@ -241,9 +252,10 @@ export function TradeSelector({
                 </CommandItem>
               )}
               {COMMON_TRADES.map((trade) => {
+                const valLower = (value || "").toLowerCase();
                 const isSelected =
-                  value?.toLowerCase() === trade.toLowerCase() ||
-                  (value?.toLowerCase() === "general" && trade === "General / Miscellaneous");
+                  valLower.split(/,\s*/).some((v) => v.trim() === trade.toLowerCase()) ||
+                  (valLower === "general" && trade === "General / Miscellaneous");
                 return (
                   <CommandItem
                     key={trade}
@@ -325,6 +337,23 @@ function VendorsPanel() {
   const { create, update, remove, removeMany } = useVendorActions();
   const [drafts, setDrafts] = useState<Record<string, Partial<CompanyVendor>>>({});
   const [q, setQ] = useState("");
+  const [selectedTradeFilter, setSelectedTradeFilter] = useState<string>("all");
+
+  // VM-04 / VM-05: Extract unique trades for dedicated filter dropdown
+  const availableTrades = useMemo(() => {
+    const tradeSet = new Set<string>();
+    vendors.forEach((v) => {
+      if (v.category) {
+        // Support comma-separated multi-trades
+        v.category.split(/[,;/]/).forEach((t) => {
+          const trimmed = t.trim();
+          if (trimmed) tradeSet.add(trimmed);
+        });
+      }
+    });
+    COMMON_TRADES.forEach((t) => tradeSet.add(t));
+    return Array.from(tradeSet).sort();
+  }, [vendors]);
 
   // TanStack Router deep-linking search query & Vendor Detail Sheet state
   const search = Route.useSearch();
@@ -488,6 +517,13 @@ function VendorsPanel() {
           if (activeTabFilter === "duplicates") {
             if (!duplicateVendorIdSet.has(v.id)) return false;
           }
+          if (selectedTradeFilter !== "all") {
+            const vCat = (v.category || "").toLowerCase();
+            const targetTrade = selectedTradeFilter.toLowerCase();
+            if (!vCat.includes(targetTrade) && targetTrade !== "all") {
+              return false;
+            }
+          }
           if (q.trim()) {
             return [
               v.name,
@@ -506,7 +542,7 @@ function VendorsPanel() {
           }
           return true;
         }),
-    [vendors, drafts, q, activeTabFilter],
+    [vendors, drafts, q, activeTabFilter, selectedTradeFilter],
   );
 
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -938,6 +974,36 @@ function VendorsPanel() {
               placeholder="Search vendors or trades…"
               className="h-10 pl-9 pr-3 rounded-full border-border bg-card w-full sm:w-48 lg:w-56 text-sm shadow-xs focus-visible:ring-primary/20"
             />
+          </div>
+
+          {/* VM-04 & VM-05: Dedicated Trade Filter Dropdown */}
+          <div className="relative shrink-0">
+            <select
+              aria-label="Filter by Trade"
+              value={selectedTradeFilter}
+              onChange={(e) => setSelectedTradeFilter(e.target.value)}
+              className="h-10 px-3.5 pr-8 rounded-full border border-border bg-card hover:bg-muted text-foreground text-sm font-medium shadow-xs cursor-pointer focus-visible:ring-1 focus-visible:ring-primary/20 transition-colors"
+            >
+              <option value="all">All Trades ({vendors.length})</option>
+              {availableTrades.map((trade) => {
+                const count = vendors.filter((v) => (v.category || "").toLowerCase().includes(trade.toLowerCase())).length;
+                return (
+                  <option key={trade} value={trade}>
+                    {trade} {count > 0 ? `(${count})` : ""}
+                  </option>
+                );
+              })}
+            </select>
+            {selectedTradeFilter !== "all" && (
+              <button
+                type="button"
+                onClick={() => setSelectedTradeFilter("all")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground font-bold p-0.5"
+                title="Clear trade filter"
+              >
+                ✕
+              </button>
+            )}
           </div>
 
           <Button
@@ -3038,6 +3104,7 @@ function VendorsPanel() {
       <CreateVendorDialog
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
+        existingVendors={vendors}
         onDownloadTemplate={downloadVendorTemplate}
         onImportExcel={(file) => {
           handleOpenImport(file);
@@ -3045,8 +3112,17 @@ function VendorsPanel() {
         }}
         onSubmit={async (vendorData, shouldStayOpen) => {
           try {
-            await create(vendorData);
+            const created = await create(vendorData);
             toast.success(`Vendor "${vendorData.name}" created successfully!`);
+            
+            // S16 Audit requirement: "Adding a vendor sends the email"
+            if (vendorData.email && vendorData.email.trim()) {
+              const targetVendor = created && created.id ? created : { ...vendorData, id: (created as any)?.id };
+              if (targetVendor.id) {
+                void triggerInvite(targetVendor as CompanyVendor, vendorData.email.trim());
+              }
+            }
+
             await refetch();
             if (!shouldStayOpen) {
               setIsCreateDialogOpen(false);
@@ -3087,18 +3163,24 @@ function VendorsPanel() {
 function CreateVendorDialog({
   open,
   onOpenChange,
+  existingVendors = [],
   onDownloadTemplate,
   onImportExcel,
   onSubmit,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  existingVendors?: CompanyVendor[];
   onDownloadTemplate?: () => void;
   onImportExcel?: (file: File) => void;
   onSubmit: (data: Partial<CompanyVendor> & { name: string }, shouldStayOpen: boolean) => Promise<void>;
 }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
+  const [legalName, setLegalName] = useState("");
+  const [dba, setDba] = useState("");
+  const [ein, setEin] = useState("");
+  const [serviceArea, setServiceArea] = useState("");
   const [contactName, setContactName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -3116,6 +3198,10 @@ function CreateVendorDialog({
   const resetForm = () => {
     setName("");
     setCategory("");
+    setLegalName("");
+    setDba("");
+    setEin("");
+    setServiceArea("");
     setContactName("");
     setPhone("");
     setEmail("");
@@ -3130,6 +3216,16 @@ function CreateVendorDialog({
     setShowAdvanced(false);
   };
 
+  // Duplicate EIN Detection
+  const cleanEin = ein.trim().replace(/[^0-9]/g, "");
+  const duplicateVendorWithEin = useMemo(() => {
+    if (!cleanEin || cleanEin.length < 5) return null;
+    return existingVendors.find((v) => {
+      const vEin = (v.ein || "").replace(/[^0-9]/g, "");
+      return vEin && vEin === cleanEin;
+    });
+  }, [cleanEin, existingVendors]);
+
   const handleSubmit = async (addAnother = false) => {
     if (!name.trim()) {
       toast.error("Vendor / Company Name is required");
@@ -3140,6 +3236,10 @@ function CreateVendorDialog({
       return;
     }
 
+    if (duplicateVendorWithEin) {
+      toast.warning(`Warning: Duplicate EIN detected! EIN is already registered to "${duplicateVendorWithEin.name}".`);
+    }
+
     setIsSubmitting(true);
     try {
       const paymentTermsLabel = netDays === 0 ? "Due on Receipt" : `Net ${netDays}`;
@@ -3147,6 +3247,10 @@ function CreateVendorDialog({
         {
           name: name.trim(),
           category: category.trim(),
+          legal_name: legalName.trim() || null,
+          dba: dba.trim() || null,
+          ein: ein.trim() || null,
+          service_area: serviceArea.trim() || null,
           contact_name: contactName.trim() || null,
           phone: phone.trim() || null,
           email: email.trim() || null,
@@ -3253,7 +3357,7 @@ function CreateVendorDialog({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-foreground flex items-center gap-1">
-                  <span>Vendor / Company Name</span>
+                  <span>Vendor / Display Name</span>
                   <span className="text-destructive">*</span>
                 </Label>
                 <Input
@@ -3276,6 +3380,62 @@ function CreateVendorDialog({
                   onChange={setCategory}
                   className="h-9 text-xs bg-muted/30"
                   placeholder="Select trade (e.g. Concrete, Framing, Plumbing...)"
+                />
+              </div>
+            </div>
+
+            {/* VM-01: Legal Name & DBA */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Legal Entity Name</Label>
+                <Input
+                  value={legalName}
+                  onChange={(e) => setLegalName(e.target.value)}
+                  placeholder="e.g. Apex Construction Group Inc."
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">DBA (Doing Business As)</Label>
+                <Input
+                  value={dba}
+                  onChange={(e) => setDba(e.target.value)}
+                  placeholder="e.g. Apex Framing"
+                  className="h-9 text-xs bg-muted/30"
+                />
+              </div>
+            </div>
+
+            {/* VM-01: EIN & Service Area */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-medium text-foreground">Federal EIN (Tax ID)</Label>
+                  {duplicateVendorWithEin && (
+                    <span className="text-[10px] text-amber-600 font-semibold">⚠️ Duplicate EIN</span>
+                  )}
+                </div>
+                <Input
+                  value={ein}
+                  onChange={(e) => setEin(e.target.value)}
+                  placeholder="e.g. 12-3456789"
+                  className={`h-9 text-xs bg-muted/30 font-mono ${duplicateVendorWithEin ? "border-amber-500 focus-visible:ring-amber-500" : ""}`}
+                />
+                {duplicateVendorWithEin && (
+                  <p className="text-[10px] text-amber-600 leading-tight">
+                    Already assigned to <strong>{duplicateVendorWithEin.name}</strong>.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">Service Area / Territories</Label>
+                <Input
+                  value={serviceArea}
+                  onChange={(e) => setServiceArea(e.target.value)}
+                  placeholder="e.g. Austin Metro, Travis County, Williamson"
+                  className="h-9 text-xs bg-muted/30"
                 />
               </div>
             </div>
@@ -3440,6 +3600,13 @@ function CreateVendorDialog({
                     className="h-9 text-xs bg-muted/30 font-mono"
                   />
                 </div>
+              </div>
+            )}
+
+            {email.trim() && (
+              <div className="p-2.5 rounded-lg border border-primary/20 bg-primary/5 flex items-center gap-2 text-xs text-primary">
+                <Send className="size-3.5 shrink-0" />
+                <span>Onboarding invite email will be dispatched automatically to <strong>{email.trim()}</strong> upon creation.</span>
               </div>
             )}
           </div>

@@ -113,6 +113,118 @@ export function VendorDetailSheet({
   const [activeTab, setActiveTab] = useState<string>("overview");
   const [renewalReminderDays, setRenewalReminderDays] = useState(30);
 
+  // VM-02 Contact Handlers
+  const handleAddContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vendor || !newContactName.trim()) return;
+    setIsSavingMultiContact(true);
+    try {
+      const existingContacts = Array.isArray(vendor.contacts) && vendor.contacts.length > 0
+        ? [...vendor.contacts]
+        : (vendor.contact_name ? [{
+            id: "primary-" + Date.now(),
+            name: vendor.contact_name,
+            title: "Primary Representative",
+            email: vendor.email || "",
+            phone: vendor.phone || "",
+            is_primary: true
+          }] : []);
+
+      const newId = "contact-" + Date.now();
+      const isFirst = existingContacts.length === 0;
+      const updatedContacts = [
+        ...existingContacts,
+        {
+          id: newId,
+          name: newContactName.trim(),
+          title: newContactTitle.trim() || "Representative",
+          email: newContactEmail.trim() || null,
+          phone: newContactPhone.trim() || null,
+          is_primary: isFirst,
+        }
+      ];
+
+      const patch: any = { contacts: updatedContacts };
+      if (isFirst) {
+        patch.contact_name = newContactName.trim();
+        patch.email = newContactEmail.trim() || null;
+        patch.phone = newContactPhone.trim() || null;
+      }
+
+      await update(vendor.id, patch);
+      toast.success("Contact added successfully");
+      setIsAddingContact(false);
+      setNewContactName("");
+      setNewContactTitle("");
+      setNewContactEmail("");
+      setNewContactPhone("");
+      onVendorUpdated?.();
+      refetchVendors();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to add contact");
+    } finally {
+      setIsSavingMultiContact(false);
+    }
+  };
+
+  const handleSetPrimaryContact = async (contactId: string) => {
+    if (!vendor) return;
+    try {
+      const existingContacts = Array.isArray(vendor.contacts) && vendor.contacts.length > 0
+        ? [...vendor.contacts]
+        : (vendor.contact_name ? [{
+            id: "primary-0",
+            name: vendor.contact_name,
+            title: "Primary Representative",
+            email: vendor.email || "",
+            phone: vendor.phone || "",
+            is_primary: true
+          }] : []);
+
+      const target = existingContacts.find(c => c.id === contactId);
+      if (!target) return;
+
+      const updatedContacts = existingContacts.map(c => ({
+        ...c,
+        is_primary: c.id === contactId,
+      }));
+
+      await update(vendor.id, {
+        contacts: updatedContacts,
+        contact_name: target.name,
+        email: target.email || null,
+        phone: target.phone || null,
+      });
+
+      toast.success(`${target.name} set as primary contact`);
+      onVendorUpdated?.();
+      refetchVendors();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to switch primary contact");
+    }
+  };
+
+  const handleDeleteContact = async (contactId: string) => {
+    if (!vendor || !vendor.contacts) return;
+    try {
+      const remaining = vendor.contacts.filter(c => c.id !== contactId);
+      const patch: any = { contacts: remaining };
+      // If we deleted the primary contact and have remaining contacts, promote first
+      if (remaining.length > 0 && !remaining.some(c => c.is_primary)) {
+        remaining[0].is_primary = true;
+        patch.contact_name = remaining[0].name;
+        patch.email = remaining[0].email || null;
+        patch.phone = remaining[0].phone || null;
+      }
+      await update(vendor.id, patch);
+      toast.success("Contact removed");
+      onVendorUpdated?.();
+      refetchVendors();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to remove contact");
+    }
+  };
+
   // Quick edit mode in Overview tab
   const [isEditingContact, setIsEditingContact] = useState(false);
   const [contactForm, setContactForm] = useState({
@@ -128,6 +240,14 @@ export function VendorDetailSheet({
     notes: "",
   });
   const [isSavingContact, setIsSavingContact] = useState(false);
+
+  // VM-02 Multi-contacts State
+  const [isAddingContact, setIsAddingContact] = useState(false);
+  const [newContactName, setNewContactName] = useState("");
+  const [newContactTitle, setNewContactTitle] = useState("");
+  const [newContactEmail, setNewContactEmail] = useState("");
+  const [newContactPhone, setNewContactPhone] = useState("");
+  const [isSavingMultiContact, setIsSavingMultiContact] = useState(false);
 
   // Terms form state
   const [formNetDays, setFormNetDays] = useState<number>(14);
@@ -1174,57 +1294,212 @@ export function VendorDetailSheet({
                     </form>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* Contact Card */}
-                      <div className="p-4 rounded-xl border border-border bg-card space-y-3.5">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                          <User className="size-3.5 text-primary" />
-                          <span>Primary Representative</span>
-                        </h4>
-
-                        <div className="space-y-2 text-sm">
-                          <div>
-                            <span className="text-xs text-muted-foreground block">
-                              Contact Name
-                            </span>
-                            <span className="font-semibold text-foreground">
-                              {vendor.contact_name || "—"}
-                            </span>
-                          </div>
-
-                          <div>
-                            <span className="text-xs text-muted-foreground block">
-                              Email Address
-                            </span>
-                            {vendor.email ? (
-                              <div className="flex items-center gap-2">
-                                <a
-                                  href={`mailto:${vendor.email}`}
-                                  className="font-semibold text-primary hover:underline flex items-center gap-1"
-                                >
-                                  <Mail className="size-3 text-muted-foreground" />
-                                  <span>{vendor.email}</span>
-                                </a>
-                              </div>
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </div>
-
-                          <div>
-                            <span className="text-xs text-muted-foreground block">Phone</span>
-                            {vendor.phone ? (
-                              <a
-                                href={`tel:${vendor.phone}`}
-                                className="font-semibold text-foreground hover:text-primary flex items-center gap-1"
-                              >
-                                <Phone className="size-3 text-muted-foreground" />
-                                <span>{vendor.phone}</span>
-                              </a>
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </div>
+                      {/* Multi-Contact & Primary Switch Card (VM-02) */}
+                      <div className="p-4 rounded-xl border border-border bg-card space-y-3.5 md:col-span-2">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                            <User className="size-3.5 text-primary" />
+                            <span>Vendor Contacts &amp; Representatives ({Array.isArray(vendor.contacts) && vendor.contacts.length > 0 ? vendor.contacts.length : (vendor.contact_name ? 1 : 0)})</span>
+                          </h4>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs gap-1"
+                            onClick={() => setIsAddingContact(!isAddingContact)}
+                          >
+                            {isAddingContact ? "Cancel" : "+ Add Contact"}
+                          </Button>
                         </div>
+
+                        {/* Add Contact Form */}
+                        {isAddingContact && (
+                          <form onSubmit={handleAddContact} className="p-3.5 rounded-lg border border-primary/20 bg-primary/5 space-y-3 mb-2">
+                            <div className="font-medium text-xs text-primary">New Representative Details</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                              <div>
+                                <Label className="text-[11px] text-muted-foreground">Name *</Label>
+                                <Input
+                                  required
+                                  value={newContactName}
+                                  onChange={(e) => setNewContactName(e.target.value)}
+                                  placeholder="e.g. John Doe"
+                                  className="h-8 text-xs bg-background"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[11px] text-muted-foreground">Title / Role</Label>
+                                <Input
+                                  value={newContactTitle}
+                                  onChange={(e) => setNewContactTitle(e.target.value)}
+                                  placeholder="e.g. Project Manager"
+                                  className="h-8 text-xs bg-background"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[11px] text-muted-foreground">Email</Label>
+                                <Input
+                                  type="email"
+                                  value={newContactEmail}
+                                  onChange={(e) => setNewContactEmail(e.target.value)}
+                                  placeholder="john@vendor.com"
+                                  className="h-8 text-xs bg-background"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[11px] text-muted-foreground">Phone</Label>
+                                <Input
+                                  type="tel"
+                                  value={newContactPhone}
+                                  onChange={(e) => setNewContactPhone(e.target.value)}
+                                  placeholder="(555) 000-0000"
+                                  className="h-8 text-xs bg-background"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex justify-end gap-2 pt-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => setIsAddingContact(false)}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="submit"
+                                size="sm"
+                                disabled={isSavingMultiContact || !newContactName.trim()}
+                                className="h-7 text-xs gap-1"
+                              >
+                                {isSavingMultiContact && <Loader2 className="size-3 animate-spin" />}
+                                Save Contact
+                              </Button>
+                            </div>
+                          </form>
+                        )}
+
+                        {/* Contacts List */}
+                        {(() => {
+                          const contactList = Array.isArray(vendor.contacts) && vendor.contacts.length > 0
+                            ? vendor.contacts
+                            : (vendor.contact_name ? [{
+                                id: "legacy-primary",
+                                name: vendor.contact_name,
+                                title: "Primary Representative",
+                                email: vendor.email || "",
+                                phone: vendor.phone || "",
+                                is_primary: true
+                              }] : []);
+
+                          if (contactList.length === 0) {
+                            return (
+                              <div className="text-xs text-muted-foreground py-2 italic">
+                                No contacts listed yet. Click "+ Add Contact" above to add representative contacts.
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                              {contactList.map((c) => {
+                                const isPrimary = Boolean(c.is_primary || (contactList.length === 1));
+                                return (
+                                  <div
+                                    key={c.id}
+                                    className={cn(
+                                      "p-3 rounded-lg border text-xs flex flex-col justify-between transition-all",
+                                      isPrimary
+                                        ? "border-primary/40 bg-primary/5 shadow-xs"
+                                        : "border-border bg-card/60 hover:border-border/80"
+                                    )}
+                                  >
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-start justify-between gap-1">
+                                        <div>
+                                          <div className="font-semibold text-foreground text-sm flex items-center gap-1.5">
+                                            <span>{c.name}</span>
+                                            {isPrimary && (
+                                              <Badge variant="default" className="text-[10px] h-4 px-1.5 bg-primary/90">
+                                                Primary
+                                              </Badge>
+                                            )}
+                                          </div>
+                                          {c.title && (
+                                            <span className="text-[11px] text-muted-foreground block">{c.title}</span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <div className="space-y-1 pt-1 text-muted-foreground">
+                                        {c.email ? (
+                                          <a
+                                            href={`mailto:${c.email}`}
+                                            className="flex items-center gap-1.5 text-primary hover:underline truncate"
+                                          >
+                                            <Mail className="size-3 shrink-0" />
+                                            <span className="truncate">{c.email}</span>
+                                          </a>
+                                        ) : (
+                                          <div className="flex items-center gap-1.5 text-muted-foreground/60">
+                                            <Mail className="size-3 shrink-0" />
+                                            <span>No email</span>
+                                          </div>
+                                        )}
+                                        {c.phone ? (
+                                          <a
+                                            href={`tel:${c.phone}`}
+                                            className="flex items-center gap-1.5 hover:text-foreground truncate"
+                                          >
+                                            <Phone className="size-3 shrink-0" />
+                                            <span className="truncate">{c.phone}</span>
+                                          </a>
+                                        ) : (
+                                          <div className="flex items-center gap-1.5 text-muted-foreground/60">
+                                            <Phone className="size-3 shrink-0" />
+                                            <span>No phone</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="pt-2.5 mt-2 border-t border-border/40 flex items-center justify-between">
+                                      {isPrimary ? (
+                                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                                          <CheckCircle2 className="size-3" />
+                                          Active Primary
+                                        </span>
+                                      ) : (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-6 px-2 text-[11px] text-primary hover:text-primary hover:bg-primary/10 -ml-1"
+                                          onClick={() => handleSetPrimaryContact(c.id)}
+                                        >
+                                          Make Primary
+                                        </Button>
+                                      )}
+
+                                      {contactList.length > 1 && (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                                          onClick={() => handleDeleteContact(c.id)}
+                                        >
+                                          Remove
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Location & Organization Card */}
@@ -1286,6 +1561,26 @@ export function VendorDetailSheet({
                             <span className="font-mono font-semibold text-foreground">
                               {vendor.license_number || "—"}
                             </span>
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Legal Entity Name</span>
+                            <span className="font-medium text-foreground">{vendor.legal_name || "—"}</span>
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">DBA (Trade Name)</span>
+                            <span className="font-medium text-foreground">{vendor.dba || "—"}</span>
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Federal Tax ID (EIN)</span>
+                            <span className="font-mono font-semibold text-foreground">{vendor.ein || "—"}</span>
+                          </div>
+
+                          <div>
+                            <span className="text-xs text-muted-foreground block">Service Area / Territories</span>
+                            <span className="font-medium text-foreground">{vendor.service_area || "—"}</span>
                           </div>
                         </div>
                       </div>
