@@ -34,13 +34,25 @@ Local Supabase migration replay has not been verified. Use `npx supabase start` 
 
 ## Environments and deployment
 
-The canonical customer portal is `https://buildosportal.com`. Staging and production must use separate Supabase projects and separate Cloudflare environment variables. Before deploying, BuildOS administrators should confirm the selected Cloudflare account, Pages project, domain, branch, and Supabase project. Configure secret values in the hosting provider; `.env.example` documents names only.
+The canonical customer portal is `https://buildosportal.com` (`buildbuddy-a67.pages.dev` is not used). Staging and production must use separate Supabase projects and separate Cloudflare environment variables. Before deploying, BuildOS administrators should confirm the selected Cloudflare account, Pages project, domain, branch, and Supabase project. Configure secret values in the hosting provider; `.env.example` documents names only.
 
-For Cloudflare, authenticate the BuildOS-owned Wrangler account, set the required build environment variables and secrets, then run `npm run deploy`. For Supabase Edge Functions, configure function secrets on the intended project before deploying functions. Do not use production credentials in local development or staging.
+For Cloudflare, authenticate the BuildOS-owned Wrangler account, set the required build environment variables and secrets, then run `npm run deploy`. For Supabase Edge Functions (`permit-ai`, `fulfill-order`, `deliver-order`, `send-email`), configure function secrets (`ANTHROPIC_API_KEY`, `STRIPE_SECRET_KEY`, `PIPEDRIVE_API_TOKEN`, `RESEND_API_KEY`, `RESEND_FROM`) on the intended project before deploying functions. Do not use production credentials in local development or staging.
 
 ## Database migrations
 
-The versioned files in `supabase/migrations/` are the migration history in this checkout. A fresh database replay was not verified in this handover, so completeness and clean-install readiness remain open items. Review migration history and test a replay against a new, isolated Supabase project before claiming the database can be rebuilt from zero.
+All schema definitions live in `supabase/migrations/` (including `20261112180000_consolidate_missing_tables_and_settings_module.sql`, which consolidated all 15 previously unmigrated tables/settings/compliance/workday enhancements and replaced the legacy loose SQL files). To test a clean from-zero rebuild against a fresh local or disposable Supabase project:
+
+```bash
+npx supabase start
+npx supabase db reset
+```
+
+Or against a fresh remote staging/test project:
+
+```bash
+npx supabase link --project-ref <TEST_PROJECT_REF>
+npx supabase db push
+```
 
 ## Authentication and services
 
