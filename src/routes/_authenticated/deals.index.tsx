@@ -28,6 +28,7 @@ import {
   Layers,
 } from "lucide-react";
 import { DeleteDealDialog, type DeletableDeal } from "@/components/delete-deal-dialog";
+import { CreateDealDialog } from "@/components/create-deal-dialog";
 import { setDealLifecycle, type DealLifecycle } from "@/lib/convert-deal";
 import { PortfolioRollupTable } from "@/components/portfolio-rollup-table";
 
@@ -52,6 +53,9 @@ type Deal = {
   id: string;
   address: string;
   model_name?: string | null;
+  lot_number?: string | null;
+  is_parent?: boolean | null;
+  parent_deal_id?: string | null;
   city: string | null;
   state: string | null;
   status: Stage;
@@ -271,6 +275,7 @@ function DeveloperDealsPage() {
   const [deleteTarget, setDeleteTarget] = useState<DeletableDeal | null>(null);
   const [stageEditorOpen, setStageEditorOpen] = useState(false);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const { names: stageNames } = usePipelineStages();
   const uniqueStageNames = useMemo(
     () => Array.from(new Set(stageNames.map((s) => s.trim()).filter(Boolean))),
@@ -286,7 +291,7 @@ function DeveloperDealsPage() {
       const { data, error } = await supabase
         .from("deals")
         .select(
-          "id, address, model_name, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
+          "id, address, model_name, lot_number, is_parent, parent_deal_id, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
         )
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -448,7 +453,7 @@ function DeveloperDealsPage() {
     }
   };
 
-  const create = () => openForeman();
+  const create = () => setCreateOpen(true);
 
   // The stage board makes sense in the evaluation pipeline and the full "All" overview.
   // Specific active phases (Pre-Construction, etc.) are a single phase, so they default to list.
@@ -647,6 +652,7 @@ function DeveloperDealsPage() {
 
       <PipelineStageEditor open={stageEditorOpen} onOpenChange={setStageEditorOpen} />
       <DeleteDealDialog deal={deleteTarget} onClose={() => setDeleteTarget(null)} />
+      <CreateDealDialog open={createOpen} onOpenChange={setCreateOpen} onOpenForeman={openForeman} />
     </>
   );
 }
@@ -873,6 +879,18 @@ function BoardCard({
       </button>
 
       <div className="pl-4 pr-3 py-3">
+        <div className="flex items-center gap-1.5 flex-wrap mb-1">
+          {deal.is_parent && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 font-semibold border border-amber-500/30">
+              <Layers className="size-2.5" /> Master Subdivision
+            </span>
+          )}
+          {deal.lot_number && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+              {deal.lot_number}
+            </span>
+          )}
+        </div>
         <h4 className="font-display font-bold text-[15px] leading-snug text-foreground group-hover:text-primary truncate">
           {deal.model_name || deal.address}
         </h4>
@@ -1047,7 +1065,19 @@ function ListView({
                       <span className={`block h-full w-1 ${bar}`} style={{ minHeight: 44 }} />
                     </td>
                     <td className="px-3 py-3 font-display font-semibold text-foreground">
-                      {d.address}
+                      <div className="flex items-center gap-2">
+                        {d.is_parent && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-600 font-semibold border border-amber-500/30">
+                            <Layers className="size-2.5" /> Master Subdivision
+                          </span>
+                        )}
+                        {d.lot_number && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground border border-border">
+                            {d.lot_number}
+                          </span>
+                        )}
+                        <span>{d.model_name ? `${d.model_name} · ${d.address}` : d.address}</span>
+                      </div>
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">
                       {[d.city, d.state].filter(Boolean).join(", ") || "—"}

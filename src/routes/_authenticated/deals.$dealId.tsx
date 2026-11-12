@@ -48,6 +48,8 @@ import {
   CalendarRange,
   Download,
   ShieldCheck,
+  Layers,
+  Building2,
   ShieldAlert,
   Pencil,
   BarChart3,
@@ -102,6 +104,7 @@ import { ForemanArvChat } from "@/components/foreman-arv-chat";
 import { runArvAndDeliver, FOREMAN_FOLDER_NAME } from "@/lib/arv-run";
 import { deliverFeasibilityReport } from "@/lib/feasibility-report";
 import { deriveBuildableEnvelope, cleanZoningCode, cleanParcelId } from "@/lib/foreman-feasibility";
+import { getDealSubdivisionRollup } from "@/lib/deal-lots.functions";
 import { DesignRequestStatusCard } from "@/components/design-request-status";
 import { ForemanFeasibilityView } from "@/components/foreman-feasibility-view";
 import { NumericInput } from "@/components/ui/numeric-input";
@@ -310,6 +313,12 @@ function DealDetail() {
       if (error) throw error;
       return data;
     },
+  });
+
+  const { data: subdivisionRollup } = useQuery({
+    queryKey: ["deal-subdivision-rollup", dealId],
+    enabled: !!dealId,
+    queryFn: () => getDealSubdivisionRollup({ data: { dealId } }),
   });
 
   const { data: ownerProfile } = useQuery({
@@ -1251,6 +1260,20 @@ function DealDetail() {
           </p>
         </div>
 
+        {/* Subline: child breadcrumb if this deal is part of a parent subdivision */}
+        {subdivisionRollup && !subdivisionRollup.isParent && subdivisionRollup.parentDealId && subdivisionRollup.parentDealId !== dealId && (
+          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs">
+            <Layers className="size-4 shrink-0" />
+            <span>
+              This lot is part of{" "}
+              <Link to="/deals/$dealId" params={{ dealId: subdivisionRollup.parentDealId }} className="font-semibold underline underline-offset-2 hover:text-amber-700">
+                {subdivisionRollup.parentName}
+              </Link>
+              {subdivisionRollup.costPerLot > 0 && ` · Allocated Sitework: ${money(subdivisionRollup.costPerLot)}`}
+            </span>
+          </div>
+        )}
+
         {/* hero: address / project name (editable) + location subline */}
         <div className="group">
           {deal.model_name && (
@@ -1429,6 +1452,57 @@ function DealDetail() {
           />
         ) : null}
 
+
+        {/* Subdivision Parent Rollup Overview */}
+        {subdivisionRollup?.isParent && subdivisionRollup.parentDealId === dealId && (
+          <section className="bg-card border border-amber-500/30 rounded-2xl p-5 shadow-sm space-y-4">
+            <header className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="p-1.5 rounded-lg bg-amber-500/15 text-amber-600 border border-amber-500/30">
+                  <Layers className="size-4" />
+                </span>
+                <div>
+                  <h3 className="font-display font-bold text-base text-foreground">
+                    Master Subdivision Overview ({subdivisionRollup.lots.length} Lots)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Shared civil & site infrastructure allocated evenly across children.
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                Shared Sitework: {money(subdivisionRollup.totalSharedCost)} ({money(subdivisionRollup.costPerLot)} / lot)
+              </span>
+            </header>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {subdivisionRollup.lots.map((lot) => (
+                <Link
+                  key={lot.id}
+                  to="/deals/$dealId"
+                  params={{ dealId: lot.id }}
+                  className="p-3.5 rounded-xl border border-border bg-muted/20 hover:bg-muted/50 hover:border-primary/40 transition group"
+                >
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-mono font-bold text-primary px-2 py-0.5 rounded bg-primary/10 border border-primary/20">
+                      {lot.lot_number}
+                    </span>
+                    <span className="text-[11px] font-mono text-muted-foreground">
+                      {lot.status}
+                    </span>
+                  </div>
+                  <h4 className="font-display font-semibold text-xs text-foreground group-hover:text-primary transition truncate">
+                    {lot.address}
+                  </h4>
+                  <div className="mt-2 pt-2 border-t border-border/60 flex items-center justify-between text-[11px] font-mono">
+                    <span className="text-muted-foreground">ARV: {money(lot.arv)}</span>
+                    <span className="text-amber-600">Site: +{money(lot.allocated_shared_cost)}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* STAGE PROGRESS BAR + actions — developers/investors only; landowners get the warm journey above */}
         {!isHomeowner && (
