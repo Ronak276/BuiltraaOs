@@ -17,6 +17,8 @@ import {
   callAnthropicWithPauseTurns,
   markFeasibilityJobError,
   FEASIBILITY_CODE_REV,
+  cleanZoningCode,
+  cleanParcelId,
   type FeasibilityDebug,
 } from "@/lib/foreman-feasibility";
 
@@ -99,15 +101,18 @@ function tryRepairJson(jsonStr: string): Record<string, unknown> | null {
 
     const zoningMatch = strippedS.match(/"zoning_code"\s*:\s*"([^"]+)"/);
     if (zoningMatch) {
-      const candidate = zoningMatch[1].trim();
-      if (!CONFIDENCE_VALUES.has(candidate.toLowerCase()) && candidate.length <= 25) {
+      const candidate = cleanZoningCode(zoningMatch[1]);
+      if (candidate) {
         result.zoning_code = candidate;
       }
     }
     const addrMatch = strippedS.match(/"normalized_address"\s*:\s*"([^"]+)"/);
     if (addrMatch) result.normalized_address = addrMatch[1];
     const parcelMatch = strippedS.match(/"parcel_id"\s*:\s*"([^"]+)"/);
-    if (parcelMatch) result.parcel_id = parcelMatch[1];
+    if (parcelMatch) {
+      const candidateParcel = cleanParcelId(parcelMatch[1]);
+      if (candidateParcel) result.parcel_id = candidateParcel;
+    }
     const descMatch = strippedS.match(/"zoning_description"\s*:\s*"([^"]+)/);
     if (descMatch) {
       const candidateDesc = descMatch[1].trim();

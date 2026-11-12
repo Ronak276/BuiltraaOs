@@ -101,7 +101,7 @@ import { RequestDesignDialog } from "@/components/request-design-dialog";
 import { ForemanArvChat } from "@/components/foreman-arv-chat";
 import { runArvAndDeliver, FOREMAN_FOLDER_NAME } from "@/lib/arv-run";
 import { deliverFeasibilityReport } from "@/lib/feasibility-report";
-import { deriveBuildableEnvelope } from "@/lib/foreman-feasibility";
+import { deriveBuildableEnvelope, cleanZoningCode, cleanParcelId } from "@/lib/foreman-feasibility";
 import { DesignRequestStatusCard } from "@/components/design-request-status";
 import { ForemanFeasibilityView } from "@/components/foreman-feasibility-view";
 import { NumericInput } from "@/components/ui/numeric-input";
@@ -447,11 +447,14 @@ function DealDetail() {
         countyLotFallback ??
         null;
 
+      const cleanZoning = cleanZoningCode(deal.zoning_code) ?? cleanZoningCode(extractedZoning);
+      const cleanApnVal = cleanParcelId(deal.apn) ?? cleanParcelId(extractedApn);
+
       const hydratedDeal = {
         ...deal,
-        ...(deal.zoning_code == null && extractedZoning ? { zoning_code: String(extractedZoning).trim() } : {}),
+        zoning_code: cleanZoning,
+        apn: cleanApnVal,
         ...(deal.lot_size_sf == null && extractedLotSize ? { lot_size_sf: Number(extractedLotSize) } : {}),
-        ...(deal.apn == null && extractedApn ? { apn: String(extractedApn).trim() } : {}),
         ...(deal.setbacks_front == null && extractedFrontSetback != null ? { setbacks_front: Number(extractedFrontSetback) } : {}),
         ...(deal.setbacks_side == null && extractedSideSetback != null ? { setbacks_side: Number(extractedSideSetback) } : {}),
         ...(deal.setbacks_rear == null && extractedRearSetback != null ? { setbacks_rear: Number(extractedRearSetback) } : {}),
@@ -470,16 +473,16 @@ function DealDetail() {
         const fd = deal.feasibility_data as any;
         const patch: Record<string, unknown> = {};
 
-        if (!deal.zoning_code) {
+        if (!deal.zoning_code || !cleanZoningCode(deal.zoning_code)) {
           const extractedZoning =
             fd.zoning_code ??
             fd.zoning_envelope?.zoning_code ??
             fd.jurisdiction?.zoning ??
             fd.zoning?.code ??
             fd.envelope?.zoning_code;
-          if (extractedZoning && typeof extractedZoning === "string" && extractedZoning.trim()) {
-            const z = extractedZoning.trim();
-            patch.zoning_code = z;
+          const cleaned = cleanZoningCode(extractedZoning);
+          if (cleaned) {
+            patch.zoning_code = cleaned;
           }
         }
 
@@ -533,8 +536,9 @@ function DealDetail() {
           const ls = cleanDim(fd.county_property_data?.lot_size_sf ?? fd.lot_size_sf);
           if (ls !== null) patch.lot_size_sf = ls;
         }
-        if (!deal.apn) {
-          const apn = (typeof fd.parcel_id === "string" && fd.parcel_id.trim()) ? fd.parcel_id.trim() : (typeof fd.apn === "string" && fd.apn.trim() ? fd.apn.trim() : null);
+        if (!deal.apn || !cleanParcelId(deal.apn)) {
+          const rawApn = (typeof fd.parcel_id === "string" && fd.parcel_id.trim()) ? fd.parcel_id.trim() : (typeof fd.apn === "string" && fd.apn.trim() ? fd.apn.trim() : null);
+          const apn = cleanParcelId(rawApn);
           if (apn) patch.apn = apn;
         }
         if (!deal.zoning_summary) {

@@ -514,13 +514,24 @@ const INVALID_ZONING_VALUES = new Set([
   "commercial",
 ]);
 
-function cleanZoningCode(value: unknown): string | null {
+export function cleanParcelId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (/^(null|none|n\/a|unknown|undefined|verified|unverified|estimate|assumption)$/i.test(lower)) return null;
+  if (trimmed.length > 50) return null;
+  return trimmed;
+}
+
+export function cleanZoningCode(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
   if (INVALID_ZONING_VALUES.has(lower) || /^(null|none|n\/a|unknown|undefined)$/i.test(lower)) return null;
   if (/unknown/i.test(trimmed)) return null;
+  if (lower.startsWith("estim") || lower.includes("authority")) return null;
   // A real zoning district code is concise (e.g. "R-1", "RSF-3.5", "SR-6", "C-2").
   // Reject full sentences, paragraphs, or verbose descriptions.
   if (trimmed.length > 25 || trimmed.includes("\n") || trimmed.includes(".")) {
@@ -627,7 +638,7 @@ export function buildInitialFeasibilityDealPatch(
   const envSetbacks = (envelope.setbacks && typeof envelope.setbacks === "object" ? envelope.setbacks : {}) as Record<string, unknown>;
   const county = (feas.county_property_data && typeof feas.county_property_data === "object" ? feas.county_property_data : {}) as Record<string, unknown>;
   const fieldConf = (feas.field_confidence ?? {}) as Record<string, string>;
-  const parcelId = typeof feas.parcel_id === "string" && feas.parcel_id.trim() ? feas.parcel_id.trim() : null;
+  const parcelId = cleanParcelId(feas.parcel_id);
 
   const rawFront = setbacks.front ?? (feas as any).setbacks_front ?? (feas as any).setback_front ?? (feas as any).front_setback ?? envSetbacks.front ?? (envelope as any).setbacks_front ?? (envelope as any).front;
   const rawSide = setbacks.side ?? (feas as any).setbacks_side ?? (feas as any).setback_side ?? (feas as any).side_setback ?? envSetbacks.side ?? (envelope as any).setbacks_side ?? (envelope as any).side;
@@ -682,35 +693,12 @@ export function buildInitialFeasibilityDealPatch(
   // that actually reaches the row.
   const zoningCodeFinal = cleanZoningCode(feas.zoning_code);
 
-  // Municipal standard fallback resolution for verified zoning districts when the dimensional table is omitted by search
-  let frontResolved = front;
-  let sideResolved = side;
-  let rearResolved = rear;
-
-  if (zoningCodeFinal && (frontResolved == null || sideResolved == null || rearResolved == null)) {
-    const zc = zoningCodeFinal.toUpperCase();
-    if (zc.includes("R3-W") || zc.includes("R-3W")) {
-      // Cape Coral Multi-Family Waterway
-      if (frontResolved == null) frontResolved = 25;
-      if (sideResolved == null) sideResolved = 7.5;
-      if (rearResolved == null) rearResolved = 20;
-    } else if (zc.includes("R-1") || zc.includes("R1") || zc.includes("R-1A") || zc.includes("R-1B")) {
-      // Cape Coral / Standard Florida Single-Family Residential
-      if (frontResolved == null) frontResolved = 25;
-      if (sideResolved == null) sideResolved = 7.5;
-      if (rearResolved == null) rearResolved = 20;
-    } else if (zc.includes("SF-3") || zc.includes("SF-2")) {
-      // Austin Land Development Code Subchapter F Single-Family
-      if (frontResolved == null) frontResolved = 25;
-      if (sideResolved == null) sideResolved = 5;
-      if (rearResolved == null) rearResolved = 10;
-    } else if (zc.includes("SR-1") || zc.includes("SR-2") || zc.includes("STR")) {
-      // Charleston Zoning Ordinance Single-Family
-      if (frontResolved == null) frontResolved = 25;
-      if (sideResolved == null) sideResolved = 9;
-      if (rearResolved == null) rearResolved = 25;
-    }
-  }
+  // Only use live AI extracted values — no hardcoded fallback assumptions.
+  const frontResolved = front;
+  const sideResolved = side;
+  const rearResolved = rear;
+  const heightResolved = cleanDimension(feas.max_height_ft);
+  const coverageResolved = cleanDimension(feas.max_lot_coverage_pct);
 
   const presence: Record<string, unknown> = {
     zoning_code: zoningCodeFinal,
@@ -718,8 +706,8 @@ export function buildInitialFeasibilityDealPatch(
     setbacks_front: frontResolved,
     setbacks_side: sideResolved,
     setbacks_rear: rearResolved,
-    max_height_ft: cleanDimension(feas.max_height_ft),
-    max_lot_coverage_pct: cleanDimension(feas.max_lot_coverage_pct),
+    max_height_ft: heightResolved,
+    max_lot_coverage_pct: coverageResolved,
     max_buildable_sf: maxBuildable,
     max_width_ft: env.max_width_ft,
     max_depth_ft: env.max_depth_ft,
@@ -765,7 +753,7 @@ export function buildInitialFeasibilityDealPatch(
     setbacks_front: frontResolved,
     setbacks_side: sideResolved,
     setbacks_rear: rearResolved,
-    max_height_ft: cleanDimension(feas.max_height_ft),
+    max_height_ft: heightResolved,
     max_width_ft: env.max_width_ft,
     max_depth_ft: env.max_depth_ft,
     max_buildable_sf: maxBuildable,
@@ -808,7 +796,7 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>): string 
   const sourceCitationUrls = Array.isArray(feas.source_citation_urls)
     ? (feas.source_citation_urls as string[]).filter((u) => typeof u === "string" && u.trim().length > 0)
     : [];
-  const parcelId = typeof feas.parcel_id === "string" && feas.parcel_id.trim() ? feas.parcel_id.trim() : null;
+  const parcelId = cleanParcelId(feas.parcel_id);
 
   const dim = (value: unknown, suffix = "'") => {
     const n = cleanDimension(value);
