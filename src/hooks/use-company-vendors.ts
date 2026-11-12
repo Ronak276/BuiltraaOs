@@ -40,6 +40,9 @@ export type CompanyVendor = {
   updated_at: string;
   // VM-02 Multi-contacts
   contacts?: VendorContact[];
+  // VM-27 Marketplace listing & vetting
+  marketplace_listed?: boolean | null;
+  is_vetted_partner?: boolean | null;
   // VM-01 Legal Profile Fields
   legal_name?: string | null;
   dba?: string | null;

@@ -602,7 +602,7 @@ function MarketplacePage() {
 
                               {/* Blurb */}
                               <p className="line-clamp-3 min-h-[3.75rem] text-sm leading-relaxed text-muted-foreground">
-                                {v.blurb ?? "Vetted third-party partner."}
+                                {v.blurb ?? (v.rating ? "Verified trade partner." : "Independent trade partner.")}
                               </p>
 
                               {/* CTA */}

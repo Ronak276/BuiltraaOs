@@ -104,6 +104,8 @@ export const Route = createFileRoute("/api/vendor-save")({
               ein: comp.ein || null,
               service_area: comp.service_area || null,
               contacts: Array.isArray(comp.contacts) ? comp.contacts : [],
+              marketplace_listed: comp.marketplace_listed !== undefined ? Boolean(comp.marketplace_listed) : false,
+              is_vetted_partner: comp.is_vetted_partner !== undefined ? Boolean(comp.is_vetted_partner) : false,
               contact_name: comp.contact_name || null,
               email: comp.email || null,
               phone: comp.phone || null,

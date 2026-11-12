@@ -1582,6 +1582,33 @@ export function VendorDetailSheet({
                             <span className="text-xs text-muted-foreground block">Service Area / Territories</span>
                             <span className="font-medium text-foreground">{vendor.service_area || "—"}</span>
                           </div>
+
+                          <div className="pt-2.5 mt-1 border-t border-border flex items-center justify-between sm:col-span-2 bg-muted/30 p-2.5 rounded-lg">
+                            <div>
+                              <span className="text-xs font-semibold text-foreground block">List in Public Marketplace</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {vendor.marketplace_listed ? "Published in Public Marketplace" : "Private company vendor only (not public)"}
+                              </span>
+                            </div>
+                            <Switch
+                              checked={Boolean(vendor.marketplace_listed)}
+                              className="data-[state=checked]:bg-emerald-600"
+                              onCheckedChange={async (checked) => {
+                                if (checked && vendor.compliance_status !== "approved") {
+                                  toast.error("Vendor must have approved compliance (W-9, valid COI) before listing in Public Marketplace.");
+                                  return;
+                                }
+                                try {
+                                  await update(vendor.id, { marketplace_listed: checked });
+                                  toast.success(checked ? "Vendor listed in Marketplace" : "Vendor unlisted from Marketplace");
+                                  onVendorUpdated?.();
+                                  refetchVendors();
+                                } catch (err: any) {
+                                  toast.error(err.message || "Failed to update marketplace status");
+                                }
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
 
