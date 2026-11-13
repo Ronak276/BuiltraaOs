@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { CompanyVendor } from "@/hooks/use-company-vendors";
 import { evaluateVendorCompliance, resolveVendorDocType } from "@/lib/vendor-onboarding";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 
 const ALLOWED_DB_CATEGORIES = ["survey", "surveyor", "geotech", "environmental", "general"];
 
@@ -16,10 +17,22 @@ export const Route = createFileRoute("/api/vendor-save")({
     handlers: {
       GET: async ({ request }) => {
         try {
+          // Strict authentication check
+          const { auth, errorResponse } = await authenticateApiRequest(request);
+          if (errorResponse || !auth) {
+            return (
+              errorResponse ||
+              new Response(JSON.stringify({ error: "Unauthorized" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              })
+            );
+          }
+
           const url = new URL(request.url);
           const activeOnly = url.searchParams.get("activeOnly") === "true";
-          const companyIdParam = url.searchParams.get("companyId");
-          const userIdParam = url.searchParams.get("userId");
+          const userCompanyId = auth.companyId;
+          const currentUserId = auth.userId;
 
           // 1. Fetch from vendors table with admin client (bypasses RLS)
           let q = (supabaseAdmin as any)
@@ -199,15 +212,13 @@ export const Route = createFileRoute("/api/vendor-save")({
             };
           });
 
-          // Strictly filter vendors: Only show vendors belonging to this user or company
-          let filteredVendors = vendors;
-          if (userIdParam || companyIdParam) {
-            filteredVendors = vendors.filter((v) => {
-              if (userIdParam && v.owner_id === userIdParam) return true;
-              if (companyIdParam && v.company_id === companyIdParam) return true;
-              return false;
-            });
-          }
+          // Strictly filter vendors: Only show vendors belonging to this user or user's company.
+          // Never trust client query parameters to view another company's vendors.
+          const filteredVendors = vendors.filter((v) => {
+            if (userCompanyId && v.company_id === userCompanyId) return true;
+            if (currentUserId && v.owner_id === currentUserId) return true;
+            return false;
+          });
 
           return Response.json({ success: true, vendors: filteredVendors });
         } catch (err) {
@@ -218,6 +229,21 @@ export const Route = createFileRoute("/api/vendor-save")({
 
       POST: async ({ request }) => {
         try {
+          // Strict authentication check
+          const { auth, errorResponse } = await authenticateApiRequest(request);
+          if (errorResponse || !auth) {
+            return (
+              errorResponse ||
+              new Response(JSON.stringify({ error: "Unauthorized" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              })
+            );
+          }
+
+          const currentUserId = auth.userId;
+          const userCompanyId = auth.companyId;
+
           const body = (await request.json()) as any;
           const { action, id, patch } = body;
 
@@ -350,6 +376,10 @@ export const Route = createFileRoute("/api/vendor-save")({
             const category = patch?.category || "general";
             const dbCat = sanitizeDbCategory(category);
 
+            // Scope strictly to authenticated user's company and ID
+            const targetCompanyId = userCompanyId || patch?.company_id || null;
+            const targetOwnerId = currentUserId;
+
             // 1. Insert into vendors table
             let insertedId = vendorId;
             try {
@@ -369,35 +399,35 @@ export const Route = createFileRoute("/api/vendor-save")({
               console.warn("[api/vendor-save create] vendors insert notice:", err);
             }
 
-            // Also insert into company_vendors if company_id or owner_id is present
-            if (patch?.company_id || patch?.owner_id) {
-              try {
-                await (supabaseAdmin as any).from("company_vendors").insert({
-                  id: insertedId,
-                  name,
-                  category: dbCat,
-                  company_id: patch.company_id || null,
-                  owner_id: patch.owner_id || null,
-                  contact_name: patch.contact_name || null,
-                  email: patch.email || null,
-                  phone: patch.phone || null,
-                  address: patch.address || null,
-                  city: patch.city || null,
-                  state: patch.state || null,
-                  website: patch.website || null,
-                  license_number: patch.license_number || null,
-                  notes: patch.notes || null,
-                  is_active: patch.is_active ?? true,
-                });
-              } catch (cvErr) {
-                console.warn("[api/vendor-save create] company_vendors insert notice:", cvErr);
-              }
+            // Also insert into company_vendors with enforced company_id / owner_id
+            try {
+              await (supabaseAdmin as any).from("company_vendors").insert({
+                id: insertedId,
+                name,
+                category: dbCat,
+                company_id: targetCompanyId,
+                owner_id: targetOwnerId,
+                contact_name: patch?.contact_name || null,
+                email: patch?.email || null,
+                phone: patch?.phone || null,
+                address: patch?.address || null,
+                city: patch?.city || null,
+                state: patch?.state || null,
+                website: patch?.website || null,
+                license_number: patch?.license_number || null,
+                notes: patch?.notes || null,
+                is_active: patch?.is_active ?? true,
+              });
+            } catch (cvErr) {
+              console.warn("[api/vendor-save create] company_vendors insert notice:", cvErr);
             }
 
             // 2. Persist full extended payload to app_settings
             const fullRecord: Partial<CompanyVendor> = {
               ...patch,
               id: insertedId,
+              company_id: targetCompanyId,
+              owner_id: targetOwnerId,
               name,
               category,
               is_active: patch?.is_active ?? true,
@@ -423,6 +453,43 @@ export const Route = createFileRoute("/api/vendor-save")({
           }
 
           if (action === "update" && id) {
+            // Verify caller owns this vendor or belongs to the vendor's company
+            let existing: Partial<CompanyVendor> = {};
+            try {
+              const { data } = await (supabaseAdmin as any)
+                .from("app_settings")
+                .select("value")
+                .eq("key", `vendor_compliance:${id}`)
+                .maybeSingle();
+              if (data?.value) existing = JSON.parse(data.value);
+            } catch { }
+
+            // If not found in app_settings, check company_vendors
+            let cvRecord: any = null;
+            try {
+              const { data } = await (supabaseAdmin as any)
+                .from("company_vendors")
+                .select("*")
+                .eq("id", id)
+                .maybeSingle();
+              cvRecord = data;
+            } catch { }
+
+            const vendorCompanyId = cvRecord?.company_id || existing.company_id || null;
+            const vendorOwnerId = cvRecord?.owner_id || existing.owner_id || (existing as any).invited_by || null;
+
+            // Enforce company scoping if companyId is set on either side
+            const hasCompanyMatch = userCompanyId && vendorCompanyId && userCompanyId === vendorCompanyId;
+            const hasOwnerMatch = currentUserId && vendorOwnerId && currentUserId === vendorOwnerId;
+            if (vendorCompanyId || vendorOwnerId) {
+              if (!hasCompanyMatch && !hasOwnerMatch) {
+                return Response.json(
+                  { error: "Forbidden: vendor belongs to a different company" },
+                  { status: 403 }
+                );
+              }
+            }
+
             // 1. Update basic fields in vendors table (with safe category)
             try {
               const updatePayload: Record<string, any> = {
@@ -440,16 +507,29 @@ export const Route = createFileRoute("/api/vendor-save")({
               console.warn("[api/vendor-save update] vendors update notice:", err);
             }
 
-            // 2. Also update extended fields in app_settings
-            let existing: Partial<CompanyVendor> = {};
+            // Also update company_vendors if row exists
             try {
-              const { data } = await (supabaseAdmin as any)
-                .from("app_settings")
-                .select("value")
-                .eq("key", `vendor_compliance:${id}`)
-                .maybeSingle();
-              if (data?.value) existing = JSON.parse(data.value);
-            } catch { }
+              const cvUpdatePayload: Record<string, any> = {};
+              if (patch?.name !== undefined) cvUpdatePayload.name = patch.name;
+              if (patch?.category !== undefined)
+                cvUpdatePayload.category = sanitizeDbCategory(patch.category);
+              if (patch?.contact_name !== undefined) cvUpdatePayload.contact_name = patch.contact_name;
+              if (patch?.email !== undefined) cvUpdatePayload.email = patch.email;
+              if (patch?.phone !== undefined) cvUpdatePayload.phone = patch.phone;
+              if (patch?.address !== undefined) cvUpdatePayload.address = patch.address;
+              if (patch?.city !== undefined) cvUpdatePayload.city = patch.city;
+              if (patch?.state !== undefined) cvUpdatePayload.state = patch.state;
+              if (patch?.website !== undefined) cvUpdatePayload.website = patch.website;
+              if (patch?.license_number !== undefined) cvUpdatePayload.license_number = patch.license_number;
+              if (patch?.notes !== undefined) cvUpdatePayload.notes = patch.notes;
+              if (patch?.is_active !== undefined) cvUpdatePayload.is_active = patch.is_active;
+
+              if (Object.keys(cvUpdatePayload).length > 0) {
+                await (supabaseAdmin as any).from("company_vendors").update(cvUpdatePayload).eq("id", id);
+              }
+            } catch (cvErr) {
+              console.warn("[api/vendor-save update] company_vendors update notice:", cvErr);
+            }
 
             const merged = {
               ...existing,
@@ -519,6 +599,41 @@ export const Route = createFileRoute("/api/vendor-save")({
           }
 
           if (action === "delete" && id) {
+            // Verify caller owns this vendor or belongs to the vendor's company
+            let existing: Partial<CompanyVendor> = {};
+            try {
+              const { data } = await (supabaseAdmin as any)
+                .from("app_settings")
+                .select("value")
+                .eq("key", `vendor_compliance:${id}`)
+                .maybeSingle();
+              if (data?.value) existing = JSON.parse(data.value);
+            } catch { }
+
+            let cvRecord: any = null;
+            try {
+              const { data } = await (supabaseAdmin as any)
+                .from("company_vendors")
+                .select("*")
+                .eq("id", id)
+                .maybeSingle();
+              cvRecord = data;
+            } catch { }
+
+            const vendorCompanyId = cvRecord?.company_id || existing.company_id || null;
+            const vendorOwnerId = cvRecord?.owner_id || existing.owner_id || (existing as any).invited_by || null;
+
+            const hasCompanyMatch = userCompanyId && vendorCompanyId && userCompanyId === vendorCompanyId;
+            const hasOwnerMatch = currentUserId && vendorOwnerId && currentUserId === vendorOwnerId;
+            if (vendorCompanyId || vendorOwnerId) {
+              if (!hasCompanyMatch && !hasOwnerMatch) {
+                return Response.json(
+                  { error: "Forbidden: vendor belongs to a different company" },
+                  { status: 403 }
+                );
+              }
+            }
+
             try {
               await (supabaseAdmin as any).from("vendors").delete().eq("id", id);
             } catch { }

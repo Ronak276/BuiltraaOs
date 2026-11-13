@@ -679,9 +679,15 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
 
 async function persistBillsToDb(estimateId: string, bills: EstimateBill[]) {
   try {
+    const { data: { session } } = await supabase.auth.getSession();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (session?.access_token) {
+      headers["Authorization"] = `Bearer ${session.access_token}`;
+    }
+
     await fetch("/api/vendor-save", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         action: "save_estimate_bills",
         estimateId,
@@ -868,9 +874,15 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         }
 
         // Persist dismissed list to database
+        const { data: { session } } = await supabase.auth.getSession();
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (session?.access_token) {
+          headers["Authorization"] = `Bearer ${session.access_token}`;
+        }
+
         await fetch("/api/vendor-save", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             action: "save_estimate_bills_dismissed",
             estimateId,

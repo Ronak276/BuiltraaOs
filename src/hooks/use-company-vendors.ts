@@ -93,6 +93,15 @@ export type CompanyVendor = {
 
 export const VENDORS_QUERY_KEY = ["company-vendors"] as const;
 
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (session?.access_token) {
+    headers["Authorization"] = `Bearer ${session.access_token}`;
+  }
+  return headers;
+}
+
 /** The company the current user belongs to (first membership / owned company). */
 export async function resolveCompanyId(): Promise<string | null> {
   const { data: { user } } = await supabase.auth.getUser();
@@ -132,7 +141,10 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
         if (companyId) queryParams.set("companyId", companyId);
         if (user?.id) queryParams.set("userId", user.id);
 
-        const res = await fetch(`/api/vendor-save?${queryParams.toString()}`);
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch(`/api/vendor-save?${queryParams.toString()}`, {
+          headers: authHeaders,
+        });
         if (res.ok) {
           const json = await res.json();
           if (json.vendors && Array.isArray(json.vendors)) {
@@ -293,9 +305,10 @@ export function useVendorActions() {
         owner_id: patch.owner_id || user?.id || null,
       };
 
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/vendor-save", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders,
         body: JSON.stringify({ action: "create", patch: fullPatch }),
       });
       if (res.ok) {
@@ -313,9 +326,10 @@ export function useVendorActions() {
 
   const update = async (id: string, patch: Partial<CompanyVendor>) => {
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/vendor-save", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders,
         body: JSON.stringify({ action: "update", id, patch }),
       });
       if (!res.ok) {
@@ -338,9 +352,10 @@ export function useVendorActions() {
     });
 
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/vendor-save", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders,
         body: JSON.stringify({ action: "delete", id }),
       });
       if (!res.ok) {
@@ -366,11 +381,12 @@ export function useVendorActions() {
     });
 
     try {
+      const authHeaders = await getAuthHeaders();
       await Promise.all(
         ids.map(async (id) => {
           const res = await fetch("/api/vendor-save", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: authHeaders,
             body: JSON.stringify({ action: "delete", id }),
           });
           if (!res.ok) {

@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import fs from "fs";
 import path from "path";
 import { sendEmail } from "@/lib/email.service";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 
 export interface SendEmailPayload {
   to: string[];
@@ -40,6 +41,18 @@ export const Route = createFileRoute("/api/send-report-email")({
     handlers: {
       POST: async ({ request }) => {
         try {
+          // Enforce verified authentication & company context
+          const { auth, errorResponse } = await authenticateApiRequest(request);
+          if (errorResponse || !auth) {
+            return (
+              errorResponse ||
+              new Response(JSON.stringify({ error: "Unauthorized" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              })
+            );
+          }
+
           const body = (await request.json()) as SendEmailPayload;
           if (!body.to || !Array.isArray(body.to) || body.to.length === 0) {
             return new Response(
