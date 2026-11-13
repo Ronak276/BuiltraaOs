@@ -52,6 +52,7 @@ const CATEGORIES: ConstructionDocCategory[] = [
   "Contracts & Legal",
   "Surveys & Environmental",
   "Estimates & Invoices",
+  "Appraisals & Valuation",
   "Other",
 ];
 
@@ -145,6 +146,7 @@ export function DocumentUploadCard({
     else if (folder === "Permits & Compliance") setCategory("Permits & Compliance");
     else if (folder === "Contracts & Legal") setCategory("Contracts & Legal");
     else if (folder === "Surveys & Environmental") setCategory("Surveys & Environmental");
+    else if (folder === "Appraisal") setCategory("Appraisals & Valuation");
   };
 
   const handleDragOver = (e: React.DragEvent) => {

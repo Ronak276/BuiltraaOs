@@ -259,10 +259,29 @@ export function ForemanFeasibilityView({ deal, onRerun }: ForemanFeasibilityView
 
           <div className="bg-card/60 rounded-xl p-3 border border-border/80">
             <div className="flex items-center gap-1.5 text-[11px] font-mono text-muted-foreground uppercase">
-              <CheckCircle2 className="size-3 text-emerald-600" /> Feasibility Status
+              {(() => {
+                const hasZon = Boolean(zoning && !/under municipal|pending|unknown|null|unverified/i.test(zoning));
+                const hasDim = Boolean(lotSizeSf && maxBuildableSf);
+                const isVerified = status === "complete" && hasZon && hasDim;
+                return isVerified ? (
+                  <CheckCircle2 className="size-3 text-emerald-600" />
+                ) : (
+                  <AlertCircle className="size-3 text-amber-500" />
+                );
+              })()} Feasibility Status
             </div>
             <div className="text-sm font-bold mt-1 capitalize text-foreground">
-              {status === "complete" ? "Verified" : status}
+              {(() => {
+                const hasZon = Boolean(zoning && !/under municipal|pending|unknown|null|unverified/i.test(zoning));
+                const hasDim = Boolean(lotSizeSf && maxBuildableSf);
+                if (status === "complete" && hasZon && hasDim) {
+                  return "Verified";
+                }
+                if (status === "complete" || hasZon) {
+                  return "Labelled for review";
+                }
+                return status || "Pending";
+              })()}
             </div>
           </div>
         </div>

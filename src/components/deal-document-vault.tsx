@@ -688,10 +688,52 @@ export function DealDocumentVault({
         const aiClassification = detectDocumentTypeWithConfidence(file.name);
         const newFileId = crypto.randomUUID();
 
-        const newDoc: DocRow & { cost_code?: string } = {
+        // Appraisal Auto-Routing (Item 8): Ensure appraisal files route to 'Appraisal' folder, never vault root as Other
+        let targetParentId = cwd;
+        const isAppraisal = /appraisal/i.test(file.name);
+        if (isAppraisal && cwd === null) {
+          // Check if an "Appraisal" or "Appraisals" folder already exists in rows
+          let appraisalFolder = rows.find(
+            (r) => r.kind === "folder" && !r.parent_id && /^appraisals?$/i.test(r.name.trim())
+          );
+          if (!appraisalFolder) {
+            // Check if newly created in this batch
+            appraisalFolder = newItems.find(
+              (r) => r.kind === "folder" && !r.parent_id && /^appraisals?$/i.test(r.name.trim())
+            );
+          }
+          if (!appraisalFolder) {
+            // Create "Appraisal" folder automatically
+            const newFolderId = crypto.randomUUID();
+            const createdFolder: DocRow = {
+              id: newFolderId,
+              deal_id: dealId,
+              parent_id: null,
+              kind: "folder",
+              name: "Appraisal",
+              storage_path: null,
+              mime_type: null,
+              size_bytes: null,
+              created_at: new Date().toISOString(),
+            };
+            newItems.push(createdFolder);
+            try {
+              await supabase.from("deal_documents").insert({
+                ...createdFolder,
+                owner_id: uid,
+              } as never);
+            } catch {}
+            appraisalFolder = createdFolder;
+          }
+          if (appraisalFolder) {
+            targetParentId = appraisalFolder.id;
+          }
+        }
+
+        const newDoc: DocRow & { cost_code?: string; category?: string } = {
           id: newFileId,
           deal_id: dealId,
-          parent_id: cwd,
+          parent_id: targetParentId,
           kind: "file",
           name: file.name,
           storage_path: path,
@@ -699,6 +741,7 @@ export function DealDocumentVault({
           size_bytes: file.size,
           created_at: new Date().toISOString(),
           url: fileUrl,
+          ...(isAppraisal ? { category: "Appraisals & Valuation" } : {}),
           ...(uploadCostCode ? { cost_code: uploadCostCode } : {}),
         };
         if (uploadCostCode) {

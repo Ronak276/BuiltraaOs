@@ -46,6 +46,7 @@ const CATEGORIES: ConstructionDocCategory[] = [
   "Contracts & Legal",
   "Surveys & Environmental",
   "Estimates & Invoices",
+  "Appraisals & Valuation",
   "Other",
 ];
 

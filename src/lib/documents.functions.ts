@@ -8,6 +8,7 @@ export type ConstructionDocCategory =
   | "Contracts & Legal"
   | "Surveys & Environmental"
   | "Estimates & Invoices"
+  | "Appraisals & Valuation"
   | "Other";
 
 export type DealDocumentItem = {
@@ -30,6 +31,7 @@ export const DEFAULT_DOCUMENT_FOLDERS = [
   "Contracts & Legal",
   "Permits & Compliance",
   "Surveys & Environmental",
+  "Appraisal",
   "Foreman Deliverables",
   "Feasibility & Zoning",
   "ARV & Valuation",
@@ -62,6 +64,11 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
   const name = filename.toLowerCase();
   const ext = filename.split(".").pop()?.toLowerCase() || "";
 
+  // 1. Appraisal routing (Item 8: Appraisal files must route to Appraisal folder)
+  if (name.includes("appraisal")) {
+    return "Appraisal";
+  }
+
   if (
     name.includes("feasibility") ||
     name.includes("zoning") ||
@@ -75,8 +82,7 @@ export function autoDetectDocumentFolder(filename: string, category?: string): s
     name.includes("arv") ||
     name.includes("valuation") ||
     name.includes("comp_analysis") ||
-    name.includes("after_repair") ||
-    name.includes("appraisal")
+    name.includes("after_repair")
   ) {
     return "Foreman Deliverables";
   }

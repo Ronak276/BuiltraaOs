@@ -38,6 +38,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
   const [state, setState] = useState("TX");
   const [lotCount, setLotCount] = useState<number>(3);
   const [allocationBasis, setAllocationBasis] = useState<DealAllocationBasis>("even");
+  const [sharedSiteworkBudget, setSharedSiteworkBudget] = useState<string>("75000");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const reset = () => {
@@ -47,6 +48,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
     setState("TX");
     setLotCount(3);
     setAllocationBasis("even");
+    setSharedSiteworkBudget("75000");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -62,6 +64,8 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
       return;
     }
 
+    const parsedSiteworkBudget = parseFloat(sharedSiteworkBudget.replace(/,/g, "")) || 0;
+
     setIsSubmitting(true);
     try {
       const res = await createParentDealWithLots({
@@ -72,6 +76,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
           state: state.trim() || undefined,
           lotCount,
           allocationBasis,
+          sharedSiteworkBudget: parsedSiteworkBudget,
         },
       });
 
@@ -220,6 +225,29 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                       </SelectContent>
                     </Select>
                   </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="sitework-budget" className="text-xs font-medium text-foreground">
+                      Shared Sitework Budget ($)
+                    </Label>
+                    <span className="text-[10px] text-muted-foreground">Civil, grading, roads & utilities</span>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
+                    <Input
+                      id="sitework-budget"
+                      type="text"
+                      value={sharedSiteworkBudget}
+                      onChange={(e) => setSharedSiteworkBudget(e.target.value)}
+                      placeholder="e.g. 75,000"
+                      className="text-xs h-9 bg-card pl-6 font-mono"
+                    />
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Allocates {allocationBasis === "even" ? "evenly across all lots" : "proportionally based on lot square footage"} ({lotCount > 0 && parseFloat(sharedSiteworkBudget.replace(/,/g, "")) ? `$${Math.round(parseFloat(sharedSiteworkBudget.replace(/,/g, "")) / lotCount).toLocaleString()} per lot base` : "$0"})
+                  </p>
                 </div>
               </div>
             )}

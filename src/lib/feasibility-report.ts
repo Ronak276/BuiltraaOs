@@ -13,6 +13,61 @@ import { FOREMAN_FOLDER_NAME } from "@/lib/arv-report";
 
 const BUCKET = "deal-files";
 
+export function computeFeasibilityVerificationStatus(opts: {
+  zoningCode?: string | null;
+  feasibilityData: Record<string, unknown>;
+  lotSizeSf?: number | null;
+}): {
+  status: "verified" | "labelled_for_review" | "pending";
+  label: string;
+  zoningDisplay: string;
+} {
+  const { zoningCode, feasibilityData: fd, lotSizeSf } = opts;
+  const rawZoning = (zoningCode || (fd.zoning_code as string) || "").trim();
+  const hasZoning = Boolean(
+    rawZoning &&
+    !/under municipal|pending|unknown|null|unverified/i.test(rawZoning)
+  );
+  const zoningDisplay = hasZoning ? rawZoning : "Under Municipal Verification";
+
+  const setbacks = (fd.setbacks && typeof fd.setbacks === "object" ? fd.setbacks : {}) as Record<string, unknown>;
+  const hasSetbacks = setbacks.front != null && setbacks.side != null && setbacks.rear != null;
+  const hasLotSize = Boolean(lotSizeSf && lotSizeSf > 0);
+  const hasHeight = fd.max_height_ft != null;
+  const hasCoverage = fd.max_lot_coverage_pct != null;
+
+  const isFullyVerified = Boolean(
+    hasZoning &&
+    hasLotSize &&
+    hasSetbacks &&
+    hasHeight &&
+    hasCoverage &&
+    (fd.verification_status === "verified" || (fd as any).is_verified === true)
+  );
+
+  if (isFullyVerified) {
+    return {
+      status: "verified",
+      label: "Status: Verified",
+      zoningDisplay,
+    };
+  }
+
+  if (hasZoning) {
+    return {
+      status: "labelled_for_review",
+      label: "Status: Labelled for Review (Incomplete Dimensions)",
+      zoningDisplay,
+    };
+  }
+
+  return {
+    status: "pending",
+    label: "Status: Pending Verification",
+    zoningDisplay,
+  };
+}
+
 export async function buildFeasibilityReportPdf(opts: {
   address: string;
   dealId: string;
@@ -40,8 +95,13 @@ export async function buildFeasibilityReportPdf(opts: {
   });
 
   // Hero Status Card
-  const zoning = zoningCode || (fd.zoning_code as string) || "Under Municipal Verification";
-  const isVerified = Boolean(zoningCode || fd.zoning_code);
+  const { label: confStr, zoningDisplay: zoning } = computeFeasibilityVerificationStatus({
+    zoningCode,
+    feasibilityData: fd,
+    lotSizeSf,
+  });
+
+  const setbacks = (fd.setbacks && typeof fd.setbacks === "object" ? fd.setbacks : {}) as Record<string, unknown>;
 
   doc.setFillColor(...PDF_COLORS.BRAND_DEEP);
   const heroH = 68;
@@ -60,7 +120,6 @@ export async function buildFeasibilityReportPdf(opts: {
   doc.setFontSize(9);
   const maxSfStr = maxBuildableSf ? `Max Buildable: ${maxBuildableSf.toLocaleString()} SF` : "";
   const lotStr = lotSizeSf ? `Lot Size: ${lotSizeSf.toLocaleString()} SF` : "";
-  const confStr = isVerified ? "Status: Verified" : "Status: Regional Estimate";
   const rightInfo = [lotStr, maxSfStr, confStr].filter(Boolean).join("   ·   ");
   doc.text(rightInfo, pageW - margin - 18, y + 46, { align: "right" });
 
@@ -83,7 +142,6 @@ export async function buildFeasibilityReportPdf(opts: {
 
   // Section 1: Zoning & Municipal Standards
   section("1. Zoning & Dimensional Envelope");
-  const setbacks = (fd.setbacks && typeof fd.setbacks === "object" ? fd.setbacks : {}) as Record<string, unknown>;
   const zoningData = [
     ["Zoning Authority / Jurisdiction", String(fd.zoning_authority || fd.jurisdiction || city || "Local Jurisdiction")],
     ["Zoning Code District", zoning],
