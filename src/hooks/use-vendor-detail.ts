@@ -76,7 +76,12 @@ export function useVendorAssignments(vendorId?: string | null, vendorName?: stri
         const queryParams = new URLSearchParams();
         if (vendorId) queryParams.set("vendorId", vendorId);
         if (vendorName) queryParams.set("vendorName", vendorName);
-        const res = await fetch(`/api/vendor-assignments?${queryParams.toString()}`);
+        const { data: { session } } = await supabase.auth.getSession();
+        const headers: Record<string, string> = {};
+        if (session?.access_token) {
+          headers["Authorization"] = `Bearer ${session.access_token}`;
+        }
+        const res = await fetch(`/api/vendor-assignments?${queryParams.toString()}`, { headers });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.estimateItems)) {
@@ -347,7 +352,12 @@ export function useVendorBills(vendorId?: string | null, vendorName?: string | n
       try {
         const queryParams = new URLSearchParams({ vendorId });
         if (vendorName) queryParams.set("vendorName", vendorName);
-        const res = await fetch(`/api/vendor-bills?${queryParams.toString()}`);
+        const { data: { session } } = await supabase.auth.getSession();
+        const headers: Record<string, string> = {};
+        if (session?.access_token) {
+          headers["Authorization"] = `Bearer ${session.access_token}`;
+        }
+        const res = await fetch(`/api/vendor-bills?${queryParams.toString()}`, { headers });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.bills)) {

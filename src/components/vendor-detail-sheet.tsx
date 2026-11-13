@@ -655,11 +655,17 @@ export function VendorDetailSheet({
     setIsSendingInvite(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
       const senderName = user?.user_metadata?.full_name || user?.email || "Team Member";
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (session?.access_token) {
+        headers["Authorization"] = `Bearer ${session.access_token}`;
+      }
 
       const res = await fetch("/api/vendor-invite", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           vendorId: vendor.id,
           vendorName: vendor.name,
@@ -1036,9 +1042,14 @@ export function VendorDetailSheet({
                             return;
                           }
                           try {
+                            const { data: { session } } = await supabase.auth.getSession();
+                            const headers: Record<string, string> = { "Content-Type": "application/json" };
+                            if (session?.access_token) {
+                              headers["Authorization"] = `Bearer ${session.access_token}`;
+                            }
                             const res = await fetch("/api/vendor-expiry-check", {
                               method: "POST",
-                              headers: { "Content-Type": "application/json" },
+                              headers,
                               body: JSON.stringify({ vendorId: vendor.id, daysThreshold: renewalReminderDays }),
                             });
                             if (!res.ok) throw new Error("Failed to dispatch email");
@@ -1679,9 +1690,14 @@ export function VendorDetailSheet({
                               return;
                             }
                             try {
+                              const { data: { session } } = await supabase.auth.getSession();
+                              const headers: Record<string, string> = { "Content-Type": "application/json" };
+                              if (session?.access_token) {
+                                headers["Authorization"] = `Bearer ${session.access_token}`;
+                              }
                               const res = await fetch("/api/vendor-expiry-check", {
                                 method: "POST",
-                                headers: { "Content-Type": "application/json" },
+                                headers,
                                 body: JSON.stringify({ vendorId: vendor.id, daysThreshold: 999 }),
                               });
                               if (!res.ok) throw new Error("Failed to dispatch expiry notice");
