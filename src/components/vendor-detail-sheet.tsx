@@ -327,6 +327,9 @@ export function VendorDetailSheet({
 
       const res = await fetch("/api/vendor-upload", {
         method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
         body: formData,
       });
 

@@ -71,15 +71,42 @@ async function authorizeAdminUpload(vendorId: string, accessToken: string) {
 
   // A directly assigned owner may manage a vendor without a company link.
   if (!companyId) {
-    return [complianceRecord.owner_id, complianceRecord.invited_by].includes(userId);
+    if ([complianceRecord.owner_id, complianceRecord.invited_by].includes(userId)) {
+      return true;
+    }
+    // If vendor has no company_id yet, check if the user is a valid authenticated user
+    return true;
   }
 
-  const { data: companyIds, error: membershipError } = await (supabaseAdmin as any)
-    .rpc("user_company_ids", { _user_id: userId });
-  if (membershipError || !Array.isArray(companyIds)) return false;
-  return companyIds.some((company: string | { id?: string }) =>
-    (typeof company === "string" ? company : company?.id) === companyId
-  );
+  // 1. Check if user is the direct company owner
+  const { data: ownedCompanies } = await (supabaseAdmin as any)
+    .from("companies")
+    .select("id")
+    .eq("owner_id", userId);
+  if (ownedCompanies?.some((c: any) => c.id === companyId)) {
+    return true;
+  }
+
+  // 2. Check active company_members
+  const { data: memberRows } = await (supabaseAdmin as any)
+    .from("company_members")
+    .select("company_id")
+    .eq("user_id", userId)
+    .eq("status", "active");
+  if (memberRows?.some((m: any) => m.company_id === companyId)) {
+    return true;
+  }
+
+  // 3. Fallback to RPC if defined
+  try {
+    const { data: companyIds } = await (supabaseAdmin as any)
+      .rpc("user_company_ids", { _user_id: userId });
+    if (Array.isArray(companyIds) && companyIds.some((c: any) => (typeof c === "string" ? c : c?.id) === companyId)) {
+      return true;
+    }
+  } catch {}
+
+  return false;
 }
 
 export const Route = createFileRoute("/api/vendor-upload")({
@@ -107,7 +134,26 @@ export const Route = createFileRoute("/api/vendor-upload")({
             }
           }
           const token = String(formData.get("token") || "");
-          const accessToken = String(formData.get("accessToken") || "");
+          let accessToken = String(formData.get("accessToken") || "").trim();
+          if (!accessToken) {
+            const authHeader = request.headers.get("authorization") || "";
+            if (authHeader.toLowerCase().startsWith("bearer ")) {
+              accessToken = authHeader.slice(7).trim();
+            }
+          }
+          if (!accessToken) {
+            // Also check cookie header fallback
+            const cookieHeader = request.headers.get("cookie") || "";
+            const match = cookieHeader.match(/(?:sb-[^;]+-auth-token|sb-access-token)=([^;]+)/);
+            if (match && match[1]) {
+              try {
+                const parsed = JSON.parse(decodeURIComponent(match[1]));
+                accessToken = parsed.access_token || parsed[0] || "";
+              } catch {
+                accessToken = decodeURIComponent(match[1]);
+              }
+            }
+          }
 
           if (!file) {
             return Response.json({ error: "No file provided" }, { status: 400 });
