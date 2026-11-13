@@ -235,13 +235,58 @@ function MarketplacePage() {
   const { data: vendors = [], isLoading: vendorsLoading } = useQuery({
     queryKey: ["marketplace", "vendors"],
     queryFn: async () => {
-      const { data, error } = await supabase
+      // Fetch active vendors and ensure private/test vendors are strictly excluded
+      let query = supabase
         .from("vendors")
         .select("*")
         .eq("is_active", true)
         .order("rating", { ascending: false });
+
+      const { data, error } = await query;
       if (error) throw error;
-      return data as Vendor[];
+
+      // Also read app_settings overrides for marketplace_listed and is_vetted_partner if stored in compliance/settings
+      const { data: settingsData } = await supabase
+        .from("app_settings")
+        .select("key, value")
+        .like("key", "vendor_compliance:%");
+
+      const complianceMap: Record<string, any> = {};
+      if (settingsData && Array.isArray(settingsData)) {
+        for (const row of settingsData) {
+          const vId = row.key.replace("vendor_compliance:", "");
+          try {
+            complianceMap[vId] = JSON.parse(row.value);
+          } catch {}
+        }
+      }
+
+      // Strictly filter: is_active === true && marketplace_listed === true && is_vetted_partner === true
+      // Exclude any test, demo, or sample vendors
+      const filtered = (data || []).filter((v: any) => {
+        const comp = complianceMap[v.id] || {};
+        const isListed = v.marketplace_listed ?? comp.marketplace_listed ?? false;
+        const isVetted = v.is_vetted_partner ?? comp.is_vetted_partner ?? false;
+        const name = (v.name || comp.name || "").toLowerCase().trim();
+
+        // Must be actively listed and vetted
+        if (!isListed || !isVetted) return false;
+
+        // Exclude test / sample / demo vendors
+        if (
+          name.includes("test") ||
+          name.includes("demo") ||
+          name.includes("sample") ||
+          name.startsWith("test ") ||
+          name.endsWith(" test")
+        ) {
+          return false;
+        }
+
+        return true;
+      });
+
+      return filtered as Vendor[];
     },
   });
 
