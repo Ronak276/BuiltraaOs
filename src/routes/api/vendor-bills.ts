@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 import type { VendorBillItem } from "@/hooks/use-vendor-detail";
 
 export const Route = createFileRoute("/api/vendor-bills")({
@@ -7,6 +8,15 @@ export const Route = createFileRoute("/api/vendor-bills")({
     handlers: {
       GET: async ({ request }) => {
         try {
+          // Strict authentication check
+          const { auth, errorResponse } = await authenticateApiRequest(request);
+          if (errorResponse || !auth) {
+            return (
+              errorResponse ||
+              Response.json({ error: "Unauthorized" }, { status: 401 })
+            );
+          }
+
           const url = new URL(request.url);
           const vendorId = url.searchParams.get("vendorId");
           const vendorName = url.searchParams.get("vendorName");

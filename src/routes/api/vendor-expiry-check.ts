@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { sendEmail } from "@/lib/email.service";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 
 export interface SendExpiryNoticeRequest {
   vendorId?: string; // Optional: send to a specific vendor
@@ -36,15 +37,25 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
     handlers: {
       POST: async ({ request }) => {
         try {
+          // Strict authentication check
+          const { auth, errorResponse } = await authenticateApiRequest(request);
+          if (errorResponse || !auth) {
+            return (
+              errorResponse ||
+              Response.json({ error: "Unauthorized" }, { status: 401 })
+            );
+          }
+
           const body = (await request.json().catch(() => ({}))) as SendExpiryNoticeRequest;
           const targetVendorId = body.vendorId;
           const maxDays = body.daysThreshold ?? 30;
 
-          // Fetch active vendors
-          // `vendors` is the legacy directory; current vendor profiles and document
-          // expirations may also live in company_vendors/app_settings. Use the
-          // profile JSON as a fallback so reminders work for either storage path.
+          // Fetch active vendors scoped to user company if available
           let query = (supabaseAdmin as any).from("vendors").select("*");
+
+          if (auth.companyId) {
+            query = query.or(`company_id.eq.${auth.companyId},company_id.is.null`);
+          }
 
           if (targetVendorId) {
             query = query.eq("id", targetVendorId);

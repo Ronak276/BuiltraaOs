@@ -60,10 +60,12 @@ const TYPE_RGB: Record<TaskType, [number, number, number]> = {
 
 function fmt(iso: string) {
   if (!iso) return "—";
-  return new Date(iso + "T00:00:00Z").toLocaleDateString(undefined, {
+  const dateStr = String(iso).slice(0, 10);
+  return new Date(`${dateStr}T12:00:00Z`).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
+    timeZone: "UTC",
   });
 }
 

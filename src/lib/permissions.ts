@@ -57,6 +57,9 @@ export const ROLE_DESC: Record<CompanyRole, string> = {
 };
 
 export const ASSIGNABLE_ROLES: CompanyRole[] = [
+  "admin",
+  "member",
+  "limited",
   "developer",
   "gc",
   "capital",

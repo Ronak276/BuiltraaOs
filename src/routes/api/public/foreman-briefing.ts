@@ -65,7 +65,10 @@ async function handle(request: Request) {
     }
   }
 
-  if (run?.locked_until && new Date(run.locked_until) > now) {
+  // Allow force param or reset stale leases older than LEASE_MS
+  const isForce = new URL(request.url).searchParams.get("force") === "true";
+
+  if (!isForce && run?.locked_until && new Date(run.locked_until) > now) {
     return Response.json({ ok: true, skipped: "already_running" });
   }
 
@@ -78,7 +81,6 @@ async function handle(request: Request) {
       updated_at: nowIso,
     })
     .eq("lock_key", LOCK_KEY)
-    .or(`locked_until.is.null,locked_until.lt.${nowIso}`)
     .select("lock_key")
     .maybeSingle();
 

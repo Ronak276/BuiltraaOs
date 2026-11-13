@@ -215,6 +215,25 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
     }
   }
 
+  const triggerManualRun = async () => {
+    if (running) return;
+    setRunning(true);
+    const toastId = toast.loading("Generating today's portfolio briefing…");
+    try {
+      const res = await runBriefing({ data: { force: true } });
+      if (res.ok) {
+        toast.success("Today's briefing updated successfully", { id: toastId });
+      } else {
+        toast.error("Failed to generate briefing", { id: toastId, description: res.error });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["foreman-briefings", today] });
+    } catch (err: any) {
+      toast.error("Error generating briefing", { id: toastId, description: String(err?.message ?? err) });
+    } finally {
+      setRunning(false);
+    }
+  };
+
   return (
     <section className="space-y-4">
       <div className="flex items-end justify-between gap-3 flex-wrap">
@@ -225,6 +244,18 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {/* Manual Run Now / Refresh Button */}
+          <button
+            onClick={triggerManualRun}
+            disabled={running}
+            aria-label="Run briefing now"
+            title="Generate or refresh today's briefing now"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-border bg-card hover:bg-muted/60 text-foreground transition disabled:opacity-50"
+          >
+            <RefreshCw className={`size-3.5 ${running ? "animate-spin text-primary" : "text-muted-foreground"}`} />
+            <span>{running ? "Generating…" : "Run Now"}</span>
+          </button>
+
           {previousBriefings.length > 0 && (
             <div className="flex items-center gap-1">
               <button
@@ -247,11 +278,6 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
               </button>
             </div>
           )}
-          {running && (
-            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-              <RefreshCw className="size-3.5 animate-spin" /> Preparing today's briefing…
-            </span>
-          )}
         </div>
       </div>
 
@@ -263,7 +289,7 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
           <Skeleton className="h-20 w-full" />
         </div>
       ) : !current ? (
-        <EmptyBriefing running={running} />
+        <EmptyBriefing running={running} onRunNow={triggerManualRun} />
       ) : (
         <article className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
           {/* Email header */}
@@ -492,16 +518,26 @@ function AlertRow({ alert }: { alert: Alert }) {
   );
 }
 
-function EmptyBriefing({ running }: { running: boolean }) {
+function EmptyBriefing({ running, onRunNow }: { running: boolean; onRunNow: () => void }) {
   return (
     <div className="bg-card border border-border rounded-2xl p-6 shadow-sm text-center">
       <div className="size-11 mx-auto grid place-items-center rounded-xl bg-primary/10 text-primary">
         <HardHat className="size-5" />
       </div>
-      <h3 className="font-display font-bold text-sm mt-3">{running ? "Preparing today's briefing" : "Today's briefing is on its way"}</h3>
+      <h3 className="font-display font-bold text-sm mt-3">{running ? "Preparing today's briefing…" : "Today's briefing is on its way"}</h3>
       <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto leading-relaxed">
-        Foreman reviews your current deals, projects, schedules and estimates automatically each day. This panel will update when today's report is ready.
+        Foreman reviews your current deals, projects, schedules and estimates automatically each day. Click below to generate or refresh your briefing immediately.
       </p>
+      <div className="mt-4">
+        <button
+          onClick={onRunNow}
+          disabled={running}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-sm disabled:opacity-50"
+        >
+          <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} />
+          <span>{running ? "Generating Report…" : "Generate Today's Briefing Now"}</span>
+        </button>
+      </div>
     </div>
   );
 }

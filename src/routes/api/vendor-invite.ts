@@ -4,6 +4,7 @@ import {
   sendVendorOnboardingEmail,
   getVendorContext,
 } from "@/lib/vendor-onboarding.server";
+import { authenticateApiRequest } from "@/lib/api-auth.server";
 
 export interface VendorInviteRequest {
   vendorId: string;
@@ -22,6 +23,15 @@ export const Route = createFileRoute("/api/vendor-invite")({
     handlers: {
       POST: async ({ request }) => {
         try {
+          // Strict authentication check
+          const { auth, errorResponse } = await authenticateApiRequest(request);
+          if (errorResponse || !auth) {
+            return (
+              errorResponse ||
+              Response.json({ error: "Unauthorized" }, { status: 401 })
+            );
+          }
+
           const body = (await request.json()) as VendorInviteRequest;
 
           if (!body.vendorId || !body.vendorName || !body.email) {
@@ -30,6 +40,15 @@ export const Route = createFileRoute("/api/vendor-invite")({
               { status: 400 }
             );
           }
+
+          // Enforce company scoping if companyId is provided in body
+          if (body.companyId && auth.companyId && body.companyId !== auth.companyId) {
+            return Response.json(
+              { error: "Forbidden: You cannot invite vendors for another company." },
+              { status: 403 }
+            );
+          }
+          const targetCompanyId = body.companyId || auth.companyId || null;
 
           // Dynamically detect live production domain or proxy headers
           let origin = new URL(request.url).origin;
@@ -47,9 +66,9 @@ export const Route = createFileRoute("/api/vendor-invite")({
             email: body.email,
             contactName: body.contactName,
             phone: body.phone,
-            companyId: body.companyId,
-            invitedBy: body.invitedBy,
-            invitedByName: body.invitedByName,
+            companyId: targetCompanyId,
+            invitedBy: body.invitedBy || auth.userId || null,
+            invitedByName: body.invitedByName || null,
             origin,
           });
 

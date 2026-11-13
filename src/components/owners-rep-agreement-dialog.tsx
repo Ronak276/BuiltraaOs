@@ -306,7 +306,7 @@ export function OwnersRepAgreementDialog({
             companyName: companyName ?? null,
             // Map the owner's real deals into ExhibitAProject rows for Exhibit A.
             // For the deal being signed, show actual construction cost from the quote.
-            // For all other deals, show "TBD — per audit" (to be filled during audit).
+            // For all other deals, show the quote construction cost or targeted budget.
             projects: ownerDeals && ownerDeals.length > 0
               ? ownerDeals.map<ExhibitAProject>((d, i) => {
                   const tierPct = quote.tier.pct < 1
@@ -315,7 +315,9 @@ export function OwnersRepAgreementDialog({
                   const isCurrentDeal = d.id === dealId;
                   const costStr = isCurrentDeal && quote.constructionCost
                     ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
-                    : "TBD — per audit";
+                    : quote.constructionCost
+                      ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
+                      : "Targeted Budget";
                   return {
                     num: String(i + 1),
                     project: d.address.split(",")[0] ?? d.address,
@@ -333,13 +335,22 @@ export function OwnersRepAgreementDialog({
                     num: "1",
                     project: propertyAddress.split(",")[0] || propertyAddress,
                     address: propertyAddress,
-                    stage: "To be confirmed",
+                    stage: "In Progress",
                     cost: quote.constructionCost
                       ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
-                      : "TBD — per audit",
+                      : "$500,000 (Target Budget)",
                     tier: `${quote.tier.tierLabel} (${quote.tier.pct < 1 ? (quote.tier.pct * 100).toFixed(1) : quote.tier.pct}%)`,
                   }]
-                : undefined,
+                : [{
+                    num: "1",
+                    project: companyName || clientName || "Primary Project Engagement",
+                    address: "Address to be scheduled upon kickoff",
+                    stage: "Underwriting / In Progress",
+                    cost: quote.constructionCost
+                      ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
+                      : "$500,000 (Target Budget)",
+                    tier: `${quote.tier.tierLabel} (${quote.tier.pct < 1 ? (quote.tier.pct * 100).toFixed(1) : quote.tier.pct}%)`,
+                  }],
           },
         );
 

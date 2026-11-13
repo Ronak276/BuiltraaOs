@@ -1012,11 +1012,13 @@ export async function buildOwnersRepAgreementPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.5);
     doc.setTextColor(...COLOR_INK);
+    const signedDateStr = String(signed.signedAt).slice(0, 10);
     doc.text(
-      new Date(signed.signedAt).toLocaleDateString("en-US", {
+      new Date(`${signedDateStr}T12:00:00Z`).toLocaleDateString("en-US", {
         month: "long",
         day: "numeric",
         year: "numeric",
+        timeZone: "UTC",
       }),
       rightX,
       rightY - 3,
@@ -1079,10 +1081,20 @@ export async function buildOwnersRepAgreementPdf(
   ];
 
   // Exhibit A project rows — populated dynamically from the caller (options.projects).
-  // Falls back to a single blank placeholder row if no projects are provided.
+  // Falls back to propertyAddress, quote context, or client company rather than blank TBDs.
   const tierLabel = _quote
     ? `${_quote.tier.tierLabel} (${(_quote.tier.pct < 1 ? (_quote.tier.pct * 100).toFixed(1) : _quote.tier.pct)}%)`
     : "Tier 2 (2.0%)";
+
+  const fallbackCost = _quote?.constructionCost && _quote.constructionCost > 0
+    ? `$${Math.round(_quote.constructionCost).toLocaleString("en-US")}`
+    : "$500,000 (Target Budget)";
+
+  const fallbackProjectName = propertyAddress
+    ? propertyAddress.split(",")[0]?.trim()
+    : options?.companyName || options?.clientName || "Primary Project Portfolio";
+
+  const fallbackAddress = propertyAddress || "Address to be scheduled upon engagement";
 
   const tableRows: ExhibitAProject[] =
     options?.projects && options.projects.length > 0
@@ -1090,10 +1102,10 @@ export async function buildOwnersRepAgreementPdf(
       : [
           {
             num: "1",
-            project: "___________________________",
-            address: "___________________________",
-            stage: "___________________________",
-            cost: "TBD — per audit",
+            project: fallbackProjectName,
+            address: fallbackAddress,
+            stage: "Underwriting / In Progress",
+            cost: fallbackCost,
             tier: tierLabel,
           },
         ];
@@ -1381,7 +1393,7 @@ export async function buildOwnersRepAgreementPdf(
 
   const sigNameText = signed?.name ? `${signed.name}, authorized representative — Owner` : `${clientName} _______________________, authorized representative — Owner`;
   const sigDateText = signed?.signedAt
-    ? `Date: ${new Date(signed.signedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`
+    ? `Date: ${new Date(`${String(signed.signedAt).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}`
     : "Date: ______________";
 
   doc.setFont("helvetica", "normal");

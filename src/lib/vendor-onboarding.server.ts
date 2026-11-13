@@ -28,7 +28,7 @@ function getLogoData(): Buffer | null {
  */
 export async function getVendorContext(vendorId: string, companyId?: string | null, vendorName?: string | null) {
   let companyName = "Apex Construction";
-  let companyEmail = process.env.SMTP_USER || process.env.GMAIL_USER || "support@signaturegci.com";
+  let companyEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || process.env.GMAIL_USER || "support@buildosportal.com";
   let companyPhone = "";
 
   // 1. Resolve Company Details Dynamically
@@ -442,7 +442,7 @@ export async function sendVendorOnboardingEmail(params: {
 
       <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; margin-top: 24px; font-size: 12px; color: #9ca3af; text-align: center;">
         <p style="margin: 0 0 4px;">Sent by ${params.companyName} via BuildOS Vendor Management</p>
-        <p style="margin: 0;">If you have questions, contact <a href="mailto:${params.companyEmail || process.env.SMTP_USER || 'support@signaturegci.com'}" style="color: #6b7280;">${params.companyEmail || process.env.SMTP_USER || 'support@signaturegci.com'}</a>.</p>
+        <p style="margin: 0;">If you have questions, contact <a href="mailto:${params.companyEmail || process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || 'support@buildosportal.com'}" style="color: #6b7280;">${params.companyEmail || process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || 'support@buildosportal.com'}</a>.</p>
       </div>
     </div>
   `;
@@ -702,7 +702,7 @@ export async function updateVendorOnboardingSubmission(
 
   // Item 7: Dispatch GC Notification on submission
   try {
-    const notifyEmail = process.env.SMTP_USER || process.env.GMAIL_USER || "support@signaturegci.com";
+    const notifyEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || process.env.GMAIL_USER || "support@buildosportal.com";
     await sendEmail({
       to: notifyEmail,
       subject: `🔔 Vendor Credentials Submitted: ${merged.vendor_name || "Trade Partner"}`,
