@@ -44,11 +44,22 @@ export function BudgetSummaryLocked({ lineItems, changeOrders, taxesAndMargins }
     categoryMap[cat].original += getItemCost(item);
   }
 
-  // Assign approved CO impacts to categories via line_item_id match
+  // Assign approved CO impacts to categories via line_item_id or description matching
   for (const co of approvedCOs) {
+    let matchedItem: (typeof lineItems)[0] | undefined;
     if (co.line_item_id) {
-      const item = lineItems.find((i) => i.id === co.line_item_id);
-      const cat = item?.category_name || "Other";
+      matchedItem = lineItems.find((i) => i.id === co.line_item_id);
+    }
+    if (!matchedItem && (co.line_item_description || co.description)) {
+      const q = (co.line_item_description || co.description || "").toLowerCase();
+      matchedItem = lineItems.find((i) => {
+        const desc = (i.description || "").toLowerCase();
+        return desc && (q.includes(desc) || q.split(/\s+/).some((w) => w.length > 3 && desc.includes(w)));
+      });
+    }
+
+    if (matchedItem) {
+      const cat = matchedItem.category_name || "Other";
       if (!categoryMap[cat]) categoryMap[cat] = { original: 0, impact: 0 };
       categoryMap[cat].impact += co.cost_impact;
     } else {

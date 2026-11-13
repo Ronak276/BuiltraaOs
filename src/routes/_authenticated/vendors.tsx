@@ -1470,12 +1470,20 @@ function VendorsPanel() {
                             </span>
                             <SlidersHorizontal className="size-3 text-muted-foreground opacity-60 group-hover:opacity-100 ml-auto shrink-0" />
                           </div>
-                          {(v.retainage_pct != null && v.retainage_pct > 0 || v.billing_cadence || v.lien_waiver_required) && (
+                          {(v.retainage_pct != null && v.retainage_pct > 0 || v.billing_cadence || v.lien_waiver_required || (v.early_pay_discount_pct != null && v.early_pay_discount_pct > 0) || v.preferred_payment_method) && (
                             <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground font-mono">
                               {v.retainage_pct != null && v.retainage_pct > 0 && (
                                 <span className="text-purple-600 dark:text-purple-400 font-semibold">{v.retainage_pct}% ret</span>
                               )}
-                              {v.retainage_pct != null && v.retainage_pct > 0 && v.billing_cadence && <span>·</span>}
+                              {v.retainage_pct != null && v.retainage_pct > 0 && (v.billing_cadence || v.preferred_payment_method) && <span>·</span>}
+                              {v.preferred_payment_method && (
+                                <span className="uppercase text-[9px] px-1 py-0.2 rounded bg-muted font-bold text-foreground/80">{v.preferred_payment_method}</span>
+                              )}
+                              {v.early_pay_discount_pct != null && v.early_pay_discount_pct > 0 && (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  {v.early_pay_discount_pct}%/{v.early_pay_discount_days || 10}d
+                                </span>
+                              )}
                               {v.billing_cadence && (
                                 <span className="capitalize">{v.billing_cadence.replace("_", " ")}</span>
                               )}

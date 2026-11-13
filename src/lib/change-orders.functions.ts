@@ -200,12 +200,55 @@ export const approveChangeOrder = createServerFn({ method: "POST" })
     } catch {}
 
     const cos = await readCOs(data.estimateId);
+    const targetCO = cos.find((co) => co.id === data.coId);
     const updated = cos.map((co) =>
       co.id === data.coId
         ? { ...co, status: "approved" as COStatus, approved_by: userId, approved_by_name: userName, approved_at: new Date().toISOString(), updated_at: new Date().toISOString() }
         : co
     );
     await writeCOs(data.estimateId, updated);
+
+    // Apply approved change order impact to the estimate line item's actual_cost
+    if (targetCO && targetCO.cost_impact) {
+      try {
+        const { data: items } = await (supabaseAdmin as any)
+          .from("estimate_items")
+          .select("id, description, category_name, actual_cost, unit_cost, quantity, cost_total")
+          .eq("estimate_id", data.estimateId);
+
+        if (items && items.length > 0) {
+          let matchedItem: any = null;
+          if (targetCO.line_item_id) {
+            matchedItem = items.find((i: any) => i.id === targetCO.line_item_id);
+          }
+          if (!matchedItem && (targetCO.line_item_description || targetCO.description)) {
+            const queryText = (targetCO.line_item_description || targetCO.description || "").toLowerCase();
+            // Try matching Dumpster or other keyword in line item description
+            matchedItem = items.find((i: any) => {
+              const itemDesc = (i.description || "").toLowerCase();
+              if (itemDesc && queryText.includes(itemDesc)) return true;
+              if (itemDesc && queryText.split(/\s+/).some((w) => w.length > 3 && itemDesc.includes(w))) return true;
+              return false;
+            });
+          }
+
+          if (matchedItem) {
+            const baseline = Number(matchedItem.actual_cost) > 0
+              ? Number(matchedItem.actual_cost)
+              : (Number(matchedItem.quantity || 1) * Number(matchedItem.unit_cost || 0)) || Number(matchedItem.cost_total || 0);
+            const newActual = Math.max(0, baseline + Number(targetCO.cost_impact || 0));
+
+            await (supabaseAdmin as any)
+              .from("estimate_items")
+              .update({ actual_cost: newActual })
+              .eq("id", matchedItem.id);
+          }
+        }
+      } catch (lineErr) {
+        console.error("Error updating estimate line item actual_cost on CO approval:", lineErr);
+      }
+    }
+
     return { success: true };
   });
 

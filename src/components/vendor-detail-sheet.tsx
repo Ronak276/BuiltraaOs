@@ -880,11 +880,18 @@ export function VendorDetailSheet({
 
                 {/* KPI 2: Financial Terms */}
                 <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
-                  <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
-                    Payment Terms
-                  </span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
+                      Payment Terms
+                    </span>
+                    {vendor.preferred_payment_method && (
+                      <span className="text-[9.5px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground uppercase font-semibold">
+                        {vendor.preferred_payment_method === "credit_card" ? "Card" : vendor.preferred_payment_method}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5 mt-1">
-                    <DollarSign className="size-4 text-primary" />
+                    <DollarSign className="size-4 text-primary shrink-0" />
                     <span className="font-bold text-sm text-foreground truncate">
                       {vendor.net_days != null
                         ? vendor.net_days === 0
@@ -893,11 +900,29 @@ export function VendorDetailSheet({
                         : vendor.payment_terms || "Not Configured"}
                     </span>
                   </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                    {vendor.deposit_pct != null
-                      ? `${vendor.deposit_pct}% Deposit Required`
-                      : "0% Deposit Required"}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
+                    <span>
+                      {vendor.deposit_pct != null
+                        ? `${vendor.deposit_pct}% Deposit`
+                        : "0% Deposit"}
+                    </span>
+                    {vendor.retainage_pct != null && vendor.retainage_pct > 0 && (
+                      <>
+                        <span className="text-muted-foreground/60">·</span>
+                        <span className="text-purple-600 dark:text-purple-400 font-semibold">
+                          {vendor.retainage_pct}% Retainage
+                        </span>
+                      </>
+                    )}
+                    {vendor.early_pay_discount_pct != null && vendor.early_pay_discount_pct > 0 && (
+                      <>
+                        <span className="text-muted-foreground/60">·</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                          {vendor.early_pay_discount_pct}% in {vendor.early_pay_discount_days || 10}d
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* KPI 3: Active Work Orders */}

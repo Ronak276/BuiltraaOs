@@ -3841,11 +3841,12 @@ function ChangeOrdersSection({
         <BudgetSummaryLocked lineItems={lineItems} changeOrders={cos} taxesAndMargins={taxesAndMargins} />
       )}
 
-      {/* CO Dialog — no specific line item */}
+      {/* CO Dialog — allows selecting from estimate line items */}
       <ChangeOrderDialog
         open={coDialogOpen}
         onOpenChange={setCoDialogOpen}
         estimateId={estimateId}
+        availableItems={lineItems}
       />
     </div>
   );

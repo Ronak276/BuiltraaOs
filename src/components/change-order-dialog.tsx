@@ -29,6 +29,7 @@ interface ChangeOrderDialogProps {
   estimateId: string;
   lineItemId?: string;
   lineItemDescription?: string;
+  availableItems?: Array<{ id: string; description: string; category_name?: string | null; cost_total?: number | null; unit_cost?: number | null; quantity?: number | null }>;
 }
 
 export function ChangeOrderDialog({
@@ -37,13 +38,24 @@ export function ChangeOrderDialog({
   estimateId,
   lineItemId,
   lineItemDescription,
+  availableItems = [],
 }: ChangeOrderDialogProps) {
   const { create } = useChangeOrderActions(estimateId);
 
+  const [selectedItemId, setSelectedItemId] = useState<string>(lineItemId || "none");
   const [description, setDescription] = useState("");
   const [costImpact, setCostImpact] = useState("");
   const [coType, setCoType] = useState<"internal" | "owner_facing">("internal");
   const [notes, setNotes] = useState("");
+
+  React.useEffect(() => {
+    if (lineItemId) {
+      setSelectedItemId(lineItemId);
+    }
+  }, [lineItemId]);
+
+  const chosenItem = availableItems.find((i) => i.id === selectedItemId);
+  const activeLineDesc = lineItemDescription || chosenItem?.description;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,11 +63,14 @@ export function ChangeOrderDialog({
     if (!description.trim()) { toast.error("Please describe the change."); return; }
     if (isNaN(impact)) { toast.error("Please enter a valid cost impact amount."); return; }
 
+    const finalLineItemId = selectedItemId && selectedItemId !== "none" ? selectedItemId : lineItemId;
+    const finalLineDesc = activeLineDesc || undefined;
+
     try {
       await create.mutateAsync({
         estimateId,
-        lineItemId,
-        lineItemDescription,
+        lineItemId: finalLineItemId,
+        lineItemDescription: finalLineDesc,
         description: description.trim(),
         costImpact: impact,
         coType,
@@ -87,6 +102,26 @@ export function ChangeOrderDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 py-2">
+          {/* Target Line Item */}
+          {!lineItemId && availableItems.length > 0 && (
+            <div className="space-y-1.5">
+              <Label>Target Estimate Line Item</Label>
+              <Select value={selectedItemId} onValueChange={setSelectedItemId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select a line item (e.g. Dumpster)..." />
+                </SelectTrigger>
+                <SelectContent className="max-h-56">
+                  <SelectItem value="none">General / No specific line item</SelectItem>
+                  {availableItems.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.description} {item.category_name ? `(${item.category_name})` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           {/* Description */}
           <div className="space-y-1.5">
             <Label htmlFor="co-description">Description of Change <span className="text-destructive">*</span></Label>
