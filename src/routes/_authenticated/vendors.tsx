@@ -1,3 +1,4 @@
+import { VendorComplianceDashboard } from "@/components/vendor-compliance-dashboard";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState, useEffect } from "react";
 import { toast } from "sonner";
@@ -314,14 +315,18 @@ function DirectoryPage() {
         <Tabs defaultValue="vendors" className="space-y-6">
           <TabsList>
             <TabsTrigger value="vendors" className="gap-1.5">
-              <Truck className="size-4" /> Vendors &amp; Compliance
+              <Truck className="size-4" /> Vendors
             </TabsTrigger>
+            <TabsTrigger value="compliance">Compliance</TabsTrigger>
             <TabsTrigger value="contacts" className="gap-1.5">
               <ContactIcon className="size-4" /> Contacts
             </TabsTrigger>
           </TabsList>
           <TabsContent value="vendors">
             <VendorsPanel />
+          </TabsContent>
+          <TabsContent value="compliance">
+            <VendorComplianceDashboard />
           </TabsContent>
           <TabsContent value="contacts">
             <ContactsTab />

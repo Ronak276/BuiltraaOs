@@ -185,6 +185,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
             return Response.json({ error: "The uploaded file is incomplete or exceeds the 12 MB limit." }, { status: 400 });
           }
 
+          let expiredCoi = false;
           let review: Awaited<ReturnType<typeof reviewVendorDocumentWithClaude>> | null = null;
           if (VENDOR_CREDENTIAL_TYPES.includes(docType as any)) {
             if (!SUPPORTED_MIME_TYPES.has(file.type)) {
@@ -221,7 +222,11 @@ export const Route = createFileRoute("/api/vendor-upload")({
               console.warn("[api/vendor-upload] Claude review skipped on admin upload:", error);
               review = null;
             }
-            if (review && !review.accepted) {
+            expiredCoi = docType === "coi" &&
+              !!review?.expirationDate &&
+              review.rejectionCodes.length === 1 &&
+              review.rejectionCodes[0] === "EXPIRED_DOCUMENT";
+            if (review && !review.accepted && !expiredCoi) {
               // Persist rejection reason and attempted dates to database record so vendor sees them on re-login
               if (token && inviteRecord) {
                 try {
@@ -254,7 +259,6 @@ export const Route = createFileRoute("/api/vendor-upload")({
                     audit_events: existingAudits,
                   };
                   if (review.expirationDate) {
-                    if (docType === "coi") patchUpdates.coi_expiration_date = review.expirationDate;
                     if (docType === "license") patchUpdates.license_expiration_date = review.expirationDate;
                   }
                   await updateVendorProfile(token, patchUpdates as any);
@@ -309,7 +313,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
               expiration_date: review.expirationDate,
               uploaded_at: new Date().toISOString(),
               is_vendor_supplied: true,
-              status: "valid" as const,
+              status: expiredCoi ? "expired" as const : "valid" as const,
               confidence: review.confidence,
               policy_number: review.policyNumber,
               insurer_name: review.insurerName,
@@ -368,7 +372,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
                 expiration_date: review?.expirationDate ?? null,
                 uploaded_at: new Date().toISOString(),
                 is_vendor_supplied: false,
-                status: review ? "valid" as const : "pending_review" as const,
+                status: expiredCoi ? "expired" as const : review ? "valid" as const : "pending_review" as const,
                 ...reviewedFields,
               };
               const documents = appendDocumentVersion(currentDocs, nextDoc);
@@ -405,7 +409,8 @@ export const Route = createFileRoute("/api/vendor-upload")({
             fileUrl,
             fileName: file.name,
             storagePath: path,
-            accepted: review?.accepted ?? true,
+            accepted: expiredCoi || (review?.accepted ?? true),
+            documentStatus: expiredCoi ? "expired" : review ? "valid" : "pending_review",
             rejectionReason: null,
             rejectionCodes: [],
             confidence: review?.confidence ?? null,

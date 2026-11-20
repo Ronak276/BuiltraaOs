@@ -652,7 +652,11 @@ function VendorOnboardingPage() {
         return patch;
       });
 
-      toast.success(`Uploaded ${file.name} as a verified vendor credential`);
+      if (upJson.documentStatus === "expired") {
+        toast.warning("Expired COI saved. Upload a current certificate to renew coverage.");
+      } else {
+        toast.success(`Uploaded ${file.name} as a verified vendor credential`);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to verify document";
       setUploadErrors((prev) => ({ ...prev, [docType]: message }));
