@@ -350,7 +350,11 @@ export function VendorDetailSheet({
       // The upload endpoint persists the document metadata and compliance
       // pointers together, including prior versions. Do not overwrite its
       // version history with a second client-side documents array.
-      toast.success(`Uploaded ${file.name} for ${vendor.name}`);
+      if (json.documentStatus === "expired") {
+        toast.warning("Expired COI saved. Upload a current certificate to renew coverage.");
+      } else {
+        toast.success(`Uploaded ${file.name} for ${vendor.name}`);
+      }
       await refetchVendors();
       onVendorUpdated?.();
     } catch (err) {

@@ -213,7 +213,8 @@ function buildDecision(parsed: z.infer<typeof reviewSchema>, docType: VendorCred
       }
     }
 
-    if (reasons.length === 0 && parsed.confidence < confidenceThreshold) {
+    const expiredCoiOnly = docType === "coi" && reasons.length === 1 && rejectionCodes[0] === "EXPIRED_DOCUMENT";
+    if ((reasons.length === 0 || expiredCoiOnly) && parsed.confidence < confidenceThreshold) {
       reasons.push("Document verification confidence is low. Please upload a clearer copy.");
       rejectionCodes.push("LOW_CONFIDENCE");
     }
