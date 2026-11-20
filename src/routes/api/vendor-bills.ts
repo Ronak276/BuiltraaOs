@@ -1,5 +1,5 @@
+import { financeRequestClient } from "@/lib/finance-access.server";
 import { createFileRoute } from "@tanstack/react-router";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { authenticateApiRequest } from "@/lib/api-auth.server";
 import type { VendorBillItem } from "@/hooks/use-vendor-detail";
 
@@ -17,6 +17,16 @@ export const Route = createFileRoute("/api/vendor-bills")({
             );
           }
 
+          const client = financeRequestClient(request);
+          if (!client) return Response.json({ error: "Finance access required." }, { status: 403 });
+          const { data: company } = auth.companyId
+            ? await client.from("companies").select("owner_id").eq("id", auth.companyId).maybeSingle()
+            : { data: null };
+          const permission = await client.rpc("cu_workspace_permission", {
+            resource_owner: company?.owner_id ?? auth.userId, permission_key: "deal_financials",
+          });
+          if (permission.error || permission.data !== true) return Response.json({ error: "Finance access required." }, { status: 403 });
+
           const url = new URL(request.url);
           const vendorId = url.searchParams.get("vendorId");
           const vendorName = url.searchParams.get("vendorName");
@@ -30,9 +40,9 @@ export const Route = createFileRoute("/api/vendor-bills")({
 
           const allBills: VendorBillItem[] = [];
 
-          // 1. Fetch estimate-bills from app_settings with supabaseAdmin (bypasses RLS)
+          // 1. Fetch estimate-bills from app_settings with caller permissions
           try {
-            const { data: billsRows } = await (supabaseAdmin as any)
+            const { data: billsRows } = await (client as any)
               .from("app_settings")
               .select("key, value")
               .like("key", "estimate_bills:%");
@@ -79,7 +89,7 @@ export const Route = createFileRoute("/api/vendor-bills")({
           // 2. Fetch orders matching vendor_id
           if (vendorId) {
             try {
-              const { data: orders } = await (supabaseAdmin as any)
+              const { data: orders } = await (client as any)
                 .from("orders")
                 .select("id, amount, total, status, created_at, deal_id, vendor_id")
                 .eq("vendor_id", vendorId);
@@ -106,7 +116,7 @@ export const Route = createFileRoute("/api/vendor-bills")({
             }
           }
 
-          // 3. Resolve Estimates, Deals, and Estimate Line Items using supabaseAdmin
+          // 3. Resolve Estimates, Deals, and Estimate Line Items with caller permissions
           const estIds = Array.from(
             new Set(allBills.map((b) => b.estimate_id).filter(Boolean))
           ) as string[];
@@ -121,7 +131,7 @@ export const Route = createFileRoute("/api/vendor-bills")({
           const estMap: Record<string, any> = {};
           if (estIds.length > 0) {
             try {
-              const { data: ests } = await (supabaseAdmin as any)
+              const { data: ests } = await (client as any)
                 .from("estimates")
                 .select("id, name, deal_id, project_id")
                 .in("id", estIds);
@@ -138,7 +148,7 @@ export const Route = createFileRoute("/api/vendor-bills")({
           const dealIdArray = Array.from(dealIds);
           if (dealIdArray.length > 0) {
             try {
-              const { data: deals } = await (supabaseAdmin as any)
+              const { data: deals } = await (client as any)
                 .from("deals")
                 .select("id, address, title, city, state")
                 .in("id", dealIdArray);
@@ -153,7 +163,7 @@ export const Route = createFileRoute("/api/vendor-bills")({
           const itemsMap: Record<string, any> = {};
           if (itemIds.length > 0) {
             try {
-              const { data: items } = await (supabaseAdmin as any)
+              const { data: items } = await (client as any)
                 .from("estimate_items")
                 .select("id, description, category_name")
                 .in("id", itemIds);

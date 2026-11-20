@@ -15,6 +15,7 @@ import {
   VendorComplianceStatus,
   VendorOnboardingStatus,
   VendorDocumentItem,
+  type VendorOnboardingRecord,
 } from "@/lib/vendor-onboarding";
 
 export type CompanyVendor = {
@@ -42,6 +43,7 @@ export type CompanyVendor = {
   contacts?: VendorContact[];
   // VM-27 Marketplace listing & vetting
   marketplace_listed?: boolean | null;
+  marketplace_source_id?: string | null;
   is_vetted_partner?: boolean | null;
   // VM-01 Legal Profile Fields
   legal_name?: string | null;
@@ -72,6 +74,8 @@ export type CompanyVendor = {
   reminder_recipient_type?: "vendor_only" | "vendor_and_company" | "company_only" | string | null;
   renewal_status?: "current" | "renewal_requested" | "in_review" | "renewed" | "expired" | string | null;
   last_renewal_notice_sent_at?: string | null;
+  next_renewal_reminder_date?: string | null;
+  audit_events?: VendorOnboardingRecord["audit_events"];
   renewal_reminder_count?: number | null;
   // 5.25 Non-Compliance Enforcement Settings
   block_payments_on_expiry?: boolean | null;
@@ -208,6 +212,8 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
             ? {
                 ...v,
                 name: comp.name || comp.vendor_name || v.name,
+                marketplace_listed: comp.marketplace_listed ?? v.marketplace_listed,
+                marketplace_source_id: comp.marketplace_source_id ?? v.marketplace_source_id,
                 category: comp.category || comp.trade_category || v.category,
                 email: comp.email || v.email || null,
                 phone: comp.phone || v.phone || null,
@@ -237,6 +243,8 @@ export function useCompanyVendors(opts?: { activeOnly?: boolean }) {
                 auto_reminders_enabled: comp.auto_reminders_enabled !== undefined ? Boolean(comp.auto_reminders_enabled) : (v as any).auto_reminders_enabled ?? true,
                 reminder_cadence_days: Array.isArray(comp.reminder_cadence_days) ? comp.reminder_cadence_days : (Array.isArray((v as any).reminder_cadence_days) ? (v as any).reminder_cadence_days : [60, 30, 15, 7, 0]),
                 reminder_recipient_type: comp.reminder_recipient_type || (v as any).reminder_recipient_type || "vendor_and_company",
+                audit_events: comp.audit_events,
+                next_renewal_reminder_date: comp.next_renewal_reminder_date ?? null,
                 renewal_status: comp.renewal_status || (v as any).renewal_status || "current",
                 last_renewal_notice_sent_at: comp.last_renewal_notice_sent_at || (v as any).last_renewal_notice_sent_at || comp.reminder_sent_at || null,
                 renewal_reminder_count: comp.renewal_reminder_count !== undefined && comp.renewal_reminder_count !== null ? Number(comp.renewal_reminder_count) : (v as any).renewal_reminder_count ?? 0,

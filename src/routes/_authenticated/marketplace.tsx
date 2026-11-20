@@ -1,4 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -25,7 +26,7 @@ import { getOwnersRepDocuments } from "@/lib/owners-rep-storage";
 
 export const Route = createFileRoute("/_authenticated/marketplace")({
   head: () => ({ meta: [{ title: "BuildOS — Marketplace" }] }),
-  component: MarketplacePage,
+  component: MarketplaceRoute,
 });
 
 
@@ -192,8 +193,33 @@ function DisabledButton({ label, tip }: { label: string; tip: string }) {
   );
 }
 
+function MarketplaceRoute() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  return pathname.replace(/\/$/, "") === "/marketplace" ? <MarketplacePage /> : <Outlet />;
+}
+
 function MarketplacePage() {
+  const [addingVendor, setAddingVendor] = useState<string | null>(null);
   const qc = useQueryClient();
+  async function addToDirectory(vendorId: string) {
+    setAddingVendor(vendorId);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sign in to add this vendor.");
+      const response = await fetch("/api/vendor-save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ action: "marketplace_add_to_directory", id: vendorId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Vendor could not be added.");
+      await qc.invalidateQueries({ queryKey: ["company-vendors"] });
+      toast.success("Vendor is available in your directory and bid requests.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Vendor could not be added.");
+    } finally { setAddingVendor(null); }
+  }
+
   const isHomeowner = useIsHomeowner();
   const [designOpen, setDesignOpen] = useState(false);
   const [ownersRepFolderOpen, setOwnersRepFolderOpen] = useState(false);
@@ -265,8 +291,8 @@ function MarketplacePage() {
       // Exclude any test, demo, or sample vendors
       const filtered = (data || []).filter((v: any) => {
         const comp = complianceMap[v.id] || {};
-        const isListed = v.marketplace_listed ?? comp.marketplace_listed ?? false;
-        const isVetted = v.is_vetted_partner ?? comp.is_vetted_partner ?? false;
+        const isListed = comp.marketplace_listed ?? v.marketplace_listed ?? false;
+        const isVetted = comp.is_vetted_partner ?? v.is_vetted_partner ?? false;
         const name = (v.name || comp.name || "").toLowerCase().trim();
 
         // Must be actively listed and vetted
@@ -663,6 +689,7 @@ function MarketplacePage() {
                               >
                                 Request quote
                               </Button>
+                              <Button type="button" size="sm" variant="outline" disabled={!!addingVendor} onClick={() => void addToDirectory(v.id)}>Add to vendor directory</Button>
                             </CardContent>
                           </Card>
                         );

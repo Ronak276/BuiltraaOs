@@ -1,3 +1,6 @@
+import { confirm } from "@/components/confirm-dialog";
+import { useCompanyVendors } from "@/hooks/use-company-vendors";
+import { getVendorPaymentDecision } from "@/lib/vendor-payment-compliance";
 import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -323,6 +326,7 @@ export async function openBillDocument(doc: {
 export function useEstimateBills(estimateId: string, dealId?: string | null) {
   const query = useQuery({
     queryKey: billsKey(estimateId, dealId),
+    enabled: !!estimateId || !!dealId,
     queryFn: async () => {
       let remoteBills: EstimateBill[] = [];
       try {
@@ -713,8 +717,44 @@ async function persistBillsToDb(estimateId: string, bills: EstimateBill[]) {
 
 export function useBillActions(estimateId: string, dealId?: string | null) {
   const qc = useQueryClient();
+  const vendors = useCompanyVendors();
+
+  async function canRecordPayment(vendorId?: string | null, vendorName?: string | null) {
+    if (!vendorId && !vendorName?.trim()) return true;
+    try {
+      const [directory, estimate] = await Promise.all([
+        vendors.refetch({ throwOnError: true }),
+        supabase.from("estimates").select("project_id").eq("id", estimateId).maybeSingle(),
+      ]);
+      if (estimate.error) throw estimate.error;
+      const name = vendorName?.trim().toLowerCase();
+      const matches = directory.data?.filter((vendor) => vendorId
+        ? vendor.id === vendorId
+        : vendor.name.trim().toLowerCase() === name) ?? [];
+      if (matches.length !== 1) {
+        toast.error("Vendor compliance could not be verified", { description: "Select a vendor from the company directory before recording payment." });
+        return false;
+      }
+      const decision = getVendorPaymentDecision(matches[0], estimate.data?.project_id);
+      if (decision.blocked) {
+        toast.error("Vendor payment on hold", { description: decision.issues.join(" · ") });
+        return false;
+      }
+      if (!decision.issues.length) return true;
+      return confirm({
+        title: "Vendor compliance warning",
+        description: decision.issues.join(" · "),
+        confirmLabel: "Record payment anyway",
+      });
+    } catch {
+      toast.error("Vendor compliance could not be checked. Try again before recording payment.");
+      return false;
+    }
+  }
+
   const refresh = () => {
     qc.invalidateQueries({ queryKey: billsKey(estimateId, dealId) });
+    qc.invalidateQueries({ queryKey: ["estimate-bills", "vendor-spend-report"] });
     qc.invalidateQueries({ queryKey: ["estimate-bills", estimateId] });
     qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
   };
@@ -743,6 +783,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
     }) {
       const { data: auth } = await supabase.auth.getUser();
       const user = auth.user;
+      if (["paid", "partial"].includes(input.status ?? "") && !(await canRecordPayment(input.vendorId, input.vendorName))) return false;
       const billId = crypto.randomUUID();
 
       const packedNotes = (input.documentName || input.documentUrl || input.storagePath || input.poId || input.poReference)
@@ -847,7 +888,20 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       return true;
     },
 
-    async update(id: string, patch: Partial<Omit<EstimateBill, "id" | "estimate_id">>) {
+    async update(id: string, patch: Partial<Omit<EstimateBill, "id" | "estimate_id">>, current?: EstimateBill) {
+      const status = patch.status ?? current?.status;
+      const vendorId = patch.vendor_id === undefined ? current?.vendor_id : patch.vendor_id;
+      const vendorName = patch.vendor_name === undefined ? current?.vendor_name : patch.vendor_name;
+      const recordingPayment = status === "paid" || status === "partial";
+      const changesPayment = !current || status !== current.status || vendorId !== current.vendor_id ||
+        vendorName !== current.vendor_name || Number(patch.paid_amount ?? 0) > Number(current.paid_amount ?? 0);
+      if (recordingPayment && changesPayment) {
+        if (!current && patch.vendor_id === undefined) {
+          toast.error("Open the bill details before recording payment.");
+          return false;
+        }
+        if (!(await canRecordPayment(vendorId, vendorName))) return false;
+      }
       try {
         const { data: bData } = await (supabase as any)
           .from("app_settings")

@@ -1,3 +1,4 @@
+import { getVendorAssignmentPolicy, saveVendorAssignmentPolicy } from "@/lib/vendor-assignment-policy.functions";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -97,6 +98,28 @@ export function CompliancePane() {
   const company = profileData?.company ?? null;
   const companyId = company?.id ?? null;
   const companyState = company?.state ?? "";
+  const [savingAssignmentPolicy, setSavingAssignmentPolicy] = useState(false);
+  const policyKey = ["vendor-assignment-policy", companyId];
+  const assignmentPolicy = useQuery({
+    queryKey: policyKey,
+    retry: false,
+    enabled: !!companyId,
+    queryFn: () => getVendorAssignmentPolicy({ data: { companyId: companyId! } }),
+  });
+
+  async function changeAssignmentPolicy(mode: "warning_only" | "hard_stop") {
+    if (!companyId) return;
+    setSavingAssignmentPolicy(true);
+    try {
+      const result = await saveVendorAssignmentPolicy({ data: { companyId, mode } });
+      qc.setQueryData(policyKey, result);
+      toast.success("Vendor assignment policy saved");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Vendor assignment policy could not be saved.");
+    } finally {
+      setSavingAssignmentPolicy(false);
+    }
+  }
 
   // 2. Fetch compliance items
   const { data: complianceData, isLoading: itemsLoading } = useQuery({
@@ -193,6 +216,30 @@ export function CompliancePane() {
           </button>
         }
       />
+
+      {companyId && (
+        <section className="space-y-2 rounded-lg border border-border p-4">
+          <label htmlFor="vendor-assignment-policy" className="block text-sm font-semibold">Schedule vendor compliance</label>
+          <p id="vendor-assignment-policy-help" className="text-sm text-muted-foreground">
+            Choose how your company handles schedule assignments when a vendor is missing a required document or has an expired credential.
+          </p>
+          <select
+            id="vendor-assignment-policy"
+            aria-describedby="vendor-assignment-policy-help"
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            value={assignmentPolicy.data?.mode ?? ""}
+            disabled={savingAssignmentPolicy || !assignmentPolicy.data?.canEdit}
+            onChange={(event) => void changeAssignmentPolicy(event.target.value === "hard_stop" ? "hard_stop" : "warning_only")}
+          >
+            {!assignmentPolicy.data && <option value="">{assignmentPolicy.isError ? "Policy unavailable" : "Loading policy…"}</option>}
+            <option value="warning_only">Warning Only</option>
+            <option value="hard_stop">Hard Stop</option>
+          </select>
+          {assignmentPolicy.isError && (
+            <p role="alert" className="text-sm text-destructive">{assignmentPolicy.error.message}</p>
+          )}
+        </section>
+      )}
 
       {/* Summary strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

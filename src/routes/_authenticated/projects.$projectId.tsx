@@ -1,3 +1,8 @@
+import { DealCustomer } from "@/components/deal-customer";
+import { usePermissions } from "@/hooks/use-permissions";
+import { BidsPanel } from "@/components/bid-workflow";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ProjectVendorComplianceFlag } from "@/components/project-vendor-compliance-flag";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -71,6 +76,8 @@ export const Route = createFileRoute("/_authenticated/projects/$projectId")({
 type ProjectRow = {
   id: string;
   name: string;
+  description?: string | null;
+  progress_pct?: number | null;
   address: string | null;
   current_phase: string | null;
   status: string | null;
@@ -203,6 +210,8 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
 
 function ProjectDetail() {
   const { projectId } = Route.useParams();
+  const { can, ready } = usePermissions();
+  const finance = can.deal_financials;
   const qc = useQueryClient();
   const [isLinkingDeal, setIsLinkingDeal] = useState(false);
   const { config: companyConfig } = useCompanyConfiguration();
@@ -211,15 +220,21 @@ function ProjectDetail() {
     : DEFAULT_PHASES;
 
   const { data: project, isLoading, isError, error } = useQuery({
-    queryKey: ["project", projectId],
+    queryKey: ["project", projectId, finance ? "full" : "overview"],
+    enabled: ready,
     queryFn: async () => {
+      if (!finance) {
+        const { data, error } = await supabase.rpc("cu_project_overviews", { project_id: projectId });
+        if (error) throw error;
+        return (data?.[0] ?? null) as unknown as ProjectRow | null;
+      }
       const { data, error } = await supabase.from("projects").select("*").eq("id", projectId).maybeSingle();
       if (error) throw error;
       return data as unknown as ProjectRow | null;
     },
   });
 
-  const { data: subdivisionRollup } = useSubdivisionRollup(projectId);
+  const { data: subdivisionRollup } = useSubdivisionRollup(finance ? projectId : null);
 
   // Linked schedule (via schedules.project_id, fallback to deal_id or estimate_id)
   const dealId = project?.deal_id ?? project?.source_deal_id ?? null;
@@ -353,7 +368,7 @@ function ProjectDetail() {
   // Linked deal (deal_id preferred, fallback source_deal_id)
   const { data: linkedDeal } = useQuery({
     queryKey: ["project", projectId, "deal", dealId, project?.name, project?.address],
-    enabled: !!project,
+    enabled: finance && !!project,
     queryFn: async () => {
       // 1. By dealId (deal_id or source_deal_id)
       if (dealId) {
@@ -392,7 +407,7 @@ function ProjectDetail() {
   // Linked estimate (prefer project.estimate_id, fallback to deal's latest estimate)
   const { data: linkedEstimate } = useQuery({
     queryKey: ["project", projectId, "estimate", project?.estimate_id ?? null, dealId],
-    enabled: !!project,
+    enabled: finance && !!project,
     queryFn: async () => {
       if (project?.estimate_id) {
         const { data } = await supabase
@@ -420,7 +435,7 @@ function ProjectDetail() {
   const liveEstimateId = project?.estimate_id ?? linkedEstimate?.id ?? null;
   const { data: estimateItems = [] } = useQuery({
     queryKey: ["project_estimate_items", liveEstimateId],
-    enabled: !!liveEstimateId,
+    enabled: finance && !!liveEstimateId,
     queryFn: async () => {
       const { data } = await supabase
         .from("estimate_items")
@@ -449,6 +464,7 @@ function ProjectDetail() {
   // Fetch actual project cost items incurred
   const { data: costItems = [] } = useQuery({
     queryKey: ["project_cost_items", projectId],
+    enabled: finance,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("project_cost_items" as any)
@@ -461,7 +477,7 @@ function ProjectDetail() {
 
   // Fetch bills from estimate/deal ledger to ensure Budget & Finance card matches Bills & Invoices Ledger exactly
   const targetEstimateId = liveEstimateId || effectiveEstimateId || "";
-  const { bills: activeBills = [] } = useEstimateBills(targetEstimateId, dealId);
+  const { bills: activeBills = [] } = useEstimateBills(finance ? targetEstimateId : "", finance ? dealId : null);
   const ledgerIncurredCost = useMemo(() => {
     return activeBills
       .filter((b) => (b.status || "").toLowerCase() !== "void")
@@ -488,6 +504,7 @@ function ProjectDetail() {
   // Documents (unified files from projects/<projectId>/ AND deal_documents / deal vault)
   const { data: docs = [], refetch: refetchDocs } = useQuery({
     queryKey: ["project", projectId, "docs", dealId],
+    enabled: finance && can.edit,
     queryFn: async () => {
       const items: Array<{
         name: string;
@@ -547,7 +564,7 @@ function ProjectDetail() {
   // Task X2: Server-side Project Entity Access Verification Guard
   const { data: accessGuard, isLoading: isLoadingAccess } = useProjectAccessGuard(projectId);
 
-  if (isLoading || isLoadingAccess) {
+  if (!ready || isLoading || isLoadingAccess) {
     return (
       <>
         <TopBar title="Project" />
@@ -612,8 +629,28 @@ function ProjectDetail() {
       subdivisionRollup.parentProjectId !== projectId
   );
 
+  if (!finance || !can.edit) {
+    return (
+      <>
+        <TopBar title={project.name} />
+        <main className="mx-auto max-w-5xl space-y-4 p-6">
+          <section className="rounded-xl border border-border bg-card p-5">
+            <h1 className="text-xl font-semibold">{project.name}</h1>
+            <p className="text-sm text-muted-foreground">{project.address || project.description}</p>
+            <div className="mt-4 flex flex-wrap gap-6">
+              <Stat label="Status" value={project.status || "—"} />
+              <Stat label="Phase" value={project.current_phase || "—"} />
+              <Stat label="Progress" value={`${project.progress_pct ?? 0}%`} />
+            </div>
+          </section>
+          {schedule && <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} phases={phases} />}
+        </main>
+      </>
+    );
+  }
+
   const currentLotChild = isChildLot
-    ? subdivisionRollup?.lots.find((l) => l.id === projectId)
+    ? subdivisionRollup?.lots.find((l: { id: string }) => l.id === projectId)
     : null;
 
   return (
@@ -708,6 +745,12 @@ function ProjectDetail() {
         }
       />
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
+        <DealCustomer dealId={dealId} />
+        <Tabs defaultValue="overview">
+          <TabsList><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="bids">Bids</TabsTrigger></TabsList>
+          <TabsContent value="bids"><BidsPanel source={{ projectId }} /></TabsContent>
+          <TabsContent value="overview" className="space-y-6">
+        <ProjectVendorComplianceFlag projectId={projectId} />
         {/* S11 Child Lot Breadcrumb Banner */}
         {isChildLot && (
           <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-primary/5 border border-primary/20 text-xs font-mono shadow-2xs">
@@ -805,6 +848,8 @@ function ProjectDetail() {
           onDocsChange={refetchDocs}
         />
         <ComingSoon title="Section J — Closeout" />
+          </TabsContent>
+        </Tabs>
       </div>
     </>
   );

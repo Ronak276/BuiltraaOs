@@ -50,8 +50,10 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { userId } = context;
     const db = supabaseAdmin;
-    const { data: deal, error: dealError } = await db.from("deals").select("id").eq("id", data.dealId).maybeSingle();
+    const { data: deal, error: dealError } = await context.supabase.from("deals").select("id,owner_id").eq("id", data.dealId).maybeSingle();
     if (dealError || !deal) throw new Error(dealError?.message ?? "Project not found");
+    const { data: canEdit } = await context.supabase.rpc("cu_workspace_permission", { resource_owner: deal.owner_id, permission_key: "edit" });
+    if (!canEdit) throw new Error("Funding edit permission required.");
 
     const { data: funding, error: fundingError } = await db
       .from("project_funding")

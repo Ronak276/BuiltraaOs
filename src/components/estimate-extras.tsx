@@ -1,3 +1,4 @@
+import { useDealCustomer } from "@/components/deal-customer";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -338,6 +339,8 @@ export function EstimateExtras({ estimateId, estimate }: { estimateId: string; e
 function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
   const qc = useQueryClient();
   const team = useAssignableTeam();
+  const customer = useDealCustomer(null, estimateId);
+  const recipients = customer?.related_contacts?.filter((contact) => !!contact.email) ?? [];
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<"client" | "internal">("client");
   const [name, setName] = useState("");
@@ -427,6 +430,18 @@ function SignatureRequestDialog({ estimateId }: { estimateId: string }) {
             </Select>
           </div>
 
+          {kind === "client" && customer && <div className="space-y-1.5">
+            <Label htmlFor="estimate-client-recipient">Customer contact</Label>
+            <select id="estimate-client-recipient" className="h-10 w-full rounded-md border bg-background px-2 text-sm" onChange={(event) => {
+              const selected = event.target.value === "customer" ? customer : recipients.find((person) => person.id === event.target.value);
+              setName(selected?.name ?? "");
+              setEmail(selected?.email ?? "");
+            }}>
+              <option value="">Choose a contact</option>
+              {customer.email && <option value="customer">{customer.name}</option>}
+              {recipients.map((contact) => <option key={contact.id} value={contact.id}>{contact.name}{contact.id === customer.primary_contact_id ? " (Primary)" : ""}</option>)}
+            </select>
+          </div>}
           {kind === "internal" && team.length > 0 && (
             <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/20 p-3">
               <Label className="text-xs font-semibold">Choose internal team member</Label>

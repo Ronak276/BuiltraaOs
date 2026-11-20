@@ -1,3 +1,4 @@
+import { RequestBids } from "@/components/bid-workflow";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -119,8 +120,10 @@ export async function ensurePlansFolder(dealId: string, ownerId: string): Promis
 export function PlanSetUpload({
   dealId,
   onNavigateToDocumentsFolder,
+  onBidDraftSaved,
 }: {
   dealId: string;
+  onBidDraftSaved?: () => void;
   onNavigateToDocumentsFolder?: (folderName: string) => void;
 }) {
   const qc = useQueryClient();
@@ -386,6 +389,7 @@ export function PlanSetUpload({
                 </>
               )}
             </Button>
+            {hasPlans && <RequestBids source={{ dealId }} onSaved={onBidDraftSaved} />}
             {hasPlans && (
               onNavigateToDocumentsFolder ? (
                 <button

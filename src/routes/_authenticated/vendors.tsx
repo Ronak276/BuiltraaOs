@@ -1,3 +1,4 @@
+import { VendorReports } from "@/components/vendor-reports";
 import { VendorComplianceDashboard } from "@/components/vendor-compliance-dashboard";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState, useEffect } from "react";
@@ -318,6 +319,7 @@ function DirectoryPage() {
               <Truck className="size-4" /> Vendors
             </TabsTrigger>
             <TabsTrigger value="compliance">Compliance</TabsTrigger>
+            <TabsTrigger value="reports">Reports</TabsTrigger>
             <TabsTrigger value="contacts" className="gap-1.5">
               <ContactIcon className="size-4" /> Contacts
             </TabsTrigger>
@@ -328,6 +330,7 @@ function DirectoryPage() {
           <TabsContent value="compliance">
             <VendorComplianceDashboard />
           </TabsContent>
+          <TabsContent value="reports"><VendorReports /></TabsContent>
           <TabsContent value="contacts">
             <ContactsTab />
           </TabsContent>

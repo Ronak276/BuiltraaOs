@@ -1,3 +1,4 @@
+import { isCustomerAgreementName } from "@/lib/customer-directory";
 import { supabase } from "@/integrations/supabase/client";
 import { logDealActivity } from "@/lib/activity-logger";
 import { getOrCreateEstimateForDeal, getStoredExtraction, getLocalFallbackExtraction } from "@/lib/document-extraction.functions";
@@ -203,9 +204,6 @@ export async function autoPostInvoiceToEstimate({
   userId: string;
 }): Promise<boolean> {
   try {
-    const estId = await getOrCreateEstimateForDeal(dealId);
-    if (!estId) return false;
-
     const nameLower = docItem.name.toLowerCase();
 
     // 1. Get real extraction data if available
@@ -213,6 +211,11 @@ export async function autoPostInvoiceToEstimate({
       (docItem as any).extracted_data ||
       getStoredExtraction(docItem.id) ||
       getStoredExtraction(docItem.name);
+
+    if (extraction?.customerAgreement || isCustomerAgreementName(docItem.name)) return false;
+
+    const estId = await getOrCreateEstimateForDeal(dealId);
+    if (!estId) return false;
 
     const isFinancialInvoice = /(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|contractor|subcontractor|material)/i.test(docItem.name);
 

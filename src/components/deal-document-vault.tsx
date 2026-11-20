@@ -583,7 +583,7 @@ export function DealDocumentVault({
       );
       void syncDocs(updated);
 
-      if (isInvoice && (extracted.isRelevant !== false || (extracted.items && extracted.items.length > 0))) {
+      if (!extracted.customerAgreement && isInvoice && (extracted.isRelevant !== false || (extracted.items && extracted.items.length > 0))) {
         try {
           const { data: auth } = await supabase.auth.getUser();
           if (auth.user?.id) {
@@ -788,28 +788,6 @@ export function DealDocumentVault({
           storage_path: path,
         });
 
-        if (isInvoice) {
-          try {
-            const { data: auth } = await supabase.auth.getUser();
-            if (auth.user?.id) {
-              await autoPostInvoiceToEstimate({
-                dealId,
-                docItem: {
-                  id: newFileId,
-                  name: file.name,
-                  size: file.size,
-                  type: file.type,
-                  category: "Estimates & Invoices",
-                  folder: "Bills & Invoices",
-                  storage_path: path,
-                  added_at: new Date().toISOString(),
-                  url: fileUrl || undefined,
-                },
-                userId: auth.user.id,
-              });
-            }
-          } catch {/* noop */}
-        }
       }
 
       const merged = [...rows, ...newItems];
@@ -1591,7 +1569,7 @@ export function DealDocumentVault({
                             <Download className="size-3.5" /> Open
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setExtractingDoc(row)}>
-                            <Sparkles className="size-3.5 text-primary" /> {getDocExtraction(row) ? "View Extracted Lines" : "Extract Lines to Estimate"}
+                            <Sparkles className="size-3.5 text-primary" /> {getDocExtraction(row)?.customerAgreement ? "Review customer agreement" : getDocExtraction(row) ? "View Extracted Lines" : "Extract Lines to Estimate"}
                           </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => setVersioning(row)}>
                           <History className="size-3.5" /> Versions ({rows.filter((version) => version.parent_id === row.id).length + 1})

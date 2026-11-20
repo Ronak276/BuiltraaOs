@@ -1,5 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -169,6 +172,102 @@ type StepKey = (typeof STEPS)[number]["key"];
 function VendorOnboardPage() {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [stepIdx, setStepIdx] = useState(0);
+  const [documents, setDocuments] = useState<Partial<Record<"w9" | "coi" | "license", File>>>({});
+  const [uploaded, setUploaded] = useState<Array<"w9" | "coi" | "license">>([]);
+  const [vendorId, setVendorId] = useState<string | null>(null);
+  const [draftKey, setDraftKey] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    void supabase.auth.getUser().then(({ data }) => {
+      if (!data.user) return;
+      const key = `marketplace-listing-draft:${data.user.id}`;
+      setDraftKey(key);
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || "null");
+        if (saved) {
+          setDraft({ ...EMPTY_DRAFT, ...saved.draft });
+          setVendorId(saved.vendorId ?? null);
+          setUploaded(saved.uploaded ?? []);
+        }
+      } catch { /* A damaged local draft can be re-entered. */ }
+    });
+  }, []);
+
+  function saveDraft(id = vendorId, done = uploaded) {
+    if (draftKey) localStorage.setItem(draftKey, JSON.stringify({ draft, vendorId: id, uploaded: done }));
+  }
+
+  async function submitListing() {
+    if (!draft.businessName.trim() || !draft.contactEmail.trim() || !draft.category || !draft.agreeTerms) {
+      toast.error("Complete the business name, email, category and agreement first.");
+      return;
+    }
+    if (["w9", "coi"].some((type) => !documents[type as "w9" | "coi"] && !uploaded.includes(type as "w9" | "coi"))) {
+      toast.error("Attach your W-9 and current COI in Credentials.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sign in to submit your listing.");
+      const authorization = { Authorization: `Bearer ${session.access_token}` };
+      const save = async (body: object) => {
+        const response = await fetch("/api/vendor-save", { method: "POST", headers: { ...authorization, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Listing could not be saved.");
+        return result;
+      };
+      const patch = {
+        name: draft.businessName.trim(), legal_name: draft.legalName.trim(), category: draft.category,
+        contact_name: draft.contactName.trim(), email: draft.contactEmail.trim(), phone: draft.contactPhone.trim(),
+        city: draft.hqCity, state: draft.hqState, website: draft.website.trim(),
+        service_area: draft.travelsNationwide ? "Nationwide" : draft.statesCovered.join(", ") || (draft.serviceRadiusMi ? `${draft.serviceRadiusMi} mi from ${draft.hqCity}` : ""),
+        notes: draft.about, marketplace_application: draft,
+      };
+      let id = vendorId;
+      const done = [...uploaded];
+      if (!id) {
+        const created = await save({ action: "create", patch });
+        id = created.vendor?.id;
+        if (!id) throw new Error("Vendor record could not be created.");
+        setVendorId(id);
+        saveDraft(id, done);
+      } else {
+        await save({ action: "update", id, patch });
+      }
+      for (const type of ["w9", "coi", "license"] as const) {
+        const file = documents[type];
+        if (!file) continue;
+        const form = new FormData();
+        form.set("file", file);
+        form.set("vendorId", id!);
+        form.set("docType", type);
+        const response = await fetch("/api/vendor-upload", { method: "POST", headers: authorization, body: form });
+        const result = await response.json();
+        if (!response.ok || result.documentStatus !== "valid") {
+          throw new Error(result.rejectionReason || result.error || `The ${type.toUpperCase()} could not be verified. Upload a current document.`);
+        }
+        if (!done.includes(type)) done.push(type);
+        setUploaded([...done]);
+        setDocuments((previous) => ({ ...previous, [type]: undefined }));
+        saveDraft(id, done);
+      }
+      await save({ action: "marketplace_submit", id });
+      if (draftKey) localStorage.removeItem(draftKey);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["marketplace", "vendors"] }),
+        qc.invalidateQueries({ queryKey: ["company-vendors"] }),
+      ]);
+      toast.success("Your business is listed in Marketplace.");
+      await navigate({ to: "/marketplace" });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Listing could not be submitted.");
+    } finally { setSaving(false); }
+  }
+
   const step = STEPS[stepIdx].key;
 
   const update = <K extends keyof Draft>(k: K, v: Draft[K]) =>
@@ -257,7 +356,20 @@ function VendorOnboardPage() {
         )}
         {step === "area" && <AreaStep draft={draft} update={update} />}
         {step === "credentials" && (
-          <CredentialsStep draft={draft} update={update} />
+          <>
+            <CredentialsStep draft={draft} update={update} />
+            <div className="mt-4 space-y-3 rounded-lg border border-border p-4">
+              <h3 className="font-semibold">Upload verification documents</h3>
+              {([["w9", "W-9 form"], ["coi", "Current certificate of insurance"], ["license", "Contractor license (if required)"]] as const).map(([type, label]) => (
+                <label key={type} className="block space-y-1 text-sm">
+                  {label}{uploaded.includes(type) && " · Verified"}
+                  <Input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" disabled={saving}
+                    onChange={(event) => setDocuments((previous) => ({ ...previous, [type]: event.target.files?.[0] }))} />
+                  {documents[type] && <span className="block text-muted-foreground">{documents[type]?.name}</span>}
+                </label>
+              ))}
+            </div>
+          </>
         )}
         {step === "review" && (
           <ReviewStep draft={draft} completion={completion} update={update} />
@@ -274,7 +386,7 @@ function VendorOnboardPage() {
             Back
           </Button>
           <div className="flex items-center gap-2">
-            <Button variant="outline" type="button">
+            <Button variant="outline" type="button" disabled={!draftKey || saving} onClick={() => { saveDraft(); toast.success("Draft saved on this device."); }}>
               Save draft
             </Button>
             {stepIdx < STEPS.length - 1 ? (
@@ -283,8 +395,8 @@ function VendorOnboardPage() {
                 <ArrowRight className="ml-1.5 h-4 w-4" />
               </Button>
             ) : (
-              <Button disabled={!draft.agreeTerms}>
-                Submit for review
+              <Button disabled={!draft.agreeTerms || saving} onClick={() => void submitListing()}>
+                {saving ? "Verifying documents…" : "Submit listing"}
                 <CheckCircle2 className="ml-1.5 h-4 w-4" />
               </Button>
             )}

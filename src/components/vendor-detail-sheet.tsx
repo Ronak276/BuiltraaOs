@@ -114,6 +114,7 @@ export function VendorDetailSheet({
 
   // Local tab state
   const [activeTab, setActiveTab] = useState<string>("overview");
+  const [runningCadence, setRunningCadence] = useState(false);
   const [renewalReminderDays, setRenewalReminderDays] = useState(30);
 
   // VM-02 Contact Handlers
@@ -1787,6 +1788,68 @@ export function VendorDetailSheet({
                     </div>
                   </div>
 
+                  <section className="space-y-3 rounded-xl border border-border p-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <h4 className="text-sm font-semibold">Reminder log</h4>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={runningCadence}
+                        onClick={async () => {
+                          setRunningCadence(true);
+                          try {
+                            const { data: { session } } = await supabase.auth.getSession();
+                            if (!session) throw new Error("Sign in to run the reminder cadence.");
+                            const response = await fetch("/api/vendor-expiry-check", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+                              body: JSON.stringify({ vendorId: vendor.id, mode: "cadence" }),
+                            });
+                            const result = await response.json();
+                            if (!response.ok) throw new Error(result.error || "Could not run the reminder cadence.");
+                            if (result.totalFailed) toast.warning("Some reminder deliveries failed. See the reminder log.");
+                            else if (result.totalNotified) toast.success("Due reminder steps sent.");
+                            else toast.info(result.details?.[0]?.error || "No unsent reminder steps are due today.");
+                            await refetchVendors();
+                          } catch (error) {
+                            toast.error(error instanceof Error ? error.message : "Could not run the reminder cadence.");
+                          } finally {
+                            setRunningCadence(false);
+                          }
+                        }}
+                      >
+                        {runningCadence ? "Running…" : "Run Now"}
+                      </Button>
+                    </div>
+                    {(() => {
+                      const entries = vendor.audit_events?.filter((event) =>
+                        event.metadata?.kind === "vendor_reminder" || event.action === "Renewal requested",
+                      ) ?? [];
+                      if (!entries.length) return <p className="text-xs text-muted-foreground">No reminders recorded yet.</p>;
+                      return (
+                        <ul className="max-h-52 divide-y divide-border overflow-auto text-xs">
+                          {entries.map((event) => (
+                            <li key={event.id} className="space-y-1 py-2">
+                              <div className="flex flex-wrap justify-between gap-2">
+                                <span className="font-medium">{event.description}</span>
+                                <time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString()}</time>
+                              </div>
+                              <p className="text-muted-foreground">
+                                {event.metadata?.daysBeforeExpiry != null
+                                  ? `${event.metadata.daysBeforeExpiry} days before expiry`
+                                  : "Manual renewal request"}
+                                {Array.isArray(event.metadata?.deliveries) && event.metadata.deliveries.map((delivery: { recipient: string; status: string; error?: string }) => (
+                                  <span key={delivery.recipient}> · {delivery.recipient} {delivery.status}{delivery.error ? ` (${delivery.error})` : ""}</span>
+                                ))}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
+                  </section>
+
                   {/* Active Policy Summary Bar (when not editing) */}
                   {!isEditingCompliance && (
                     <div className="p-3.5 rounded-xl border border-border bg-muted/20 space-y-2 text-xs">
@@ -1806,6 +1869,14 @@ export function VendorDetailSheet({
                             {vendor.renewal_status || "current"}
                           </Badge>
                         </div>
+                        {vendor.next_renewal_reminder_date && vendor.auto_reminders_enabled !== false && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-foreground">Next reminder:</span>
+                            <time dateTime={vendor.next_renewal_reminder_date}>
+                              {new Date(`${vendor.next_renewal_reminder_date}T00:00:00`).toLocaleDateString()}
+                            </time>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-border/50 text-[11px] text-muted-foreground">

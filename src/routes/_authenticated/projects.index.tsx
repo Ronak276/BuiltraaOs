@@ -1,3 +1,5 @@
+import type { Database } from "@/integrations/supabase/types";
+import { usePermissions } from "@/hooks/use-permissions";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -46,6 +48,7 @@ export const Route = createFileRoute("/_authenticated/projects/")({
 });
 
 function ProjectsIndex() {
+  const { can, ready } = usePermissions();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
@@ -58,8 +61,14 @@ function ProjectsIndex() {
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   const { data: projects = [], isLoading } = useQuery({
-    queryKey: ["projects_index_enriched"],
+    queryKey: ["projects_index_enriched", can.deal_financials ? "full" : "overview"],
+    enabled: ready,
     queryFn: async () => {
+      if (!can.deal_financials) {
+        const { data, error } = await supabase.rpc("cu_project_overviews");
+        if (error) throw error;
+        return (data ?? []) as unknown as (Database["public"]["Tables"]["projects"]["Row"] & { effectivePhase?: string; effectiveBudget?: number })[];
+      }
       const { data: projs, error } = await supabase
         .from("projects")
         .select("*")
@@ -67,8 +76,8 @@ function ProjectsIndex() {
       if (error) throw error;
       if (!projs || projs.length === 0) return [];
 
-      const estimateIds = projs.map((p) => p.estimate_id).filter(Boolean);
-      const dealIds = projs.map((p) => p.deal_id || p.source_deal_id).filter(Boolean);
+      const estimateIds = projs.map((p) => p.estimate_id).filter((id): id is string => !!id);
+      const dealIds = projs.map((p) => p.deal_id || p.source_deal_id).filter((id): id is string => !!id);
 
       const [estimatesRes, dealsRes] = await Promise.all([
         estimateIds.length > 0
@@ -101,7 +110,8 @@ function ProjectsIndex() {
 
       return projs.map((p) => {
         const est = p.estimate_id ? estMap.get(p.estimate_id) : null;
-        const deal = (p.deal_id || p.source_deal_id) ? dealMap.get(p.deal_id || p.source_deal_id) : null;
+        const dealId = p.deal_id || p.source_deal_id;
+        const deal = dealId ? dealMap.get(dealId) : null;
 
         let effectivePhase = p.current_phase || p.phase || "Pre-Construction";
         if (effectivePhase === "Pre-Construction" && deal?.lifecycle && deal.lifecycle !== "pipeline") {
@@ -170,7 +180,27 @@ function ProjectsIndex() {
     });
   }, [projects, searchQuery, phaseFilter]);
 
+  if (!can.deal_financials || !can.edit) {
+    return (
+      <>
+        <TopBar title="Projects" action={can.edit ? <PrimaryButton onClick={() => setCreateOpen(true)}>NEW PROJECT</PrimaryButton> : undefined} />
+        {can.edit && <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />}
+        <main className="space-y-3 p-6">
+          <Input aria-label="Search projects" placeholder="Search projects" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} />
+          {isLoading && <p>Loading projects…</p>}
+          {(projects as Array<{ id: string; name: string; status?: string; current_phase?: string }>).filter((project) =>
+            project.name.toLowerCase().includes(searchQuery.toLowerCase())
+          ).map((project) => <Link key={project.id} to="/projects/$projectId" params={{ projectId: project.id }} className="block rounded-lg border p-4">
+            <strong>{project.name}</strong>
+            <span className="ml-2 text-sm text-muted-foreground">{[project.status, project.current_phase].filter(Boolean).join(" · ")}</span>
+          </Link>)}
+        </main>
+      </>
+    );
+  }
+
   const handleDeleteProject = async () => {
+    if (!can.edit || !can.deal_financials) return;
     if (!projectToDelete) return;
     setIsDeleting(true);
     try {
@@ -200,7 +230,7 @@ function ProjectsIndex() {
 
   return (
     <>
-      <TopBar title="Projects" action={<PrimaryButton onClick={() => setCreateOpen(true)}>NEW PROJECT</PrimaryButton>} />
+      <TopBar title="Projects" action={can.edit ? <PrimaryButton onClick={() => setCreateOpen(true)}>NEW PROJECT</PrimaryButton> : undefined} />
       <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />
 
       {/* Delete Confirmation Alert Dialog */}

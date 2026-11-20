@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/use-permissions";
 import React, { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -54,6 +55,7 @@ export function ContactDetailSheet({
   initialEditMode = false,
 }: ContactDetailSheetProps) {
   const { update } = useContactActions();
+  const { can } = usePermissions();
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [isSaving, setIsSaving] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -199,7 +201,7 @@ export function ContactDetailSheet({
             </div>
 
             {/* Quick Actions in Header */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            {can.edit && <div className="flex items-center gap-1.5 shrink-0">
               <Button
                 variant={isEditing ? "default" : "outline"}
                 size="sm"
@@ -220,13 +222,13 @@ export function ContactDetailSheet({
                   <Trash2 className="size-4" />
                 </Button>
               )}
-            </div>
+            </div>}
           </div>
         </div>
 
         {/* Body Content */}
         <ScrollArea className="flex-1 p-6">
-          {isEditing ? (
+          {can.edit && isEditing ? (
             /* ================= EDIT MODE ================= */
             <form onSubmit={handleSave} className="space-y-5">
               <div className="flex items-center justify-between pb-2 border-b border-border/60">

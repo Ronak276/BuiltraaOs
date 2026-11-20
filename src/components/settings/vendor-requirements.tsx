@@ -18,6 +18,7 @@ import {
   FileText,
   Save,
   RotateCcw,
+  Loader2,
 } from "lucide-react";
 import { PaneHeader, SectionCard, Field } from "./shared";
 import { Button } from "@/components/ui/button";

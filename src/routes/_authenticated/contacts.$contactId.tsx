@@ -1,3 +1,7 @@
+import { sendCustomerEmail } from "@/lib/customer-workflows.functions";
+import { CustomerAccessPanel } from "@/components/customer-access-panel";
+import { usePermissions } from "@/hooks/use-permissions";
+import { CustomerProfileSections } from "@/components/customer-profile-sections";
 import { useEffect, useMemo, useState, useRef, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,7 +57,11 @@ export const Route = createFileRoute("/_authenticated/contacts/$contactId")({
 
 function ContactProfilePage() {
   const { contactId } = Route.useParams();
+  const { can } = usePermissions();
   const qc = useQueryClient();
+  const [activityType, setActivityType] = useState("all");
+  const [emailDraft, setEmailDraft] = useState({ subject: "", body: "" });
+  const [sendingEmail, setSendingEmail] = useState(false);
   const [form, setForm] = useState<Partial<Contact>>({});
   const profileDraft = useRef<Partial<Contact>>({});
   const profileSaveTimer = useRef<number | null>(null);
@@ -63,7 +71,8 @@ function ContactProfilePage() {
   const saveProfileRef = useRef<(values: Partial<Contact>) => Promise<void>>(async () => {});
   const [profileSaveStatus, setProfileSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
-  const [location, setLocation] = useState({ label: "Primary", street: "", city: "", state: "", postal_code: "" });
+  const [location, setLocation] = useState({ label: "Location", street: "", city: "", state: "", postal_code: "" });
+  const [mapAddress, setMapAddress] = useState<string | null>(null);
   const [message, setMessage] = useState({ direction: "internal" as ContactMessage["direction"], subject: "", body: "" });
 
   const { data: contact, isLoading, error } = useQuery({
@@ -197,10 +206,10 @@ function ContactProfilePage() {
     try {
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) throw new Error("Sign in again to continue.");
-      const { error } = await (supabase as any).from("company_contact_locations").insert({ contact_id: contactId, owner_id: auth.user.id, ...location });
+      const { error } = await (supabase as any).from("company_contact_locations").insert({ contact_id: contactId, owner_id: auth.user.id, ...location, label: location.label.trim() || "Location" });
       if (error) throw error;
       await recordActivity(`Location added: ${location.label || "Address"}`);
-      setLocation({ label: "Primary", street: "", city: "", state: "", postal_code: "" });
+      setLocation({ label: "Location", street: "", city: "", state: "", postal_code: "" });
       await refetchLocations();
       toast.success("Location added");
     } catch (err) {
@@ -249,10 +258,13 @@ function ContactProfilePage() {
     }
 
     return [
-      ...activity.filter((item) => !duplicateActivityIds.has(item.id)).map((item) => ({ id: `a-${item.id}`, date: item.created_at, title: item.title, detail: item.details, kind: "Activity" })),
+      ...activity.filter((item) => !duplicateActivityIds.has(item.id)).map((item) => ({ id: `a-${item.id}`, date: item.created_at, title: item.title, detail: item.details, kind: item.activity_type })),
       ...messages.map((item) => ({ id: `m-${item.id}`, date: item.created_at, title: item.subject || `${item.direction} note`, detail: item.body, kind: item.direction })),
     ].sort((a, b) => b.date.localeCompare(a.date));
   }, [activity, messages]);
+  const primary = contact?.related_contacts?.find((person) => person.id === contact.primary_contact_id);
+  const emailRecipient = primary ? primary.email : contact?.email;
+  const activityTypes = [...new Set(timeline.map((item) => item.kind))].sort();
 
   if (isLoading) return <><TopBar title="Client Profile" /><div className="p-8 text-sm text-muted-foreground">Loading client…</div></>;
   if (error || !contact) return <><TopBar title="Client Profile" /><div className="mx-auto max-w-3xl p-8"><p className="mb-3">Client profile not found or you do not have access.</p><Button asChild variant="outline"><Link to="/contacts"><ArrowLeft className="mr-2 size-4" />Back to contacts</Link></Button></div></>;
@@ -279,33 +291,74 @@ function ContactProfilePage() {
             <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">Profile</h2><span role="status" className={`text-xs ${profileSaveStatus === "error" ? "text-destructive" : "text-muted-foreground"}`}>{profileSaveStatus === "saving" ? "Saving…" : profileSaveStatus === "saved" ? "Saved" : profileSaveError || "Changes save automatically"}</span></div>
             <div className="grid gap-3 sm:grid-cols-2">
               {([ ["name", "Name"], ["company_name", "Company"], ["email", "Email"], ["phone", "Phone"], ["city", "City"], ["state", "State"] ] as const).map(([key, label]) => (
-                <div key={key} className="space-y-1"><Label htmlFor={`contact-${key}`}>{label}</Label><Input id={`contact-${key}`} value={String(form[key] ?? "")} onChange={(e) => update(key, e.target.value)} onBlur={flushProfileSave} /></div>
+                <div key={key} className="space-y-1"><Label htmlFor={`contact-${key}`}>{label}</Label><Input readOnly={!can.edit} id={`contact-${key}`} value={String(form[key] ?? "")} onChange={(e) => update(key, e.target.value)} onBlur={flushProfileSave} /></div>
               ))}
-              <div className="space-y-1"><Label htmlFor="contact-type">Contact role</Label><select id="contact-type" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={String(form.contact_type || "client")} onChange={(e) => update("contact_type", e.target.value)} onBlur={flushProfileSave}>{CONTACT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
+              <div className="space-y-1"><Label htmlFor="contact-type">Contact role</Label><select disabled={!can.edit} id="contact-type" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={String(form.contact_type || "client")} onChange={(e) => update("contact_type", e.target.value)} onBlur={flushProfileSave}>{CONTACT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
             </div>
-            <div className="space-y-1"><Label htmlFor="contact-notes">Notes</Label><Textarea id="contact-notes" rows={4} value={String(form.notes ?? "")} onChange={(e) => update("notes", e.target.value)} onBlur={flushProfileSave} /></div>
+            <div className="space-y-1"><Label htmlFor="contact-notes">Notes</Label><Textarea readOnly={!can.edit} id="contact-notes" rows={4} value={String(form.notes ?? "")} onChange={(e) => update("notes", e.target.value)} onBlur={flushProfileSave} /></div>
           </form>
           <section className="space-y-4 rounded-xl border border-border bg-card p-5">
             <h2 className="flex items-center gap-2 text-lg font-semibold"><MapPin className="size-5 text-primary" />Locations</h2>
-            <div className="space-y-2">{locations.map((item) => <article key={item.id} className="rounded-lg border border-border p-3"><strong>{item.label}</strong><p className="text-sm text-muted-foreground">{[item.street, item.city, item.state, item.postal_code, item.country].filter(Boolean).join(", ")}</p></article>)}{locations.length === 0 && <p className="text-sm text-muted-foreground">No additional locations yet.</p>}</div>
-            <form onSubmit={addLocation} className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-2">
+              {locations.map((item) => {
+                const address = [item.street, item.city, item.state, item.postal_code, item.country].filter(Boolean).join(", ");
+                const primary = contact.primary_location_id === item.id;
+                return <article key={item.id} className="space-y-2 rounded-lg border border-border p-3">
+                  <strong>{item.label}</strong>{primary && <span className="ml-2 text-xs font-medium text-primary">Primary location</span>}
+                  <p className="text-sm text-muted-foreground">{address}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {can.edit && !primary && <Button type="button" size="sm" variant="outline" onClick={async () => {
+                      const { error } = await supabase.from("company_contacts").update({ primary_location_id: item.id } as never).eq("id", contactId);
+                      if (error) toast.error(error.message);
+                      else await qc.invalidateQueries({ queryKey: ["contact-profile", contactId] });
+                    }}>Set primary location</Button>}
+                    {address && <Button type="button" size="sm" variant="outline" onClick={() => setMapAddress(mapAddress === address ? null : address)}>
+                      {mapAddress === address ? "Hide map" : "Show map"}
+                    </Button>}
+                  </div>
+                  {mapAddress === address && <iframe title={`Map of ${item.label}`} className="h-52 w-full rounded-lg border" loading="lazy"
+                    referrerPolicy="no-referrer" src={`https://maps.google.com/maps?q=${encodeURIComponent(address)}&output=embed`} />}
+                </article>;
+              })}
+              {locations.length === 0 && <p className="text-sm text-muted-foreground">No locations yet.</p>}
+            </div>
+            {can.edit && <form onSubmit={addLocation} className="grid gap-2 sm:grid-cols-2">
               <Input aria-label="Location label" placeholder="Label (e.g. Billing)" value={location.label} onChange={(e) => setLocation({ ...location, label: e.target.value })} />
               <Input aria-label="Street address" placeholder="Street address" value={location.street} onChange={(e) => setLocation({ ...location, street: e.target.value })} />
               <Input aria-label="City" placeholder="City" value={location.city} onChange={(e) => setLocation({ ...location, city: e.target.value })} />
               <div className="flex gap-2"><Input aria-label="State" placeholder="State" value={location.state} onChange={(e) => setLocation({ ...location, state: e.target.value })} /><Input aria-label="Postal code" placeholder="Postal code" value={location.postal_code} onChange={(e) => setLocation({ ...location, postal_code: e.target.value })} /></div>
               <Button type="submit" variant="outline" className="sm:col-span-2"><Plus className="mr-2 size-4" />Add location</Button>
-            </form>
+            </form>}
           </section>
-        </div>
+      </div>
         <section className="grid gap-5 lg:grid-cols-2">
-          <form onSubmit={addMessage} className="space-y-3 rounded-xl border border-border bg-card p-5">
+          {can.edit && <form onSubmit={addMessage} className="space-y-3 rounded-xl border border-border bg-card p-5">
             <h2 className="flex items-center gap-2 text-lg font-semibold"><MessageSquare className="size-5 text-primary" />Log a conversation</h2>
             <p className="text-xs text-muted-foreground">Record a message or internal note here. This does not send email or text.</p>
             <div className="grid gap-2 sm:grid-cols-2"><select aria-label="Conversation direction" className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={message.direction} onChange={(e) => setMessage({ ...message, direction: e.target.value as ContactMessage["direction"] })}><option value="internal">Internal note</option><option value="inbound">Received</option><option value="outbound">Sent</option></select><Input placeholder="Subject (optional)" value={message.subject} onChange={(e) => setMessage({ ...message, subject: e.target.value })} /></div>
             <Textarea required rows={3} placeholder="Conversation details" value={message.body} onChange={(e) => setMessage({ ...message, body: e.target.value })} /><Button type="submit">Log conversation</Button>
-          </form>
-          <section className="rounded-xl border border-border bg-card p-5"><h2 className="mb-3 text-lg font-semibold">Activity</h2>{(messagesError || activityError) && <p role="alert" className="mb-3 text-sm text-destructive">Could not load {messagesError && activityError ? "activity and conversations" : messagesError ? "conversations" : "activity"}: {getErrorMessage(messagesError || activityError, "Unknown database error")}</p>}<div className="max-h-[480px] space-y-3 overflow-y-auto">{timeline.map((item) => <article key={item.id} className="border-l-2 border-primary/30 pl-3"><p className="text-xs text-muted-foreground">{item.kind} · {new Date(item.date).toLocaleString()}</p><p className="font-medium">{item.title}</p>{item.detail && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{item.detail}</p>}</article>)}{timeline.length === 0 && <p className="text-sm text-muted-foreground">Profile changes and logged conversations will appear here.</p>}</div></section>
+          </form>}
+          {can.edit && emailRecipient && <form className="space-y-2 rounded-xl border bg-card p-5" onSubmit={async (event) => {
+            event.preventDefault();
+            setSendingEmail(true);
+            try {
+              const result = await sendCustomerEmail({ data: { customerId: contactId, ...emailDraft } });
+              setEmailDraft({ subject: "", body: "" });
+              await refetchActivity();
+              toast.success(result.logged ? "Email sent." : "Email sent. Activity could not be recorded.");
+            } catch (error) {
+              toast.error(getErrorMessage(error, "Email could not be sent."));
+            } finally { setSendingEmail(false); }
+          }}>
+            <h2 className="text-lg font-semibold">Email customer</h2>
+            <p className="text-sm text-muted-foreground">To {emailRecipient}</p>
+            <Input required aria-label="Email subject" placeholder="Subject" value={emailDraft.subject} onChange={(event) => setEmailDraft({ ...emailDraft, subject: event.target.value })} />
+            <Textarea required aria-label="Email message" placeholder="Message" value={emailDraft.body} onChange={(event) => setEmailDraft({ ...emailDraft, body: event.target.value })} />
+            <Button disabled={sendingEmail}>Send email</Button>
+          </form>}          <section className="rounded-xl border border-border bg-card p-5"><h2 className="mb-3 text-lg font-semibold">Activity</h2><select aria-label="Activity type" className="mb-3 rounded border bg-background p-2 text-sm" value={activityType} onChange={(event) => setActivityType(event.target.value)}><option value="all">All activity</option>{activityTypes.map((type) => <option key={type} value={type}>{type.replace(/_/g, " ")}</option>)}</select>{(messagesError || activityError) && <p role="alert" className="mb-3 text-sm text-destructive">Could not load {messagesError && activityError ? "activity and conversations" : messagesError ? "conversations" : "activity"}: {getErrorMessage(messagesError || activityError, "Unknown database error")}</p>}<div className="max-h-[480px] space-y-3 overflow-y-auto">{timeline.filter((item) => activityType === "all" || activityType === item.kind).map((item) => <article key={item.id} className="border-l-2 border-primary/30 pl-3"><p className="text-xs text-muted-foreground">{item.kind} · {new Date(item.date).toLocaleString()}</p><p className="font-medium">{item.title}</p>{item.detail && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{item.detail}</p>}</article>)}{timeline.length === 0 && <p className="text-sm text-muted-foreground">Profile changes and logged conversations will appear here.</p>}</div></section>
         </section>
+        <CustomerAccessPanel key={contact.id} contact={contact} onSaved={() => qc.invalidateQueries({ queryKey: ["contact-profile", contact.id] })} />
+        <CustomerProfileSections contact={contact} />
       </main>
     </div>
   );

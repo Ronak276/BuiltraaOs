@@ -1,3 +1,4 @@
+import { getVendorPaymentDecision } from "@/lib/vendor-payment-compliance";
 import { BillPaymentTerms } from "@/components/bill-payment-terms";
 import { getBillPayable } from "@/lib/vendor-bill-terms";
 import React, { useState, useEffect } from "react";
@@ -43,6 +44,7 @@ export function EstimateEditBillDialog({
   dealId,
   items = [],
   onUpdated,
+  initialStatus,
 }: {
   bill: EstimateBill | null;
   open: boolean;
@@ -51,6 +53,7 @@ export function EstimateEditBillDialog({
   dealId?: string | null;
   items?: EstimateItemSummary[];
   onUpdated?: () => void;
+  initialStatus?: "partial";
 }) {
   const { update } = useBillActions(estimateId, dealId);
   const { bills: allEstimateBills = [] } = useEstimateBills(estimateId, dealId);
@@ -86,7 +89,7 @@ export function EstimateEditBillDialog({
       setDueDateOverride(undefined);
       setSelectedItemId(bill.item_id || "");
       setPoId(bill.po_id || "");
-      const st = bill.status || "unpaid";
+      const st = initialStatus || bill.status || "unpaid";
       setStatus(st);
       if (st === "partial") {
         setPaidAmount(bill.paid_amount ? String(bill.paid_amount) : "0");
@@ -96,9 +99,11 @@ export function EstimateEditBillDialog({
         setPaidAmount("0");
       }
     }
-  }, [bill, open]);
+  }, [bill, open, initialStatus]);
 
-  const terms = getVendorBillTerms(billDate, companyVendors.find((vendor) => vendor.id === vendorId));
+  const selectedVendor = companyVendors.find((vendor) => vendor.id === vendorId);
+  const paymentDecision = selectedVendor ? getVendorPaymentDecision(selectedVendor) : null;
+  const terms = getVendorBillTerms(billDate, selectedVendor);
   const sameVendor = vendorId === bill?.vendor_id;
   const retainagePct = (sameVendor ? bill?.retainage_pct : null) ?? terms.retainage_pct;
   const dueDate = dueDateOverride ?? (sameVendor && bill?.due_date !== undefined ? bill.due_date : terms.due_date) ?? "";
@@ -129,7 +134,7 @@ export function EstimateEditBillDialog({
           : 0;
 
       const linkedPo = poId ? availablePos.find((p) => p.id === poId) ?? null : null;
-      await update(bill.id, {
+      const updated = await update(bill.id, {
         amount: val,
         paid_amount: finalPaidAmount,
         vendor_name: vendorName.trim() || null,
@@ -145,7 +150,8 @@ export function EstimateEditBillDialog({
         po_id: poId || null,
         po_reference: linkedPo ? linkedPo.reference || `PO ${formatUSD(Number(linkedPo.amount || 0))}` : null,
         ...(selectedItemId ? { item_id: selectedItemId } : {}),
-      } as any);
+      }, bill);
+      if (!updated) return;
 
       toast.success("Bill details updated successfully!");
       onUpdated?.();
@@ -273,6 +279,13 @@ export function EstimateEditBillDialog({
           </div>
 
           <BillPaymentTerms dueDate={dueDate} onDueDateChange={setDueDateOverride} paymentTerms={terms.payment_terms} amount={Number(amount)} retainagePct={retainagePct} />
+
+          {!!paymentDecision?.issues.length && (
+            <p role="status" className="rounded-md border border-red-500/30 bg-red-500/5 p-2 text-xs text-red-700 dark:text-red-300">
+              <strong>{paymentDecision.blocked ? "Vendor payment on hold" : "Vendor compliance warning"}</strong>
+              {" · "}{paymentDecision.issues.join(" · ")}
+            </p>
+          )}
 
           {/* Assign / Move to Estimate Cost Line */}
           {items && items.length > 0 && (

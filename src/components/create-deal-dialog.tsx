@@ -1,3 +1,6 @@
+import { customerDuplicate } from "@/lib/customer-directory";
+import { supabase } from "@/integrations/supabase/client";
+import { useContacts, useContactActions } from "@/hooks/use-contacts";
 import * as React from "react";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -39,6 +42,11 @@ interface CustomLotItem {
 
 export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDealDialogProps) {
   const navigate = useNavigate();
+  const { data: contacts = [] } = useContacts();
+  const { create } = useContactActions();
+  const [customerId, setCustomerId] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
   const [dealKind, setDealKind] = useState<"single" | "multi_lot">("multi_lot");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
@@ -85,6 +93,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
   };
 
   const reset = () => {
+    setCustomerId(""); setCustomerName(""); setCustomerEmail("");
     setName("");
     setAddress("");
     setCity("");
@@ -107,18 +116,18 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (dealKind === "single") {
+    if (dealKind === "single" && !customerId) {
       onOpenChange(false);
       if (onOpenForeman) onOpenForeman();
       return;
     }
 
-    if (!name.trim()) {
+    if (dealKind === "multi_lot" && !name.trim()) {
       toast.error("Please enter a subdivision development name.");
       return;
     }
 
-    if (!allocationReady) {
+    if (dealKind === "multi_lot" && !allocationReady) {
       toast.error("Enter Living SF for each lot to allocate sitework by SF.");
       return;
     }
@@ -133,12 +142,35 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
 
     setIsSubmitting(true);
     try {
+      if (dealKind === "single" && !address.trim()) throw new Error("Enter the property address.");
+      if (customerId === "new" && !customerName.trim()) throw new Error("Enter the customer name.");
+      if (customerId === "new" && customerDuplicate({ name: customerName, email: customerEmail }, contacts)) {
+        throw new Error("This customer already exists. Select them from the list.");
+      }
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error("Sign in to create a deal.");
+      const selectedCustomer = customerId === "new"
+        ? (await create({ name: customerName.trim(), email: customerEmail.trim() || null, contact_type: "client" })).id
+        : customerId || undefined;
+      if (customerId === "new") setCustomerId(selectedCustomer!);
+      if (dealKind === "single") {
+        const { data, error } = await supabase.from("deals").insert({
+          address: address.trim(), city: city.trim() || null, state: state.trim() || null,
+          status: "Feasibility", customer_id: selectedCustomer, owner_id: user.id,
+        }).select("id").single();
+        if (error) throw error;
+        reset();
+        onOpenChange(false);
+        navigate({ to: "/deals/$dealId", params: { dealId: data.id } });
+        return;
+      }
       const res = await createParentDealWithLots({
         data: {
           name: name.trim(),
           address: address.trim() || undefined,
           city: city.trim() || undefined,
           state: state.trim() || undefined,
+          customerId: selectedCustomer,
           lotCount,
           allocationBasis,
           sharedSiteworkBudget: parsedSiteworkBudget,
@@ -174,6 +206,19 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
           </DialogHeader>
 
           <div className="py-4 space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="deal-customer">Customer</Label>
+              <select id="deal-customer" value={customerId} onChange={(event) => setCustomerId(event.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm">
+                <option value="">Select a customer</option>
+                {contacts.filter((contact) => ["client", "prospect"].includes(contact.contact_type) && !contact.archived_at).map((contact) => <option key={contact.id} value={contact.id}>{contact.name}</option>)}
+                <option value="new">Create customer</option>
+              </select>
+              {customerId === "new" && <>
+                <Input required aria-label="Customer name" placeholder="Customer name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
+                <Input type="email" aria-label="Customer email" placeholder="Customer email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} />
+              </>}
+              {dealKind === "single" && customerId && <Input required aria-label="Property address" placeholder="Property address" value={address} onChange={(event) => setAddress(event.target.value)} />}
+            </div>
             {/* Kind Switcher */}
             <div className="grid grid-cols-2 gap-2 p-1 bg-muted/40 rounded-xl border border-border/80">
               <button
@@ -202,9 +247,9 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
 
             {dealKind === "single" ? (
               <div className="p-4 rounded-xl border border-border/60 bg-muted/20 text-center space-y-2">
-                <p className="text-xs text-foreground font-medium">Single Parcel Instant Evaluation</p>
+                <p className="text-xs text-foreground font-medium">{customerId ? "Single property deal" : "Single Parcel Instant Evaluation"}</p>
                 <p className="text-[11px] text-muted-foreground">
-                  Use Foreman AI to parse address, GIS, zoning code and generate real-time feasibility.
+                  {customerId ? "Create a deal at this address with the selected customer." : "Use Foreman AI to parse address, GIS, zoning code and generate real-time feasibility."}
                 </p>
               </div>
             ) : (
@@ -410,7 +455,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                   <Loader2 className="size-3.5 animate-spin mr-1.5" /> Initializing...
                 </>
               ) : dealKind === "single" ? (
-                "Launch Foreman"
+                customerId ? "Create deal" : "Launch Foreman"
               ) : (
                 `Create Subdivision (${lotCount} Lots)`
               )}

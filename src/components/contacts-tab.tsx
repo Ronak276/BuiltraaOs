@@ -1,3 +1,6 @@
+import { usePermissions } from "@/hooks/use-permissions";
+import { customerDuplicate, normalizeCustomerTags, previewCustomerImport, type CustomerImportPreview } from "@/lib/customer-directory";
+import { resolveCompanyId } from "@/hooks/use-company-vendors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -46,6 +49,7 @@ function AddClientModal({
 }) {
   const [name, setName] = useState("");
   const [contactType, setContactType] = useState("client");
+  const [person, setPerson] = useState({ name: "", email: "", phone: "" });
   const [companyName, setCompanyName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -58,6 +62,7 @@ function AddClientModal({
   const resetForm = () => {
     setName("");
     setContactType("client");
+    setPerson({ name: "", email: "", phone: "" });
     setCompanyName("");
     setEmail("");
     setPhone("");
@@ -81,9 +86,11 @@ function AddClientModal({
 
     setIsSubmitting(true);
     try {
+      const related = person.name.trim() ? { id: crypto.randomUUID(), name: person.name.trim(), email: person.email.trim() || null, phone: person.phone.trim() || null, role: null } : null;
       await onSubmit({
         name: name.trim(),
         contact_type: contactType,
+        ...(related && { related_contacts: [related], primary_contact_id: related.id }),
         company_name: companyName.trim() || null,
         email: email.trim() || null,
         phone: phone.trim() || null,
@@ -230,6 +237,13 @@ function AddClientModal({
             </div>
           </div>
 
+          <fieldset className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-3">
+            <legend className="px-1 text-sm font-medium">Primary contact person</legend>
+            <Input aria-label="Contact person name" placeholder="Contact name" value={person.name} onChange={(e) => setPerson({ ...person, name: e.target.value })} />
+            <Input type="email" aria-label="Contact person email" placeholder="Contact email" value={person.email} onChange={(e) => setPerson({ ...person, email: e.target.value })} />
+            <Input aria-label="Contact person phone" placeholder="Contact phone" value={person.phone} onChange={(e) => setPerson({ ...person, phone: e.target.value })} />
+          </fieldset>
+
           {/* Row 5: Notes */}
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-foreground">Notes / Comments</Label>
@@ -258,7 +272,7 @@ function AddClientModal({
                 </>
               ) : (
                 <>
-                  <Plus className="size-4" /> Add Client
+                  <Plus className="size-4" /> Add customer
                 </>
               )}
             </Button>
@@ -270,8 +284,9 @@ function AddClientModal({
 }
 
 export function ContactsTab() {
+  const { can, ready } = usePermissions();
   const { data: contacts = [], isLoading } = useContacts();
-  const { create, update, remove } = useContactActions();
+  const { create, createMany, update, remove } = useContactActions();
   const [drafts, setDrafts] = useState<Record<string, Partial<Contact>>>({});
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
   const pendingDrafts = useRef(new Map<string, Partial<Contact>>());
@@ -279,6 +294,12 @@ export function ContactsTab() {
   const savingNow = useRef(new Set<string>());
   const saveDraftRef = useRef<(id: string) => Promise<void>>(async () => {});
   const [q, setQ] = useState("");
+  const [status, filterStatus] = useState("all");
+  const [tagFilter, setTagFilter] = useState("");
+  const [archiveView, setArchiveView] = useState(false);
+  const [archiveSaving, setArchiveSaving] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: keyof Contact; asc: boolean }>({ key: "name", asc: true });
+  const [importing, setImporting] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
   const [sheetInitialEdit, setSheetInitialEdit] = useState<boolean>(false);
@@ -296,21 +317,74 @@ export function ContactsTab() {
     },
   });
 
-  const merged = useMemo(
-    () =>
-      contacts
-        .map((c) => ({ ...c, ...drafts[c.id] }))
-        .filter((c) =>
-          q.trim()
-            ? [c.name, c.company_name, c.email, c.phone, c.city, c.state, c.contact_type]
-                .filter(Boolean)
-                .join(" ")
-                .toLowerCase()
-                .includes(q.trim().toLowerCase())
-            : true,
-        ),
-    [contacts, drafts, q],
-  );
+  const tags = useMemo(() => {
+    const visibleTags = contacts.filter((contact) => !!contact.archived_at === archiveView)
+      .flatMap((contact) => contact.customer_tags ?? []);
+    return normalizeCustomerTags(visibleTags.join(",")).sort((a, b) => a.localeCompare(b));
+  }, [contacts, archiveView]);
+
+  const merged = useMemo(() => {
+    const search = q.trim().toLowerCase();
+    return contacts.map((contact) => ({ ...contact, ...drafts[contact.id] }))
+      .filter((contact) => !!contact.archived_at === archiveView)
+      .filter((contact) => !tagFilter || (contact.customer_tags ?? []).some((tag) => tag.toLowerCase() === tagFilter))
+      .filter((contact) => status === "all" || (contact.customer_status ?? "active") === status)
+      .filter((contact) => !search || [
+        contact.name, contact.company_name, contact.email, contact.phone, contact.city, contact.state, contact.contact_type,
+        ...(contact.customer_tags ?? []),
+        ...(contact.related_contacts ?? []).flatMap((person) => [person.name, person.email, person.phone]),
+      ].filter(Boolean).join(" ").toLowerCase().includes(search))
+      .sort((a, b) => String(a[sort.key] ?? "").localeCompare(String(b[sort.key] ?? ""), undefined, { numeric: true }) * (sort.asc ? 1 : -1));
+  }, [contacts, drafts, q, status, sort, archiveView, tagFilter]);
+
+  async function setArchived(contact: Contact) {
+    const restore = !!contact.archived_at;
+    setArchiveSaving(contact.id);
+    try {
+      await update(contact.id, { archived_at: restore ? null : new Date().toISOString() });
+      toast.success(restore ? "Customer restored" : "Customer archived");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update archive status.");
+    } finally { setArchiveSaving(null); }
+  }
+
+  async function saveTags(contact: Contact, input: HTMLInputElement) {
+    const previous = contact.customer_tags ?? [];
+    const next = normalizeCustomerTags(input.value);
+    if (next.length > 30 || next.some((tag) => tag.length > 64)) {
+      input.value = previous.join(", ");
+      toast.error("Use up to 30 tags, with 64 characters per tag.");
+      return;
+    }
+    input.value = next.join(", ");
+    if (JSON.stringify(previous) === JSON.stringify(next)) return;
+    try { await update(contact.id, { customer_tags: next }); }
+    catch (error) {
+      input.value = previous.join(", ");
+      toast.error(error instanceof Error ? error.message : "Could not save customer tags.");
+    }
+  }
+
+  function sortBy(key: keyof Contact) {
+    setSort((previous) => ({ key, asc: previous.key !== key || !previous.asc }));
+  }
+
+  const [importPreview, setImportPreview] = useState<CustomerImportPreview | null>(null);
+  async function importCustomers(file: File) {
+    setImporting(true);
+    try {
+      const xlsx = await import("xlsx");
+      const workbook = xlsx.read(await file.arrayBuffer(), { type: "array" });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      if (!sheet) throw new Error("The file does not contain a customer sheet.");
+      const raw = xlsx.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+      const companyId = await resolveCompanyId();
+      const existing = contacts.filter((contact) => contact.company_id === companyId);
+      setImportPreview(previewCustomerImport(raw, existing));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not read the customer import.");
+    } finally { setImporting(false); }
+  }
 
   const saveDraft = async (id: string) => {
     const patch = pendingDrafts.current.get(id);
@@ -397,13 +471,26 @@ export function ContactsTab() {
 
   const selectedContact = contacts.find((c) => c.id === selectedContactId) || null;
 
+  if (!can.edit) {
+    return (
+      <section className="space-y-3">
+        <h1 className="text-xl font-bold">Customers &amp; Contacts</h1>
+        <Input aria-label="Search contacts" placeholder="Search contacts" value={q} onChange={(event) => setQ(event.target.value)} />
+        {(!ready || isLoading) && <p>Loading contacts…</p>}
+        {merged.map((contact) => <Link key={contact.id} to="/contacts/$contactId" params={{ contactId: contact.id }} className="block rounded-lg border p-3">
+          <strong>{contact.name}</strong><span className="ml-2 text-sm text-muted-foreground">{contact.company_name}</span>
+        </Link>)}
+      </section>
+    );
+  }
+
   return (
     <div className="space-y-5 w-full">
       {/* Header bar matching Vendor Directory layout */}
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
-            <ContactIcon className="size-5 text-primary" /> Contacts &amp; Clients
+            <ContactIcon className="size-5 text-primary" /> Customers &amp; Contacts
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
             Direct clients, buyers, lenders, architects, and trade partners tied to active jobs and properties.
@@ -419,11 +506,51 @@ export function ContactsTab() {
               className="h-10 pl-9 pr-3 rounded-full border-border bg-card w-full sm:w-56 lg:w-64 text-sm shadow-xs focus-visible:ring-primary/20"
             />
           </div>
+          <select aria-label="Customer archive view" className="h-10 rounded-md border bg-background px-2 text-sm"
+            value={archiveView ? "archived" : "current"} onChange={(event) => {
+              setArchiveView(event.target.value === "archived"); setTagFilter(""); filterStatus("all");
+            }}>
+            <option value="current">Current customers</option><option value="archived">Archived customers</option>
+          </select>
+          <select aria-label="Filter customers by tag" className="h-10 rounded-md border bg-background px-2 text-sm" value={tagFilter}
+            onChange={(event) => setTagFilter(event.target.value)}>
+            <option value="">All tags</option>
+            {tags.map((tag) => <option key={tag.toLowerCase()} value={tag.toLowerCase()}>{tag}</option>)}
+          </select>
+          <select aria-label="Customer status filter" className="h-10 rounded-md border bg-background px-2 text-sm" value={status} onChange={(e) => filterStatus(e.target.value)}>
+            <option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
+          </select>
+          <label className="cursor-pointer rounded-md border px-3 py-2 text-sm">
+            {importing ? "Importing…" : "Import customers"}
+            <input type="file" accept=".xlsx,.xls,.csv" aria-label="Import customers" className="sr-only" disabled={importing} onChange={(event) => {
+              const file = event.target.files?.[0]; event.target.value = ""; if (file) void importCustomers(file);
+            }} />
+          </label>
+          {importPreview && <Dialog open onOpenChange={(open) => { if (!open && !importing) setImportPreview(null); }}>
+            <DialogContent className="max-w-xl">
+              <DialogHeader><DialogTitle>Preview customer import</DialogTitle></DialogHeader>
+              <p className="text-sm">{importPreview.rows.length} ready to import · {importPreview.issues.length} invalid</p>
+              <ul className="max-h-52 overflow-auto text-sm">
+                {importPreview.issues.map((issue) => <li key={issue.row}>Row {issue.row} · {issue.reason}</li>)}
+                {importPreview.rows.map((row, index) => <li key={index}>{row.name}{row.email && ` · ${row.email}`}</li>)}
+              </ul>
+              <Button disabled={importing || !importPreview.rows.length} onClick={async () => {
+                setImporting(true);
+                try {
+                  await createMany(importPreview.rows);
+                  toast.success(`Imported ${importPreview.rows.length} customers.`);
+                  setImportPreview(null);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Customer import failed.");
+                } finally { setImporting(false); }
+              }}>Import valid rows</Button>
+            </DialogContent>
+          </Dialog>}
           <Button
             onClick={() => setIsAddOpen(true)}
             className="gap-1.5 h-10 px-4 rounded-full shrink-0 whitespace-nowrap shadow-xs cursor-pointer font-medium"
           >
-            <Plus className="size-4" /> Add Client
+            <Plus className="size-4" /> Add customer
           </Button>
         </div>
       </header>
@@ -445,11 +572,14 @@ export function ContactsTab() {
                         isName && "sticky left-0 z-20 bg-muted/95 backdrop-blur-xs border-r border-border/50 shadow-[6px_0_10px_-4px_rgba(0,0,0,0.06)]",
                       )}
                     >
-                      {f.label}
+                      <button type="button" onClick={() => sortBy(f.key)}>{f.label}{sort.key === f.key && (sort.asc ? " ↑" : " ↓")}</button>
                     </th>
                   );
                 })}
-                <th className="text-left px-3 py-2.5 font-semibold whitespace-nowrap w-44 min-w-[150px]">Contact Role</th>
+                <th className="text-left px-3 py-2.5 font-semibold whitespace-nowrap w-44 min-w-[150px]"><button type="button" onClick={() => sortBy("contact_type")}>Contact role</button></th>
+                <th className="px-3 py-2 text-left"><button type="button" onClick={() => sortBy("customer_status")}>Status</button></th>
+                <th className="px-3 py-2 text-left">Primary contact</th>
+                <th className="min-w-40 px-3 py-2 text-left">Tags</th>
                 <th className="text-left px-3 py-2.5 font-semibold whitespace-nowrap w-60 min-w-[210px]">Tied Job / Deal</th>
                 <th className="text-right px-3 py-2.5 font-semibold whitespace-nowrap w-32 min-w-[120px]">Actions</th>
               </tr>
@@ -458,7 +588,7 @@ export function ContactsTab() {
               {isLoading &&
                 Array.from({ length: 4 }).map((_, i) => (
                   <tr key={i} className="border-t border-border/60">
-                    <td colSpan={FIELDS.length + 3} className="px-3 py-2.5">
+                    <td colSpan={FIELDS.length + 6} className="px-3 py-2.5">
                       <Skeleton className="h-7 w-full" />
                     </td>
                   </tr>
@@ -516,6 +646,20 @@ export function ContactsTab() {
                       ))}
                     </select>
                   </td>
+                  <td className="px-3 py-2">
+                    <select aria-label={`Status for ${c.name}`} value={c.customer_status ?? "active"}
+                      onChange={(e) => setDraft(c.id, { customer_status: e.target.value === "inactive" ? "inactive" : "active" })}
+                      className="rounded border bg-background px-2 py-1">
+                      <option value="active">Active</option><option value="inactive">Inactive</option>
+                    </select>
+                  </td>
+                  <td className="px-3 py-2">{c.related_contacts?.find((person) => person.id === c.primary_contact_id)?.name || "—"}</td>
+                  <td className="px-3 py-2">
+                    <Input key={(c.customer_tags ?? []).join(",")} aria-label={`Tags for ${c.name}`} className="h-8 min-w-36 text-xs"
+                      defaultValue={(c.customer_tags ?? []).join(", ")} placeholder="Comma-separated tags"
+                      onBlur={(event) => void saveTags(c, event.currentTarget)}
+                      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
+                  </td>
                   <td className="px-2.5 py-1.5 align-middle">
                     <select
                       value={c.deal_id ?? ""}
@@ -533,6 +677,12 @@ export function ContactsTab() {
                     </select>
                   </td>
                   <td className="px-2.5 py-1.5 text-right whitespace-nowrap align-middle">
+                    <Button type="button" size="sm" variant="ghost" disabled={archiveSaving !== null} onClick={() => void setArchived(c)}>
+                      {archiveSaving === c.id ? "Saving…" : c.archived_at ? "Restore" : "Archive"}
+                    </Button>
+                    <Link to="/contacts/$contactId" params={{ contactId: c.id }} className="mr-2 text-primary hover:underline">
+                      Profile
+                    </Link>
                     {savingIds.has(c.id) && <span className="mr-2 text-[10px] text-muted-foreground">Saving…</span>}
                     <Button
                       size="icon"
@@ -574,14 +724,14 @@ export function ContactsTab() {
               ))}
               {!isLoading && merged.length === 0 && (
                 <tr>
-                  <td colSpan={FIELDS.length + 3} className="px-4 py-14 text-center">
-                    <p className="font-semibold text-sm">No contacts found</p>
+                  <td colSpan={FIELDS.length + 6} className="px-4 py-14 text-center">
+                    <p className="font-semibold text-sm">{archiveView ? "No archived customers found" : "No contacts found"}</p>
                     <p className="text-xs text-muted-foreground mt-1">
                       Add the clients and partners you work with — then link them to the deal you're estimating or
                       analyzing for them.
                     </p>
                     <Button onClick={() => setIsAddOpen(true)} className="mt-4 gap-1.5 h-9 rounded-full text-xs">
-                      <Plus className="size-3.5" /> Add Client
+                      <Plus className="size-3.5" /> Add customer
                     </Button>
                   </td>
                 </tr>
@@ -591,12 +741,16 @@ export function ContactsTab() {
         </div>
       </div>
 
-      {/* Add Client Dialog Modal */}
+      {/* Add customer Dialog Modal */}
       <AddClientModal
         open={isAddOpen}
         onOpenChange={setIsAddOpen}
         deals={deals}
         onSubmit={async (data) => {
+          const companyId = await resolveCompanyId();
+          if (["client", "prospect"].includes(data.contact_type ?? "client") && customerDuplicate(data, contacts.filter((contact) => contact.company_id === companyId))) {
+            throw new Error("A matching customer already exists. Open their existing profile to update it.");
+          }
           await create(data);
         }}
       />

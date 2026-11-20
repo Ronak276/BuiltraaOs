@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/use-permissions";
 import { getBillPayable } from "@/lib/vendor-bill-terms";
 import React, { useState, useMemo } from "react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
@@ -206,7 +207,14 @@ export function exportBillsToCsv({
   toast.success(`Exported ${bills.length} bills to ${filename}`);
 }
 
-export function ProjectBillsLedger({
+export function ProjectBillsLedger(props: ProjectBillsLedgerProps) {
+  const { can, ready } = usePermissions();
+  if (!ready) return null;
+  if (!can.deal_financials || !can.edit) return <p className="p-4 text-sm text-muted-foreground">Bill ledger access is restricted.</p>;
+  return <AuthorizedProjectBillsLedger {...props} />;
+}
+
+function AuthorizedProjectBillsLedger({
   estimateId,
   dealId,
   projectId,
@@ -229,6 +237,7 @@ export function ProjectBillsLedger({
   const [statusFilter, setStatusFilter] = useState<"all" | "paid" | "unpaid" | "partial" | "void">("all");
   const [vendorFilter, setVendorFilter] = useState<string>("all");
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [initialBillStatus, setInitialBillStatus] = useState<"partial">();
   const [selectedBillForEdit, setSelectedBillForEdit] = useState<EstimateBill | null>(null);
 
   const itemsMap = useMemo(() => {
@@ -343,10 +352,11 @@ export function ProjectBillsLedger({
     });
   };
 
-  const handleSetStatus = (bill: EstimateBill, newStatus: string) => {
+  const handleSetStatus = async (bill: EstimateBill, newStatus: string) => {
     if (newStatus === "partial") {
       // Open edit modal directly so user can specify the paid amount
-      setSelectedBillForEdit({ ...bill, status: "partial" });
+      setInitialBillStatus("partial");
+      setSelectedBillForEdit(bill);
       return;
     }
     const updatePayload: any = { status: newStatus };
@@ -355,7 +365,7 @@ export function ProjectBillsLedger({
     } else if (newStatus === "unpaid" || newStatus === "void") {
       updatePayload.paid_amount = 0;
     }
-    void update(bill.id, updatePayload);
+    if (!(await update(bill.id, updatePayload, bill))) return;
     toast.success(`Bill marked as ${newStatus.toUpperCase()}`);
   };
 
@@ -836,9 +846,13 @@ export function ProjectBillsLedger({
       {/* Edit Bill Modal */}
       <EstimateEditBillDialog
         bill={selectedBillForEdit}
+        initialStatus={initialBillStatus}
         open={!!selectedBillForEdit}
         onOpenChange={(isOpen) => {
-          if (!isOpen) setSelectedBillForEdit(null);
+          if (!isOpen) {
+            setSelectedBillForEdit(null);
+            setInitialBillStatus(undefined);
+          }
         }}
         estimateId={estimateId}
         dealId={dealId}

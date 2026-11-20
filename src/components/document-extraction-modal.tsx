@@ -42,7 +42,6 @@ import {
   postExtractedLinesToEstimate,
   postExtractedLinesToProjectActuals,
   attachDocumentAsInlineBillToEstimate,
-  getOrCreateEstimateForDeal,
   getLocalFallbackExtraction,
   CSI_COST_CODES,
   type ExtractedFinancialLine,
@@ -294,6 +293,8 @@ export function DocumentExtractionModal({
     isRelevant: true,
     irrelevanceReason: null,
   });
+  const [agreement, setAgreement] = useState<{ name: string; email: string } | null>(null);
+  const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [isExtracting, setIsExtracting] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
   const qc = useQueryClient();
@@ -311,12 +312,7 @@ export function DocumentExtractionModal({
         .limit(1)
         .maybeSingle();
 
-      let estId = est?.id;
-      if (!estId) {
-        try {
-          estId = await getOrCreateEstimateForDeal(dealId);
-        } catch {}
-      }
+      const estId = est?.id;
       if (!estId) return null;
 
       const { data: estItems } = await supabase
@@ -510,6 +506,7 @@ export function DocumentExtractionModal({
       const cached = getStoredExtraction(docId) || getStoredExtraction(docName);
       const isFinancialName = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
 
+      setAgreement(cached?.customerAgreement ?? null);
       if (cached && (cached.isRelevant !== false && cached.items && cached.items.length > 0)) {
         setItems(normalizeItems(cached.items || [], existingEstimateItems));
         setDocMeta({
@@ -529,7 +526,7 @@ export function DocumentExtractionModal({
           irrelevanceReason: null,
         });
         setIsExtracting(false);
-      } else if (cached && !isFinancialName && cached.isRelevant === false) {
+      } else if (cached && (cached.customerAgreement || !isFinancialName) && cached.isRelevant === false) {
         setItems([]);
         setDocMeta({
           detectedType: cached.detectedType,
@@ -567,10 +564,11 @@ export function DocumentExtractionModal({
       });
 
       const isFinancial = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
-      if (isFinancial && (data.isRelevant === false || !data.items || data.items.length === 0)) {
+      if (!data.customerAgreement && isFinancial && (data.isRelevant === false || !data.items || data.items.length === 0)) {
         data = getLocalFallbackExtraction(docName, storagePath);
       }
 
+      setAgreement(data.customerAgreement ?? null);
       saveStoredExtraction(docId || docName, data, docName);
       setItems(
         data.isRelevant === false
@@ -833,6 +831,34 @@ export function DocumentExtractionModal({
               Running line-level classification across ACQ, PRE, CON, FIN, HOLD, and DIS spine
             </div>
           </div>
+        ) : agreement ? (
+          <form className="space-y-3 py-3" onSubmit={async (event) => {
+            event.preventDefault();
+            if (!dealId || !agreement.name.trim()) return;
+            setCreatingCustomer(true);
+            try {
+              const { error } = await (supabase as any).rpc("create_customer_from_agreement", {
+                target_deal: dealId, customer_name: agreement.name, customer_email: agreement.email,
+              });
+              if (error) throw error;
+              await Promise.all([
+                qc.invalidateQueries({ queryKey: ["company-contacts"] }),
+                qc.invalidateQueries({ queryKey: ["deal", dealId] }),
+                qc.invalidateQueries({ queryKey: ["deals"] }),
+                qc.invalidateQueries({ queryKey: ["deal-customer", dealId] }),
+              ]);
+              toast.success("Customer created and linked to the deal.");
+              onOpenChange(false);
+            } catch (error) {
+              toast.error(error && typeof error === "object" && "message" in error ? String(error.message) : "Customer could not be created.");
+            } finally { setCreatingCustomer(false); }
+          }}>
+            <h3 className="font-semibold">Customer agreement</h3>
+            <p className="text-sm text-muted-foreground">Confirm the customer details to add them to this deal.</p>
+            <Input required aria-label="Customer name" placeholder="Customer name" value={agreement.name} onChange={(event) => setAgreement({ ...agreement, name: event.target.value })} />
+            <Input type="email" aria-label="Customer email" placeholder="Customer email" value={agreement.email} onChange={(event) => setAgreement({ ...agreement, email: event.target.value })} />
+            <Button type="submit" disabled={!dealId || creatingCustomer}>Create customer</Button>
+          </form>
         ) : (docMeta.isRelevant === false && !overrideIrrelevantMode) ? (
           <div className="space-y-4 py-3">
             {/* Non-financial document info banner */}

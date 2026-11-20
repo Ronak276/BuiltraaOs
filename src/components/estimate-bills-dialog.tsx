@@ -551,7 +551,7 @@ export function EstimateBillsDialog({
                       onClick={() => {
                         const cur = (b.status || "unpaid").toLowerCase();
                         const next = cur === "unpaid" ? "paid" : cur === "paid" ? "committed" : "unpaid";
-                        void update(b.id, { status: next });
+                        void update(b.id, { status: next, paid_amount: next === "paid" ? getBillPayable(Number(b.amount), b.retainage_pct).netPayable : 0 }, b);
                       }}
                       className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition ${
                         b.status === "paid"

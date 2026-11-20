@@ -633,6 +633,7 @@ function MemberEditor({
         </div>
       </div>
 
+      {role !== "limited" && (
       <div className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-border/60">
           <h3 className="font-display font-bold text-sm">Fine-tune access</h3>
@@ -682,6 +683,7 @@ function MemberEditor({
           );
         })}
       </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <button

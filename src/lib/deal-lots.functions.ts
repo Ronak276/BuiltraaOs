@@ -73,6 +73,7 @@ export interface CreateParentDealWithLotsParams {
   address?: string;
   city?: string;
   state?: string;
+  customerId?: string;
   lotCount: number;
   allocationBasis?: DealAllocationBasis;
   models?: string[];
@@ -101,6 +102,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
       .from("deals")
       .insert({
         address: addressBase,
+        ...(params.customerId ? { customer_id: params.customerId } : {}),
         model_name: params.name.trim(),
         city: params.city?.trim() || null,
         state: params.state?.trim() || null,
@@ -120,6 +122,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
       .from("deals")
       .insert({
         address: addressBase,
+        ...(params.customerId ? { customer_id: params.customerId } : {}),
         model_name: params.name.trim(),
         city: params.city?.trim() || null,
         state: params.state?.trim() || null,
@@ -165,6 +168,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
           .from("deals")
           .insert({
             address: lotAddress,
+            ...(params.customerId ? { customer_id: params.customerId } : {}),
             model_name: model,
             lot_number: lotNumber,
             parent_deal_id: parentId,
@@ -186,6 +190,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
           .from("deals")
           .insert({
             address: lotAddress,
+            ...(params.customerId ? { customer_id: params.customerId } : {}),
             model_name: model,
             lot_number: lotNumber,
             city: params.city?.trim() || null,
@@ -286,6 +291,7 @@ export const createParentDealWithLots = createServerFn({ method: "POST" })
     address?: string;
     city?: string;
     state?: string;
+    customerId?: string;
     lotCount: number;
     allocationBasis?: DealAllocationBasis;
     models?: string[];
@@ -294,6 +300,10 @@ export const createParentDealWithLots = createServerFn({ method: "POST" })
   }) => data)
   .handler(async ({ data, context }) => {
     const userId = (context as any).userId as string;
+    if (data.customerId) {
+      const { data: customer } = await context.supabase.from("company_contacts").select("id").eq("id", data.customerId).maybeSingle();
+      if (!customer) throw new Error("Choose an accessible customer.");
+    }
     return createParentDealWithLotsInternal({ ...data, userId });
   });
 
@@ -435,7 +445,9 @@ export async function getDealSubdivisionRollupInternal(dealId: string) {
 export const getDealSubdivisionRollup = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .validator((data: { dealId: string }) => data)
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    const visible = await context.supabase.from("deals").select("id").eq("id", data.dealId).maybeSingle();
+    if (visible.error || !visible.data) throw new Error("Deal financial access required.");
     return getDealSubdivisionRollupInternal(data.dealId);
   });
 

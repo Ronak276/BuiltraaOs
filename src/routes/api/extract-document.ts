@@ -1,3 +1,4 @@
+import { isCustomerAgreementName } from "@/lib/customer-directory";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -246,10 +247,11 @@ EXCLUSIONS (Flag as is_excluded = true):
 
 STRICT EXTRACTION RULES:
 1. Extract top-level metadata:
+   - For a client/customer agreement where the builder performs work for the customer, set doc_type to "CLIENT_AGREEMENT", provide "customer_name" and "customer_email" only if explicitly stated, and return an empty items array. Do not treat contract revenue as vendor cost. A subcontractor agreement is not a client agreement.
    - "vendor": Company / vendor / subcontractor / supplier issuing the bill (e.g. "ABC-HVAC", "Thomas Gagnon"). Do NOT use customer name or file name.
    - "doc_date": Invoice or document date e.g. "YYYY-MM-DD"
    - "doc_number": Full invoice number (e.g. "INV0161", "1143", "INV-2026-081"). Do NOT truncate to just "INV".
-   - "doc_type": "ALTA_SETTLEMENT" | "VENDOR_INVOICE" | "LENDER_STATEMENT" | "PROPERTY_TAX_BILL" | "INSURANCE_BINDER" | "CONTRACT" | "OTHER"
+   - "doc_type": "ALTA_SETTLEMENT" | "VENDOR_INVOICE" | "LENDER_STATEMENT" | "PROPERTY_TAX_BILL" | "INSURANCE_BINDER" | "CLIENT_AGREEMENT" | "CONTRACT" | "OTHER"
    - "subtotal": Subtotal before taxes (number)
    - "tax_pct": Tax percentage (e.g. 10.2)
    - "tax_amount": Tax dollar amount (e.g. 2550.00)
@@ -443,6 +445,17 @@ RETURN ONLY VALID JSON.`;
 
               try {
                 const parsed = JSON.parse(jsonClean);
+                const agreementFilename = isCustomerAgreementName(doc_name ?? "");
+                if (parsed.doc_type === "CLIENT_AGREEMENT" || agreementFilename) {
+                  return Response.json({
+                    detectedType: "CLIENT_AGREEMENT", isRelevant: false, items: [],
+                    irrelevanceReason: "Review the customer agreement before linking a customer.",
+                    customerAgreement: {
+                      name: typeof parsed.customer_name === "string" ? parsed.customer_name.trim() : "",
+                      email: typeof parsed.customer_email === "string" ? parsed.customer_email.trim() : "",
+                    },
+                  });
+                }
                 const rawItems = Array.isArray(parsed.items)
                   ? parsed.items
                   : Array.isArray(parsed.coverages)

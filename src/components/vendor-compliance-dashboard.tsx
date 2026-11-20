@@ -7,7 +7,7 @@ import { evaluateVendorCompliance } from "@/lib/vendor-onboarding";
 
 type ProjectSource = { project_id: string | null; deal_id: string | null };
 
-async function fetchVendorProjectAssignments() {
+export async function fetchVendorProjectAssignments() {
   const { data: projects, error } = await supabase
     .from("projects")
     .select("id, name, source_deal_id")

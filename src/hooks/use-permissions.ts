@@ -9,6 +9,7 @@ import {
 } from "@/lib/permissions";
 
 export type AccessInfo = {
+  ready: boolean;
   userId: string | null;
   isOwner: boolean;
   role: CompanyRole;
@@ -17,6 +18,7 @@ export type AccessInfo = {
 };
 
 const OWNER_ACCESS = (userId: string | null, companyId: string | null): AccessInfo => ({
+  ready: true,
   userId,
   isOwner: true,
   role: "super_admin",
@@ -37,34 +39,41 @@ export function usePermissions(): AccessInfo {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (!user) return OWNER_ACCESS(null, null);
+      if (!user) return { ready: true, userId: null, isOwner: false, role: "limited", companyId: null, can: resolvePermissions("limited") };
 
-      const { data: owned } = await supabase
+      const { data: owned, error: ownerError } = await supabase
         .from("companies")
         .select("id")
         .eq("owner_id", user.id)
+        .order("id")
+        .limit(1)
         .maybeSingle();
       if (owned) return OWNER_ACCESS(user.id, owned.id);
 
-      const { data: membership } = await supabase
+      const { data: membership, error: membershipError } = await supabase
         .from("company_members")
         .select("company_id, role, permissions, status")
         .eq("user_id", user.id)
         .eq("status", "active")
+        .order("company_id")
+        .limit(1)
         .maybeSingle();
 
+      if (ownerError || membershipError) return { ready: true, userId: user.id, isOwner: false, role: "limited", companyId: null, can: resolvePermissions("limited") };
       if (!membership) return OWNER_ACCESS(user.id, null);
 
-      const role = (membership.role ?? "member") as CompanyRole;
+      const saved = (membership.permissions ?? {}) as PermissionMap & { _industry_role?: CompanyRole };
+      const role = membership.role === "limited" && !["capital", "owner"].includes(saved._industry_role ?? "") ? "limited" : (saved._industry_role ?? membership.role);
       return {
+        ready: true,
         userId: user.id,
         isOwner: false,
         role,
         companyId: membership.company_id,
-        can: resolvePermissions(role, (membership.permissions ?? {}) as PermissionMap),
+        can: resolvePermissions(role, saved),
       };
     },
   });
 
-  return data ?? OWNER_ACCESS(null, null);
+  return data ?? { ready: false, userId: null, isOwner: false, role: "limited", companyId: null, can: resolvePermissions("limited") };
 }

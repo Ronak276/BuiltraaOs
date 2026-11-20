@@ -1,3 +1,6 @@
+import { CustomerInvoices } from "@/components/customer-invoices";
+import { AssignDealCustomer, DealCustomer } from "@/components/deal-customer";
+import { BidsPanel } from "@/components/bid-workflow";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -1236,6 +1239,7 @@ function DealDetail() {
           </div>
         }
       />
+      <div className="space-y-3 px-6 pt-3"><DealCustomer dealId={dealId} /><AssignDealCustomer dealId={dealId} customerId={deal.customer_id} /><CustomerInvoices dealId={dealId} /></div>
 
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
         {/* breadcrumb */}
@@ -1698,6 +1702,7 @@ function DealDetail() {
                 <TabsTrigger value="services" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <ShoppingBag className="size-3.5" /> Services & Orders
                 </TabsTrigger>
+                <TabsTrigger value="bids">Bids</TabsTrigger>
                 <TabsTrigger value="documents" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground rounded-lg px-3.5 py-2 text-xs font-display font-bold uppercase tracking-wider gap-1.5 inline-flex items-center leading-none">
                   <FolderOpen className="size-3.5" /> Documents
                 </TabsTrigger>
@@ -1714,6 +1719,7 @@ function DealDetail() {
 
 
               {/* ROADMAP */}
+              <TabsContent value="bids" className="mt-5"><BidsPanel source={{ dealId }} /></TabsContent>
               <TabsContent value="roadmap" className="mt-5 space-y-4">
                 <BuildOSServicesPanel
                   services={services}
@@ -1884,6 +1890,7 @@ function DealDetail() {
                         {stage.n === 4 && deal ? (
                           <PlanSetUpload
                             dealId={deal.id}
+                            onBidDraftSaved={() => setActiveMainTab("bids")}
                             onNavigateToDocumentsFolder={(folderName) => {
                               setVaultInitialFolder(folderName);
                               setActiveMainTab("documents");

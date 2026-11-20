@@ -1,3 +1,5 @@
+import { RolesPermissionsPane } from "@/components/settings/roles-permissions";
+import { RfiTemplatesPane } from "@/components/bid-workflow";
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -38,7 +40,7 @@ export const Route = createFileRoute("/_authenticated/settings")({
 type TabId =
   | "profile" | "billing" | "notifications"
   | "company" | "compliance" | "vendor-requirements" | "workdays" | "time" | "team"
-  | "estimate-defaults";
+  | "estimate-defaults" | "rfi-templates" | "roles";
 
 type TabDef = {
   id: TabId;
@@ -63,10 +65,12 @@ const GROUPS: Group[] = [
     items: [
       { id: "company", label: "Company Profile", icon: Building2, needs: "company_settings" },
       { id: "compliance", label: "Licenses & Insurance", icon: ShieldCheck, needs: "company_settings" },
+      { id: "rfi-templates", label: "RFI Templates", icon: ShieldCheck, needs: "company_settings" },
       { id: "vendor-requirements", label: "Vendor requirements", icon: ShieldCheck, needs: "company_settings" },
       { id: "workdays", label: "Workdays & Holidays", icon: CalendarDays, needs: "company_settings" },
       { id: "time", label: "Time Management", icon: Timer, needs: "time_management" },
       { id: "team", label: "Team Members", icon: Users, needs: "team_manage" },
+      { id: "roles", label: "Roles & permissions", icon: ShieldCheck, needs: "team_manage" },
     ],
   },
   {
@@ -133,10 +137,12 @@ function SettingsPage() {
             {visibleTab === "notifications" && <NotificationsPane />}
             {visibleTab === "company" && <CompanyProfilePane />}
             {visibleTab === "compliance" && <CompliancePane />}
+            {visibleTab === "rfi-templates" && <RfiTemplatesPane />}
             {visibleTab === "vendor-requirements" && <VendorRequirementsPane />}
             {visibleTab === "workdays" && <WorkdaysPane />}
             {visibleTab === "time" && <TimeManagementPane />}
             {visibleTab === "team" && <TeamMembersPane />}
+            {visibleTab === "roles" && <RolesPermissionsPane />}
             {visibleTab === "estimate-defaults" && <EstimateDefaultsPane />}
           </main>
         </div>

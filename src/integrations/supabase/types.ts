@@ -245,6 +245,7 @@ export type Database = {
       }
       companies: {
         Row: {
+          vendor_assignment_policy: string
           address: string | null
           address_line2: string | null
           bid_limit: number | null
@@ -273,6 +274,7 @@ export type Database = {
           year_founded: number | null
         }
         Insert: {
+          vendor_assignment_policy?: string
           address?: string | null
           address_line2?: string | null
           bid_limit?: number | null
@@ -301,6 +303,7 @@ export type Database = {
           year_founded?: number | null
         }
         Update: {
+          vendor_assignment_policy?: string
           address?: string | null
           address_line2?: string | null
           bid_limit?: number | null
@@ -430,6 +433,7 @@ export type Database = {
       }
       company_contacts: {
         Row: {
+          access_user_ids: string[] | null
           city: string | null
           company_id: string | null
           company_name: string | null
@@ -446,6 +450,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          access_user_ids?: string[] | null
           city?: string | null
           company_id?: string | null
           company_name?: string | null
@@ -462,6 +467,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          access_user_ids?: string[] | null
           city?: string | null
           company_id?: string | null
           company_name?: string | null
@@ -1095,6 +1101,7 @@ export type Database = {
       }
       deals: {
         Row: {
+          customer_id: string | null
           address: string
           apn: string | null
           arv_assumptions: Json | null
@@ -1134,6 +1141,7 @@ export type Database = {
           zoning_summary: string | null
         }
         Insert: {
+          customer_id?: string | null
           address: string
           apn?: string | null
           arv_assumptions?: Json | null
@@ -1173,6 +1181,7 @@ export type Database = {
           zoning_summary?: string | null
         }
         Update: {
+          customer_id?: string | null
           address?: string
           apn?: string | null
           arv_assumptions?: Json | null
@@ -3506,6 +3515,8 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      cu_project_overviews: { Args: { project_id?: string }; Returns: Json[] }
+      cu_workspace_permission: { Args: { resource_owner: string; permission_key: string }; Returns: boolean }
       trigger_foreman_briefing_job: { Args: never; Returns: undefined }
       user_company_ids: { Args: { _user_id: string }; Returns: string[] }
       workspace_user_ids: { Args: { _user_id: string }; Returns: string[] }

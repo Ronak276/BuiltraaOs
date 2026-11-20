@@ -1,3 +1,4 @@
+import { useContacts } from "@/hooks/use-contacts";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
@@ -50,6 +51,7 @@ type Stage = string;
 type Decision = "Go" | "Pass" | "Hold" | null;
 
 type Deal = {
+  customer_id?: string | null;
   id: string;
   address: string;
   model_name?: string | null;
@@ -291,7 +293,7 @@ function DeveloperDealsPage() {
       const { data, error } = await supabase
         .from("deals")
         .select(
-          "id, address, model_name, lot_number, is_parent, parent_deal_id, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
+          "id, customer_id, address, model_name, lot_number, is_parent, parent_deal_id, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
         )
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -847,6 +849,8 @@ function BoardCard({
 }) {
 
   const navigate = useNavigate();
+  const { data: contacts } = useContacts();
+  const customer = contacts?.find((contact) => contact.id === deal.customer_id);
   const decoration = decisionBarClass(deal.decision);
   const pill = decisionPill(deal.decision);
   const effectiveArv = resolveArvEstimate(deal, allDeals);
@@ -899,6 +903,7 @@ function BoardCard({
             {deal.address}
           </p>
         )}
+        {customer && <p className="text-xs text-muted-foreground">Customer · {customer.name}</p>}
         {(deal.city || deal.state) && (
           <p className="mt-1 text-xs text-muted-foreground flex items-center gap-1">
             <MapPin className="size-3 shrink-0" />

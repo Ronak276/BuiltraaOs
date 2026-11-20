@@ -1,3 +1,4 @@
+import { isCustomerAgreementName } from "@/lib/customer-directory";
 import { supabase } from "@/integrations/supabase/client";
 import { SpineCategory, CSI_COST_CODES, getSpineCategory } from "./cost-categories";
 
@@ -24,6 +25,7 @@ export type ExtractedFinancialLine = {
 };
 
 export type ExtractedDocumentData = {
+  customerAgreement?: { name: string; email: string };
   isRelevant?: boolean;
   irrelevanceReason?: string | null;
   detectedType?: string;
@@ -600,7 +602,13 @@ export async function extractDocumentDataWithGeminiPro({
 
     if (res.ok) {
       const data = await res.json();
-      if (data.isRelevant === false) {
+      if (data.detectedType === "CLIENT_AGREEMENT") {
+        result = {
+          detectedType: "CLIENT_AGREEMENT", isRelevant: false, items: [],
+          vendor: null, docDate: null, docNumber: null, subtotal: null, discount: null, freight: null, grandTotal: null,
+          customerAgreement: data.customerAgreement ?? { name: "", email: "" },
+        };
+      } else if (data.isRelevant === false) {
         const isFinancialName = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|alta|settlement|closing|tax|lender|statement|hardware|supply)/i);
         if (isFinancialName) {
           result = getLocalFallbackExtraction(docName, storagePath);
@@ -653,7 +661,14 @@ export async function extractDocumentDataWithGeminiPro({
 
   // Resilient fallback extraction if backend was not reachable or had no items or returned false irrelevant for financial doc
   const isLikelyFinancial = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
-  if (!result || (isLikelyFinancial && (result.isRelevant === false || !result.items || result.items.length === 0))) {
+  if (!result?.customerAgreement && isCustomerAgreementName(docName)) {
+    result = {
+      detectedType: "CLIENT_AGREEMENT", isRelevant: false, items: [],
+      vendor: null, docDate: null, docNumber: null, subtotal: null, discount: null, freight: null, grandTotal: null,
+      customerAgreement: { name: "", email: "" },
+    };
+  }
+  if (!result || (!result.customerAgreement && isLikelyFinancial && (result.isRelevant === false || !result.items || result.items.length === 0))) {
     result = getLocalFallbackExtraction(docName, storagePath);
   }
 

@@ -215,7 +215,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
 /** Effective permissions for a member: role preset with saved overrides on top. */
 export function resolvePermissions(role: CompanyRole, saved?: PermissionMap | null): Record<PermissionKey, boolean> {
   const base = { ...ROLE_PRESET[role] };
-  if (saved) for (const k of ALL) if (typeof saved[k] === "boolean") base[k] = saved[k] as boolean;
+  if (saved && role !== "limited") for (const k of ALL) if (typeof saved[k] === "boolean") base[k] = saved[k] as boolean;
   return base;
 }
 

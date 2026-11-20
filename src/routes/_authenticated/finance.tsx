@@ -1,3 +1,4 @@
+import { DealCustomer } from "@/components/deal-customer";
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { FileText, Play, Receipt, Settings2, Trash2, Landmark, Edit, Calendar, Plus, ExternalLink } from "lucide-react";
@@ -328,6 +329,7 @@ function FinancePage() {
                       </div>
                       <div>
                         <h2 className="text-sm font-semibold tracking-tight">Draw Line Items & Payment Schedule</h2>
+                        <DealCustomer dealId={dealId} />
                         <p className="text-xs text-muted-foreground">
                           Lender and project milestone draws synced across Finance and Project Overview.
                         </p>

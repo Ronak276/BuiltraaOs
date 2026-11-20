@@ -1,3 +1,5 @@
+import { DealCustomer } from "@/components/deal-customer";
+import { RequestBids } from "@/components/bid-workflow";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -1293,6 +1295,7 @@ function EstimateDetail() {
               <h2 className="font-display font-bold text-base text-foreground leading-snug line-clamp-1">
                 {estimate.name || "Estimate"}
               </h2>
+              <DealCustomer dealId={resolvedDealId} estimateId={estimateId} />
               {attachedDeal?.address && (
                 <p className="text-xs text-muted-foreground font-mono mt-0.5 truncate">
                   {attachedDeal.address}{attachedDeal.city ? `, ${attachedDeal.city}` : ""}
@@ -2136,6 +2139,7 @@ function EstimateDetail() {
                                         onChange={(vendorId) => updateItem(it.id, { vendor_id: vendorId } as any)}
                                       />
                                     )}
+                                    <RequestBids source={{ estimateId, itemId: it.id }} />
                                   </td>
                                 )}
                                 {isVisible("qty") && (

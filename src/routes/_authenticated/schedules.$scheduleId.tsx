@@ -1,3 +1,6 @@
+import { usePermissions } from "@/hooks/use-permissions";
+import { assignScheduleVendor } from "@/lib/vendor-assignment-policy.functions";
+import { confirm } from "@/components/confirm-dialog";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, useRef } from "react";
@@ -48,6 +51,7 @@ export const Route = createFileRoute("/_authenticated/schedules/$scheduleId")({
 
 function SchedulePage() {
   const { scheduleId } = Route.useParams();
+  const { can } = usePermissions();
   const qc = useQueryClient();
   const [view, setView] = useState<ViewMode>("list");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -279,6 +283,29 @@ function SchedulePage() {
   /* ---------------- mutations ---------------- */
 
   const patchTask = async (id: string, patch: Partial<ScheduleTask>) => {
+    if (patch.vendor_id) {
+      const data = { scheduleId, taskId: id, vendorId: patch.vendor_id };
+      try {
+        let result = await assignScheduleVendor({ data });
+        if (result.outcome === "warning") {
+          const proceed = await confirm({
+            title: "Vendor compliance warning",
+            description: result.issues.join(" · "),
+            confirmLabel: "Assign anyway",
+          });
+          if (!proceed) return;
+          result = await assignScheduleVendor({ data: { ...data, acknowledgeWarning: true } });
+        }
+        if (result.outcome === "blocked") {
+          toast.error("Vendor assignment blocked", { description: result.issues.join(" · ") });
+          return;
+        }
+        invalidate();
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Vendor assignment could not be saved.");
+      }
+      return;
+    }
     const dbPatch: any = { ...patch };
 
     // Preserve done state when editing another field, such as assigning a vendor.
@@ -689,6 +716,20 @@ function SchedulePage() {
     return <><TopBar title="Schedule" /><div className="p-8 text-sm text-muted-foreground">Loading…</div></>;
   }
 
+  if (!can.edit) {
+    return (
+      <>
+        <TopBar title={schedule.title || "Schedule"} />
+        <main className="space-y-3 p-6">
+          <h1 className="text-xl font-semibold">{schedule.title || "Schedule"}</h1>
+          <ul className="divide-y rounded-lg border border-border bg-card">
+            {tasks.map((task) => <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"><span>{task.name}</span><span className="text-muted-foreground">{fmtDate(task.start_date)} – {fmtDate(task.end_date)}</span></li>)}
+          </ul>
+        </main>
+      </>
+    );
+  }
+
   const shiftAnchor = (dir: 1 | -1) => {
     const d = parseISO(anchor);
     if (view === "week") d.setUTCDate(d.getUTCDate() + dir * 7);
@@ -738,7 +779,7 @@ function SchedulePage() {
           <div className="text-xs font-mono uppercase text-muted-foreground">
             Start {fmtDate(schedule.start_date)} · {tasks.length} tasks
             {contextLabel && contextLabel !== displayTitle ? ` · ${contextLabel}` : ""}
-            {schedule.estimate_id && (
+            {can.deal_financials && schedule.estimate_id && (
               <>
                 {" · "}
                 <Link
@@ -832,7 +873,7 @@ function SchedulePage() {
               <Mail className="size-3.5" /> <span className="hidden sm:inline">Email</span>
             </button>
 
-            {schedule.estimate_id && (
+            {can.deal_financials && schedule.estimate_id && (
               <button
                 type="button"
                 onClick={() => setBillsLedgerOpen(true)}
@@ -1105,12 +1146,12 @@ function SchedulePage() {
               />
             )}
 
-            <DrawSchedule
+            {can.deal_financials && <DrawSchedule
               scheduleId={scheduleId}
               estimateId={schedule.estimate_id}
               scheduleStart={schedule.start_date}
               ownerId={schedule.owner_id}
-            />
+            />}
           </div>
         </div>
       </div>
@@ -1176,7 +1217,7 @@ function SchedulePage() {
         }}
       />
 
-      {schedule.estimate_id && (
+      {can.deal_financials && schedule.estimate_id && (
         <ProjectBillsLedgerDialog
           open={billsLedgerOpen}
           onOpenChange={setBillsLedgerOpen}

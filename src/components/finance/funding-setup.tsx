@@ -1,3 +1,4 @@
+import { DealCustomer } from "@/components/deal-customer";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -234,6 +235,7 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
 
   return (
     <div className="space-y-6">
+      <DealCustomer dealId={f.deal.id} />
       <div className="rounded-xl border bg-card p-5 space-y-4">
         <h3 className="text-sm font-semibold">How is this project funded?</h3>
         <div className="grid gap-4 sm:grid-cols-3">

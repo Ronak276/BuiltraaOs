@@ -141,7 +141,9 @@ async function writeSubdivisionConfig(config: SubdivisionConfig): Promise<void> 
 export const getSubdivisionRollup = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .validator((data: { projectId: string }) => data)
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    const visible = await context.supabase.from("projects").select("id").eq("id", data.projectId).maybeSingle();
+    if (visible.error || !visible.data) throw new Error("Project financial access required.");
     const projectId = data.projectId;
 
     // 1. Fetch project info

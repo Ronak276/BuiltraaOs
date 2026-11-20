@@ -33,6 +33,7 @@ import { Route as ApiForemanRouteImport } from './routes/api/foreman'
 import { Route as ApiFinanceReportRouteImport } from './routes/api/finance-report'
 import { Route as ApiExtractDocumentRouteImport } from './routes/api/extract-document'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiBidResponseRouteImport } from './routes/api/bid-response'
 import { Route as AuthenticatedVendorsRouteImport } from './routes/_authenticated/vendors'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedPortfolioRouteImport } from './routes/_authenticated/portfolio'
@@ -175,6 +176,11 @@ const ApiExtractDocumentRoute = ApiExtractDocumentRouteImport.update({
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBidResponseRoute = ApiBidResponseRouteImport.update({
+  id: '/api/bid-response',
+  path: '/api/bid-response',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedVendorsRoute = AuthenticatedVendorsRouteImport.update({
@@ -328,6 +334,7 @@ export interface FileRoutesByFullPath {
   '/portfolio': typeof AuthenticatedPortfolioRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/vendors': typeof AuthenticatedVendorsRoute
+  '/api/bid-response': typeof ApiBidResponseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/extract-document': typeof ApiExtractDocumentRoute
   '/api/finance-report': typeof ApiFinanceReportRoute
@@ -377,6 +384,7 @@ export interface FileRoutesByTo {
   '/portfolio': typeof AuthenticatedPortfolioRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/vendors': typeof AuthenticatedVendorsRoute
+  '/api/bid-response': typeof ApiBidResponseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/extract-document': typeof ApiExtractDocumentRoute
   '/api/finance-report': typeof ApiFinanceReportRoute
@@ -428,6 +436,7 @@ export interface FileRoutesById {
   '/_authenticated/portfolio': typeof AuthenticatedPortfolioRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/vendors': typeof AuthenticatedVendorsRoute
+  '/api/bid-response': typeof ApiBidResponseRoute
   '/api/chat': typeof ApiChatRoute
   '/api/extract-document': typeof ApiExtractDocumentRoute
   '/api/finance-report': typeof ApiFinanceReportRoute
@@ -479,6 +488,7 @@ export interface FileRouteTypes {
     | '/portfolio'
     | '/settings'
     | '/vendors'
+    | '/api/bid-response'
     | '/api/chat'
     | '/api/extract-document'
     | '/api/finance-report'
@@ -528,6 +538,7 @@ export interface FileRouteTypes {
     | '/portfolio'
     | '/settings'
     | '/vendors'
+    | '/api/bid-response'
     | '/api/chat'
     | '/api/extract-document'
     | '/api/finance-report'
@@ -578,6 +589,7 @@ export interface FileRouteTypes {
     | '/_authenticated/portfolio'
     | '/_authenticated/settings'
     | '/_authenticated/vendors'
+    | '/api/bid-response'
     | '/api/chat'
     | '/api/extract-document'
     | '/api/finance-report'
@@ -620,6 +632,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   PlansRoute: typeof PlansRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  ApiBidResponseRoute: typeof ApiBidResponseRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiExtractDocumentRoute: typeof ApiExtractDocumentRoute
   ApiFinanceReportRoute: typeof ApiFinanceReportRoute
@@ -809,6 +822,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chat'
       fullPath: '/api/chat'
       preLoaderRoute: typeof ApiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/bid-response': {
+      id: '/api/bid-response'
+      path: '/api/bid-response'
+      fullPath: '/api/bid-response'
+      preLoaderRoute: typeof ApiBidResponseRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/vendors': {
@@ -1066,6 +1086,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   PlansRoute: PlansRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  ApiBidResponseRoute: ApiBidResponseRoute,
   ApiChatRoute: ApiChatRoute,
   ApiExtractDocumentRoute: ApiExtractDocumentRoute,
   ApiFinanceReportRoute: ApiFinanceReportRoute,

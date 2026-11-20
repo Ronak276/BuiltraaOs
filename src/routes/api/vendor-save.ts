@@ -1,3 +1,4 @@
+import { mayWriteEstimateBills } from "@/lib/finance-access.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { CompanyVendor } from "@/hooks/use-company-vendors";
@@ -117,6 +118,7 @@ export const Route = createFileRoute("/api/vendor-save")({
               ein: comp.ein || null,
               service_area: comp.service_area || null,
               contacts: Array.isArray(comp.contacts) ? comp.contacts : [],
+              marketplace_source_id: comp.marketplace_source_id ?? null,
               marketplace_listed: comp.marketplace_listed !== undefined ? Boolean(comp.marketplace_listed) : false,
               is_vetted_partner: comp.is_vetted_partner !== undefined ? Boolean(comp.is_vetted_partner) : false,
               contact_name: comp.contact_name || null,
@@ -165,6 +167,8 @@ export const Route = createFileRoute("/api/vendor-save")({
               auto_reminders_enabled: comp.auto_reminders_enabled !== undefined ? Boolean(comp.auto_reminders_enabled) : true,
               reminder_cadence_days: Array.isArray(comp.reminder_cadence_days) ? comp.reminder_cadence_days : [60, 30, 15, 7, 0],
               reminder_recipient_type: comp.reminder_recipient_type || "vendor_and_company",
+              audit_events: comp.audit_events,
+              next_renewal_reminder_date: comp.next_renewal_reminder_date ?? null,
               renewal_status: comp.renewal_status || "current",
               last_renewal_notice_sent_at: comp.last_renewal_notice_sent_at || comp.reminder_sent_at || null,
               renewal_reminder_count: comp.renewal_reminder_count !== undefined && comp.renewal_reminder_count !== null ? Number(comp.renewal_reminder_count) : 0,
@@ -247,6 +251,75 @@ export const Route = createFileRoute("/api/vendor-save")({
           const body = (await request.json()) as any;
           const { action, id, patch } = body;
 
+          if (action === "marketplace_add_to_directory" && typeof id === "string") {
+            if (!userCompanyId) return Response.json({ error: "Company access is required." }, { status: 403 });
+            const [source, details, existing] = await Promise.all([
+              supabaseAdmin.from("vendors").select("id,name,category,city,state,is_active").eq("id", id).maybeSingle(),
+              (supabaseAdmin as any).from("app_settings").select("value").eq("key", `vendor_compliance:${id}`).maybeSingle(),
+              supabaseAdmin.from("company_vendors").select("id,email,company_id").eq("id", id).maybeSingle(),
+            ]);
+            if (source.error || details.error || existing.error) throw source.error || details.error || existing.error;
+            const value = details.data?.value;
+            const record = typeof value === "string" ? JSON.parse(value) : value ?? {};
+            if (!source.data?.is_active || record.marketplace_listed !== true || record.is_vetted_partner !== true || !existing.data?.email) {
+              return Response.json({ error: "This listed vendor is unavailable for bid requests." }, { status: 422 });
+            }
+            if (existing.data.company_id === userCompanyId) return Response.json({ success: true, vendorId: id });
+            const raw = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`marketplace-directory:${userCompanyId}:${id}`));
+            const hex = Array.from(new Uint8Array(raw).slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+            const directoryId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20)}`;
+            const base = { id: directoryId, name: source.data.name, category: source.data.category, city: source.data.city, state: source.data.state, is_active: true };
+            const master = await supabaseAdmin.from("vendors").upsert(base, { onConflict: "id", ignoreDuplicates: true });
+            if (master.error) throw master.error;
+            const directory = await supabaseAdmin.from("company_vendors").upsert({
+              ...base, company_id: userCompanyId, owner_id: currentUserId, email: existing.data.email,
+            }, { onConflict: "id", ignoreDuplicates: true });
+            if (directory.error) throw directory.error;
+            const settings = await (supabaseAdmin as any).from("app_settings").upsert({
+              key: `vendor_compliance:${directoryId}`,
+              value: JSON.stringify({ ...base, company_id: userCompanyId, owner_id: currentUserId, email: existing.data.email, marketplace_source_id: id }),
+            }, { onConflict: "key", ignoreDuplicates: true });
+            if (settings.error) throw settings.error;
+            return Response.json({ success: true, vendorId: directoryId });
+          }
+
+          if (action === "marketplace_submit" && typeof id === "string") {
+            if (!userCompanyId) return Response.json({ error: "Company access is required." }, { status: 403 });
+            const { data: vendor, error: vendorError } = await supabaseAdmin.from("company_vendors")
+              .select("id,name,email,category,city,state,is_active").eq("id", id).eq("company_id", userCompanyId).maybeSingle();
+            if (vendorError) throw vendorError;
+            if (!vendor?.is_active || !vendor.email) {
+              return Response.json({ error: "An active company vendor and contact email are required." }, { status: 422 });
+            }
+            const settings = (supabaseAdmin as any).from("app_settings");
+            const { data: stored, error: readError } = await settings.select("value").eq("key", `vendor_compliance:${id}`).maybeSingle();
+            if (readError) throw readError;
+            const record = typeof stored?.value === "string" ? JSON.parse(stored.value) : stored?.value ?? {};
+            const documents = Array.isArray(record.documents) ? record.documents : [];
+            const verified = (type: "w9" | "coi") => documents.some((doc: any) =>
+              doc.doc_type === type && !doc.is_archived && doc.status === "valid" && doc.storage_path && Number(doc.confidence) >= 0.7,
+            );
+            const compliance = evaluateVendorCompliance({ ...record, category: record.category || vendor.category });
+            const listed = verified("w9") && verified("coi") && compliance.isApproved;
+            if (!listed) {
+              return Response.json({ error: "A verified W-9, current COI, and all other required credentials are needed before listing." }, { status: 422 });
+            }
+            const { data: catalog, error: catalogError } = await supabaseAdmin.from("vendors").select("id").eq("id", id).maybeSingle();
+            if (catalogError) throw catalogError;
+            if (!catalog) {
+              const { error } = await supabaseAdmin.from("vendors").insert({
+                id, name: vendor.name, category: vendor.category ?? "general", city: vendor.city, state: vendor.state, is_active: true,
+              });
+              if (error) throw error;
+            }
+            const { error } = await settings.upsert({
+              key: `vendor_compliance:${id}`,
+              value: JSON.stringify({ ...record, marketplace_listed: true, is_vetted_partner: true, marketplace_listed_at: new Date().toISOString() }),
+            }, { onConflict: "key" });
+            if (error) throw error;
+            return Response.json({ success: true, vendorId: id });
+          }
+
           if (action === "save_schedule_assignees") {
             const { scheduleId, assignees } = body;
             if (scheduleId && assignees) {
@@ -320,6 +393,11 @@ export const Route = createFileRoute("/api/vendor-save")({
               return Response.json({ success: true });
             }
             return Response.json({ error: "Missing estimateId or vendorsMap" }, { status: 400 });
+          }
+
+          if (["save_estimate_bills", "save_unlinked_bills", "save_estimate_bills_dismissed"].includes(action) &&
+            !(await mayWriteEstimateBills(request, body.estimateId))) {
+            return Response.json({ error: "Bill editing access required." }, { status: 403 });
           }
 
           if (action === "save_estimate_bills") {
