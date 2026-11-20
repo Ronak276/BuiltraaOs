@@ -471,6 +471,11 @@ export function TaskPanel({
                         onChange={(id) => onPatch(t.id, { vendor_id: id, assignee_kind: "vendor" })}
                       />
                     </div>
+                    {t.vendor_id && (
+                      <p className="text-xs text-muted-foreground">
+                        Assigned dates: {fmtDate(t.start_date)} – {fmtDate(t.end_date)}
+                      </p>
+                    )}
                     <div className="space-y-1 pt-1">
                       <div className="text-[11px] font-medium text-muted-foreground">Contract / Task Amount ($)</div>
                       <Input

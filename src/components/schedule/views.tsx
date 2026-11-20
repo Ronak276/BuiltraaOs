@@ -430,6 +430,8 @@ export function GanttView({
   onMove: (t: ScheduleTask, newStart: string, newDuration: number) => void;
   onLinkTasks?: (predecessorId: string, successorId: string) => void;
 }) {
+  const { data: vendors = [] } = useCompanyVendors();
+  const vendorNames = useMemo(() => new Map(vendors.map((vendor) => [vendor.id, vendor.name])), [vendors]);
   const DAY_PX = 18;
   const ROW_H = 30;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -579,6 +581,8 @@ export function GanttView({
                 </div>
                 {g.items.map((t) => {
                   const m = TASK_TYPE_META[t.task_type as keyof typeof TASK_TYPE_META];
+                  const vendorName = t.vendor_id ? vendorNames.get(t.vendor_id) : undefined;
+                  const barLabel = vendorName ? `${vendorName} · ${t.name}` : t.name;
                   const shift = drag?.id === t.id && drag.mode === "move" ? drag.delta * DAY_PX : 0;
                   const grow = drag?.id === t.id && drag.mode === "resize" ? drag.delta * DAY_PX : 0;
                   const left = offsetOf(t.start_date) + shift;
@@ -635,9 +639,9 @@ export function GanttView({
                             isScheduleTaskComplete(t) && "opacity-60",
                           )}
                           style={{ left, width: barW, top: 5, height: ROW_H - 16 }}
-                          title={linkingFrom ? (linkingFrom === t.id ? "Click again to cancel linking" : "Click to set as dependent successor") : `${t.name} · ${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}`}
+                          title={linkingFrom ? (linkingFrom === t.id ? "Click again to cancel linking" : "Click to set as dependent successor") : `${barLabel} · ${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}`}
                         >
-                          <span className="text-[9px] text-white/90 truncate">{t.name}</span>
+                          <span className="text-[9px] text-white/90 truncate">{barLabel}</span>
                           {onLinkTasks && (
                             <button
                               type="button"

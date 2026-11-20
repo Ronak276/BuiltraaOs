@@ -1,3 +1,4 @@
+import { VendorProjectHistory } from "@/components/vendor-project-history";
 import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -100,12 +101,14 @@ export function VendorDetailSheet({
   const {
     data: assignments,
     isLoading: isLoadingAssignments,
+    isError: assignmentsFailed,
     refetch: refetchAssignments,
   } = useVendorAssignments(vendor?.id, vendor?.name);
 
   const {
     data: billsData,
     isLoading: isLoadingBills,
+    isError: billsFailed,
     refetch: refetchBills,
   } = useVendorBills(vendor?.id, vendor?.name);
 
@@ -272,6 +275,11 @@ export function VendorDetailSheet({
   const [formCoiExpiry, setFormCoiExpiry] = useState<string>("");
   const [formLicExpiry, setFormLicExpiry] = useState<string>("");
   const [formLicNumber, setFormLicNumber] = useState<string>("");
+  // VM-08: Editable Carrier & Policy Number state
+  const [isEditingCoiFields, setIsEditingCoiFields] = useState(false);
+  const [formCoiCarrier, setFormCoiCarrier] = useState("");
+  const [formCoiPolicyNumber, setFormCoiPolicyNumber] = useState("");
+  const [isSavingCoiFields, setIsSavingCoiFields] = useState(false);
   // 5.24 Renewals & Reminder Settings State
   const [formAutoReminders, setFormAutoReminders] = useState<boolean>(true);
   const [formReminderCadence, setFormReminderCadence] = useState<number[]>([60, 30, 15, 7, 0]);
@@ -400,6 +408,38 @@ export function VendorDetailSheet({
     }
   };
 
+  // VM-08: Save user edited Carrier & Policy Number back to vendor document record
+  const handleSaveCoiFields = async () => {
+    if (!vendor) return;
+    setIsSavingCoiFields(true);
+    try {
+      const docs = Array.isArray(vendor.documents) ? vendor.documents : [];
+      const updatedDocs = docs.map((doc) => {
+        if (resolveVendorDocType(doc) === "coi" && !doc.is_archived) {
+          return {
+            ...doc,
+            insurer_name: formCoiCarrier.trim() || null,
+            policy_number: formCoiPolicyNumber.trim() || null,
+          };
+        }
+        return doc;
+      });
+
+      await update(vendor.id, {
+        documents: updatedDocs,
+      });
+
+      await refetchVendors();
+      onVendorUpdated?.();
+      setIsEditingCoiFields(false);
+      toast.success("Insurance carrier & policy number updated successfully!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update insurance details");
+    } finally {
+      setIsSavingCoiFields(false);
+    }
+  };
+
   const updateDocumentType = async (documentId: string, newType: "w9" | "coi" | "license" | "other") => {
     if (!vendor) return;
     const docs = Array.isArray(vendor.documents) ? vendor.documents : [];
@@ -474,6 +514,10 @@ export function VendorDetailSheet({
       setFormCoiExpiry(vendor.coi_expiration_date || "");
       setFormLicExpiry(vendor.license_expiration_date || "");
       setFormLicNumber(vendor.license_number || "");
+      // VM-08: Hydrate extracted COI fields from active COI document
+      const activeCoi = (vendor.documents || []).find((d) => resolveVendorDocType(d) === "coi" && !d.is_archived);
+      setFormCoiCarrier(activeCoi?.insurer_name || "");
+      setFormCoiPolicyNumber(activeCoi?.policy_number || "");
       // 5.24 & 5.25 Settings Hydration
       setFormAutoReminders(vendor.auto_reminders_enabled ?? true);
       setFormReminderCadence(Array.isArray(vendor.reminder_cadence_days) && vendor.reminder_cadence_days.length > 0 ? vendor.reminder_cadence_days : [60, 30, 15, 7, 0]);
@@ -934,23 +978,23 @@ export function VendorDetailSheet({
                   </div>
                 </div>
 
-                {/* KPI 3: Active Work Orders */}
-                <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
+                {/* KPI 3: Assigned work */}
+                <button type="button" onClick={() => setActiveTab("work")} className="p-3 rounded-xl bg-card border border-border shadow-2xs text-left hover:border-primary focus-visible:outline-primary">
                   <span className="text-[10px] font-semibold tracking-wider uppercase text-muted-foreground block">
                     Assigned Work
                   </span>
-                  <div className="flex items-center gap-1.5 mt-1">
+                  <span className="flex items-center gap-1.5 mt-1">
                     <Briefcase className="size-4 text-blue-500" />
                     <span className="font-bold text-sm text-foreground">
                       {assignments?.totalAssignmentsCount ?? 0} Items
                     </span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                  </span>
+                  <span className="block text-[11px] text-muted-foreground mt-0.5">
                     {isLoadingAssignments
                       ? "Loading assignments..."
-                      : `${assignments?.uniqueProjectsCount ?? 0} active projects/estimates`}
-                  </p>
-                </div>
+                      : `${assignments?.scheduleTasks.length ?? 0} schedule tasks · View assigned dates`}
+                  </span>
+                </button>
 
                 {/* KPI 4: Total Billed to Date */}
                 <div className="p-3 rounded-xl bg-card border border-border shadow-2xs">
@@ -1133,6 +1177,13 @@ export function VendorDetailSheet({
                         {assignments.totalAssignmentsCount}
                       </span>
                     ) : null}
+                  </TabsTrigger>
+
+                  <TabsTrigger
+                    value="projects"
+                    className="data-[state=active]:border-primary border-b-2 border-transparent rounded-none px-1 pb-2.5 font-medium text-xs sm:text-sm"
+                  >
+                    Projects
                   </TabsTrigger>
 
                   <TabsTrigger
@@ -2284,39 +2335,117 @@ export function VendorDetailSheet({
                             </div>
                           </div>
 
+                          {/* Prominent Upload & Extraction Banner */}
+                          {uploadingDocType === "coi" && (
+                            <div className="p-3.5 rounded-xl border border-primary/40 bg-primary/10 space-y-2 animate-in fade-in">
+                              <div className="flex items-center justify-between text-xs font-semibold text-primary">
+                                <div className="flex items-center gap-2">
+                                  <Loader2 className="size-4 animate-spin text-primary" />
+                                  <span>Uploading COI &amp; Extracting Policy Details with AI...</span>
+                                </div>
+                                <span className="font-mono text-[11px] opacity-80">Scanning ACORD 25</span>
+                              </div>
+                              <p className="text-[11px] text-muted-foreground leading-snug">
+                                Analyzing general liability limits, insurer name, policy number, and certificate expiration date.
+                              </p>
+                            </div>
+                          )}
+
                           {/* AI Verification Report Sub-Card */}
                           {(coiDoc || vendor.coi_url || vendor.coi_expiration_date) && (
-                            <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-1.5 text-xs">
+                            <div className="p-3.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-2.5 text-xs">
                               <div className="flex items-center justify-between">
-                                <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                <span className="font-semibold flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 text-[11px]">
                                   <Sparkles className="size-3.5" /> AI Verification Report &bull; ACORD 25 Certificate
                                 </span>
-                                {coiDoc?.confidence ? (
-                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0 font-mono">
-                                    {Math.round(coiDoc.confidence * 100)}% Confidence
-                                  </Badge>
-                                ) : (
-                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0">
-                                    Verified
-                                  </Badge>
-                                )}
+                                <div className="flex items-center gap-1.5">
+                                  {coiDoc?.confidence ? (
+                                    <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0 font-mono">
+                                      {Math.round(coiDoc.confidence * 100)}% Confidence
+                                    </Badge>
+                                  ) : (
+                                    <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] px-1.5 py-0">
+                                      Verified
+                                    </Badge>
+                                  )}
+                                  {!isEditingCoiFields ? (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setFormCoiCarrier(coiDoc?.insurer_name || "");
+                                        setFormCoiPolicyNumber(coiDoc?.policy_number || "");
+                                        setIsEditingCoiFields(true);
+                                      }}
+                                      className="h-6 px-2 text-[10px] gap-1 text-primary hover:bg-primary/10"
+                                      title="Edit extracted insurance carrier & policy number"
+                                    >
+                                      <Edit3 className="size-3" />
+                                      <span>Edit Details</span>
+                                    </Button>
+                                  ) : (
+                                    <div className="flex items-center gap-1">
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => setIsEditingCoiFields(false)}
+                                        className="h-6 px-1.5 text-[10px]"
+                                      >
+                                        Cancel
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        onClick={handleSaveCoiFields}
+                                        disabled={isSavingCoiFields}
+                                        className="h-6 px-2 text-[10px] gap-1"
+                                      >
+                                        {isSavingCoiFields ? <Loader2 className="size-2.5 animate-spin" /> : <Check className="size-2.5" />}
+                                        <span>Save</span>
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] pt-0.5">
-                                <div>
-                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Carrier:</span>
-                                  <span className="font-medium text-foreground truncate block">{coiDoc?.insurer_name || "Verified NAIC Carrier"}</span>
+
+                              {isEditingCoiFields ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-2.5 rounded-lg bg-card border border-border">
+                                  <div className="space-y-1">
+                                    <Label className="text-[10px] uppercase font-mono text-muted-foreground">Insurance Carrier</Label>
+                                    <Input
+                                      value={formCoiCarrier}
+                                      onChange={(e) => setFormCoiCarrier(e.target.value)}
+                                      placeholder="e.g. Travelers, Liberty Mutual, Hartford"
+                                      className="h-7 text-xs bg-muted/40 font-medium"
+                                    />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <Label className="text-[10px] uppercase font-mono text-muted-foreground">Policy Number</Label>
+                                    <Input
+                                      value={formCoiPolicyNumber}
+                                      onChange={(e) => setFormCoiPolicyNumber(e.target.value)}
+                                      placeholder="e.g. GL-99281729-A"
+                                      className="h-7 text-xs bg-muted/40 font-mono"
+                                    />
+                                  </div>
                                 </div>
-                                <div>
-                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Policy #:</span>
-                                  <span className="font-mono text-foreground truncate block">{coiDoc?.policy_number || "Active Policy"}</span>
+                              ) : (
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] pt-0.5">
+                                  <div>
+                                    <span className="text-[10px] uppercase font-mono block text-muted-foreground">Carrier:</span>
+                                    <span className="font-medium text-foreground truncate block">{coiDoc?.insurer_name || "Verified NAIC Carrier"}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] uppercase font-mono block text-muted-foreground">Policy #:</span>
+                                    <span className="font-mono text-foreground truncate block">{coiDoc?.policy_number || "Active Policy"}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[10px] uppercase font-mono block text-muted-foreground">Expiration:</span>
+                                    <span className={`font-mono font-semibold ${coiStatus.isExpired ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                      {vendor.coi_expiration_date || coiDoc?.expiration_date || "Active"}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div>
-                                  <span className="text-[10px] uppercase font-mono block text-muted-foreground">Expiration:</span>
-                                  <span className={`font-mono font-semibold ${coiStatus.isExpired ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"}`}>
-                                    {vendor.coi_expiration_date || coiDoc?.expiration_date || "Active"}
-                                  </span>
-                                </div>
-                              </div>
+                              )}
                               {coiDoc?.evidence && coiDoc.evidence.length > 0 && (
                                 <div className="pt-1.5 border-t border-border/50">
                                   <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block mb-1">
@@ -3229,6 +3358,16 @@ export function VendorDetailSheet({
                 </TabsContent>
 
                 {/* TAB 5: ONBOARDING & AUDIT LOG */}
+                <TabsContent value="projects" className="mt-0">
+                  <VendorProjectHistory
+                    lines={assignments?.estimateItems}
+                    tasks={assignments?.scheduleTasks}
+                    bills={billsData?.bills}
+                    loading={isLoadingAssignments || isLoadingBills}
+                    failed={assignmentsFailed || billsFailed}
+                  />
+                </TabsContent>
+
                 <TabsContent value="audit" className="mt-0 space-y-6">
                   <div>
                     <h3 className="font-bold text-base text-foreground">

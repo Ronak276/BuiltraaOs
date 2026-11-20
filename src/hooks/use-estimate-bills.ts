@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { BillsIndex } from "@/lib/estimate-costing";
+import { getBillPayable } from "@/lib/vendor-bill-terms";
 export { getVendorBillTerms } from "@/lib/vendor-bill-terms";
 
 export type BillPaymentStatus = "paid" | "unpaid" | "partial" | "committed" | "po" | "subcontract" | "void";
@@ -21,6 +22,7 @@ export type EstimateBill = {
   payment_terms?: string | null;
   net_days?: number | null;
   deposit_pct?: number | null;
+  retainage_pct?: number | null;
   status: BillPaymentStatus | string;
   notes: string | null;
   created_at: string;
@@ -403,7 +405,17 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
       }
       for (const b of remoteBills) {
         if (!dismissedBillIds.has(b.id)) {
-          byId.set(b.id, { ...byId.get(b.id), ...b });
+          const saved = byId.get(b.id);
+          byId.set(b.id, {
+            ...saved,
+            ...b,
+            due_date: saved?.due_date === undefined ? b.due_date : saved.due_date,
+            retainage_pct: saved?.retainage_pct === undefined ? b.retainage_pct : saved.retainage_pct,
+            payment_terms: b.payment_terms ?? saved?.payment_terms,
+            net_days: b.net_days ?? saved?.net_days,
+            deposit_pct: b.deposit_pct ?? saved?.deposit_pct,
+            paid_amount: b.paid_amount ?? saved?.paid_amount,
+          });
         }
       }
 
@@ -655,14 +667,16 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
       entry.total += billAmt;
       entry.count += 1;
 
+      const { netPayable } = getBillPayable(billAmt, b.retainage_pct);
+
       if (st === "paid") {
-        entry.paidTotal = (entry.paidTotal ?? 0) + billAmt;
+        entry.paidTotal = (entry.paidTotal ?? 0) + (b.paid_amount ?? netPayable);
       } else if (st === "partial") {
-        const paid = Math.min(billAmt, Math.max(0, Number(b.paid_amount ?? 0)));
+        const paid = Math.min(netPayable, Math.max(0, Number(b.paid_amount ?? 0)));
         entry.paidTotal = (entry.paidTotal ?? 0) + paid;
-        entry.unpaidTotal = (entry.unpaidTotal ?? 0) + Math.max(0, billAmt - paid);
+        entry.unpaidTotal = (entry.unpaidTotal ?? 0) + Math.max(0, netPayable - paid);
       } else {
-        entry.unpaidTotal = (entry.unpaidTotal ?? 0) + billAmt;
+        entry.unpaidTotal = (entry.unpaidTotal ?? 0) + netPayable;
       }
     }
     return map;
@@ -715,6 +729,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       paymentTerms?: string | null;
       netDays?: number | null;
       depositPct?: number | null;
+      retainagePct?: number | null;
       vendorId?: string | null;
       vendorName?: string | null;
       reference?: string | null;
@@ -741,6 +756,9 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
           })
         : input.notes ?? null;
 
+      const paid = input.status === "paid"
+        ? input.paidAmount ?? getBillPayable(input.amount, input.retainagePct).netPayable
+        : input.paidAmount ?? null;
       const newBill: EstimateBill = {
         id: billId,
         estimate_id: estimateId,
@@ -749,12 +767,13 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         vendor_name: input.vendorName ?? null,
         reference: input.reference ?? null,
         amount: input.amount,
-        paid_amount: input.paidAmount ?? null,
+        paid_amount: paid,
         bill_date: input.billDate,
         due_date: input.dueDate ?? null,
         payment_terms: input.paymentTerms ?? null,
         net_days: input.netDays ?? null,
         deposit_pct: input.depositPct ?? null,
+        retainage_pct: input.retainagePct ?? null,
         status: input.status ?? "unpaid",
         notes: input.notes ?? null,
         created_at: new Date().toISOString(),
@@ -790,6 +809,12 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
             owner_id: user.id,
             amount: input.amount,
             bill_date: input.billDate,
+            due_date: newBill.due_date,
+            payment_terms: newBill.payment_terms,
+            net_days: newBill.net_days,
+            deposit_pct: newBill.deposit_pct,
+            retainage_pct: newBill.retainage_pct,
+            paid_amount: paid,
             vendor_id: input.vendorId ?? null,
             vendor_name: input.vendorName ?? null,
             reference: input.reference ?? null,

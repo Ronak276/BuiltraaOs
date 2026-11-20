@@ -7,6 +7,7 @@ export interface VendorEstimateItemAssignment {
   estimate_name: string;
   deal_id: string | null;
   deal_address: string | null;
+  project_id?: string | null;
   description: string;
   category_name: string;
   quantity: number;
@@ -21,6 +22,7 @@ export interface VendorScheduleTaskAssignment {
   schedule_title: string;
   deal_id: string | null;
   deal_address: string | null;
+  project_id?: string | null;
   name: string;
   status: string;
   start_date: string | null;
@@ -42,6 +44,7 @@ export interface VendorBillItem {
   estimate_id?: string | null;
   deal_id?: string | null;
   project_title?: string | null;
+  project_id?: string | null;
   line_item_name?: string | null;
   category_name?: string | null;
   document_file_name?: string | null;
@@ -278,6 +281,7 @@ export function useVendorAssignments(vendorId?: string | null, vendorName?: stri
           estimate_id: it.estimate_id,
           estimate_name: est?.name || "Construction Estimate",
           deal_id: est?.deal_id || null,
+          project_id: est?.project_id ?? null,
           deal_address: dealAddress,
           description: it.description || "Estimate Line Item",
           category_name: it.category_name || it.category || "General",
@@ -300,6 +304,7 @@ export function useVendorAssignments(vendorId?: string | null, vendorName?: stri
           schedule_id: t.schedule_id,
           schedule_title: sched?.title || "Master Build Schedule",
           deal_id: sched?.deal_id || null,
+          project_id: sched?.project_id ?? null,
           deal_address: dealAddress,
           name: t.name || "Schedule Task",
           status: t.status || "not_started",
@@ -460,7 +465,7 @@ export function useVendorBills(vendorId?: string | null, vendorName?: string | n
         try {
           const { data: ests } = await supabase
             .from("estimates")
-            .select("id, name, deal_id")
+            .select("id, name, deal_id, project_id")
             .in("id", estIds);
           if (ests) {
             for (const e of ests) {
@@ -501,6 +506,8 @@ export function useVendorBills(vendorId?: string | null, vendorName?: string | n
         return {
           ...b,
           project_title: projectTitle,
+          deal_id: b.deal_id ?? (b.estimate_id ? estMap[b.estimate_id]?.deal_id : null),
+          project_id: b.estimate_id ? estMap[b.estimate_id]?.project_id : null,
         };
       });
 

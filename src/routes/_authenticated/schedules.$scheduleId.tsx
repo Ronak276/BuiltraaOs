@@ -273,6 +273,7 @@ function SchedulePage() {
     qc.invalidateQueries({ queryKey: ["schedule_task_links", scheduleId] });
     qc.invalidateQueries({ queryKey: ["schedule_task_files_map", scheduleId] });
     qc.invalidateQueries({ queryKey: ["schedule_categories", scheduleId] });
+    qc.invalidateQueries({ queryKey: ["vendor-assignments"] });
   };
 
   /* ---------------- mutations ---------------- */
@@ -310,7 +311,6 @@ function SchedulePage() {
       console.warn("Supabase schedule_tasks update error:", e);
     }
     invalidate();
-    qc.invalidateQueries({ queryKey: ["vendor-assignments"] });
   };
 
   /** Moves a task and cascades every linked downstream task. */

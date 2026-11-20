@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { getEffectiveRequirements } from "@/lib/vendor-requirements";
 
 export type VendorComplianceStatus =
   | "pending_docs"
@@ -217,10 +218,15 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   const docs: VendorDocumentItem[] = Array.isArray(rec.documents) ? rec.documents : [];
   const activeDocs = docs.filter((doc) => !doc.is_archived);
 
+  // VM-07: Get effective required documents based on vendor's trade & assigned project
+  const tradeCategory = rec.category || rec.trade_category;
+  const projectId = rec.project_id || rec.assigned_project_id;
+  const { requiredDocCodes } = getEffectiveRequirements(tradeCategory, projectId);
+
   // 1. W-9
   const isW9Doc = (d: VendorDocumentItem) => (d.doc_type === "w9" && Boolean(d.file_url)) || (Boolean(d.file_url) && /(?:^|[_\-\s])w[-_]?9(?:[_\-\s\.]|$)|taxpayer/i.test(d.name || ""));
   const hasW9 = !!(rec.w9_url || activeDocs.some(isW9Doc));
-  if (!hasW9) {
+  if (requiredDocCodes.includes("w9") && !hasW9) {
     missing.push("W-9 Form");
   }
 
@@ -229,37 +235,69 @@ export function evaluateVendorCompliance(rec: VendorComplianceRecord): {
   const hasCoi = !!(rec.coi_url || coiDoc?.file_url);
   const coiExp = rec.coi_expiration_date || coiDoc?.expiration_date;
 
-  if (!hasCoi) {
-    missing.push("Certificate of Insurance (COI)");
-  } else if (!coiExp) {
-    missing.push("COI Expiration Date");
-  } else {
-    const status = getExpiryStatus(coiExp);
-    if (status.isExpired) {
-      expired.push(`COI Expired on ${coiExp}`);
-    } else if (status.isExpiringSoon) {
-      expiringSoon.push(`COI expires in ${status.daysRemaining}d (${coiExp})`);
+  if (requiredDocCodes.includes("coi")) {
+    if (!hasCoi) {
+      missing.push("Certificate of Insurance (COI)");
+    } else if (!coiExp) {
+      missing.push("COI Expiration Date");
+    } else {
+      const status = getExpiryStatus(coiExp);
+      if (status.isExpired) {
+        expired.push(`COI Expired on ${coiExp}`);
+      } else if (status.isExpiringSoon) {
+        expiringSoon.push(`COI expires in ${status.daysRemaining}d (${coiExp})`);
+      }
     }
   }
 
-  // 3. Contractor License + Expiration Check
+  // 3. Contractor License
   const licDoc = activeDocs.find((d: VendorDocumentItem) => resolveVendorDocType(d) === "license");
   const hasLicenseDoc = !!(rec.license_url || licDoc?.file_url);
-  const hasLicenseNum = !!rec.license_number?.trim();
   const licExp = rec.license_expiration_date || licDoc?.expiration_date;
 
-  // A valid uploaded document is strictly required before showing Verified
-  if (!hasLicenseDoc) {
-    missing.push("Contractor License Document");
-  } else if (!licExp) {
-    missing.push("License Expiration Date");
-  } else if (licExp) {
+  if (requiredDocCodes.includes("license")) {
+    if (!hasLicenseDoc && !rec.license_number) {
+      missing.push("Contractor Trade License");
+    }
+  }
+
+  // Check license expiration if supplied
+  if (hasLicenseDoc && licExp) {
     const status = getExpiryStatus(licExp);
     if (status.isExpired) {
       expired.push(`License Expired on ${licExp}`);
     } else if (status.isExpiringSoon) {
       expiringSoon.push(`License expires in ${status.daysRemaining}d (${licExp})`);
     }
+  }
+
+  // 4. Other custom trade/project documents (workers comp, umbrella, safety)
+  if (requiredDocCodes.includes("workers_comp")) {
+    const hasWorkersComp = activeDocs.some((d) =>
+      /(?:workers[-_]?comp|workman|statutory)/i.test(d.name || d.doc_type || "")
+    );
+    if (!hasWorkersComp) missing.push("Workers' Comp Insurance");
+  }
+
+  if (requiredDocCodes.includes("umbrella_coi")) {
+    const hasUmbrella = activeDocs.some((d) =>
+      /(?:umbrella|excess)/i.test(d.name || d.doc_type || "")
+    );
+    if (!hasUmbrella) missing.push("Umbrella / Excess Liability");
+  }
+
+  if (requiredDocCodes.includes("safety_cert")) {
+    const hasSafety = activeDocs.some((d) =>
+      /(?:safety|osha)/i.test(d.name || d.doc_type || "")
+    );
+    if (!hasSafety) missing.push("Safety Compliance Plan");
+  }
+
+  if (requiredDocCodes.includes("lien_waiver")) {
+    const hasLienWaiver = activeDocs.some((d) =>
+      /(?:lien[-_]?waiver|waiver)/i.test(d.name || d.doc_type || "")
+    );
+    if (!hasLienWaiver) missing.push("Master Lien Waiver Agreement");
   }
 
   if (expired.length > 0) {

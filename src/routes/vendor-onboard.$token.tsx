@@ -120,6 +120,10 @@ function VendorOnboardingPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
   const [uploadErrors, setUploadErrors] = useState<Partial<Record<"w9" | "coi" | "license", string>>>({});
+  // VM-08: Editable Carrier and Policy Number in Portal
+  const [editingCoiFields, setEditingCoiFields] = useState(false);
+  const [editedCarrier, setEditedCarrier] = useState("");
+  const [editedPolicyNumber, setEditedPolicyNumber] = useState("");
   const [uploadReviews, setUploadReviews] = useState<
     Partial<
       Record<
@@ -1335,7 +1339,7 @@ function VendorOnboardingPage() {
                   Approved Trade Partner Status Active
                 </h3>
                 <p className="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5 leading-relaxed">
-                  All mandatory compliance items (W-9, active COI, and contractor license) are
+                  All mandatory compliance items (W-9 and active COI) are
                   verified. Your vendor record is approved for dispatch.
                 </p>
               </div>
@@ -1753,29 +1757,103 @@ function VendorOnboardingPage() {
                           </div>
                         )}
 
+                        {/* Prominent Upload & Extraction Progress Banner */}
+                        {uploadingDocType === "coi" && (
+                          <div className="p-3 rounded-lg border border-primary/30 bg-primary/10 space-y-1.5 animate-in fade-in">
+                            <div className="flex items-center justify-between text-xs font-semibold text-primary">
+                              <span className="flex items-center gap-1.5">
+                                <Loader2 className="size-3.5 animate-spin" /> Uploading COI &amp; Extracting Policy Details with AI...
+                              </span>
+                              <span className="font-mono text-[10px] opacity-80">Scanning ACORD 25</span>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              Extracting insurance carrier name, policy number, and coverage period...
+                            </p>
+                          </div>
+                        )}
+
                         {/* AI Approved Verification Card */}
                         {!isRejected && uploadingDocType !== "coi" && formData.coi_url && !expStatus.isExpired && (
-                          <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 space-y-1 text-xs text-emerald-800 dark:text-emerald-300">
+                          <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 space-y-1.5 text-xs text-emerald-800 dark:text-emerald-300">
                             <div className="flex items-center justify-between">
                               <span className="font-semibold flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
                                 <Sparkles className="size-3" /> AI Verified ACORD 25
                               </span>
-                              {coiReview?.confidence ? (
-                                <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[9px] px-1 py-0 font-mono">
-                                  {Math.round(coiReview.confidence * 100)}% Confidence
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground pt-0.5">
-                              <div>
-                                <span className="text-[9px] uppercase font-mono block text-muted-foreground/80">Carrier:</span>
-                                <span className="font-medium text-foreground truncate block">{coiReview?.insurerName || (coiReview as any)?.insurer_name || "Verified Insurer"}</span>
+                              <div className="flex items-center gap-1">
+                                {coiReview?.confidence ? (
+                                  <Badge className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[9px] px-1 py-0 font-mono">
+                                    {Math.round(coiReview.confidence * 100)}% Confidence
+                                  </Badge>
+                                ) : null}
+                                {!editingCoiFields ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditedCarrier(coiReview?.insurerName || (coiReview as any)?.insurer_name || "");
+                                      setEditedPolicyNumber(coiReview?.policyNumber || (coiReview as any)?.policy_number || "");
+                                      setEditingCoiFields(true);
+                                    }}
+                                    className="text-[10px] text-primary hover:underline font-semibold ml-1"
+                                  >
+                                    Edit
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setUploadReviews((prev) => ({
+                                        ...prev,
+                                        coi: {
+                                          ...(prev.coi || {}),
+                                          accepted: true,
+                                          insurerName: editedCarrier.trim(),
+                                          policyNumber: editedPolicyNumber.trim(),
+                                        },
+                                      }));
+                                      setEditingCoiFields(false);
+                                      toast.success("Policy details saved!");
+                                    }}
+                                    className="text-[10px] text-emerald-700 dark:text-emerald-300 font-bold bg-emerald-500/20 px-1.5 py-0.5 rounded border border-emerald-500/30 ml-1"
+                                  >
+                                    Save
+                                  </button>
+                                )}
                               </div>
-                              <div>
-                                <span className="text-[9px] uppercase font-mono block text-muted-foreground/80">Policy #:</span>
-                                <span className="font-mono text-foreground truncate block">{coiReview?.policyNumber || (coiReview as any)?.policy_number || "Verified"}</span>
-                              </div>
                             </div>
+
+                            {editingCoiFields ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-emerald-500/20">
+                                <div className="space-y-0.5">
+                                  <span className="text-[9px] uppercase font-mono block text-muted-foreground">Carrier:</span>
+                                  <Input
+                                    value={editedCarrier}
+                                    onChange={(e) => setEditedCarrier(e.target.value)}
+                                    placeholder="Insurance Carrier"
+                                    className="h-7 text-xs bg-background"
+                                  />
+                                </div>
+                                <div className="space-y-0.5">
+                                  <span className="text-[9px] uppercase font-mono block text-muted-foreground">Policy #:</span>
+                                  <Input
+                                    value={editedPolicyNumber}
+                                    onChange={(e) => setEditedPolicyNumber(e.target.value)}
+                                    placeholder="Policy Number"
+                                    className="h-7 text-xs bg-background font-mono"
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground pt-0.5">
+                                <div>
+                                  <span className="text-[9px] uppercase font-mono block text-muted-foreground/80">Carrier:</span>
+                                  <span className="font-medium text-foreground truncate block">{coiReview?.insurerName || (coiReview as any)?.insurer_name || "Verified Insurer"}</span>
+                                </div>
+                                <div>
+                                  <span className="text-[9px] uppercase font-mono block text-muted-foreground/80">Policy #:</span>
+                                  <span className="font-mono text-foreground truncate block">{coiReview?.policyNumber || (coiReview as any)?.policy_number || "Verified"}</span>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
 
@@ -1921,15 +1999,15 @@ function VendorOnboardingPage() {
                           ) : (
                             <Badge
                               variant="outline"
-                              className="text-destructive border-destructive/30 text-[10px] px-1.5 py-0.5"
+                              className="text-muted-foreground border-border text-[10px] px-1.5 py-0.5"
                             >
-                              Mandatory
+                              Optional
                             </Badge>
                           )}
                         </div>
 
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                          State trade license or official verification document.
+                          State trade license or official verification document (optional).
                         </p>
 
                         {/* AI Rejection Banner */}
@@ -2525,7 +2603,7 @@ function VendorOnboardingPage() {
                         <div className="min-w-0">
                           <p className="font-semibold text-foreground truncate">Trade License</p>
                           <p className="text-[11px] text-muted-foreground font-mono">
-                            {formData.license_number ? `#${formData.license_number}` : "Required"}
+                            {formData.license_number ? `#${formData.license_number}` : "Optional"}
                             {formData.license_expiration_date
                               ? ` · Exp: ${formData.license_expiration_date}`
                               : ""}

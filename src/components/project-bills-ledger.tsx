@@ -1,3 +1,4 @@
+import { getBillPayable } from "@/lib/vendor-bill-terms";
 import React, { useState, useMemo } from "react";
 import { useCompanyVendors } from "@/hooks/use-company-vendors";
 import { Link } from "@tanstack/react-router";
@@ -306,16 +307,18 @@ export function ProjectBillsLedger({
 
       incurred += amt;
 
+      const { netPayable } = getBillPayable(amt, b.retainage_pct);
+
       if (st === "paid") {
-        paid += amt;
+        paid += b.paid_amount ?? netPayable;
         pCount += 1;
       } else if (st === "partial") {
-        const partialPaid = Math.min(amt, Math.max(0, Number(b.paid_amount || 0)));
+        const partialPaid = Math.min(netPayable, Math.max(0, Number(b.paid_amount || 0)));
         paid += partialPaid;
-        unpaid += Math.max(0, amt - partialPaid);
+        unpaid += Math.max(0, netPayable - partialPaid);
         partials += 1;
       } else {
-        unpaid += amt;
+        unpaid += netPayable;
         uCount += 1;
       }
     }
@@ -348,7 +351,7 @@ export function ProjectBillsLedger({
     }
     const updatePayload: any = { status: newStatus };
     if (newStatus === "paid") {
-      updatePayload.paid_amount = Number(bill.amount || 0);
+      updatePayload.paid_amount = getBillPayable(Number(bill.amount || 0), bill.retainage_pct).netPayable;
     } else if (newStatus === "unpaid" || newStatus === "void") {
       updatePayload.paid_amount = 0;
     }

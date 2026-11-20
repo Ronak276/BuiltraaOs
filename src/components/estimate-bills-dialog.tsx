@@ -1,3 +1,5 @@
+import { BillPaymentTerms } from "@/components/bill-payment-terms";
+import { getBillPayable } from "@/lib/vendor-bill-terms";
 import React, { useState, useEffect } from "react";
 import { NumericInput } from "@/components/ui/numeric-input";
 import {
@@ -74,6 +76,7 @@ export function EstimateBillsDialog({
 
   const [vendorId, setVendorId] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
+  const [dueDateOverride, setDueDateOverride] = useState<string | undefined>();
   const [billDate, setBillDate] = useState(today());
   const [reference, setReference] = useState("");
   const [billStatus, setBillStatus] = useState<"unpaid" | "paid" | "committed">("unpaid");
@@ -328,7 +331,8 @@ export function EstimateBillsDialog({
       itemId,
       amount: value,
       billDate,
-      dueDate: terms.due_date,
+      dueDate: dueDateOverride === undefined ? terms.due_date : dueDateOverride || null,
+      retainagePct: terms.retainage_pct,
       paymentTerms: terms.payment_terms,
       netDays: terms.net_days,
       depositPct: terms.deposit_pct,
@@ -350,6 +354,7 @@ export function EstimateBillsDialog({
       setReference("");
       setLinkedPoId("");
       setBillStatus("unpaid");
+      setDueDateOverride(undefined);
       setSelectedFile(null);
       setSelectedDocName(null);
       setSelectedDocUrl(null);
@@ -513,9 +518,14 @@ export function EstimateBillsDialog({
                       })()}
                       {b.payment_terms && (
                         <span className="text-muted-foreground">
-                          · {b.deposit_pct != null ? `${b.deposit_pct}% deposit · ` : ""}{b.payment_terms}{b.due_date ? ` · due ${b.due_date}` : ""}
+                          · {b.deposit_pct != null ? `${b.deposit_pct}% deposit · ` : ""}{b.payment_terms}
                         </span>
                       )}
+                      {b.due_date && <span> · Due {b.due_date}</span>}
+                      {!!b.retainage_pct && (() => {
+                        const { held, netPayable } = getBillPayable(Number(b.amount), b.retainage_pct);
+                        return <span> · {money(held)} held · {money(netPayable)} net payable</span>;
+                      })()}
                       {(b.document_name || b.document_url || b.storage_path) && (
                         <button
                           type="button"
@@ -676,6 +686,11 @@ export function EstimateBillsDialog({
                 />
               </div>
             </div>
+
+            {(() => {
+              const terms = getVendorBillTerms(billDate, vendors.find((vendor) => vendor.id === vendorId));
+              return <BillPaymentTerms dueDate={dueDateOverride ?? terms.due_date ?? ""} onDueDateChange={setDueDateOverride} paymentTerms={terms.payment_terms} amount={Number(amount)} retainagePct={terms.retainage_pct} />;
+            })()}
 
             {billStatus !== "committed" && itemPos.length > 0 && (
               <div className="space-y-1">

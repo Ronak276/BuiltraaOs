@@ -178,7 +178,7 @@ export function TradeSelector({
         onChange([...existingList, trade].join(", "));
       }
     }
-    setOpen(false);
+    // Keep open so user can easily choose multiple trades!
     setSearch("");
   };
 
@@ -340,19 +340,32 @@ function VendorsPanel() {
   const [selectedTradeFilter, setSelectedTradeFilter] = useState<string>("all");
 
   // VM-04 / VM-05: Extract unique trades for dedicated filter dropdown
+  // Canonicalize and deduplicate trades so odd variations (e.g. casing/overlap) do not appear
   const availableTrades = useMemo(() => {
-    const tradeSet = new Set<string>();
+    const tradeMap = new Map<string, string>(); // lowercase key -> canonical display
+    COMMON_TRADES.forEach((t) => {
+      tradeMap.set(t.trim().toLowerCase(), t.trim());
+    });
     vendors.forEach((v) => {
       if (v.category) {
-        // Support comma-separated multi-trades
+        // Support comma/semicolon/slash-separated multi-trades
         v.category.split(/[,;/]/).forEach((t) => {
           const trimmed = t.trim();
-          if (trimmed) tradeSet.add(trimmed);
+          if (trimmed) {
+            const key = trimmed.toLowerCase();
+            if (!tradeMap.has(key)) {
+              // Capitalize first letter of each word if not in COMMON_TRADES
+              const formatted = trimmed
+                .split(/\s+/)
+                .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                .join(" ");
+              tradeMap.set(key, formatted);
+            }
+          }
         });
       }
     });
-    COMMON_TRADES.forEach((t) => tradeSet.add(t));
-    return Array.from(tradeSet).sort();
+    return Array.from(tradeMap.values()).sort((a, b) => a.localeCompare(b));
   }, [vendors]);
 
   // TanStack Router deep-linking search query & Vendor Detail Sheet state
@@ -399,9 +412,9 @@ function VendorsPanel() {
   const [selectedVendorIds, setSelectedVendorIds] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  // S8 & Expiry: Filter Tabs & Edit Terms Dialog State
+  // S8, VM-05 & Expiry: Filter Tabs & Edit Terms Dialog State
   const [activeTabFilter, setActiveTabFilter] = useState<
-    "all" | "active" | "expired" | "expiring" | "missing_terms" | "duplicates"
+    "all" | "active" | "invited" | "pending_docs" | "expired" | "expiring" | "missing_terms" | "duplicates"
   >("all");
   const [editingTermsVendor, setEditingTermsVendor] = useState<CompanyVendor | null>(null);
   const [formTermsNetDays, setFormTermsNetDays] = useState<number>(14);
@@ -471,14 +484,27 @@ function VendorsPanel() {
     return duplicateIds;
   }, [vendors]);
 
-  const { expiredCount, expiringSoonCount, missingTermsCount, activeCount } = useMemo(() => {
+  const { expiredCount, expiringSoonCount, missingTermsCount, activeCount, invitedCount, pendingDocsCount } = useMemo(() => {
     let expired = 0;
     let expiring = 0;
     let missingTerms = 0;
     let active = 0;
+    let invited = 0;
+    let pendingDocs = 0;
 
     for (const v of vendors) {
-      if (v.is_active) active++;
+      const isInvited = v.onboarding_status === "invited";
+      const isDocsSubmitted = v.onboarding_status === "docs_submitted";
+
+      if (isInvited) {
+        invited++;
+      } else if (isDocsSubmitted) {
+        pendingDocs++;
+      } else if (v.is_active) {
+        // VM-05: 'Active' tab separates approved/active vendors from invited and pending docs
+        active++;
+      }
+
       const flagInfo = getVendorExpiryFlags(v);
       if (flagInfo.isExpired) {
         expired++;
@@ -494,6 +520,8 @@ function VendorsPanel() {
       expiringSoonCount: expiring,
       missingTermsCount: missingTerms,
       activeCount: active,
+      invitedCount: invited,
+      pendingDocsCount: pendingDocs,
     };
   }, [vendors]);
 
@@ -502,7 +530,18 @@ function VendorsPanel() {
       vendors
         .map((v) => ({ ...v, ...drafts[v.id] }))
         .filter((v) => {
-          if (activeTabFilter === "active" && !v.is_active) return false;
+          // VM-05: Status filter separating Active, Invited, and Pending Docs
+          if (activeTabFilter === "active") {
+            if (!v.is_active || v.onboarding_status === "invited" || v.onboarding_status === "docs_submitted") {
+              return false;
+            }
+          }
+          if (activeTabFilter === "invited") {
+            if (v.onboarding_status !== "invited") return false;
+          }
+          if (activeTabFilter === "pending_docs") {
+            if (v.onboarding_status !== "docs_submitted") return false;
+          }
           if (activeTabFilter === "expired") {
             const flagInfo = getVendorExpiryFlags(v);
             if (!flagInfo.isExpired) return false;
@@ -885,6 +924,7 @@ function VendorsPanel() {
   const downloadVendorTemplate = () => {
     const headers = [
       "Vendor Name",
+      "EIN / Tax ID",
       "Trade / Category",
       "Primary Contact",
       "Phone",
@@ -901,6 +941,7 @@ function VendorsPanel() {
 
     const sampleRow1 = [
       "Apex Framing & Lumber LLC",
+      "12-3456789",
       "Framing",
       "David Miller",
       "(206) 555-0142",
@@ -917,6 +958,7 @@ function VendorsPanel() {
 
     const sampleRow2 = [
       "Precision Concrete Works",
+      "98-7654321",
       "Concrete",
       "Maria Garcia",
       "(253) 555-0199",
@@ -934,6 +976,7 @@ function VendorsPanel() {
     const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
     ws["!cols"] = [
       { wch: 28 }, // Vendor Name
+      { wch: 16 }, // EIN / Tax ID
       { wch: 18 }, // Trade
       { wch: 18 }, // Contact
       { wch: 16 }, // Phone
@@ -1071,6 +1114,36 @@ function VendorsPanel() {
           <span>Active</span>
           <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">
             {activeCount}
+          </span>
+        </button>
+
+        {/* VM-05: Dedicated Invited Status Filter Tab */}
+        <button
+          onClick={() => setActiveTabFilter("invited")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "invited"
+              ? "bg-amber-600 text-white shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+        >
+          <Clock className="size-3.5" />
+          <span>Invited</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">
+            {invitedCount}
+          </span>
+        </button>
+
+        {/* VM-05: Dedicated Pending Docs Status Filter Tab */}
+        <button
+          onClick={() => setActiveTabFilter("pending_docs")}
+          className={`px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-1.5 ${activeTabFilter === "pending_docs"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+        >
+          <FileText className="size-3.5" />
+          <span>Pending Docs</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded bg-black/10 dark:bg-white/10">
+            {pendingDocsCount}
           </span>
         </button>
 
@@ -3202,6 +3275,7 @@ function CreateVendorDialog({
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
+  const [zip, setZip] = useState("");
   const [licenseNumber, setLicenseNumber] = useState("");
   const [netDays, setNetDays] = useState<number>(14);
   const [coiExpirationDate, setCoiExpirationDate] = useState("");
@@ -3223,12 +3297,20 @@ function CreateVendorDialog({
     setAddress("");
     setCity("");
     setState("");
+    setZip("");
     setLicenseNumber("");
     setNetDays(14);
     setCoiExpirationDate("");
     setLicenseExpirationDate("");
     setShowAdvanced(false);
   };
+
+  // VM-01: Automatically clear form whenever dialog opens/reopens
+  useEffect(() => {
+    if (open) {
+      resetForm();
+    }
+  }, [open]);
 
   // Duplicate EIN Detection
   const cleanEin = ein.trim().replace(/[^0-9]/g, "");
@@ -3272,6 +3354,7 @@ function CreateVendorDialog({
           address: address.trim() || null,
           city: city.trim() || null,
           state: state.trim() || null,
+          zip: zip.trim() || null,
           license_number: licenseNumber.trim() || null,
           net_days: netDays,
           payment_terms: paymentTermsLabel,
@@ -3526,7 +3609,7 @@ function CreateVendorDialog({
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-medium text-foreground">City</Label>
                 <Input
@@ -3548,7 +3631,17 @@ function CreateVendorDialog({
                 />
               </div>
 
-              <div className="col-span-2 sm:col-span-1 space-y-1.5">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium text-foreground">ZIP Code</Label>
+                <Input
+                  value={zip}
+                  onChange={(e) => setZip(e.target.value)}
+                  placeholder="e.g. 33602"
+                  className="h-9 text-xs bg-muted/30 font-mono"
+                />
+              </div>
+
+              <div className="space-y-1.5">
                 <Label className="text-xs font-medium text-foreground">Payment Terms</Label>
                 <select
                   value={netDays}

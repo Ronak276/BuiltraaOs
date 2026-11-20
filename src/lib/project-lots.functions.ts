@@ -35,13 +35,12 @@ export interface LotChildSummary {
   deal_id?: string | null;
 }
 
-export interface LotChildConfig {
-  id: string;
-  lot_number: string;
+export interface ProjectLotChildInput {
+  lotNumber?: string;
   address?: string;
-  model_name?: string;
-  finished_living_sf?: number;
-  vertical_budget?: number;
+  modelName?: string;
+  finishedLivingSf?: number;
+  verticalBudget?: number;
 }
 
 export interface SubdivisionConfig {
@@ -51,7 +50,7 @@ export interface SubdivisionConfig {
   allocation_basis: AllocationBasis;
   shared_costs: SharedSiteCostItem[];
   lot_ids: string[];
-  lot_meta?: Record<string, LotChildConfig>; // LotId -> metadata
+  lot_meta?: Record<string, ProjectLotChildInput & { id: string }>; // LotId -> metadata
   manual_weights?: Record<string, number>; // LotId -> percentage or weight
 }
 
@@ -229,29 +228,44 @@ export const getSubdivisionRollup = createServerFn({ method: "GET" })
     const lotCount = Math.max(childProjects.length, 1);
 
     // Compute total living SF for SF pro-rata
-    const totalSf = childProjects.reduce((s, p) => s + (Number(p.finished_living_sf) || 2400), 0) || (2400 * lotCount);
+    const totalSf = childProjects.reduce((s, p) => {
+      const lotMeta = config?.lot_meta?.[p.id];
+      return s + (Number(p.finished_living_sf) || lotMeta?.finished_living_sf || 2400);
+    }, 0) || (2400 * lotCount);
 
     // 3. Transform child projects into LotChildSummary
     let totalVertical = 0;
     let totalRevenue = 0;
+    let allocatedRunningSum = 0;
 
     const lots: LotChildSummary[] = childProjects.map((p, idx) => {
       const lotMeta = config?.lot_meta?.[p.id];
       const lotNumber = p.lot_number || lotMeta?.lot_number || `Lot ${idx + 1}`;
       const livingSf = Number(p.finished_living_sf) || lotMeta?.finished_living_sf || 2400;
-      const verticalBudget = Number(p.budget_allocated) || lotMeta?.vertical_budget || Number(p.contract_value) || 250000;
-      const arv = Number(p.contract_value) || Math.round(verticalBudget * 1.35) || 350000;
+      const verticalBudget = Number(p.budget_allocated) || lotMeta?.vertical_budget || Number(p.contract_value) || 0;
+      const arv = Number(p.contract_value) || (verticalBudget > 0 ? Math.round(verticalBudget * 1.35) : 0);
+      const isLast = idx === childProjects.length - 1;
 
-      // Allocation calculation
+      // Allocation calculation with remainder matching
       let allocated = 0;
-      if (allocationBasis === "even") {
-        allocated = Math.round(totalShared / lotCount);
-      } else if (allocationBasis === "sf_pro_rata") {
-        allocated = Math.round(totalShared * (livingSf / totalSf));
-      } else if (allocationBasis === "manual" && config?.manual_weights?.[p.id]) {
-        allocated = Math.round(totalShared * (config.manual_weights[p.id] / 100));
-      } else {
-        allocated = Math.round(totalShared / lotCount);
+      if (totalShared > 0) {
+        if (allocationBasis === "sf_pro_rata" && totalSf > 0) {
+          if (isLast) {
+            allocated = Math.max(0, totalShared - allocatedRunningSum);
+          } else {
+            allocated = Math.round(totalShared * (livingSf / totalSf));
+            allocatedRunningSum += allocated;
+          }
+        } else if (allocationBasis === "manual" && config?.manual_weights?.[p.id]) {
+          allocated = Math.round(totalShared * (config.manual_weights[p.id] / 100));
+        } else {
+          if (isLast) {
+            allocated = Math.max(0, totalShared - allocatedRunningSum);
+          } else {
+            allocated = Math.round(totalShared / lotCount);
+            allocatedRunningSum += allocated;
+          }
+        }
       }
 
       const totalCost = verticalBudget + allocated;
@@ -265,8 +279,8 @@ export const getSubdivisionRollup = createServerFn({ method: "GET" })
         id: p.id,
         name: p.name || `${parentName} - ${lotNumber}`,
         lot_number: lotNumber,
-        address: lotMeta?.address || p.description || `${100 + (idx + 1) * 2} ${parentName.split(" ")[0]} Way`,
-        model_name: p.model_name || lotMeta?.model_name || (idx % 2 === 0 ? "Model A - The Cypress" : "Model B - The Magnolia"),
+        address: lotMeta?.address || p.description || `${parentName} - ${lotNumber}`,
+        model_name: p.model_name || lotMeta?.model_name || "Unassigned",
         finished_living_sf: livingSf,
         vertical_budget: verticalBudget,
         allocated_shared_cost: allocated,
@@ -275,8 +289,8 @@ export const getSubdivisionRollup = createServerFn({ method: "GET" })
         margin_pct: marginPct,
         phase: p.current_phase || p.phase || "Pre-Construction",
         status: p.status || "active",
-        permit_status: (p.permit_record as any)?.status || (idx === 0 ? "Approved" : "Under Review"),
-        schedule_progress: Number(p.progress_pct) || (idx === 0 ? 35 : idx === 1 ? 15 : 0),
+        permit_status: (p.permit_record as any)?.status || "Pending",
+        schedule_progress: Number(p.progress_pct) || 0,
         estimate_id: p.estimate_id || null,
         deal_id: p.deal_id || p.source_deal_id || null,
       };
@@ -311,11 +325,14 @@ export const createParentWithLots = createServerFn({ method: "POST" })
     lotCount: number;
     allocationBasis?: AllocationBasis;
     models?: string[];
+    sharedSiteworkBudget?: number;
+    lots?: ProjectLotChildInput[];
   }) => data)
   .handler(async ({ data, context }) => {
     const userId = (context as any).userId as string;
     const lotCount = Math.max(Number(data.lotCount) || 1, 1);
     const allocationBasis: AllocationBasis = data.allocationBasis || "even";
+    const siteworkBudget = typeof data.sharedSiteworkBudget === "number" ? Math.max(0, data.sharedSiteworkBudget) : 90000;
 
     // 1. Create Parent Project (with resilient fallback for unmigrated DB columns)
     let parent: any = null;
@@ -358,28 +375,25 @@ export const createParentWithLots = createServerFn({ method: "POST" })
 
     const parentId = parent.id;
     const childIds: string[] = [];
-    const lotMeta: Record<string, LotChildConfig> = {};
+    const lotMeta: Record<string, ProjectLotChildInput & { id: string }> = {};
 
-    // 2. Initialize default shared cost item (e.g. Site Work & Infrastructure)
+    // 2. Initialize shared cost item
     const initialSharedCost: SharedSiteCostItem = {
       id: crypto.randomUUID(),
       name: "Site Clearing, Grading & Civil Infrastructure",
-      amount: 90000,
+      amount: siteworkBudget,
       category: "Site Work",
       created_at: new Date().toISOString(),
     };
 
-    // 3. Create N Child Lots
-    const defaultModels = data.models?.length
-      ? data.models
-      : ["Model A - The Cypress (2,400 SF)", "Model B - The Magnolia (2,800 SF)"];
-
+    // 3. Create N Child Lots without invented fallback models
     for (let i = 1; i <= lotCount; i++) {
-      const lotNumber = `Lot ${i}`;
-      const model = defaultModels[(i - 1) % defaultModels.length];
-      const livingSf = (i - 1) % 2 === 0 ? 2400 : 2800;
-      const verticalCost = livingSf === 2400 ? 240000 : 260000;
-      const lotAddress = `${100 + i * 2} ${data.name.split(" ")[0]} Way`;
+      const customLot = data.lots?.[i - 1];
+      const lotNumber = customLot?.lotNumber?.trim() || `Lot ${i}`;
+      const model = customLot?.modelName?.trim() || null;
+      const livingSf = customLot?.finishedLivingSf && customLot.finishedLivingSf > 0 ? customLot.finishedLivingSf : 2400;
+      const verticalCost = customLot?.verticalBudget && customLot.verticalBudget > 0 ? customLot.verticalBudget : 0;
+      const lotAddress = customLot?.address?.trim() || `${data.name} - ${lotNumber}`;
 
       let child: any = null;
       try {
@@ -387,7 +401,7 @@ export const createParentWithLots = createServerFn({ method: "POST" })
           .from("projects")
           .insert({
             name: `${data.name} - ${lotNumber}`,
-            description: `${lotNumber} in ${data.name}. Floorplan: ${model}`,
+            description: lotAddress,
             owner_id: userId,
             status: "active",
             current_phase: "Pre-Construction",
@@ -398,7 +412,7 @@ export const createParentWithLots = createServerFn({ method: "POST" })
             model_name: model,
             finished_living_sf: livingSf,
             budget_allocated: verticalCost,
-            contract_value: Math.round(verticalCost * 1.4),
+            contract_value: verticalCost > 0 ? Math.round(verticalCost * 1.4) : 0,
           })
           .select()
           .single();
@@ -410,14 +424,14 @@ export const createParentWithLots = createServerFn({ method: "POST" })
           .from("projects")
           .insert({
             name: `${data.name} - ${lotNumber}`,
-            description: `${lotNumber} in ${data.name}. Floorplan: ${model}`,
+            description: lotAddress,
             owner_id: userId,
             status: "active",
             current_phase: "Pre-Construction",
             phase: "Pre-Construction",
             finished_living_sf: livingSf,
             budget_allocated: verticalCost,
-            contract_value: Math.round(verticalCost * 1.4),
+            contract_value: verticalCost > 0 ? Math.round(verticalCost * 1.4) : 0,
           })
           .select()
           .single();
@@ -428,11 +442,11 @@ export const createParentWithLots = createServerFn({ method: "POST" })
         childIds.push(child.id);
         lotMeta[child.id] = {
           id: child.id,
-          lot_number: lotNumber,
+          lotNumber: lotNumber,
           address: lotAddress,
-          model_name: model,
-          finished_living_sf: livingSf,
-          vertical_budget: verticalCost,
+          modelName: model || undefined,
+          finishedLivingSf: livingSf,
+          verticalBudget: verticalCost,
         };
         await setChildParentMapping(child.id, parentId);
       }

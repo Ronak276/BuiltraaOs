@@ -40,6 +40,9 @@ export interface ParsedVendorRow {
   id: string; // temp unique client id
   name: string;
   category: string;
+  legal_name?: string;
+  dba?: string;
+  ein?: string;
   contact_name: string;
   phone: string;
   email: string;
@@ -134,6 +137,7 @@ export function VendorImportDialog({
         const phoneLookup = new Map<string, CompanyVendor>();
         const emailLookup = new Map<string, CompanyVendor>();
         const nameLookup = new Map<string, CompanyVendor>();
+        const einLookup = new Map<string, CompanyVendor>();
 
         for (const v of existingVendors) {
           const rawPhone = (v.phone || "").replace(/\D/g, "");
@@ -149,11 +153,16 @@ export function VendorImportDialog({
           if (cleanName && !nameLookup.has(cleanName)) {
             nameLookup.set(cleanName, v);
           }
+          const rawEin = (v.ein || "").replace(/\D/g, "");
+          if (rawEin && !einLookup.has(rawEin)) {
+            einLookup.set(rawEin, v);
+          }
         }
 
         // Track intra-file occurrences as well
         const seenPhonesInFile = new Map<string, number>();
         const seenEmailsInFile = new Map<string, number>();
+        const seenEinsInFile = new Map<string, number>();
 
         const parsedList: ParsedVendorRow[] = [];
 
@@ -192,12 +201,48 @@ export function VendorImportDialog({
             ""
           ).toString().trim();
 
+          const legalName = (
+            rowNorm["legalname"] ||
+            rowNorm["legalentityname"] ||
+            rowNorm["legalentity"] ||
+            ""
+          ).toString().trim();
+
+          const dba = (
+            rowNorm["dba"] ||
+            rowNorm["doingbusinessas"] ||
+            ""
+          ).toString().trim();
+
+          const rawEinVal = (
+            rowNorm["eintaxid"] ||
+            rowNorm["ein"] ||
+            rowNorm["taxid"] ||
+            rowNorm["federalein"] ||
+            rowNorm["federaltaxid"] ||
+            rowNorm["einnumber"] ||
+            rowNorm["taxidnumber"] ||
+            ""
+          ).toString().trim();
+
           const phone = (rowNorm["phone"] || rowNorm["phonenumber"] || "").toString().trim();
           const email = (rowNorm["email"] || rowNorm["emailaddress"] || "").toString().trim();
 
           // Validate email format if provided
           if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             invalidReasons.push(`Invalid email format: "${email}"`);
+          }
+
+          // VM-06: Validate EIN format if provided (standard US EIN: XX-XXXXXXX or 9 digits)
+          let formattedEin = rawEinVal;
+          if (rawEinVal) {
+            const cleanEinDigits = rawEinVal.replace(/\D/g, "");
+            // Valid EIN must have exactly 9 digits and match XX-XXXXXXX or 9 digits
+            if (cleanEinDigits.length !== 9 || (!/^\d{2}-\d{7}$/.test(rawEinVal) && !/^\d{9}$/.test(rawEinVal))) {
+              invalidReasons.push(`Invalid EIN format: "${rawEinVal}" (expected XX-XXXXXXX or 9 digits)`);
+            } else if (/^\d{9}$/.test(rawEinVal)) {
+              formattedEin = `${rawEinVal.slice(0, 2)}-${rawEinVal.slice(2)}`;
+            }
           }
 
           const isInvalid = invalidReasons.length > 0;
@@ -262,6 +307,14 @@ export function VendorImportDialog({
             duplicateReasons.push(`Name matches existing: "${match.name}"`);
           }
 
+          // Check duplicate EIN against existing directory
+          const cleanEinDigits = rawEinVal.replace(/\D/g, "");
+          if (cleanEinDigits.length === 9 && einLookup.has(cleanEinDigits)) {
+            const match = einLookup.get(cleanEinDigits)!;
+            matchedVendor = matchedVendor || match;
+            duplicateReasons.push(`EIN matches existing: "${match.name}" (${formattedEin})`);
+          }
+
           // Check intra-file duplicate
           if (cleanPhone) {
             const count = seenPhonesInFile.get(cleanPhone) || 0;
@@ -277,6 +330,13 @@ export function VendorImportDialog({
             }
             seenEmailsInFile.set(cleanEmail, count + 1);
           }
+          if (cleanEinDigits.length === 9) {
+            const count = seenEinsInFile.get(cleanEinDigits) || 0;
+            if (count > 0) {
+              duplicateReasons.push(`Repeated EIN in this file (${count + 1}x)`);
+            }
+            seenEinsInFile.set(cleanEinDigits, count + 1);
+          }
 
           const isDuplicate = duplicateReasons.length > 0;
 
@@ -284,6 +344,9 @@ export function VendorImportDialog({
             id: `row-${i}-${crypto.randomUUID().slice(0, 6)}`,
             name: name || "— (Missing Name)",
             category: category || "general",
+            legal_name: legalName || undefined,
+            dba: dba || undefined,
+            ein: formattedEin || undefined,
             contact_name: contactName,
             phone,
             email,
@@ -332,6 +395,15 @@ export function VendorImportDialog({
   const invalidCount = useMemo(() => rows.filter((r) => r.isInvalid).length, [rows]);
   const duplicateCount = useMemo(() => rows.filter((r) => r.isDuplicate && !r.isInvalid).length, [rows]);
   const newCount = useMemo(() => rows.filter((r) => !r.isDuplicate && !r.isInvalid).length, [rows]);
+
+  // Actual number of rows that will be imported/updated based on user selection & duplicate strategy
+  const actionableSelectedRows = useMemo(() => {
+    return rows.filter((r) => {
+      if (!r.selected || r.isInvalid) return false;
+      if (r.isDuplicate && duplicateStrategy === "skip") return false;
+      return true;
+    });
+  }, [rows, duplicateStrategy]);
 
   // Filtered rows for table preview
   const displayRows = useMemo(() => {
@@ -415,6 +487,9 @@ export function VendorImportDialog({
                     email: row.email || row.matchedVendor.email,
                     city: row.city || row.matchedVendor.city,
                     state: row.state || row.matchedVendor.state,
+                    legal_name: row.legal_name || row.matchedVendor.legal_name,
+                    dba: row.dba || row.matchedVendor.dba,
+                    ein: row.ein || row.matchedVendor.ein,
                     license_number: row.license_number || row.matchedVendor.license_number,
                     license_expiration_date:
                       row.license_expiration_date || row.matchedVendor.license_expiration_date,
@@ -436,6 +511,9 @@ export function VendorImportDialog({
               await onCreateVendor({
                 name: row.name,
                 category: row.category || "general",
+                legal_name: row.legal_name || null,
+                dba: row.dba || null,
+                ein: row.ein || null,
                 contact_name: row.contact_name || null,
                 phone: row.phone || null,
                 email: row.email || null,
@@ -843,6 +921,7 @@ export function VendorImportDialog({
                           />
                         </th>
                         <th className="px-3 py-2 text-left">Vendor Name</th>
+                        <th className="px-3 py-2 text-left">EIN / Tax ID</th>
                         <th className="px-3 py-2 text-left">Trade</th>
                         <th className="px-3 py-2 text-left">Contact Info</th>
                         <th className="px-3 py-2 text-left">Terms / Expiry</th>
@@ -879,6 +958,17 @@ export function VendorImportDialog({
                               <span className="text-[10px] text-muted-foreground pl-5 block">
                                 {row.city}{row.state ? `, ${row.state}` : ""}
                               </span>
+                            )}
+                          </td>
+
+                          {/* VM-06: Dedicated EIN / Tax ID Column */}
+                          <td className="px-3 py-2 align-middle">
+                            {row.ein ? (
+                              <span className="font-mono text-[11px] font-medium text-foreground/90 bg-muted/50 px-1.5 py-0.5 rounded border border-border/50">
+                                {row.ein}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground italic">—</span>
                             )}
                           </td>
 
@@ -972,7 +1062,7 @@ export function VendorImportDialog({
 
                       {displayRows.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-muted-foreground text-xs">
+                          <td colSpan={7} className="py-8 text-center text-muted-foreground text-xs">
                             No rows match your current filter.
                           </td>
                         </tr>
@@ -990,7 +1080,12 @@ export function VendorImportDialog({
           <div className="text-xs text-muted-foreground">
             {!importDoneSummary && rows.length > 0 && (
               <span>
-                {rows.filter((r) => r.selected).length} of {rows.length} rows selected for import
+                {actionableSelectedRows.length} of {rows.length} rows selected for import
+                {duplicateStrategy === "skip" && duplicateCount > 0 && (
+                  <span className="text-muted-foreground/80 italic ml-1.5">
+                    ({rows.filter((r) => r.selected && r.isDuplicate && !r.isInvalid).length} duplicates skipped)
+                  </span>
+                )}
               </span>
             )}
           </div>
@@ -1008,7 +1103,7 @@ export function VendorImportDialog({
             {!importDoneSummary && rows.length > 0 && (
               <Button
                 onClick={handleStartImport}
-                disabled={isImporting || rows.filter((r) => r.selected).length === 0}
+                disabled={isImporting || actionableSelectedRows.length === 0}
                 className="rounded-full h-9 px-5 text-xs font-semibold gap-1.5 shadow-sm"
               >
                 {isImporting ? (
@@ -1020,9 +1115,7 @@ export function VendorImportDialog({
                   <>
                     <Upload className="size-3.5" />
                     <span>
-                      {duplicateStrategy === "skip" && duplicateCount > 0
-                        ? `Import ${newCount} New Vendors`
-                        : `Start Import (${rows.filter((r) => r.selected).length})`}
+                      Start Import ({actionableSelectedRows.length})
                     </span>
                   </>
                 )}

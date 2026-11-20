@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Layers, Building2, MapPin, Sparkles, Loader2 } from "lucide-react";
-import { createParentDealWithLots, type DealAllocationBasis } from "@/lib/deal-lots.functions";
+import { createParentDealWithLots, type DealAllocationBasis, type LotChildInput } from "@/lib/deal-lots.functions";
 
 interface CreateDealDialogProps {
   open: boolean;
@@ -29,27 +29,81 @@ interface CreateDealDialogProps {
   onOpenForeman?: () => void;
 }
 
+interface CustomLotItem {
+  lotNumber: string;
+  address: string;
+  livingSf: string;
+  modelName: string;
+  arvEstimate: string;
+}
+
 export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDealDialogProps) {
   const navigate = useNavigate();
   const [dealKind, setDealKind] = useState<"single" | "multi_lot">("multi_lot");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
-  const [city, setCity] = useState("Austin");
-  const [state, setState] = useState("TX");
+  const [city, setCity] = useState("");
+  const [state, setState] = useState("");
   const [lotCount, setLotCount] = useState<number>(3);
-  const [allocationBasis, setAllocationBasis] = useState<DealAllocationBasis>("even");
-  const [sharedSiteworkBudget, setSharedSiteworkBudget] = useState<string>("75000");
+  const [allocationBasis, setAllocationBasis] = useState<DealAllocationBasis>("sf_pro_rata");
+  const [sharedSiteworkBudget, setSharedSiteworkBudget] = useState<string>("");
+  const [customLots, setCustomLots] = useState<CustomLotItem[]>([
+    { lotNumber: "Lot 1", address: "", livingSf: "", modelName: "", arvEstimate: "" },
+    { lotNumber: "Lot 2", address: "", livingSf: "", modelName: "", arvEstimate: "" },
+    { lotNumber: "Lot 3", address: "", livingSf: "", modelName: "", arvEstimate: "" },
+  ]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleLotCountChange = (newCount: number) => {
+    const validCount = Math.max(1, Math.min(20, newCount));
+    setLotCount(validCount);
+    setCustomLots((prev) => {
+      const updated = [...prev];
+      if (updated.length < validCount) {
+        for (let i = updated.length + 1; i <= validCount; i++) {
+          updated.push({
+            lotNumber: `Lot ${i}`,
+            address: "",
+            livingSf: "",
+            modelName: "",
+            arvEstimate: "",
+          });
+        }
+      } else if (updated.length > validCount) {
+        return updated.slice(0, validCount);
+      }
+      return updated;
+    });
+  };
+
+  const updateLotItem = (index: number, field: keyof CustomLotItem, value: string) => {
+    setCustomLots((prev) => {
+      const next = [...prev];
+      next[index] = { ...next[index], [field]: value };
+      return next;
+    });
+  };
 
   const reset = () => {
     setName("");
     setAddress("");
-    setCity("Austin");
-    setState("TX");
+    setCity("");
+    setState("");
     setLotCount(3);
-    setAllocationBasis("even");
-    setSharedSiteworkBudget("75000");
+    setAllocationBasis("sf_pro_rata");
+    setSharedSiteworkBudget("");
+    setCustomLots([
+      { lotNumber: "Lot 1", address: "", livingSf: "", modelName: "", arvEstimate: "" },
+      { lotNumber: "Lot 2", address: "", livingSf: "", modelName: "", arvEstimate: "" },
+      { lotNumber: "Lot 3", address: "", livingSf: "", modelName: "", arvEstimate: "" },
+    ]);
   };
+
+  const parsedSiteworkBudget = parseFloat(sharedSiteworkBudget.replace(/,/g, "")) || 0;
+  const totalSfSum = customLots.reduce((sum, l) => sum + (parseFloat(l.livingSf) || 0), 0);
+
+  const needsLivingSf = allocationBasis === "sf_pro_rata" && parsedSiteworkBudget > 0;
+  const allocationReady = !needsLivingSf || customLots.every((lot) => Number(lot.livingSf) > 0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,7 +118,18 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
       return;
     }
 
-    const parsedSiteworkBudget = parseFloat(sharedSiteworkBudget.replace(/,/g, "")) || 0;
+    if (!allocationReady) {
+      toast.error("Enter Living SF for each lot to allocate sitework by SF.");
+      return;
+    }
+
+    const payloadLots: LotChildInput[] = customLots.map((l, idx) => ({
+      lotNumber: l.lotNumber.trim() || `Lot ${idx + 1}`,
+      address: l.address.trim() || (address.trim() ? `${address.trim()} - ${l.lotNumber || `Lot ${idx + 1}`}` : undefined),
+      livingSf: parseFloat(l.livingSf) || undefined,
+      modelName: l.modelName.trim() || undefined,
+      arvEstimate: parseFloat(l.arvEstimate.replace(/,/g, "")) || undefined,
+    }));
 
     setIsSubmitting(true);
     try {
@@ -77,6 +142,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
           lotCount,
           allocationBasis,
           sharedSiteworkBudget: parsedSiteworkBudget,
+          lots: payloadLots,
         },
       });
 
@@ -206,7 +272,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                       min={1}
                       max={20}
                       value={lotCount}
-                      onChange={(e) => setLotCount(Math.max(1, parseInt(e.target.value) || 1))}
+                      onChange={(e) => handleLotCountChange(parseInt(e.target.value) || 1)}
                       className="text-xs h-9 bg-card font-mono"
                     />
                     <p className="text-[10px] text-muted-foreground font-mono">Creates Lot 1..{lotCount} children</p>
@@ -220,8 +286,8 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="sf_pro_rata" className="text-xs">SF Pro-Rata (Exact by SF)</SelectItem>
                         <SelectItem value="even" className="text-xs">Even Split (1/N)</SelectItem>
-                        <SelectItem value="sf_pro_rata" className="text-xs">SF Pro-Rata</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -246,8 +312,89 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                     />
                   </div>
                   <p className="text-[10px] text-muted-foreground">
-                    Allocates {allocationBasis === "even" ? "evenly across all lots" : "proportionally based on lot square footage"} ({lotCount > 0 && parseFloat(sharedSiteworkBudget.replace(/,/g, "")) ? `$${Math.round(parseFloat(sharedSiteworkBudget.replace(/,/g, "")) / lotCount).toLocaleString()} per lot base` : "$0"})
+                    Allocates {allocationBasis === "even" ? "evenly across all lots" : "proportionally based on each lot's Living SF"} ({lotCount > 0 && parsedSiteworkBudget ? `$${Math.round(parsedSiteworkBudget / lotCount).toLocaleString()} avg / lot` : "$0"})
                   </p>
+                </div>
+
+                {/* Per-Lot Configuration Grid */}
+                <div className="pt-2 border-t border-border/60 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <Layers className="size-3.5 text-primary" /> Lot Breakdown & Address Assignment
+                    </Label>
+                    <span className="text-[10px] text-muted-foreground font-mono">
+                      Total Living SF: {totalSfSum.toLocaleString()} SF
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                    {customLots.map((lot, idx) => {
+                      const lotSfVal = parseFloat(lot.livingSf) || 0;
+                      const sharePct = totalSfSum > 0 ? (lotSfVal / totalSfSum) : 0;
+                      const estimatedShare = allocationBasis === "sf_pro_rata"
+                        ? Math.round(parsedSiteworkBudget * sharePct)
+                        : Math.round(parsedSiteworkBudget / lotCount);
+
+                      return (
+                        <div key={idx} className="p-2.5 rounded-lg border border-border bg-muted/20 space-y-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-primary text-[11px] px-1.5 py-0.5 rounded bg-primary/10">
+                              {lot.lotNumber}
+                            </span>
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              {allocationReady ? (
+                                <>{allocationBasis === "sf_pro_rata" ? `${(sharePct * 100).toFixed(1)}% share` : "Even share"} • Sitework: <strong className="text-amber-600">${estimatedShare.toLocaleString()}</strong></>
+                              ) : "Enter Living SF for every lot to preview the split."}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <Label className="text-[10px] text-muted-foreground">Address / Street</Label>
+                              <Input
+                                value={lot.address}
+                                onChange={(e) => updateLotItem(idx, "address", e.target.value)}
+                                placeholder={address.trim() ? `${address.trim()} - ${lot.lotNumber}` : `e.g. 10${idx + 1} Elm St`}
+                                className="text-xs h-7 bg-card mt-0.5"
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-[10px] text-muted-foreground">Living SF</Label>
+                              <Input
+                                type="number"
+                                value={lot.livingSf}
+                                onChange={(e) => updateLotItem(idx, "livingSf", e.target.value)}
+                                min={1}
+                                placeholder="Enter Living SF"
+                                className="text-xs h-7 bg-card font-mono mt-0.5"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <Label className="text-[10px] text-muted-foreground">House Model (Optional)</Label>
+                              <Input
+                                value={lot.modelName}
+                                onChange={(e) => updateLotItem(idx, "modelName", e.target.value)}
+                                placeholder="e.g. Custom Plan (leave blank if TBD)"
+                                className="text-xs h-7 bg-card mt-0.5"
+                              />
+                            </div>
+                            <div>
+                              <Label className="text-[10px] text-muted-foreground">Target ARV $ (Optional)</Label>
+                              <Input
+                                value={lot.arvEstimate}
+                                onChange={(e) => updateLotItem(idx, "arvEstimate", e.target.value)}
+                                placeholder="Optional ARV"
+                                className="text-xs h-7 bg-card font-mono mt-0.5"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}

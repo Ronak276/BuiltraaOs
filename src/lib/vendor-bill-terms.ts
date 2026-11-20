@@ -30,3 +30,9 @@ export function getVendorBillTerms(billDate: string, vendor?: VendorBillTermsSou
     due_date: dueDate,
   };
 }
+export function getBillPayable(amount: number, retainagePct?: number | null) {
+  const grossCents = Math.round((Number.isFinite(amount) ? Math.max(0, amount) : 0) * 100);
+  const rate = Number.isFinite(retainagePct) ? Math.min(100, Math.max(0, retainagePct ?? 0)) : 0;
+  const heldCents = Math.round((grossCents * rate) / 100);
+  return { held: heldCents / 100, netPayable: (grossCents - heldCents) / 100 };
+}

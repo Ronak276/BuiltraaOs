@@ -1269,6 +1269,12 @@ export type Database = {
         Row: {
           amount: number
           bill_date: string
+          due_date: string | null
+          payment_terms: string | null
+          net_days: number | null
+          deposit_pct: number | null
+          retainage_pct: number | null
+          paid_amount: number | null
           created_at: string
           document_file_name: string | null
           document_mime_type: string | null
@@ -1288,6 +1294,12 @@ export type Database = {
         Insert: {
           amount?: number
           bill_date?: string
+          due_date?: string | null
+          payment_terms?: string | null
+          net_days?: number | null
+          deposit_pct?: number | null
+          retainage_pct?: number | null
+          paid_amount?: number | null
           created_at?: string
           document_file_name?: string | null
           document_mime_type?: string | null
@@ -1307,6 +1319,12 @@ export type Database = {
         Update: {
           amount?: number
           bill_date?: string
+          due_date?: string | null
+          payment_terms?: string | null
+          net_days?: number | null
+          deposit_pct?: number | null
+          retainage_pct?: number | null
+          paid_amount?: number | null
           created_at?: string
           document_file_name?: string | null
           document_mime_type?: string | null

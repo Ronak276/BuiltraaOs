@@ -20,6 +20,7 @@ export interface DealSubdivisionConfig {
   allocation_basis: DealAllocationBasis;
   shared_costs: DealSharedSiteCostItem[];
   lot_ids: string[];
+  lot_meta?: Record<string, LotChildInput & { permit?: { status: "Pending" } }>;
 }
 
 function configKey(parentId: string) {
@@ -28,21 +29,6 @@ function configKey(parentId: string) {
 
 function childMappingKey(childId: string) {
   return `deal_child_subdivision:${childId}`;
-}
-
-export async function setDealChildParentMapping(childId: string, parentId: string): Promise<void> {
-  try {
-    await (supabaseAdmin as any).from("app_settings").upsert(
-      {
-        key: childMappingKey(childId),
-        value: parentId,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "key" }
-    );
-  } catch (err) {
-    console.warn("Failed to write deal child mapping:", err);
-  }
 }
 
 export async function getDealChildParentMapping(childId: string): Promise<string | null> {
@@ -71,21 +57,6 @@ export async function readDealSubdivisionConfig(parentId: string): Promise<DealS
     }
   } catch {}
   return null;
-}
-
-export async function writeDealSubdivisionConfig(config: DealSubdivisionConfig): Promise<void> {
-  try {
-    await (supabaseAdmin as any).from("app_settings").upsert(
-      {
-        key: configKey(config.parent_id),
-        value: JSON.stringify(config),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "key" }
-    );
-  } catch (err) {
-    console.warn("Failed to write deal subdivision config:", err);
-  }
 }
 
 export interface LotChildInput {
@@ -118,6 +89,11 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
   const addressBase = params.address?.trim() || params.name.trim();
   const siteworkBudget = typeof params.sharedSiteworkBudget === "number" ? Math.max(0, params.sharedSiteworkBudget) : 0;
 
+  if (allocationBasis === "sf_pro_rata" && siteworkBudget > 0 &&
+      Array.from({ length: lotCount }, (_, index) => params.lots?.[index]?.livingSf).some((sf) => !sf || !Number.isFinite(sf) || sf <= 0)) {
+    throw new Error("Enter Living SF for each lot to allocate sitework by SF.");
+  }
+
   // 1. Create Parent Deal with valid status 'Feasibility'
   let parent: any = null;
   try {
@@ -126,8 +102,8 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
       .insert({
         address: addressBase,
         model_name: params.name.trim(),
-        city: params.city?.trim() || "Austin",
-        state: params.state?.trim() || "TX",
+        city: params.city?.trim() || null,
+        state: params.state?.trim() || null,
         status: "Feasibility",
         decision: null,
         strategy: "subdivide",
@@ -145,8 +121,8 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
       .insert({
         address: addressBase,
         model_name: params.name.trim(),
-        city: params.city?.trim() || "Austin",
-        state: params.state?.trim() || "TX",
+        city: params.city?.trim() || null,
+        state: params.state?.trim() || null,
         status: "Feasibility",
         decision: null,
         strategy: "subdivide",
@@ -160,6 +136,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
 
   const parentId = parent.id;
   const childIds: string[] = [];
+  const lotMeta: NonNullable<DealSubdivisionConfig["lot_meta"]> = {};
 
   // Shared cost items: Use user-provided sitework budget if > 0
   const sharedCosts: DealSharedSiteCostItem[] = [];
@@ -173,75 +150,126 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
     });
   }
 
-  const defaultModels = params.models?.length
-    ? params.models
-    : ["Model A - The Cypress (2,400 SF)", "Model B - The Magnolia (2,800 SF)"];
+  try {
+    for (let i = 1; i <= lotCount; i++) {
+      const customLot = params.lots?.[i - 1];
+      const lotNumber = customLot?.lotNumber?.trim() || `Lot ${i}`;
+      const model = customLot?.modelName?.trim() || null;
+      const lotAddress = customLot?.address?.trim() || `${addressBase} - ${lotNumber}`;
+      const livingSf = customLot?.livingSf && customLot.livingSf > 0 ? customLot.livingSf : undefined;
+      const arv = customLot?.arvEstimate && customLot.arvEstimate > 0 ? customLot.arvEstimate : null;
 
-  for (let i = 1; i <= lotCount; i++) {
-    const customLot = params.lots?.[i - 1];
-    const lotNumber = customLot?.lotNumber?.trim() || `Lot ${i}`;
-    const model = customLot?.modelName?.trim() || defaultModels[(i - 1) % defaultModels.length];
-    const lotAddress = customLot?.address?.trim() || `${addressBase} - ${lotNumber}`;
-    const arv = customLot?.arvEstimate && customLot.arvEstimate > 0
-      ? customLot.arvEstimate
-      : (i - 1) % 2 === 0 ? 550000 : 620000;
+      let child: any = null;
+      try {
+        const res = await (supabaseAdmin as any)
+          .from("deals")
+          .insert({
+            address: lotAddress,
+            model_name: model,
+            lot_number: lotNumber,
+            parent_deal_id: parentId,
+            is_parent: false,
+            city: params.city?.trim() || null,
+            state: params.state?.trim() || null,
+            status: "Feasibility",
+            strategy: "spec",
+            arv_estimate: arv,
+            owner_id: userId,
+          })
+          .select()
+          .single();
+        if (!res.error) child = res.data;
+      } catch {}
 
-    let child: any = null;
-    try {
-      const res = await (supabaseAdmin as any)
-        .from("deals")
-        .insert({
-          address: lotAddress,
-          model_name: model,
-          lot_number: lotNumber,
-          parent_deal_id: parentId,
-          is_parent: false,
-          city: params.city?.trim() || parent.city || "Austin",
-          state: params.state?.trim() || parent.state || "TX",
-          status: "Feasibility",
-          strategy: "spec",
-          arv_estimate: arv,
-          owner_id: userId,
-        })
-        .select()
-        .single();
-      if (!res.error) child = res.data;
-    } catch {}
+      if (!child) {
+        const res = await (supabaseAdmin as any)
+          .from("deals")
+          .insert({
+            address: lotAddress,
+            model_name: model,
+            lot_number: lotNumber,
+            city: params.city?.trim() || null,
+            state: params.state?.trim() || null,
+            status: "Feasibility",
+            strategy: "spec",
+            arv_estimate: arv,
+            owner_id: userId,
+          })
+          .select()
+          .single();
+        if (res.error) throw new Error(`Failed to create ${lotNumber}: ${res.error.message}`);
+        child = res.data;
+      }
 
-    if (!child) {
-      const res = await (supabaseAdmin as any)
-        .from("deals")
-        .insert({
-          address: lotAddress,
-          model_name: model,
-          lot_number: lotNumber,
-          city: params.city?.trim() || parent.city || "Austin",
-          state: params.state?.trim() || parent.state || "TX",
-          status: "Feasibility",
-          strategy: "spec",
-          arv_estimate: arv,
-          owner_id: userId,
-        })
-        .select()
-        .single();
-      if (!res.error) child = res.data;
-    }
-
-    if (child) {
+      if (!child) throw new Error(`Failed to create ${lotNumber}`);
       childIds.push(child.id);
-      await setDealChildParentMapping(child.id, parentId);
+      lotMeta[child.id] = {
+        lotNumber,
+        address: lotAddress,
+        modelName: model || undefined,
+        livingSf,
+        lotSf: customLot?.lotSf,
+        arvEstimate: arv || undefined,
+        permit: { status: "Pending" },
+      };
     }
-  }
 
-  const config: DealSubdivisionConfig = {
-    parent_id: parentId,
-    parent_name: params.name,
-    is_parent: true,
-    allocation_basis: allocationBasis,
-    shared_costs: sharedCosts,
-    lot_ids: childIds,
-  };
-  await writeDealSubdivisionConfig(config);
+    const { data: estimates, error: estimateError } = await supabaseAdmin
+      .from("estimates")
+      .insert(childIds.map((id) => ({
+        owner_id: userId,
+        deal_id: id,
+        name: `Estimate — ${lotMeta[id].address}`,
+        status: "draft",
+        estimate_type: "construction",
+      })))
+      .select("id, deal_id");
+    if (estimateError || estimates?.length !== childIds.length) {
+      throw new Error(estimateError?.message ?? "Failed to create estimates for all lots");
+    }
+
+    const startDate = new Date().toISOString().slice(0, 10);
+    const { error: scheduleError } = await supabaseAdmin.from("schedules").insert(estimates.map((estimate) => ({
+      owner_id: userId,
+      deal_id: estimate.deal_id,
+      estimate_id: estimate.id,
+      title: `Schedule — ${lotMeta[estimate.deal_id!].address}`,
+      schedule_type: "predevelopment",
+      start_date: startDate,
+    })));
+    if (scheduleError) throw new Error(scheduleError.message);
+
+    const config: DealSubdivisionConfig = {
+      parent_id: parentId,
+      parent_name: params.name,
+      is_parent: true,
+      allocation_basis: allocationBasis,
+      shared_costs: sharedCosts,
+      lot_ids: childIds,
+      lot_meta: lotMeta,
+    };
+    const { error: configError } = await (supabaseAdmin as any).from("app_settings").upsert([
+      { key: configKey(parentId), value: JSON.stringify(config) },
+      ...childIds.map((id) => ({ key: childMappingKey(id), value: parentId })),
+    ], { onConflict: "key" });
+    if (configError) throw new Error(configError.message);
+
+  } catch (error) {
+    // Delete dependent records before deals, since their deal foreign keys are nullable.
+    if (childIds.length) {
+      const results = await Promise.all([
+        supabaseAdmin.from("schedules").delete().eq("owner_id", userId).in("deal_id", childIds),
+        supabaseAdmin.from("estimates").delete().eq("owner_id", userId).in("deal_id", childIds),
+      ]);
+      for (const result of results) {
+        if (result.error) console.error("Failed to clean up subdivision records:", result.error);
+      }
+    }
+    const { error: cleanupError } = await supabaseAdmin.from("deals").delete()
+      .eq("owner_id", userId).in("id", [parentId, ...childIds]);
+    if (cleanupError) console.error("Failed to clean up subdivision deals:", cleanupError);
+    throw error;
+  }
 
   return {
     success: true,
@@ -341,38 +369,49 @@ export async function getDealSubdivisionRollupInternal(dealId: string) {
   const lotCount = Math.max(childDeals.length, 1);
   const allocBasis = config?.allocation_basis || "even";
 
-  // Extract square footage for pro-rata calculation if available in model_name (e.g. "2,400 SF")
-  const parseSf = (modelName?: string | null): number => {
-    if (!modelName) return 2400;
-    const m = modelName.match(/([\d,]+)\s*(?:sq\s*ft|sf)/i);
-    if (m && m[1]) {
-      const num = parseFloat(m[1].replace(/,/g, ""));
-      if (!isNaN(num) && num > 0) return num;
-    }
-    return 2400;
-  };
+  const getSf = (id: string) => Number(config?.lot_meta?.[id]?.livingSf) || 0;
+  const totalSf = childDeals.reduce((sum, child) => sum + getSf(child.id), 0);
+  const allocationReady = allocBasis !== "sf_pro_rata" || childDeals.every((child) => getSf(child.id) > 0);
 
-  const totalSf = childDeals.reduce((sum, cd) => sum + parseSf(cd.model_name), 0);
-
+  // Exact math with remainder distribution to ensure sum matches exactly
+  let allocatedRunningSum = 0;
   const lots = childDeals.map((cd, idx) => {
     let allocatedCost = 0;
-    if (totalSharedCost > 0) {
+    const isLast = idx === childDeals.length - 1;
+    const lotSf = getSf(cd.id);
+
+    if (totalSharedCost > 0 && allocationReady) {
       if (allocBasis === "sf_pro_rata" && totalSf > 0) {
-        const lotSf = parseSf(cd.model_name);
-        allocatedCost = Math.round((lotSf / totalSf) * totalSharedCost);
+        if (isLast) {
+          allocatedCost = Math.max(0, totalSharedCost - allocatedRunningSum);
+        } else {
+          allocatedCost = Math.round((lotSf / totalSf) * totalSharedCost);
+          allocatedRunningSum += allocatedCost;
+        }
       } else {
-        allocatedCost = Math.round(totalSharedCost / lotCount);
+        if (isLast) {
+          allocatedCost = Math.max(0, totalSharedCost - allocatedRunningSum);
+        } else {
+          allocatedCost = Math.round(totalSharedCost / lotCount);
+          allocatedRunningSum += allocatedCost;
+        }
       }
     }
+
+    const meta = config?.lot_meta?.[cd.id];
+    const sfPercent = totalSf > 0 ? Number(((lotSf / totalSf) * 100).toFixed(2)) : 0;
 
     return {
       id: cd.id,
       lot_number: cd.lot_number || `Lot ${idx + 1}`,
       address: cd.address,
-      model_name: cd.model_name || "Model A",
+      model_name: cd.model_name || meta?.model_name || "Unassigned",
+      living_sf: lotSf,
+      sf_percentage: sfPercent,
       arv: Number(cd.arv_estimate) || 0,
       allocated_shared_cost: allocatedCost,
       status: cd.status,
+      permit: meta?.permit ?? null,
     };
   });
 
@@ -383,8 +422,10 @@ export async function getDealSubdivisionRollupInternal(dealId: string) {
     parentName,
     isParent,
     allocationBasis: allocBasis,
+    allocationReady,
     sharedCosts,
     totalSharedCost,
+    totalSf,
     costPerLot,
     lots,
   };

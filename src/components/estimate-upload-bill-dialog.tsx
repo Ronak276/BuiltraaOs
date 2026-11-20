@@ -1,3 +1,4 @@
+import { BillPaymentTerms } from "@/components/bill-payment-terms";
 import { matchVendorSmart } from "@/lib/vendor-matching";
 import React, { useState, useEffect, useMemo } from "react";
 import {
@@ -192,6 +193,7 @@ export function EstimateUploadBillDialog({
   const [vendorId, setVendorId] = useState<string | null>(null);
   const [vendorName, setVendorName] = useState("");
   const [amount, setAmount] = useState("");
+  const [dueDateOverride, setDueDateOverride] = useState<string | undefined>();
   const [billDate, setBillDate] = useState(today());
   const [reference, setReference] = useState("");
   const [paymentStatus, setPaymentStatus] = useState<"paid" | "unpaid">("unpaid");
@@ -224,6 +226,7 @@ export function EstimateUploadBillDialog({
       setAmount("");
       setReference("");
       setBillDate(today());
+      setDueDateOverride(undefined);
       setVendorName("");
       setVendorId(null);
       setExtractedSummary(null);
@@ -609,7 +612,8 @@ export function EstimateUploadBillDialog({
         itemId: finalItemId,
         amount: val,
         billDate: normalizedDate,
-        dueDate: vendorTerms.due_date,
+        dueDate: dueDateOverride === undefined ? vendorTerms.due_date : dueDateOverride || null,
+        retainagePct: vendorTerms.retainage_pct,
         paymentTerms: vendorTerms.payment_terms,
         netDays: vendorTerms.net_days,
         depositPct: vendorTerms.deposit_pct,
@@ -901,6 +905,15 @@ export function EstimateUploadBillDialog({
             </div>
           </div>
         </div>
+
+        {(() => {
+          const parsedBillDate = parseDateFlexible(billDate);
+          const terms = getVendorBillTerms(
+            parsedBillDate ? formatDateToIso(parsedBillDate) : billDate,
+            companyVendors.find((vendor) => vendor.id === vendorId),
+          );
+          return <BillPaymentTerms dueDate={dueDateOverride ?? terms.due_date ?? ""} onDueDateChange={setDueDateOverride} paymentTerms={terms.payment_terms} amount={Number(amount)} retainagePct={terms.retainage_pct} />;
+        })()}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-border mt-2 w-full">
           <Button

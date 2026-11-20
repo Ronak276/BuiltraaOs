@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { CompanyProfilePane } from "@/components/settings/company-profile";
 import { CompliancePane } from "@/components/settings/compliance";
+import { VendorRequirementsPane } from "@/components/settings/vendor-requirements";
 import { WorkdaysPane } from "@/components/settings/workdays";
 import { TimeManagementPane } from "@/components/settings/time-management";
 import { Subscriptions } from "@/components/settings/subscriptions";
@@ -36,7 +37,7 @@ export const Route = createFileRoute("/_authenticated/settings")({
 
 type TabId =
   | "profile" | "billing" | "notifications"
-  | "company" | "compliance" | "workdays" | "time" | "team"
+  | "company" | "compliance" | "vendor-requirements" | "workdays" | "time" | "team"
   | "estimate-defaults";
 
 type TabDef = {
@@ -62,6 +63,7 @@ const GROUPS: Group[] = [
     items: [
       { id: "company", label: "Company Profile", icon: Building2, needs: "company_settings" },
       { id: "compliance", label: "Licenses & Insurance", icon: ShieldCheck, needs: "company_settings" },
+      { id: "vendor-requirements", label: "Vendor requirements", icon: ShieldCheck, needs: "company_settings" },
       { id: "workdays", label: "Workdays & Holidays", icon: CalendarDays, needs: "company_settings" },
       { id: "time", label: "Time Management", icon: Timer, needs: "time_management" },
       { id: "team", label: "Team Members", icon: Users, needs: "team_manage" },
@@ -131,6 +133,7 @@ function SettingsPage() {
             {visibleTab === "notifications" && <NotificationsPane />}
             {visibleTab === "company" && <CompanyProfilePane />}
             {visibleTab === "compliance" && <CompliancePane />}
+            {visibleTab === "vendor-requirements" && <VendorRequirementsPane />}
             {visibleTab === "workdays" && <WorkdaysPane />}
             {visibleTab === "time" && <TimeManagementPane />}
             {visibleTab === "team" && <TeamMembersPane />}

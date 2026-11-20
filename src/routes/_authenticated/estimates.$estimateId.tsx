@@ -241,6 +241,7 @@ function EstimateDetail() {
   const qc = useQueryClient();
 
   const { data: lockState } = useEstimateLock(estimateId);
+  const { data: changeOrdersList = [] } = useChangeOrders(estimateId);
 
   const { data: estimate } = useQuery({
     queryKey: ["estimate", estimateId],
@@ -738,11 +739,37 @@ function EstimateDetail() {
   const lineTotal = (i: any) => lineCost(i) * (1 + Number(i.markup_pct ?? 0) / 100);
   const subtotalFor = (list: typeof items) => list.reduce((s, i) => s + lineCost(i), 0);
   const totalWithMarkupFor = (list: typeof items) => list.reduce((s, i) => s + lineTotal(i), 0);
+
+  // Approved Change Orders calculation & mapping
+  const approvedCOs = changeOrdersList.filter((co) => co.status === "approved");
+  const approvedCOTotal = approvedCOs.reduce((sum, co) => sum + (Number(co.cost_impact) || 0), 0);
+
+  // Map each line item to its approved change order delta
+  const lineCOImpactMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const co of approvedCOs) {
+      if (co.line_item_id) {
+        map[co.line_item_id] = (map[co.line_item_id] || 0) + (Number(co.cost_impact) || 0);
+      } else if (co.line_item_description || co.description) {
+        const q = (co.line_item_description || co.description || "").toLowerCase();
+        const matched = localItems.find((it) => {
+          const d = (it.description || "").toLowerCase();
+          return d && (q.includes(d) || q.split(/\s+/).some((w) => w.length > 3 && d.includes(w)));
+        });
+        if (matched) {
+          map[matched.id] = (map[matched.id] || 0) + (Number(co.cost_impact) || 0);
+        }
+      }
+    }
+    return map;
+  }, [approvedCOs, localItems]);
+
   const subtotal = spineGroups.reduce((s, g) => s + subtotalFor(g.items), 0);
   const markedUpSubtotal = spineGroups.reduce((s, g) => s + totalWithMarkupFor(g.items), 0);
-  const tax = markedUpSubtotal * (Number(estimate?.tax_pct ?? 0) / 100);
-  const margin = (markedUpSubtotal + tax) * (Number(estimate?.margin_pct ?? 0) / 100);
-  const total = markedUpSubtotal + tax + margin;
+  const effectiveBase = markedUpSubtotal + approvedCOTotal;
+  const tax = effectiveBase * (Number(estimate?.tax_pct ?? 0) / 100);
+  const margin = (effectiveBase + tax) * (Number(estimate?.margin_pct ?? 0) / 100);
+  const total = effectiveBase + tax + margin;
 
   const stampEdit = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -2133,7 +2160,35 @@ function EstimateDetail() {
                                   <td className="px-1.5 py-1.5 align-middle text-right tabular-nums font-mono whitespace-nowrap"><Cell value={String((it as any).markup_pct ?? 0)} type="number" disabled={isBudgetOrLocked} onBlur={(v) => updateItem(it.id, { markup_pct: Number(v) })} /></td>
                                 )}
                                 {isVisible("total") && (
-                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono font-semibold tabular-nums text-accent-yellow whitespace-nowrap">{formatUSD(lineTotal(it), { decimals: 2 })}</td>
+                                  <td className="px-1.5 py-1.5 align-middle text-right font-mono tabular-nums whitespace-nowrap">
+                                    {(() => {
+                                      const base = lineTotal(it);
+                                      const coImpact = lineCOImpactMap[it.id] || 0;
+                                      if (coImpact === 0) {
+                                        return (
+                                          <span className="font-semibold text-accent-yellow">
+                                            {formatUSD(base, { decimals: 2 })}
+                                          </span>
+                                        );
+                                      }
+                                      const current = base + coImpact;
+                                      return (
+                                        <div className="flex flex-col items-end leading-tight">
+                                          <span className="font-bold text-foreground text-xs">
+                                            {formatUSD(current, { decimals: 2 })}
+                                          </span>
+                                          <div className="flex items-center gap-1 text-[10px]">
+                                            <span className="text-muted-foreground line-through opacity-70">
+                                              Orig: {formatUSD(base, { decimals: 0 })}
+                                            </span>
+                                            <span className={coImpact > 0 ? "text-destructive font-semibold" : "text-emerald-600 font-semibold"}>
+                                              {coImpact > 0 ? "+" : ""}{formatUSD(coImpact, { decimals: 0 })}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
+                                  </td>
                                 )}
                                 {isVisible("bills") && (
                                   <td className="px-2 py-1.5 align-middle text-center">
@@ -2463,12 +2518,19 @@ function EstimateDetail() {
 
 
         <div className="print-card ml-auto w-full sm:max-w-md bg-card border border-border rounded-xl p-5 sm:p-6 space-y-2.5 text-sm shadow-sm">
-          <Row label="Subtotal" value={subtotal} />
+          <Row label="Base Subtotal" value={subtotal} />
           <Row label="Markup" value={markedUpSubtotal - subtotal} muted />
+          {approvedCOTotal !== 0 && (
+            <Row
+              label="Approved Change Orders"
+              value={approvedCOTotal}
+              bold
+            />
+          )}
           <Row label={`Tax (${estimate.tax_pct}%)`} value={tax} muted />
           <Row label={`Margin (${estimate.margin_pct}%)`} value={margin} muted />
           <div className="h-px bg-border my-3" />
-          <Row label="Grand Total" value={total} bold />
+          <Row label="Grand Total (Current)" value={total} bold />
         </div>
 
         <div className="no-print" id="estimate-schedule-trigger">
@@ -3765,7 +3827,8 @@ function ChangeOrdersSection({
   const totals = computeBudgetTotals(lineItems, cos, taxesAndMargins);
 
   // Only show section if locked or has COs
-  if (!isLocked && cos.length === 0) return null;
+  // Always render so users can raise and view change orders anytime!
+  // if (!isLocked && cos.length === 0) return null;
 
   return (
     <div className="no-print space-y-4">
@@ -3812,13 +3875,11 @@ function ChangeOrdersSection({
             </button>
           </div>
 
-          {/* Request CO button */}
-          {isLocked && (
-            <Button size="sm" variant="outline" className="gap-1.5 text-xs" onClick={() => setCoDialogOpen(true)}>
-              <GitPullRequestArrow className="size-3.5" />
-              Request CO
-            </Button>
-          )}
+          {/* Request CO button - available to raise change orders */}
+          <Button size="sm" variant="outline" className="gap-1.5 text-xs font-semibold" onClick={() => setCoDialogOpen(true)}>
+            <GitPullRequestArrow className="size-3.5 text-primary" />
+            + New Change Order
+          </Button>
         </div>
       </div>
 

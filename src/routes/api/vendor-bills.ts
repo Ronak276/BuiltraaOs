@@ -123,7 +123,7 @@ export const Route = createFileRoute("/api/vendor-bills")({
             try {
               const { data: ests } = await (supabaseAdmin as any)
                 .from("estimates")
-                .select("id, name, deal_id")
+                .select("id, name, deal_id, project_id")
                 .in("id", estIds);
               if (ests) {
                 for (const e of ests) {
@@ -188,6 +188,8 @@ export const Route = createFileRoute("/api/vendor-bills")({
             return {
               ...b,
               project_title: projectTitle || "Direct Project Cost",
+              deal_id: b.deal_id ?? (b.estimate_id ? estMap[b.estimate_id]?.deal_id : null),
+              project_id: b.estimate_id ? estMap[b.estimate_id]?.project_id : null,
               line_item_name: lineItemName,
               category_name: categoryName,
             };

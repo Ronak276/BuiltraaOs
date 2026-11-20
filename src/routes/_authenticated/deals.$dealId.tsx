@@ -321,6 +321,8 @@ function DealDetail() {
     queryFn: () => getDealSubdivisionRollup({ data: { dealId } }),
   });
 
+  const subdivisionLot = subdivisionRollup?.lots.find((lot) => lot.id === dealId);
+
   const { data: ownerProfile } = useQuery({
     queryKey: ["profile", deal?.owner_id],
     enabled: !!deal?.owner_id,
@@ -1269,7 +1271,8 @@ function DealDetail() {
               <Link to="/deals/$dealId" params={{ dealId: subdivisionRollup.parentDealId }} className="font-semibold underline underline-offset-2 hover:text-amber-700">
                 {subdivisionRollup.parentName}
               </Link>
-              {subdivisionRollup.costPerLot > 0 && ` · Allocated Sitework: ${money(subdivisionRollup.costPerLot)}`}
+              {subdivisionLot && subdivisionRollup.allocationReady && ` · Allocated Sitework: ${money(subdivisionLot.allocated_shared_cost)}`}
+              {subdivisionLot?.permit && ` · Permit: ${subdivisionLot.permit.status}`}
             </span>
           </div>
         )}
@@ -1466,17 +1469,21 @@ function DealDetail() {
                     Master Subdivision Overview ({subdivisionRollup.lots.length} Lots)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Shared civil & site infrastructure allocated evenly across children.
+                    {subdivisionRollup.allocationBasis === "sf_pro_rata"
+                      ? subdivisionRollup.allocationReady
+                        ? `Shared sitework of ${money(subdivisionRollup.totalSharedCost)} allocated by Living SF across lots.`
+                        : "Living SF is missing for one or more lots. Sitework allocation is unavailable."
+                      : `Shared civil & site infrastructure allocated evenly across children.`}
                   </p>
                 </div>
               </div>
               <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                Shared Sitework: {money(subdivisionRollup.totalSharedCost)} ({money(subdivisionRollup.costPerLot)} / lot)
+                Shared Sitework: {money(subdivisionRollup.totalSharedCost)} ({subdivisionRollup.allocationBasis === "sf_pro_rata" ? "SF Pro-Rata" : `${money(subdivisionRollup.costPerLot)} / lot`})
               </span>
             </header>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {subdivisionRollup.lots.map((lot) => (
+              {subdivisionRollup.lots.map((lot: any) => (
                 <Link
                   key={lot.id}
                   to="/deals/$dealId"
@@ -1488,15 +1495,20 @@ function DealDetail() {
                       {lot.lot_number}
                     </span>
                     <span className="text-[11px] font-mono text-muted-foreground">
-                      {lot.status}
+                      {lot.living_sf ? `${lot.living_sf.toLocaleString()} SF (${lot.sf_percentage}%)` : lot.status}
                     </span>
                   </div>
                   <h4 className="font-display font-semibold text-xs text-foreground group-hover:text-primary transition truncate">
                     {lot.address}
                   </h4>
+                  {lot.model_name && lot.model_name !== "Unassigned" && (
+                    <p className="text-[10px] text-muted-foreground font-mono truncate mt-0.5">
+                      Model: {lot.model_name}
+                    </p>
+                  )}
                   <div className="mt-2 pt-2 border-t border-border/60 flex items-center justify-between text-[11px] font-mono">
-                    <span className="text-muted-foreground">ARV: {money(lot.arv)}</span>
-                    <span className="text-amber-600">Site: +{money(lot.allocated_shared_cost)}</span>
+                    <span className="text-muted-foreground">ARV: {lot.arv > 0 ? money(lot.arv) : "TBD"}</span>
+                    <span className="text-amber-600 font-semibold">Site: {subdivisionRollup.allocationReady ? `+${money(lot.allocated_shared_cost)}` : "Unallocated"}</span>
                   </div>
                 </Link>
               ))}

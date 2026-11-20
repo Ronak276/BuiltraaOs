@@ -1,3 +1,5 @@
+import { BillPaymentTerms } from "@/components/bill-payment-terms";
+import { getBillPayable } from "@/lib/vendor-bill-terms";
 import React, { useState, useEffect } from "react";
 import {
   Dialog,
@@ -57,6 +59,7 @@ export function EstimateEditBillDialog({
   const [vendorName, setVendorName] = useState<string>("");
   const [vendorId, setVendorId] = useState<string | null>(null);
   const [reference, setReference] = useState<string>("");
+  const [dueDateOverride, setDueDateOverride] = useState<string | undefined>();
   const [billDate, setBillDate] = useState<string>("");
   const [selectedItemId, setSelectedItemId] = useState<string>("");
   const [status, setStatus] = useState<string>("unpaid");
@@ -80,6 +83,7 @@ export function EstimateEditBillDialog({
       setVendorId(bill.vendor_id || null);
       setReference(bill.reference || "");
       setBillDate(bill.bill_date ? bill.bill_date.slice(0, 10) : new Date().toISOString().slice(0, 10));
+      setDueDateOverride(undefined);
       setSelectedItemId(bill.item_id || "");
       setPoId(bill.po_id || "");
       const st = bill.status || "unpaid";
@@ -93,6 +97,12 @@ export function EstimateEditBillDialog({
       }
     }
   }, [bill, open]);
+
+  const terms = getVendorBillTerms(billDate, companyVendors.find((vendor) => vendor.id === vendorId));
+  const sameVendor = vendorId === bill?.vendor_id;
+  const retainagePct = (sameVendor ? bill?.retainage_pct : null) ?? terms.retainage_pct;
+  const dueDate = dueDateOverride ?? (sameVendor && bill?.due_date !== undefined ? bill.due_date : terms.due_date) ?? "";
+  const { netPayable } = getBillPayable(Number(amount), retainagePct);
 
   const handleSave = async () => {
     if (!bill) return;
@@ -113,11 +123,10 @@ export function EstimateEditBillDialog({
     try {
       const finalPaidAmount =
         status === "paid"
-          ? val
+          ? netPayable
           : status === "partial"
-          ? Math.min(val, Math.max(0, pAmt))
+          ? Math.min(netPayable, Math.max(0, pAmt))
           : 0;
-      const terms = getVendorBillTerms(billDate, companyVendors.find((v) => v.id === vendorId) ?? null);
 
       const linkedPo = poId ? availablePos.find((p) => p.id === poId) ?? null : null;
       await update(bill.id, {
@@ -127,7 +136,11 @@ export function EstimateEditBillDialog({
         vendor_id: vendorId,
         reference: reference.trim() || null,
         bill_date: billDate.trim() || new Date().toISOString().slice(0, 10),
-        ...terms,
+        payment_terms: terms.payment_terms ?? (sameVendor ? bill.payment_terms : null),
+        net_days: terms.net_days ?? (sameVendor ? bill.net_days : null),
+        deposit_pct: terms.deposit_pct ?? (sameVendor ? bill.deposit_pct : null),
+        retainage_pct: retainagePct,
+        due_date: dueDate || null,
         status,
         po_id: poId || null,
         po_reference: linkedPo ? linkedPo.reference || `PO ${formatUSD(Number(linkedPo.amount || 0))}` : null,
@@ -259,15 +272,7 @@ export function EstimateEditBillDialog({
             </div>
           </div>
 
-          {(() => {
-            const terms = getVendorBillTerms(billDate, companyVendors.find((v) => v.id === vendorId) ?? null);
-            return terms.payment_terms ? (
-              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                Vendor terms: <span className="font-semibold text-foreground">{terms.payment_terms}</span>
-                {terms.due_date ? <> · Due <span className="font-semibold text-foreground">{terms.due_date}</span></> : " · no due date configured"}
-              </div>
-            ) : null;
-          })()}
+          <BillPaymentTerms dueDate={dueDate} onDueDateChange={setDueDateOverride} paymentTerms={terms.payment_terms} amount={Number(amount)} retainagePct={retainagePct} />
 
           {/* Assign / Move to Estimate Cost Line */}
           {items && items.length > 0 && (
@@ -421,7 +426,7 @@ export function EstimateEditBillDialog({
                   <span className="text-[10px] font-mono text-muted-foreground">
                     Remaining:{" "}
                     <b className="text-foreground">
-                      {formatUSD(Math.max(0, (Number(amount) || 0) - (Number(paidAmount) || 0)))}
+                      {formatUSD(Math.max(0, netPayable - (Number(paidAmount) || 0)))}
                     </b>
                   </span>
                 </div>
