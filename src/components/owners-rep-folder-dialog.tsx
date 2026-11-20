@@ -145,12 +145,13 @@ export function OwnersRepFolderDialog({
       return;
     }
     try {
-      const { data } = supabase.storage
+      // Secure private access: create temporary signed URL valid for 1 hour
+      const { data, error } = await supabase.storage
         .from("deal-files")
-        .getPublicUrl(doc.storage_path);
+        .createSignedUrl(doc.storage_path, 3600);
 
-      if (data?.publicUrl) {
-        window.open(data.publicUrl, "_blank");
+      if (data?.signedUrl) {
+        window.open(data.signedUrl, "_blank");
       } else {
         await handleDownloadDoc(doc);
       }

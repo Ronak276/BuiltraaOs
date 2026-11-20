@@ -303,16 +303,26 @@ export function Subscriptions() {
           {hasPaymentMethod ? (
             <>
               <ShieldCheck className="size-4 text-emerald-500 shrink-0" />
-              <p className="text-xs text-muted-foreground">
-                Stripe live sandbox billing is active. Membership charges and invoice settlements are securely processed via your attached payment methods.
-              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                  Stripe Test Mode
+                </span>
+                <p className="text-xs text-muted-foreground">
+                  Stripe Sandbox billing is active. Membership charges and invoice settlements are securely processed in test mode via your attached payment methods.
+                </p>
+              </div>
             </>
           ) : (
             <>
               <AlertTriangle className="size-4 text-accent-amber shrink-0" />
-              <p className="text-xs text-muted-foreground">
-                Stripe live sandbox billing is ready, but no payment method is on file. Add a card or bank account below to activate automatic renewals.
-              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                  Stripe Test Mode
+                </span>
+                <p className="text-xs text-muted-foreground">
+                  Stripe Sandbox billing is ready, but no test payment method is on file. Add a test card or bank account below to activate automatic renewals.
+                </p>
+              </div>
             </>
           )}
         </div>

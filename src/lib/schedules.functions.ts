@@ -84,6 +84,33 @@ type ScheduledTask = ModelTask & {
   depends_on_index: number | null;
 };
 
+function isWeekend(d: Date): boolean {
+  const day = d.getUTCDay();
+  return day === 0 || day === 6;
+}
+
+function nextWorkday(iso: string): string {
+  const d = new Date(iso + "T00:00:00Z");
+  while (isWeekend(d)) {
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+function addWorkdays(iso: string, days: number): string {
+  const d = new Date(iso + "T00:00:00Z");
+  if (days === 0) return nextWorkday(iso);
+  const step = days > 0 ? 1 : -1;
+  let remaining = Math.abs(days);
+  while (remaining > 0) {
+    d.setUTCDate(d.getUTCDate() + step);
+    if (!isWeekend(d)) {
+      remaining--;
+    }
+  }
+  return d.toISOString().slice(0, 10);
+}
+
 function addDays(iso: string, days: number): string {
   const d = new Date(iso + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() + days);
@@ -195,20 +222,20 @@ export function computeTaskDates(
     let end: string;
 
     if (depIdx === null) {
-      // No dependency — anchor to schedule start
-      start = startDate;
-      end = addDays(start, dur - 1);
+      // No dependency — anchor to schedule start on a valid workday
+      start = nextWorkday(startDate);
+      end = addWorkdays(start, dur - 1);
     } else {
       const dep = out[depIdx];
       if (!dep) return false; // need dep first
       if (t.task_type === "material_order") {
-        // Back-schedule: end the day BEFORE dep starts
-        end = addDays(dep.start_date, -1);
-        start = addDays(end, -(dur - 1));
+        // Back-schedule on working days: end the workday BEFORE dep starts
+        end = addWorkdays(dep.start_date, -1);
+        start = addWorkdays(end, -(dur - 1));
       } else {
-        // Sequential — start the day after dep ends
-        start = addDays(dep.end_date, 1);
-        end = addDays(start, dur - 1);
+        // Sequential — start the workday after dep ends
+        start = nextWorkday(addDays(dep.end_date, 1));
+        end = addWorkdays(start, dur - 1);
       }
     }
 
@@ -228,16 +255,17 @@ export function computeTaskDates(
   while (out.some((t) => t === null) && safety-- > 0) {
     for (let i = 0; i < modelTasks.length; i++) tryPlace(i);
   }
-  // Anything still unresolved (cycles / bad refs) — anchor to start_date
+  // Anything still unresolved (cycles / bad refs) — anchor to start_date on valid workday
   for (let i = 0; i < modelTasks.length; i++) {
     if (!out[i]) {
       const t = modelTasks[i];
       const dur = Math.max(1, Math.round(Number(t.duration_days) || 1));
+      const sDate = nextWorkday(startDate);
       out[i] = {
         ...t,
         duration_days: dur,
-        start_date: startDate,
-        end_date: addDays(startDate, dur - 1),
+        start_date: sDate,
+        end_date: addWorkdays(sDate, dur - 1),
         sort_order: 0,
         depends_on_index: null,
       };

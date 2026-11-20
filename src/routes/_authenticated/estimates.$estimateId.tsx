@@ -3735,9 +3735,15 @@ function LockBudgetButton({ estimateId }: { estimateId: string }) {
                 onClick={() => {
                   unlock.mutate(undefined, {
                     onSuccess: () => {
+                      qc.invalidateQueries({ queryKey: ["estimate-lock", estimateId] });
+                      qc.invalidateQueries({ queryKey: ["change-orders", estimateId] });
                       qc.invalidateQueries({ queryKey: ["estimates"] });
                       qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
+                      qc.invalidateQueries({ queryKey: ["estimate_items", estimateId] });
                       toast.success("Budget reopened to Working Estimate.");
+                    },
+                    onError: (err: any) => {
+                      toast.error("Failed to reopen budget: " + (err?.message || String(err)));
                     },
                   });
                   setUnlockConfirmOpen(false);

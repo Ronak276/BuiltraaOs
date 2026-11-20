@@ -337,6 +337,7 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
       delays: nullableText,
       inspections: nullableText,
       safety: nullableText,
+      weather: nullableText,
       next_steps: nullableText,
       details: z
         .array(z.object({ label: z.string().min(1), value: z.string().min(1) }))

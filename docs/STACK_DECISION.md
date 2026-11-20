@@ -1,6 +1,6 @@
 # BuildOS Architectural Decision Record: Custom Stack (No Lovable)
 **Deliverable D7 — Architecture & Platform Decision**  
-*Owner: Angie (Product) | Engineering Lead: UXT | Date: September 2026 | Status: APPROVED & ADOPTED*
+*Owner: Angie (Product) | Engineering Lead: UXT | Date: September 2026 | Status: APPROVED & ADOPTED | Revisit Date: March 31, 2027 (Q1 2027 Review)*
 
 ---
 

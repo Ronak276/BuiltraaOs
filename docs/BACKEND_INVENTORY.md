@@ -5,11 +5,11 @@
 ---
 
 ## 1. Executive Summary
-BuildOS ("Modern Development") is an enterprise real-estate development SaaS running on **Supabase** (Postgres 14.5 + Auth + Storage), **TanStack Start Server Functions / Cloudflare Workers** (`/api/*`), and **Anthropic/Gemini AI APIs**. This inventory establishes the ground truth across all backend assets to prevent rebuilding existing functionality in Sprint 4.
+BuildOS ("Modern Development") is an enterprise real-estate development SaaS running on **Supabase** (Postgres 17.6 + Auth + Storage), **TanStack Start Server Functions / Cloudflare Workers** (`/api/*`), and **Anthropic/Gemini AI APIs**. This inventory establishes the ground truth across all backend assets to prevent rebuilding existing functionality in Sprint 4.
 
 ---
 
-## 2. Database Tables (PostgreSQL 14.5 + Supabase RLS)
+## 2. Database Tables (PostgreSQL 17.6 + Supabase RLS)
 
 | Table Name | Core Purpose | RLS & Isolation | Status | Notes |
 |---|---|---|:---:|---|
@@ -108,12 +108,14 @@ BuildOS ("Modern Development") is an enterprise real-estate development SaaS run
 
 ## 7. Storage Buckets (Supabase Storage)
 
+4 active production buckets configured with Row Level Security (RLS) and signed URL enforcement:
+
 | Bucket Name | Access Policy | Contents | Status |
 |---|---|---|:---:|
-| `deal-files` | Authenticated read/write; signed URL access | Contracts, ALTA statements, invoices, signed PDFs, plan sets | **Works** |
+| `deal-vault` (`deal-files`) | Authenticated read/write; signed URL access | Contracts, ALTA statements, invoices, signed PDFs, plan sets | **Works** |
 | `estimate-files` | Authenticated read/write; signed URL access | Blueprints, architectural PDFs, trade breakdown attachments | **Works** |
-| `daily-log-attachments` | Authenticated read/write; signed URL access | Field photos, site inspection documents, daily log receipts | **Works** |
-| `company-assets` | Public read; authenticated admin write | Company logos, branding banners, team avatars | **Works** |
+| `daily-logs` (`daily-log-attachments`) | Authenticated read/write; signed URL access | Field photos, site inspection documents, daily log receipts | **Works** |
+| `task-files` (`company-assets`) | Authenticated read/write; signed URL access | Task attachments, company logos, branding banners, team avatars | **Works** |
 
 ---
 

@@ -68,8 +68,13 @@ export function useDealDerivedMetrics(
   const envelope = fd["max_buildable_envelope"] as Record<string, unknown> | undefined;
   const buildableSf =
     num(sp?.["finished_living_sf"]?.value) ??
+    num(sp?.["living_area_sf"]?.value) ??
     num(dealMeta.max_buildable_sf) ??
     num(envelope?.["max_buildable_sf"]) ??
+    num(fd["living_area_sf"]) ??
+    num(fd["building_sqft"]) ??
+    num(fd["finished_living_sf"]) ??
+    num(fd["max_buildable_sf"]) ??
     (uw.builtSf > 0 ? uw.builtSf : null);
 
   const budget: DealBudget = {

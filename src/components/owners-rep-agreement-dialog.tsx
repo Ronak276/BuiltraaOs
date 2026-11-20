@@ -304,53 +304,33 @@ export function OwnersRepAgreementDialog({
           {
             clientName: clientName ?? signerName,
             companyName: companyName ?? null,
-            // Map the owner's real deals into ExhibitAProject rows for Exhibit A.
-            // For the deal being signed, show actual construction cost from the quote.
-            // For all other deals, show the quote construction cost or targeted budget.
-            projects: ownerDeals && ownerDeals.length > 0
-              ? ownerDeals.map<ExhibitAProject>((d, i) => {
-                  const tierPct = quote.tier.pct < 1
-                    ? (quote.tier.pct * 100).toFixed(1)
-                    : String(quote.tier.pct);
-                  const isCurrentDeal = d.id === dealId;
-                  const costStr = isCurrentDeal && quote.constructionCost
-                    ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
-                    : quote.constructionCost
-                      ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
-                      : "Targeted Budget";
-                  return {
-                    num: String(i + 1),
-                    project: d.address.split(",")[0] ?? d.address,
-                    address: [
-                      d.address,
-                      d.apn ? `APN: ${d.apn}` : "",
-                    ].filter(Boolean).join(" — "),
-                    stage: d.lifecycle ?? d.status ?? "In Progress",
-                    cost: costStr,
-                    tier: `${quote.tier.tierLabel} (${tierPct}%)`,
-                  };
-                })
-              : propertyAddress
-                ? [{
-                    num: "1",
-                    project: propertyAddress.split(",")[0] || propertyAddress,
-                    address: propertyAddress,
-                    stage: "In Progress",
-                    cost: quote.constructionCost
-                      ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
-                      : "$500,000 (Target Budget)",
-                    tier: `${quote.tier.tierLabel} (${quote.tier.pct < 1 ? (quote.tier.pct * 100).toFixed(1) : quote.tier.pct}%)`,
-                  }]
-                : [{
-                    num: "1",
-                    project: companyName || clientName || "Primary Project Engagement",
-                    address: "Address to be scheduled upon kickoff",
-                    stage: "Underwriting / In Progress",
-                    cost: quote.constructionCost
-                      ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
-                      : "$500,000 (Target Budget)",
-                    tier: `${quote.tier.tierLabel} (${quote.tier.pct < 1 ? (quote.tier.pct * 100).toFixed(1) : quote.tier.pct}%)`,
-                  }],
+            // Exhibit A must ONLY list the single contracted deal / project being signed,
+            // preventing cross-deal disclosure of pipeline deals and private numbers.
+            projects: (() => {
+              const currentDeal = ownerDeals?.find((d) => d.id === dealId);
+              const targetAddress = propertyAddress || currentDeal?.address || "Primary Project Engagement";
+              const targetProject = targetAddress.split(",")[0] || targetAddress;
+              const targetStage = currentDeal?.lifecycle ?? currentDeal?.status ?? "In Progress";
+              const tierPct = quote.tier.pct < 1
+                ? (quote.tier.pct * 100).toFixed(1)
+                : String(quote.tier.pct);
+              const costStr = quote.constructionCost && quote.constructionCost > 0
+                ? `$${Math.round(quote.constructionCost).toLocaleString("en-US")}`
+                : "$500,000 (Target Budget)";
+              return [
+                {
+                  num: "1",
+                  project: targetProject,
+                  address: [
+                    targetAddress,
+                    currentDeal?.apn ? `APN: ${currentDeal.apn}` : "",
+                  ].filter(Boolean).join(" — "),
+                  stage: targetStage,
+                  cost: costStr,
+                  tier: `${quote.tier.tierLabel} (${tierPct}%)`,
+                },
+              ];
+            })(),
           },
         );
 

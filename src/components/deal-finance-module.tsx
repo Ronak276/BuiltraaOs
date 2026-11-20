@@ -39,6 +39,9 @@ import {
   exportDevelopmentBudgetExcel,
   generateDevelopmentBudgetExcel,
 } from "@/lib/dev-budget-export";
+import { loadDealFinance } from "@/lib/finance/deal-facts";
+import { buildCostStatement } from "@/lib/finance/cost-statement";
+import { exportReportPdf, exportReportExcel } from "@/lib/finance/report-export";
 import {
   EmailReportDialog,
   type ReportAttachment,
@@ -48,10 +51,10 @@ const money = (n: number | null | undefined) =>
   n == null || !Number.isFinite(Number(n))
     ? "$0"
     : Math.round(Number(n)).toLocaleString("en-US", {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 0,
-      });
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 0,
+    });
 
 export type DealFinanceModuleProps = {
   deal: {
@@ -299,11 +302,17 @@ export function DealFinanceModule({
                   e.stopPropagation();
                   setExportingPdf(true);
                   try {
-                    await exportDevelopmentBudgetPdf(uw, {
-                      propertyLine,
-                      strategyLabel: currentPreset.label,
-                      estimateName: estimateFacts?.name ?? null,
-                    });
+                    const dealFacts = await loadDealFinance(deal.id);
+                    if (dealFacts) {
+                      const costReport = buildCostStatement(dealFacts, { companyName: "BuildOS" });
+                      await exportReportPdf(costReport, [propertyLine || deal.address || "Deal Financial Statement"]);
+                    } else {
+                      await exportDevelopmentBudgetPdf(uw, {
+                        propertyLine,
+                        strategyLabel: currentPreset.label,
+                        estimateName: estimateFacts?.name ?? null,
+                      });
+                    }
                     toast.success("Branded Finance PDF exported");
                   } catch (err) {
                     toast.error(err instanceof Error ? err.message : "Failed to export PDF");
@@ -327,15 +336,21 @@ export function DealFinanceModule({
                 size="sm"
                 variant="ghost"
                 className="h-7 px-2.5 text-xs font-medium gap-1.5 rounded-lg hover:bg-muted"
-                onClick={(e) => {
+                onClick={async (e) => {
                   e.preventDefault();
                   e.stopPropagation();
                   try {
-                    exportDevelopmentBudgetExcel(uw, {
-                      propertyLine,
-                      strategyLabel: currentPreset.label,
-                      estimateName: estimateFacts?.name ?? null,
-                    });
+                    const dealFacts = await loadDealFinance(deal.id);
+                    if (dealFacts) {
+                      const costReport = buildCostStatement(dealFacts, { companyName: "BuildOS" });
+                      exportReportExcel(costReport, propertyLine || deal.address || "Deal Financial Statement");
+                    } else {
+                      exportDevelopmentBudgetExcel(uw, {
+                        propertyLine,
+                        strategyLabel: currentPreset.label,
+                        estimateName: estimateFacts?.name ?? null,
+                      });
+                    }
                     toast.success("Branded Finance Excel exported");
                   } catch (err) {
                     toast.error(err instanceof Error ? err.message : "Failed to export Excel");
@@ -416,11 +431,10 @@ export function DealFinanceModule({
           <div className="mt-3 pt-3 border-t border-border/60 flex items-center justify-between text-[11px]">
             <span className="text-muted-foreground">Variance vs Budget</span>
             <span
-              className={`font-semibold tabular-nums font-mono ${
-                variance <= 0
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-amber-600 dark:text-amber-400"
-              }`}
+              className={`font-semibold tabular-nums font-mono ${variance <= 0
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-amber-600 dark:text-amber-400"
+                }`}
             >
               {variance === 0 ? "$0 (On Budget)" : `${variance > 0 ? "+" : ""}${money(variance)}`}
             </span>
@@ -434,11 +448,10 @@ export function DealFinanceModule({
               Projected Net Margin
             </span>
             <span
-              className={`size-8 rounded-xl flex items-center justify-center ${
-                uw.arv > 0 && uw.margin >= 0
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "bg-muted text-muted-foreground"
-              }`}
+              className={`size-8 rounded-xl flex items-center justify-center ${uw.arv > 0 && uw.margin >= 0
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "bg-muted text-muted-foreground"
+                }`}
             >
               <TrendingUp className="size-4" />
             </span>
@@ -452,11 +465,10 @@ export function DealFinanceModule({
                 <>
                   Net Profit:{" "}
                   <strong
-                    className={`font-mono ${
-                      uw.profit >= 0
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-rose-600 dark:text-rose-400"
-                    }`}
+                    className={`font-mono ${uw.profit >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                      }`}
                   >
                     {money(uw.profit)}
                   </strong>
@@ -675,11 +687,10 @@ export function DealFinanceModule({
                   {money(projectedFinalCost)}
                 </td>
                 <td
-                  className={`px-4 py-3 text-right font-mono tabular-nums ${
-                    variance <= 0
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : "text-amber-600 dark:text-amber-400"
-                  }`}
+                  className={`px-4 py-3 text-right font-mono tabular-nums ${variance <= 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-amber-600 dark:text-amber-400"
+                    }`}
                 >
                   {variance === 0 ? "$0" : `${variance > 0 ? "+" : ""}${money(variance)}`}
                 </td>
@@ -761,24 +772,23 @@ export function DealFinanceModule({
           <div>
             <div className="text-xs text-muted-foreground">Projected Net Profit</div>
             <div
-              className={`text-xl font-display font-extrabold font-mono mt-0.5 ${
-                uw.arv > 0
-                  ? (
-                      hasLiveEstimate && projectedFinalCost > 0
-                        ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
-                        : uw.profit
-                    ) >= 0
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-rose-600 dark:text-rose-400"
-                  : "text-muted-foreground"
-              }`}
+              className={`text-xl font-display font-extrabold font-mono mt-0.5 ${uw.arv > 0
+                ? (
+                  hasLiveEstimate && projectedFinalCost > 0
+                    ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
+                    : uw.profit
+                ) >= 0
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-rose-600 dark:text-rose-400"
+                : "text-muted-foreground"
+                }`}
             >
               {uw.arv > 0
                 ? money(
-                    hasLiveEstimate && projectedFinalCost > 0
-                      ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
-                      : uw.profit
-                  )
+                  hasLiveEstimate && projectedFinalCost > 0
+                    ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
+                    : uw.profit
+                )
                 : "—"}
             </div>
           </div>
@@ -788,12 +798,12 @@ export function DealFinanceModule({
             <div className="text-xl font-display font-extrabold text-foreground font-mono mt-0.5">
               {uw.arv > 0
                 ? `${(
-                    ((hasLiveEstimate && projectedFinalCost > 0
-                      ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
-                      : uw.profit) /
-                      uw.arv) *
-                    100
-                  ).toFixed(1)}%`
+                  ((hasLiveEstimate && projectedFinalCost > 0
+                    ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
+                    : uw.profit) /
+                    uw.arv) *
+                  100
+                ).toFixed(1)}%`
                 : "—"}
             </div>
           </div>
@@ -896,11 +906,10 @@ export function DealFinanceModule({
               <div
                 key={preset.id}
                 onClick={() => handleStrategyChange(preset.id)}
-                className={`rounded-2xl border p-4 cursor-pointer transition relative ${
-                  isSelected
-                    ? "border-primary bg-primary/5 shadow-sm ring-1 ring-primary/30"
-                    : "border-border bg-background hover:border-border/80 hover:bg-muted/20"
-                }`}
+                className={`rounded-2xl border p-4 cursor-pointer transition relative ${isSelected
+                  ? "border-primary bg-primary/5 shadow-sm ring-1 ring-primary/30"
+                  : "border-border bg-background hover:border-border/80 hover:bg-muted/20"
+                  }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="font-display font-bold text-sm text-foreground">

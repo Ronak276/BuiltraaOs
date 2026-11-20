@@ -3375,7 +3375,7 @@ function UnderwritingPanel({
           >
             <EditableInput
               value={overrides.built_sf ?? (estimateFacts?.livingSf || uw.builtSf || "")}
-              placeholder={String(uw.builtSf || 2400)}
+              placeholder={uw.builtSf > 0 ? String(uw.builtSf) : ""}
               onChange={(v) => applyOverride("built_sf", v, true)}
               type="number"
               suffix="SF"

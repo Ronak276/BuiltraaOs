@@ -5,7 +5,8 @@ export type ValidationRuleId =
   | "predecessor_conflict"
   | "weekend_date"
   | "complete_without_proof"
-  | "model_scope_mismatch";
+  | "model_scope_mismatch"
+  | "trade_sequence_conflict";
 
 export type ValidationIssue = {
   ruleId: ValidationRuleId;
@@ -191,6 +192,32 @@ export function validateScheduleTask(params: {
       description: `Task "${task.name}" is tagged as not applicable to this build model.`,
       severity: "warning",
     });
+  }
+
+  // --------------------------------------------------------------------------
+  // Rule 5: Trade Order Sequence Rule (e.g. Drywall before Framing/Rough-in)
+  // --------------------------------------------------------------------------
+  if (effectiveStart) {
+    const isDrywallOrFinishes = /\b(drywall|sheetrock|tape\s*&\s*texture|paint|flooring|interior\s*trim|cabinets)\b/i.test(text);
+    if (isDrywallOrFinishes) {
+      // Find prerequisite framing or structural tasks
+      const prerequisiteTasks = tasks.filter((t) =>
+        t.id !== task.id &&
+        /\b(framing|wall\s*framing|truss|sheathing|rough[-\s]?in)\b/i.test(`${t.name} ${t.phase || ""}`)
+      );
+      for (const pre of prerequisiteTasks) {
+        const preFinish = pre.actual_end || pre.end_date;
+        if (preFinish && effectiveStart < preFinish) {
+          issues.push({
+            ruleId: "trade_sequence_conflict",
+            title: "Trade Order Sequence Conflict",
+            description: `Task "${task.name}" starts on ${effectiveStart}, which is before prerequisite trade "${pre.name}" finishes (${preFinish}).`,
+            severity: "warning",
+          });
+          break;
+        }
+      }
+    }
   }
 
   return issues;

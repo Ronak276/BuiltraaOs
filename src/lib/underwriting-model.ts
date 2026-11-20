@@ -173,13 +173,15 @@ export function computeUnderwriting(input: UwInput) {
   const ov = input.overrides ?? {};
 
   const envelopeSf = numOr(ov.buildable_sf, input.envelopeSf);
-  const defaultLivingSf = input.defaultLivingSf ?? (envelopeSf > 0 ? envelopeSf : 2400);
+  const defaultLivingSf = input.defaultLivingSf != null ? input.defaultLivingSf : (envelopeSf > 0 ? envelopeSf : 0);
   const builtSf = numOr(ov.built_sf, input.estimateSf > 0 ? input.estimateSf : defaultLivingSf);
   const sfSource = ov.built_sf != null && ov.built_sf !== ("" as unknown as number)
     ? "manual"
     : input.estimateSf > 0
     ? "estimate"
-    : "modeled";
+    : defaultLivingSf > 0
+    ? "modeled"
+    : "none";
 
   const costingSf = builtSf || envelopeSf || defaultLivingSf;
   const hardPerSf = numOr(ov.hard_per_sf, input.presetHardPerSf);
@@ -192,7 +194,7 @@ export function computeUnderwriting(input: UwInput) {
         ? input.estimateHardCost
         : costingSf > 0
         ? costingSf * hardPerSf
-        : (input.arv > 0 ? input.arv * 0.55 : 2400 * hardPerSf),
+        : (input.arv > 0 ? input.arv * 0.55 : 0),
     ),
   );
 

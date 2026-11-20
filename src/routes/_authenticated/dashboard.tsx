@@ -141,6 +141,7 @@ function Dashboard() {
   const { names: PIPELINE_STAGES } = usePipelineStages();
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
+  const [uploadDocModalOpen, setUploadDocModalOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   // Everything on the dashboard stays live as data changes elsewhere in the
@@ -569,7 +570,7 @@ function Dashboard() {
   const newSchedule = () => navigate({ to: "/schedules", search: { new: "1" } });
   const generateFeasibility = () => openForeman({ prefill: "Generate a feasibility report for one of my deals." });
 
-  const uploadDoc = () => navigate({ to: "/deals" });
+  const uploadDoc = () => setUploadDocModalOpen(true);
   const createTask = () => setCreateTaskOpen(true);
 
   // ============ Setup progress ============
@@ -937,6 +938,7 @@ function Dashboard() {
 
       <CreateTaskDialog open={createTaskOpen} onOpenChange={setCreateTaskOpen} />
       <CreateProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />
+      <DocumentUploadModal open={uploadDocModalOpen} onOpenChange={setUploadDocModalOpen} />
     </>
   );
 }

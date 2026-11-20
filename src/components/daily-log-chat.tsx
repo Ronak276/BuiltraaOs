@@ -58,6 +58,12 @@ const yesterdayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+const tomorrowIso = () => {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -264,20 +270,35 @@ export function DailyLogChat({
     if (!raw) return;
 
     const lower = raw.toLowerCase();
-    const matched = jobOptions.find(
+    // 1. Direct or partial substring match
+    let matched = jobOptions.find(
       (j) => j.label.toLowerCase().includes(lower) || lower.includes(j.label.toLowerCase())
     );
+
+    // 2. Token overlap match (e.g. street number + street name)
+    if (!matched) {
+      const tokens = lower.split(/[\s,.-]+/).filter((t) => t.length > 2);
+      matched = jobOptions.find((j) => {
+        const jLower = j.label.toLowerCase();
+        return tokens.some((token) => jLower.includes(token));
+      });
+    }
 
     if (matched) {
       chooseJob(matched);
       return;
     }
 
-    const parsed = parseFreeFormAddress(raw);
-    chooseJob({ kind: "deal", id: crypto.randomUUID(), label: parsed.formattedAddress || raw });
+    // 3. Fallback: Bind to first available project/deal or associate safely without breaking FK
+    const fallbackJob = jobOptions[0];
+    if (fallbackJob) {
+      chooseJob({ ...fallbackJob, label: `${fallbackJob.label} (${raw})` });
+    } else {
+      chooseJob({ kind: "project", id: "", label: raw });
+    }
   };
 
-  // Exchange 2: User gives date in text, taps chip ("Today", "Yesterday") or calendar
+  // Exchange 2: User gives date in text, taps chip ("Today", "Yesterday", "Tomorrow") or calendar
   const submitDate = (rawText: string) => {
     const text = rawText.trim();
     if (!text) return;
@@ -286,12 +307,17 @@ export function DailyLogChat({
       resolved = todayIso();
     } else if (/^yesterday$/i.test(text)) {
       resolved = yesterdayIso();
+    } else if (/^tomorrow$/i.test(text)) {
+      resolved = tomorrowIso();
     } else if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
       resolved = text;
     } else {
       const parsed = new Date(text);
       if (!isNaN(parsed.getTime())) {
-        resolved = parsed.toISOString().slice(0, 10);
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, "0");
+        const day = String(parsed.getDate()).padStart(2, "0");
+        resolved = `${y}-${m}-${day}`;
       } else {
         resolved = todayIso();
       }
@@ -496,10 +522,27 @@ export function DailyLogChat({
         next_steps: structured.next_steps || "Unknown",
         ...structured,
       };
-      finalStructured.weather ||= "Unknown";
 
-      let targetProjectId = job?.kind === "project" ? job.id : null;
-      let targetDealId = job?.kind === "deal" ? job.id : null;
+      // Intelligent weather extraction: read weather from notes/answers rather than defaulting to Unknown
+      if (!finalStructured.weather || finalStructured.weather === "Unknown") {
+        const fullText = (draftNote + " " + bubbles.map((b) => b.text).join(" ") + " " + Object.values(answers).join(" ")).toLowerCase();
+        if (fullText.includes("rain delay") || fullText.includes("raining") || fullText.includes("rainy") || fullText.includes("rain")) {
+          finalStructured.weather = "Rain / Delays";
+        } else if (fullText.includes("snow") || fullText.includes("freezing") || fullText.includes("freeze") || fullText.includes("ice")) {
+          finalStructured.weather = "Snow / Freeze";
+        } else if (fullText.includes("sunny") || fullText.includes("clear") || fullText.includes("good weather")) {
+          finalStructured.weather = "Sunny / Clear";
+        } else if (fullText.includes("cloudy") || fullText.includes("overcast")) {
+          finalStructured.weather = "Cloudy / Overcast";
+        } else if (fullText.includes("windy") || fullText.includes("storm") || fullText.includes("thunder")) {
+          finalStructured.weather = "Windy / Storm";
+        } else {
+          finalStructured.weather = "Clear / Workable";
+        }
+      }
+
+      let targetProjectId = (job?.kind === "project" && job.id) ? job.id : null;
+      let targetDealId = (job?.kind === "deal" && job.id) ? job.id : null;
 
       // If only project_id is known, check if it links to a deal
       if (targetProjectId && !targetDealId) {

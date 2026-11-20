@@ -437,7 +437,8 @@ export function useDealUnderwriting({
   const defaultLivingSf =
     (envelopeSf > 0 ? envelopeSf : null) ??
     (existingSqft > 0 ? existingSqft : null) ??
-    2400;
+    ((estimateFacts?.livingSf ?? 0) > 0 ? (estimateFacts?.livingSf ?? null) : null) ??
+    0;
 
   const rawArv =
     Number(arvEstimate) ||

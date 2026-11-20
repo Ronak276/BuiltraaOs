@@ -635,6 +635,9 @@ export function EstimateUploadBillDialog({
       if (effectiveEstimateId) {
         qc.invalidateQueries({ queryKey: ["estimate-bills", effectiveEstimateId] });
         qc.invalidateQueries({ queryKey: ["estimate-items-for-bill-dialog", effectiveEstimateId] });
+        qc.invalidateQueries({ queryKey: ["estimate_items", effectiveEstimateId] });
+        qc.invalidateQueries({ queryKey: ["estimate", effectiveEstimateId] });
+        qc.invalidateQueries({ queryKey: ["estimates"] });
       }
       if (dealId) {
         qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
