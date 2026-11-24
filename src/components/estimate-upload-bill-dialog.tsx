@@ -196,7 +196,7 @@ export function EstimateUploadBillDialog({
   const [dueDateOverride, setDueDateOverride] = useState<string | undefined>();
   const [billDate, setBillDate] = useState(today());
   const [reference, setReference] = useState("");
-  const [paymentStatus, setPaymentStatus] = useState<"paid" | "unpaid">("unpaid");
+  const [paymentStatus, setPaymentStatus] = useState<string>("unpaid");
   const [unmatchedVendorWarning, setUnmatchedVendorWarning] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -612,6 +612,7 @@ export function EstimateUploadBillDialog({
 
       await create({
         itemId: finalItemId,
+        status: paymentStatus || "unpaid",
         amount: val,
         billDate: normalizedDate,
         dueDate: dueDateOverride === undefined ? vendorTerms.due_date : dueDateOverride || null,
@@ -880,8 +881,8 @@ export function EstimateUploadBillDialog({
             </div>
           </div>
 
-          {/* Vendor & Reference */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full min-w-0">
+          {/* Vendor, Reference & Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full min-w-0">
             <div className="space-y-1.5 min-w-0">
               <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
                 Vendor
@@ -905,9 +906,23 @@ export function EstimateUploadBillDialog({
               <Input
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
-                placeholder="e.g. INV-2026-081"
+                placeholder="e.g. INV-2026-081 or PO-001"
                 className="font-mono text-xs w-full min-w-0 bg-card"
               />
+            </div>
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                Status
+              </Label>
+              <select
+                value={paymentStatus}
+                onChange={(e) => setPaymentStatus(e.target.value)}
+                className="flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-xs font-mono shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <option value="unpaid">Unpaid / Bill</option>
+                <option value="committed">Committed / PO</option>
+                <option value="paid">Paid in Full</option>
+              </select>
             </div>
           </div>
         </div>
