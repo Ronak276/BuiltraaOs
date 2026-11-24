@@ -4,6 +4,7 @@ import {
   createBrandedPdf,
   drawBrandedHeader,
   drawBrandedFooters,
+  loadBuildOsLogo,
   getActiveBrandFont,
   PDF_COLORS,
 } from "./pdf-brand-template";
@@ -20,12 +21,17 @@ export async function paymentReceipt(
   const margin = 48;
   const contentW = pageW - margin * 2;
 
+  // Load official BuildOS logo image
+  const logo = await loadBuildOsLogo();
+
   // Draw Standard BuildOS Branded Header
-  let currentY = await drawBrandedHeader(doc, {
+  let currentY = drawBrandedHeader(doc, {
     documentType: "Payment Receipt",
     documentSubtitle: "Official Transaction Record",
     companyName: companyName || "BuildOS General Contractor",
     propertyLine: projectName,
+    margin,
+    logoDataUrl: logo,
     metaFields: [
       { label: "Receipt Date", value: payment.payment_date || new Date().toISOString().slice(0, 10) },
       { label: "Reference", value: payment.reference || (payment.check_number ? `Check #${payment.check_number}` : "N/A") },
