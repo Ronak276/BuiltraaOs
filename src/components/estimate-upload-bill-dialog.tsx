@@ -575,8 +575,10 @@ export function EstimateUploadBillDialog({
         companyVendors.find((vendor) => vendor.id === vendorId) ?? null,
       );
 
-      let finalItemId = activeItemId;
-      if (finalItemId === "NEW" || !finalItemId) {
+      let finalItemId: string | null = activeItemId;
+      if (activeItemId === "UNASSIGNED") {
+        finalItemId = null;
+      } else if (finalItemId === "NEW" || !finalItemId) {
         if (!effectiveEstimateId) {
           throw new Error("No active estimate found for this deal. Please create or link an estimate first.");
         }
@@ -628,10 +630,11 @@ export function EstimateUploadBillDialog({
       });
 
       const matchedDesc =
-        normalizedItems.find((i) => i.id === finalItemId)?.description ||
-        (vendorName ? `${vendorName.trim()} - Bill` : "cost line");
-      toast.success(`Bill saved & attached to "${matchedDesc}"!`);
-      onUploaded?.(finalItemId);
+        finalItemId
+          ? normalizedItems.find((i) => i.id === finalItemId)?.description || (vendorName ? `${vendorName.trim()} - Bill` : "cost line")
+          : "Unassigned / Pending Match";
+      toast.success(finalItemId ? `Bill saved & attached to "${matchedDesc}"!` : `Bill saved as unassigned (pending line match)!`);
+      if (finalItemId) onUploaded?.(finalItemId);
       if (effectiveEstimateId) {
         qc.invalidateQueries({ queryKey: ["estimate-bills", effectiveEstimateId] });
         qc.invalidateQueries({ queryKey: ["estimate-items-for-bill-dialog", effectiveEstimateId] });

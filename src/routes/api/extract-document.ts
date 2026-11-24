@@ -250,6 +250,7 @@ STRICT EXTRACTION RULES:
 1. Extract top-level metadata:
    - For a client/customer agreement where the builder performs work for the customer, set doc_type to "CLIENT_AGREEMENT", provide "customer_name" and "customer_email" only if explicitly stated, and return an empty items array. Do not treat contract revenue as vendor cost. A subcontractor agreement is not a client agreement.
    - "vendor": Company / vendor / subcontractor / supplier issuing the bill (e.g. "ABC-HVAC", "Thomas Gagnon"). Do NOT use customer name or file name.
+   - "property_address": Job site or property address printed on the document (e.g. "123 Main St", "Lot 4 Vista Way"), or null if not explicitly stated.
    - "doc_date": Invoice or document date e.g. "YYYY-MM-DD"
    - "doc_number": Full invoice number (e.g. "INV0161", "1143", "INV-2026-081"). Do NOT truncate to just "INV".
    - A lender notice confirming actual disbursement is FUNDING_NOTICE. Extract draw_number, funded_amount for this disbursement, funded_date (YYYY-MM-DD), and reference when stated. Return no cost items. A draw request, loan fee invoice, or approval without disbursement is not a funding notice.
@@ -631,6 +632,7 @@ RETURN ONLY VALID JSON.`;
                     irrelevanceReason: parsed.irrelevance_reason ?? null,
                     detectedType: parsed.doc_type || detectedType,
                     vendor,
+                    propertyAddress: parsed.property_address ?? parsed.propertyAddress ?? null,
                     docDate: parsed.doc_date ?? parsed.docDate ?? null,
                     docNumber,
                     taxPct,

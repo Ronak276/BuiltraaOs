@@ -33,6 +33,7 @@ export type ExtractedDocumentData = {
   irrelevanceReason?: string | null;
   detectedType?: string;
   vendor: string | null;
+  propertyAddress?: string | null;
   docDate: string | null;
   docNumber: string | null;
   taxPct?: number | null;
@@ -648,6 +649,7 @@ export async function extractDocumentDataWithGeminiPro({
           irrelevanceReason: null,
           detectedType: data.detectedType ?? null,
           vendor: data.vendor ?? null,
+          propertyAddress: data.propertyAddress ?? data.property_address ?? null,
           docDate: data.docDate ?? null,
           docNumber: data.docNumber ?? null,
           taxPct: typeof data.taxPct === "number" ? data.taxPct : null,
@@ -813,7 +815,7 @@ export async function postExtractedLinesToProjectActuals({
 
   const rowsToInsert = lines.map((l) => {
     const qty = cleanNumber(l.quantity) ?? 1;
-    const unitCost = cleanNumber(l.unitCost);
+    let unitCost = cleanNumber(l.unitCost);
     const total = cleanNumber(l.total) ?? (qty * (unitCost || 0));
 
     if (unitCost === null && total !== null && qty > 0) {
@@ -1194,10 +1196,14 @@ export async function postExtractedLinesToEstimate({
         .filter((l) => (l.costCode === "ACQ-120" || l.costCode === "ACQ-130" || l.costCode === "ACQ-140") && !l.isExcluded && !l.isOffset)
         .reduce((sum, l) => sum + (cleanNumber(l.total) || 0), 0);
       const taxesTotal = lines
-        .filter((l) => l.costCode === "HOLD-100" || /tax/i.test(l.description || ""))
+        .filter((l) =>
+          !l.isExcluded &&
+          !l.isOffset &&
+          (l.costCode === "HOLD-500" || l.costCode === "HOLD-100" || (/tax/i.test(l.description || "") && !/reserve|impound|escrow|holdback/i.test(l.description || "")))
+        )
         .reduce((sum, l) => sum + (cleanNumber(l.total) || 0), 0);
       const lenderFeesTotal = lines
-        .filter((l) => l.spineCategory === "FIN" && !l.isExcluded)
+        .filter((l) => (l.spineCategory === "FIN" || l.costCode?.startsWith("FIN-")) && !l.isExcluded && !l.isOffset)
         .reduce((sum, l) => sum + (cleanNumber(l.total) || 0), 0);
 
       const allocations = {
@@ -1230,6 +1236,7 @@ export async function postExtractedLinesToEstimate({
       const curOverrides = (fData.underwriting_overrides || {}) as Record<string, any>;
       curOverrides.land_cost = landPrice;
       if (acqFeeTotal > 0) curOverrides.acq_fee = acqFeeTotal;
+      if (lenderFeesTotal > 0) curOverrides.financing_cost = lenderFeesTotal;
 
       await supabase.from("deals").update({
         feasibility_data: { ...fData, underwriting_overrides: curOverrides } as any,
@@ -1248,6 +1255,31 @@ export async function postExtractedLinesToEstimate({
       }
     } catch (acqSyncErr) {
       console.warn("[postExtractedLinesToEstimate] deal_acquisition sync warning:", acqSyncErr);
+    }
+  } else if (dealId) {
+    // 6. If this document has lender fees or interest (e.g. Lender Statement / FIN lines),
+    // sync to underwriting overrides financing_cost
+    const finLines = lines.filter((l) => (l.spineCategory === "FIN" || l.costCode?.startsWith("FIN-")) && !l.isExcluded && !l.isOffset);
+    const totalFinCost = finLines.reduce((sum, l) => sum + (cleanNumber(l.total) || 0), 0);
+    if (totalFinCost > 0) {
+      try {
+        const { data: dealRow } = await supabase.from("deals").select("feasibility_data").eq("id", dealId).maybeSingle();
+        const fData = (dealRow?.feasibility_data || {}) as Record<string, any>;
+        const curOverrides = (fData.underwriting_overrides || {}) as Record<string, any>;
+        curOverrides.financing_cost = (Number(curOverrides.financing_cost) || 0) + totalFinCost;
+
+        await supabase.from("deals").update({
+          feasibility_data: { ...fData, underwriting_overrides: curOverrides } as any,
+        } as never).eq("id", dealId);
+
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(`deal_uw_overrides_${dealId}`, JSON.stringify(curOverrides));
+          } catch {}
+        }
+      } catch (finSyncErr) {
+        console.warn("[postExtractedLinesToEstimate] financing_cost sync warning:", finSyncErr);
+      }
     }
   }
 
@@ -1299,11 +1331,13 @@ export async function attachDocumentAsInlineBillToEstimate({
   const { data: user } = await supabase.auth.getUser();
   const userId = user?.user?.id || "";
 
-  let finalItemId = targetEstimateItemId;
+  let finalItemId: string | null = targetEstimateItemId;
   let targetDescription = "Estimate Cost Line";
 
-  // If "NEW" or not specified, create a new estimate item
-  if (!finalItemId || finalItemId === "NEW") {
+  if (targetEstimateItemId === "UNASSIGNED") {
+    finalItemId = null;
+    targetDescription = "Unassigned Line (Pending Match)";
+  } else if (!finalItemId || finalItemId === "NEW") {
     const spineCat = getSpineCategory(spineCategory);
     const spineLabel = `${spineCat.code} · ${spineCat.name}`;
     const desc = newItemDescription || docName.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
@@ -1500,7 +1534,7 @@ export async function attachDocumentAsInlineBillToEstimate({
   return {
     estimateId: resolvedEstId,
     billId,
-    itemId: finalItemId,
+    itemId: finalItemId || "",
     targetDescription,
   };
 }

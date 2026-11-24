@@ -33,6 +33,7 @@ import {
   Search,
   Check,
   ChevronDown,
+  Clock,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -110,7 +111,11 @@ export function SearchableEstimateSelector({
           )}
         >
           <div className="flex items-center gap-1.5 truncate">
-            {value === "NEW" || !selectedItem ? (
+            {value === "UNASSIGNED" ? (
+              <span className="text-amber-500 font-semibold truncate flex items-center gap-1">
+                <Clock className="size-3 shrink-0" /> (Unassigned / Pending Line Match)
+              </span>
+            ) : value === "NEW" || !selectedItem ? (
               <span className="text-primary font-semibold truncate flex items-center gap-1">
                 <Plus className="size-3 shrink-0" /> + Create New Estimate Cost Line Item
               </span>
@@ -166,6 +171,23 @@ export function SearchableEstimateSelector({
               <Plus className="size-3.5 text-primary" /> + Create New Estimate Cost Line for this Bill
             </span>
             {value === "NEW" && <Check className="size-3.5 text-primary" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onChange("UNASSIGNED");
+              setOpen(false);
+            }}
+            className={cn(
+              "w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs transition",
+              value === "UNASSIGNED" ? "bg-amber-500/15 text-amber-500 font-bold" : "hover:bg-muted/50 text-foreground"
+            )}
+          >
+            <span className="flex items-center gap-1.5 font-semibold">
+              <Clock className="size-3.5 text-amber-500" /> Unassigned / Pending Line Match
+            </span>
+            {value === "UNASSIGNED" && <Check className="size-3.5 text-amber-500" />}
           </button>
 
           {filtered.length > 0 ? (
@@ -294,6 +316,7 @@ export function DocumentExtractionModal({
   const [docMeta, setDocMeta] = useState<{
     detectedType?: string;
     vendor: string | null;
+    propertyAddress?: string | null;
     docDate: string | null;
     docNumber: string | null;
     subtotal: number | null;
@@ -309,6 +332,7 @@ export function DocumentExtractionModal({
   }>({
     detectedType: undefined,
     vendor: null,
+    propertyAddress: null,
     docDate: null,
     docNumber: null,
     subtotal: null,
@@ -390,6 +414,30 @@ export function DocumentExtractionModal({
     enabled: !!dealId && open,
   });
   const existingEstimateItems: EstimateItemSummary[] = existingEstimate?.items || [];
+
+  const { data: dealRowData } = useQuery({
+    queryKey: ["deal-address-for-extract", dealId],
+    queryFn: async () => {
+      if (!dealId) return null;
+      const { data } = await supabase
+        .from("deals")
+        .select("id, address")
+        .eq("id", dealId)
+        .maybeSingle();
+      return data;
+    },
+    enabled: !!dealId && open,
+  });
+
+  const dealAddress = (dealRowData?.address || "").trim();
+  const docAddress = (docMeta.propertyAddress || "").trim();
+  const hasAddressMismatch = Boolean(
+    dealAddress &&
+    docAddress &&
+    dealAddress.toLowerCase() !== docAddress.toLowerCase() &&
+    !dealAddress.toLowerCase().includes(docAddress.toLowerCase()) &&
+    !docAddress.toLowerCase().includes(dealAddress.toLowerCase())
+  );
 
   // Direct Inline Bill Attachment States
   const [directTargetItemId, setDirectTargetItemId] = useState<string>("NEW");
@@ -560,6 +608,7 @@ export function DocumentExtractionModal({
         setDocMeta({
           detectedType: cached.detectedType,
           vendor: cached.vendor,
+          propertyAddress: cached.propertyAddress ?? null,
           docDate: cached.docDate,
           docNumber: cached.docNumber,
           subtotal: cached.subtotal ?? null,
@@ -579,6 +628,7 @@ export function DocumentExtractionModal({
         setDocMeta({
           detectedType: cached.detectedType,
           vendor: cached.vendor,
+          propertyAddress: cached.propertyAddress ?? null,
           docDate: cached.docDate,
           docNumber: cached.docNumber,
           subtotal: cached.subtotal ?? null,
@@ -627,6 +677,7 @@ export function DocumentExtractionModal({
       setDocMeta({
         detectedType: data.detectedType,
         vendor: data.vendor,
+        propertyAddress: data.propertyAddress ?? null,
         docDate: data.docDate,
         docNumber: data.docNumber,
         subtotal: data.subtotal ?? null,
@@ -902,6 +953,17 @@ export function DocumentExtractionModal({
             <span className="font-semibold text-foreground truncate">{docName}</span>
             <span>· {docMeta.isRelevant === false ? "Document classification completed" : "Review lines, verify trades, and attach bill to estimate"}</span>
           </DialogDescription>
+          {hasAddressMismatch && (
+            <div className="mt-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5 text-amber-500" />
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-semibold text-foreground">Property Address Mismatch Warning</div>
+                <p className="text-muted-foreground leading-relaxed">
+                  The property address on this document (<span className="font-mono font-medium text-foreground">{docAddress}</span>) does not match the active deal address (<span className="font-mono font-medium text-foreground">{dealAddress}</span>). Please confirm before attaching costs.
+                </p>
+              </div>
+            </div>
+          )}
         </DialogHeader>
 
         {isExtracting ? (

@@ -3624,7 +3624,17 @@ function UnderwritingPanel({
               </select>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-2">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Loan Amt</div>
+                <EditableInput
+                  value={overrides.loan_amount ?? ""}
+                  onChange={(v) => applyOverride("loan_amount", v, true)}
+                  type="number"
+                  suffix="$"
+                  placeholder={money(uw.loan)}
+                />
+              </div>
               <div>
                 <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">LTC</div>
                 <EditableInput

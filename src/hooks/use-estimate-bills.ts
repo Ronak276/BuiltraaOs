@@ -761,7 +761,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
 
   return {
     async create(input: {
-      itemId: string;
+      itemId?: string | null;
       amount: number;
       paidAmount?: number | null;
       billDate: string;
@@ -803,7 +803,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
       const newBill: EstimateBill = {
         id: billId,
         estimate_id: estimateId,
-        item_id: input.itemId,
+        item_id: (input.itemId === "UNASSIGNED" || !input.itemId) ? null as any : input.itemId,
         vendor_id: input.vendorId ?? null,
         vendor_name: input.vendorName ?? null,
         reference: input.reference ?? null,
@@ -846,7 +846,7 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
           await supabase.from("estimate_item_bills").insert({
             id: billId,
             estimate_id: estimateId,
-            item_id: input.itemId,
+            item_id: newBill.item_id,
             owner_id: user.id,
             amount: input.amount,
             bill_date: input.billDate,
@@ -867,18 +867,18 @@ export function useBillActions(estimateId: string, dealId?: string | null) {
         }
 
         // Auto-assign vendor to parent estimate item if not already set
-        if (input.vendorId) {
+        if (newBill.item_id && input.vendorId) {
           try {
             const { data: curItem } = await supabase
               .from("estimate_items")
               .select("vendor_id")
-              .eq("id", input.itemId)
+              .eq("id", newBill.item_id)
               .maybeSingle();
             if (curItem && !curItem.vendor_id) {
               await supabase
                 .from("estimate_items")
                 .update({ vendor_id: input.vendorId })
-                .eq("id", input.itemId);
+                .eq("id", newBill.item_id);
             }
           } catch {}
         }

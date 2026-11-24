@@ -44,6 +44,7 @@ export type UwOverrides = {
   /** Builder's risk premium for the build, when carried outside the estimate. */
   builders_risk?: number | null;
   financing_type?: string | null;
+  loan_amount?: number | null;
   ltc_pct?: number | null;
   rate_pct?: number | null;
   points_pct?: number | null;
@@ -283,9 +284,21 @@ export function computeUnderwriting(input: UwInput) {
   const landLtvPct = landFinanced ? numOr(ov.land_ltv_pct, docLandLtv ?? UW_DEFAULTS.landLtvPct) : 0;
 
   const constructionBase = hard + soft + contingency + (landFinanced ? 0 : acqFee);
-  const constructionLoan = Math.round((constructionBase * ltcPct) / 100);
-  const landLoan = Math.round(((land + acqFee) * landLtvPct) / 100);
-  const loan = constructionLoan + landLoan;
+  let constructionLoan = Math.round((constructionBase * ltcPct) / 100);
+  let landLoan = Math.round(((land + acqFee) * landLtvPct) / 100);
+  let loan = constructionLoan + landLoan;
+
+  const directLoanAmt = numOr(ov.loan_amount, docNum(fact?.loan_amount) ?? 0);
+  if (directLoanAmt != null && directLoanAmt > 0) {
+    loan = Math.round(directLoanAmt);
+    if (landFinanced && (land + acqFee) > 0) {
+      landLoan = Math.min(loan, Math.round(((land + acqFee) * landLtvPct) / 100));
+      constructionLoan = Math.max(0, loan - landLoan);
+    } else {
+      constructionLoan = loan;
+      landLoan = 0;
+    }
+  }
 
   // Term / overage. Anything past the lender's stated term accrues at the default rate.
   const termMonths = numOr(ov.loan_term_months, docTerm ?? months);

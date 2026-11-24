@@ -318,7 +318,14 @@ export function classifyDocumentLine(
   vendor?: string | null
 ): LineClassificationResult {
   const res = classifyDocumentLineRaw(description, docType, amount, vendor);
-  if (!res.auditNote) {
+  const isZeroOrNan = amount !== undefined && amount !== null && (!Number.isFinite(amount) || amount === 0);
+  const descUnreadable = /\b(unreadable|n\/a|not readable|illegible)\b/i.test(description || "");
+
+  if (isZeroOrNan || descUnreadable) {
+    res.needsReview = true;
+    res.confidence = Math.min(res.confidence, 0.4);
+    res.auditNote = `Flagged: Unreadable amount or $0 line requires review (${Math.round(res.confidence * 100)}% confidence)`;
+  } else if (!res.auditNote) {
     const confPct = Math.round(res.confidence * 100);
     const vendorTag = vendor ? ` [Vendor: ${vendor}]` : "";
     if (res.isExcluded) {
@@ -421,7 +428,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "FIN",
         subcategory: "Lender holdback / loan balance (excluded)",
-        costCode: "EXCL-RESERVE",
+        costCode: "EX-900",
         confidence: 0.98,
         isExcluded: true,
         isOffset: false,
@@ -553,7 +560,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "FIN",
         subcategory: "Origination and points",
-        costCode: "FIN-100",
+        costCode: "FIN-400",
         confidence: 0.96,
         isExcluded: false,
         isOffset: false,
@@ -567,7 +574,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "FIN",
         subcategory: "Appraisal & inspection fee",
-        costCode: "FIN-200",
+        costCode: "FIN-440",
         confidence: 0.95,
         isExcluded: false,
         isOffset: false,
@@ -588,7 +595,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "FIN",
         subcategory: "Lender processing & due diligence",
-        costCode: "FIN-300",
+        costCode: "FIN-440",
         confidence: 0.94,
         isExcluded: false,
         isOffset: false,
@@ -608,7 +615,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "FIN",
         subcategory: "Prepaid loan interest",
-        costCode: "FIN-400",
+        costCode: "FIN-430",
         confidence: 0.95,
         isExcluded: false,
         isOffset: false,
@@ -626,7 +633,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "FIN",
         subcategory: "Lender administrative & diligence fees",
-        costCode: "FIN-300",
+        costCode: "FIN-440",
         confidence: 0.93,
         isExcluded: false,
         isOffset: false,
@@ -640,7 +647,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "HOLD",
         subcategory: "Property taxes (proration)",
-        costCode: "HOLD-100",
+        costCode: "HOLD-500",
         confidence: 0.92,
         isExcluded: false,
         isOffset: false,
@@ -654,7 +661,7 @@ function classifyDocumentLineRaw(
       return {
         spineCategory: "HOLD",
         subcategory: "Insurance",
-        costCode: "HOLD-200",
+        costCode: "HOLD-510",
         confidence: 0.90,
         isExcluded: false,
         isOffset: false,
