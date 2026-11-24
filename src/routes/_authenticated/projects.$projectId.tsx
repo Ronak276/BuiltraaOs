@@ -42,6 +42,7 @@ import {
   DollarSign,
 } from "lucide-react";
 import { ProjectDrawsCard } from "@/components/projects/ProjectDrawsCard";
+import { ProjectPayments } from "@/components/projects/ProjectPayments";
 import { ProjectBillsLedger, ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
 import { useEstimateBills } from "@/hooks/use-estimate-bills";
 import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
@@ -747,8 +748,15 @@ function ProjectDetail() {
       <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
         <DealCustomer dealId={dealId} />
         <Tabs defaultValue="overview">
-          <TabsList><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="bids">Bids</TabsTrigger></TabsList>
+          <TabsList>
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="bids">Bids</TabsTrigger>
+            {finance && <TabsTrigger value="payments">Payments</TabsTrigger>}
+          </TabsList>
           <TabsContent value="bids"><BidsPanel source={{ projectId }} /></TabsContent>
+          <TabsContent value="payments" className="mt-6">
+            {finance && <ProjectPayments projectId={projectId} dealId={dealId} projectName={project.name} />}
+          </TabsContent>
           <TabsContent value="overview" className="space-y-6">
         <ProjectVendorComplianceFlag projectId={projectId} />
         {/* S11 Child Lot Breadcrumb Banner */}

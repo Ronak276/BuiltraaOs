@@ -312,9 +312,21 @@ function ContactProfilePage() {
                       if (error) toast.error(error.message);
                       else await qc.invalidateQueries({ queryKey: ["contact-profile", contactId] });
                     }}>Set primary location</Button>}
-                    {address && <Button type="button" size="sm" variant="outline" onClick={() => setMapAddress(mapAddress === address ? null : address)}>
-                      {mapAddress === address ? "Hide map" : "Show map"}
-                    </Button>}
+                    {address && (
+                      <div className="flex items-center gap-2">
+                        <Button type="button" size="sm" variant="outline" onClick={() => setMapAddress(mapAddress === address ? null : address)}>
+                          {mapAddress === address ? "Hide map" : "Show map"}
+                        </Button>
+                        <a
+                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-medium"
+                        >
+                          <MapPin className="size-3" /> Open in Maps
+                        </a>
+                      </div>
+                    )}
                   </div>
                   {mapAddress === address && <iframe title={`Map of ${item.label}`} className="h-52 w-full rounded-lg border" loading="lazy"
                     referrerPolicy="no-referrer" src={`https://maps.google.com/maps?q=${encodeURIComponent(address)}&output=embed`} />}

@@ -17,10 +17,11 @@ export const SCOPE_LABEL: Record<FinanceScope, string> = {
 };
 
 /** Draw status vocabulary — used everywhere in Finance. */
-export type DrawStatus = "funded" | "requested" | "next" | "future";
+export type DrawStatus = "funded" | "partially_funded" | "requested" | "next" | "future";
 
 export const DRAW_STATUS_LABEL: Record<DrawStatus, string> = {
   funded: "Funded",
+  partially_funded: "Partially funded",
   requested: "Requested, not funded",
   next: "Next",
   future: "Future",

@@ -1,3 +1,4 @@
+import { AccountingPane } from "@/components/settings/accounting";
 import { RolesPermissionsPane } from "@/components/settings/roles-permissions";
 import { RfiTemplatesPane } from "@/components/bid-workflow";
 import { createFileRoute } from "@tanstack/react-router";
@@ -40,7 +41,7 @@ export const Route = createFileRoute("/_authenticated/settings")({
 type TabId =
   | "profile" | "billing" | "notifications"
   | "company" | "compliance" | "vendor-requirements" | "workdays" | "time" | "team"
-  | "estimate-defaults" | "rfi-templates" | "roles";
+  | "estimate-defaults" | "rfi-templates" | "roles" | "accounting";
 
 type TabDef = {
   id: TabId;
@@ -63,6 +64,7 @@ const GROUPS: Group[] = [
   {
     label: "Company",
     items: [
+      { id: "accounting", label: "Accounting", icon: Calculator, needs: "deal_financials" },
       { id: "company", label: "Company Profile", icon: Building2, needs: "company_settings" },
       { id: "compliance", label: "Licenses & Insurance", icon: ShieldCheck, needs: "company_settings" },
       { id: "rfi-templates", label: "RFI Templates", icon: ShieldCheck, needs: "company_settings" },
@@ -136,6 +138,7 @@ function SettingsPage() {
             {visibleTab === "billing" && <Subscriptions />}
             {visibleTab === "notifications" && <NotificationsPane />}
             {visibleTab === "company" && <CompanyProfilePane />}
+            {visibleTab === "accounting" && <AccountingPane />}
             {visibleTab === "compliance" && <CompliancePane />}
             {visibleTab === "rfi-templates" && <RfiTemplatesPane />}
             {visibleTab === "vendor-requirements" && <VendorRequirementsPane />}

@@ -1,3 +1,4 @@
+import { isFundingNoticeName, type FundingNotice } from "@/lib/funding-notice";
 import React, { useEffect, useState, useMemo } from "react";
 import {
   Dialog,
@@ -258,6 +259,34 @@ export function DocumentExtractionModal({
   onSuccess,
 }: Props) {
   const navigate = useNavigate();
+  const [fundingNotice, setFundingNotice] = useState<FundingNotice | null>(null);
+  const [savingNotice, setSavingNotice] = useState(false);
+  const noticeDocument = Boolean(fundingNotice) || isFundingNoticeName(docName);
+  const confirmNotice = async () => {
+    if (!fundingNotice?.drawNumber || !fundingNotice.amount || !fundingNotice.date || !dealId) return;
+    setSavingNotice(true);
+    try {
+      const { error } = await supabase.rpc("record_draw_funding_notice", {
+        deal_key: dealId, draw_number_arg: fundingNotice.drawNumber,
+        document_key_arg: storagePath || docId || docName,
+        paid_amount_arg: fundingNotice.amount, paid_date_arg: fundingNotice.date,
+        reference_arg: fundingNotice.reference?.trim() || docName,
+      });
+      if (error) throw new Error(error.message);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["project"] }),
+        qc.invalidateQueries({ queryKey: ["finance-deal", dealId] }),
+        qc.invalidateQueries({ queryKey: ["finance-portfolio"] }),
+      ]);
+      toast.success("Funding notice recorded in the draw and payments ledger");
+      onSuccess?.();
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not record funding notice.");
+    } finally {
+      setSavingNotice(false);
+    }
+  };
   const [items, setItems] = useState<ExtractedFinancialLine[]>([]);
   const [targetDestination, setTargetDestination] = useState<"project" | "estimate">(
     projectId ? "project" : "estimate"
@@ -298,6 +327,21 @@ export function DocumentExtractionModal({
   const [isExtracting, setIsExtracting] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
   const qc = useQueryClient();
+  const matchedNoticeDraw = useQuery({
+    queryKey: ["funding-notice-match", dealId, fundingNotice?.drawNumber],
+    enabled: open && noticeDocument && Boolean(dealId) && Number.isInteger(fundingNotice?.drawNumber) && Number(fundingNotice?.drawNumber) > 0,
+    queryFn: async () => {
+      const { data: funding, error: fundingError } = await supabase.from("project_funding")
+        .select("id").eq("deal_id", dealId).in("mode", ["loan", "lender"]).maybeSingle();
+      if (fundingError) throw new Error(fundingError.message);
+      if (!funding) return null;
+      const { data, error } = await supabase.from("funding_draws")
+        .select("description, amount_requested, amount_funded").eq("funding_id", funding.id)
+        .eq("draw_number", fundingNotice!.drawNumber!).limit(2);
+      if (error) throw new Error(error.message);
+      return data.length === 1 ? data[0] : null;
+    },
+  });
 
   // Query existing estimate items for this deal so users can select and attach bills inline
   const { data: existingEstimate } = useQuery({
@@ -408,6 +452,7 @@ export function DocumentExtractionModal({
     customSubcat?: string,
     customCostCode?: string
   ) => {
+    if (noticeDocument) return;
     const targetId = customItemId || directTargetItemId;
     const rawAmt = customAmount != null ? customAmount : parseFloat(directAmount.replace(/[^0-9.-]/g, ""));
     const finalAmt = isNaN(rawAmt) ? 0 : rawAmt;
@@ -507,7 +552,8 @@ export function DocumentExtractionModal({
       const isFinancialName = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
 
       setAgreement(cached?.customerAgreement ?? null);
-      if (cached && (cached.isRelevant !== false && cached.items && cached.items.length > 0)) {
+      setFundingNotice(cached?.fundingNotice ?? null);
+      if (cached && !isFundingNoticeName(docName) && (cached.isRelevant !== false && cached.items && cached.items.length > 0)) {
         setItems(normalizeItems(cached.items || [], existingEstimateItems));
         setDocMeta({
           detectedType: cached.detectedType,
@@ -526,7 +572,7 @@ export function DocumentExtractionModal({
           irrelevanceReason: null,
         });
         setIsExtracting(false);
-      } else if (cached && (cached.customerAgreement || !isFinancialName) && cached.isRelevant === false) {
+      } else if (cached && (cached.fundingNotice || cached.customerAgreement || !isFinancialName) && cached.isRelevant === false) {
         setItems([]);
         setDocMeta({
           detectedType: cached.detectedType,
@@ -564,11 +610,12 @@ export function DocumentExtractionModal({
       });
 
       const isFinancial = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
-      if (!data.customerAgreement && isFinancial && (data.isRelevant === false || !data.items || data.items.length === 0)) {
+      if (!data.fundingNotice && !data.customerAgreement && isFinancial && (data.isRelevant === false || !data.items || data.items.length === 0)) {
         data = getLocalFallbackExtraction(docName, storagePath);
       }
 
       setAgreement(data.customerAgreement ?? null);
+      setFundingNotice(data.fundingNotice ?? null);
       saveStoredExtraction(docId || docName, data, docName);
       setItems(
         data.isRelevant === false
@@ -647,6 +694,7 @@ export function DocumentExtractionModal({
   };
 
   const handleConfirmPost = async () => {
+    if (noticeDocument) return;
     if (items.length === 0) {
       toast.error("Please add at least one line item to post.");
       return;
@@ -771,6 +819,37 @@ export function DocumentExtractionModal({
     );
     toast.success(`Approved all ${highConfidenceCount} high-confidence lines!`);
   };
+
+  if (noticeDocument) return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Review funding notice</DialogTitle>
+          <DialogDescription>Confirm the lender draw and disbursement to record a received payment.</DialogDescription>
+        </DialogHeader>
+        {isExtracting ? <p>Reading funding notice…</p> : (
+          <div className="grid gap-3">
+            {!dealId && <p>Open this notice from its linked project to record funding.</p>}
+            <label>Draw number<Input type="number" min="1" step="1" value={fundingNotice?.drawNumber ?? ""}
+              onChange={(e) => setFundingNotice({ drawNumber: Number(e.target.value), amount: fundingNotice?.amount ?? null, date: fundingNotice?.date ?? null, reference: fundingNotice?.reference ?? null })} /></label>
+            <label>Disbursement amount<Input type="number" min="0.01" step="0.01" value={fundingNotice?.amount ?? ""}
+              onChange={(e) => setFundingNotice({ drawNumber: fundingNotice?.drawNumber ?? null, amount: Number(e.target.value), date: fundingNotice?.date ?? null, reference: fundingNotice?.reference ?? null })} /></label>
+            <label>Funded date<Input type="date" value={fundingNotice?.date ?? ""}
+              onChange={(e) => setFundingNotice({ drawNumber: fundingNotice?.drawNumber ?? null, amount: fundingNotice?.amount ?? null, date: e.target.value, reference: fundingNotice?.reference ?? null })} /></label>
+            <label>Reference<Input value={fundingNotice?.reference ?? ""} placeholder={docName}
+              onChange={(e) => setFundingNotice({ drawNumber: fundingNotice?.drawNumber ?? null, amount: fundingNotice?.amount ?? null, date: fundingNotice?.date ?? null, reference: e.target.value })} /></label>
+            {matchedNoticeDraw.data && <p className="text-sm">
+              Matched draw #{fundingNotice?.drawNumber}{matchedNoticeDraw.data.description ? ` · ${matchedNoticeDraw.data.description}` : ""}
+            </p>}
+            {matchedNoticeDraw.isFetched && !matchedNoticeDraw.data && <p role="alert" className="text-sm">
+              {matchedNoticeDraw.error?.message ?? "No unique lender draw matches. Review Funding Setup."}
+            </p>}
+            <Button onClick={confirmNotice} disabled={savingNotice || !matchedNoticeDraw.data || !dealId || !Number.isInteger(fundingNotice?.drawNumber) ||
+              !(Number(fundingNotice?.drawNumber) > 0) || !(Number(fundingNotice?.amount) > 0) || !fundingNotice?.date}>Record received payment</Button>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

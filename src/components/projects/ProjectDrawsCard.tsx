@@ -24,6 +24,7 @@ type DrawItem = {
   fundedAmount: number;
   percent: number;
   date?: string | null;
+  submittedDate?: string | null;
   status: "funded" | "requested" | "next" | "future" | "completed" | "open";
   scheduleTaskId?: string | null;
 };
@@ -243,6 +244,7 @@ export function ProjectDrawsCard({
         fundedAmount: Number(fd.amount_funded) || 0,
         percent: 0,
         date: fd.date_expected || fd.date_funded || fd.date_requested,
+        submittedDate: fd.date_submitted || fd.date_requested,
         status: (fd.status as any) || "future",
         scheduleTaskId: fd.schedule_task_id,
       });
@@ -564,6 +566,7 @@ export function ProjectDrawsCard({
                     </td>
                     <td className="py-3 px-3 font-mono text-muted-foreground whitespace-nowrap">
                       {fmtDate(d.date)}
+                      {d.submittedDate && <div>Submitted {fmtDate(d.submittedDate)}</div>}
                     </td>
                     <td className="py-3 px-3 text-right font-mono font-bold text-foreground">
                       {fmtCurrency(d.amount)}

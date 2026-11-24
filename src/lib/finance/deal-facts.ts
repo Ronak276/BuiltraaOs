@@ -1,3 +1,4 @@
+import type { Tables } from "@/integrations/supabase/types";
 /**
  * Finance data access — one read of everything the reports present for a deal.
  *
@@ -55,6 +56,8 @@ export type DrawRow = {
   amount_funded: number | null;
   date_expected: string | null;
   date_requested: string | null;
+  date_submitted: string | null;
+  funding_notice_reference: string | null;
   date_funded: string | null;
   status: string;
   note: string | null;
@@ -121,6 +124,7 @@ export type DealFinance = {
   funding: FundingRow | null;
   loans: LoanRow[];
   draws: DrawRow[];
+  payments?: Pick<Tables<"project_payments">, "id" | "direction" | "amount" | "payment_date" | "reference" | "funding_draw_id" | "receipt_source">[];
   /** Estimate cost-tracking roll-up — same figures as the estimate page. */
   roll: ReturnType<typeof rollupCosting>;
 };
@@ -301,6 +305,8 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
         amount_funded: null,
         date_expected: ed.due_date || ed.date || null,
         date_requested: null,
+        date_submitted: null,
+        funding_notice_reference: null,
         date_funded: null,
         status: (ed.status as string) || "future",
         note: ed.description ?? null,
@@ -321,6 +327,8 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
           amount_funded: null,
           date_expected: t.start_date || null,
           date_requested: null,
+          date_submitted: null,
+          funding_notice_reference: null,
           date_funded: null,
           status: (t.status || "").toLowerCase() === "complete" ? "funded" : "future",
           note: null,
@@ -455,6 +463,21 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
     console.warn("[deal-facts] Vendor terms hydration notice:", err);
   }
 
+  const linkedProjectId = deal.project_id ?? (await supabase.from("projects").select("id")
+    .or(`deal_id.eq.${dealId},source_deal_id.eq.${dealId}`).order("created_at").limit(1).maybeSingle()).data?.id;
+  const payments: NonNullable<DealFinance["payments"]> = [];
+  if (linkedProjectId) {
+    for (let start = 0; ; start += 500) {
+      const { data, error } = await supabase.from("project_payments")
+        .select("id,direction,amount,payment_date,reference,funding_draw_id,receipt_source")
+        .eq("project_id", linkedProjectId).is("void_reason", null).eq("approval_status", "posted")
+        .order("id").range(start, start + 499);
+      if (error) throw new Error(error.message);
+      payments.push(...data);
+      if (data.length < 500) break;
+    }
+  }
+
   return {
     deal: {
       id: deal.id as string,
@@ -476,6 +499,7 @@ export async function loadDealFinance(dealId: string): Promise<DealFinance> {
     funding: (funding as FundingRow | null),
     loans,
     draws,
+    payments,
     roll: rollupCosting(items, billsIndex),
   };
 }

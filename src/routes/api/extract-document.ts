@@ -1,3 +1,4 @@
+import { isFundingNoticeName } from "@/lib/funding-notice";
 import { isCustomerAgreementName } from "@/lib/customer-directory";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -251,7 +252,8 @@ STRICT EXTRACTION RULES:
    - "vendor": Company / vendor / subcontractor / supplier issuing the bill (e.g. "ABC-HVAC", "Thomas Gagnon"). Do NOT use customer name or file name.
    - "doc_date": Invoice or document date e.g. "YYYY-MM-DD"
    - "doc_number": Full invoice number (e.g. "INV0161", "1143", "INV-2026-081"). Do NOT truncate to just "INV".
-   - "doc_type": "ALTA_SETTLEMENT" | "VENDOR_INVOICE" | "LENDER_STATEMENT" | "PROPERTY_TAX_BILL" | "INSURANCE_BINDER" | "CLIENT_AGREEMENT" | "CONTRACT" | "OTHER"
+   - A lender notice confirming actual disbursement is FUNDING_NOTICE. Extract draw_number, funded_amount for this disbursement, funded_date (YYYY-MM-DD), and reference when stated. Return no cost items. A draw request, loan fee invoice, or approval without disbursement is not a funding notice.
+   - "doc_type": "ALTA_SETTLEMENT" | "VENDOR_INVOICE" | "LENDER_STATEMENT" | "FUNDING_NOTICE" | "PROPERTY_TAX_BILL" | "INSURANCE_BINDER" | "CLIENT_AGREEMENT" | "CONTRACT" | "OTHER"
    - "subtotal": Subtotal before taxes (number)
    - "tax_pct": Tax percentage (e.g. 10.2)
    - "tax_amount": Tax dollar amount (e.g. 2550.00)
@@ -453,6 +455,19 @@ RETURN ONLY VALID JSON.`;
                     customerAgreement: {
                       name: typeof parsed.customer_name === "string" ? parsed.customer_name.trim() : "",
                       email: typeof parsed.customer_email === "string" ? parsed.customer_email.trim() : "",
+                    },
+                  });
+                }
+                if (parsed.doc_type === "FUNDING_NOTICE" || isFundingNoticeName(doc_name ?? "")) {
+                  const positive = (value: unknown) => {
+                    const number = Number(String(value ?? "").replace(/[$,]/g, ""));
+                    return Number.isFinite(number) && number > 0 ? number : null;
+                  };
+                  return Response.json({ detectedType: "FUNDING_NOTICE", isRelevant: false, items: [],
+                    fundingNotice: {
+                      drawNumber: positive(parsed.draw_number), amount: positive(parsed.funded_amount),
+                      date: typeof parsed.funded_date === "string" ? parsed.funded_date : null,
+                      reference: typeof parsed.reference === "string" ? parsed.reference : null,
                     },
                   });
                 }

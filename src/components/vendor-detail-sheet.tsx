@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { VendorProjectHistory } from "@/components/vendor-project-history";
 import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
@@ -96,6 +97,16 @@ export function VendorDetailSheet({
 
   // Find the active vendor
   const vendor = vendors.find((v) => v.id === vendorId) || null;
+
+  const outstanding = useQuery({
+    queryKey: ["vendor-payment-balance", vendorId],
+    enabled: open && Boolean(vendorId),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("vendor_project_balance", { vendor_key: vendorId! });
+      if (error) throw new Error(error.message);
+      return data;
+    },
+  });
 
   // Live queries
   const {
@@ -1205,6 +1216,7 @@ export function VendorDetailSheet({
               <ScrollArea className="flex-1 p-5 sm:p-6">
                 {/* TAB 1: OVERVIEW & CONTACT */}
                 <TabsContent value="overview" className="mt-0 space-y-6">
+                  {outstanding.data != null && <p className="rounded-lg border p-4 text-sm">Outstanding project bills · {new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(outstanding.data)}</p>}
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="font-bold text-base text-foreground">

@@ -1,3 +1,4 @@
+import type { Tables } from "@/integrations/supabase/types";
 // Foreman's daily portfolio briefing.
 //
 // Deterministic snapshot gathering + one Claude call per account. All math
@@ -157,6 +158,8 @@ export type AccountSnapshot = {
   text: string;
   stats: Record<string, unknown>;
   isEmpty: boolean;
+  drawAlerts: BriefingAlert[];
+  drawActions: BriefingAction[];
 };
 
 /** Build a compact, factual snapshot of one account's whole portfolio. */
@@ -179,7 +182,7 @@ export async function buildAccountSnapshot(
     supabase
       .from("deals")
       .select(
-        "id, address, city, state, status, decision, strategy, zoning_code, setbacks_front, max_buildable_sf, arv_estimate, converted_to_project, created_at, updated_at",
+        "id, address, city, state, status, lifecycle, decision, strategy, zoning_code, setbacks_front, max_buildable_sf, arv_estimate, converted_to_project, created_at, updated_at",
       )
       .eq("owner_id", ownerId)
       .order("updated_at", { ascending: false })
@@ -230,6 +233,45 @@ export async function buildAccountSnapshot(
   ]);
 
   const deals: any[] = dealsRes.data ?? [];
+  const today = new Date().toISOString().slice(0, 10);
+  const dealIds = deals.map((deal) => deal.id as string);
+  const funding = dealIds.length
+    ? await supabase.from("project_funding").select("deal_id, mode, days_to_fund, funding_draws(*)").in("deal_id", dealIds)
+    : null;
+  if (funding?.error) throw new Error(funding.error.message);
+  type Funding = Pick<Tables<"project_funding">, "deal_id" | "mode" | "days_to_fund"> & {
+    funding_draws: Tables<"funding_draws">[];
+  };
+  const fundingByDeal = new Map((funding?.data as Funding[] | undefined ?? []).map((row) => [row.deal_id, row]));
+  const drawAlerts: BriefingAlert[] = [];
+  const drawActions: BriefingAction[] = [];
+  const overdueFunding = new Map<string, { count: number; totalAmount: number; actions: string[] }>();
+  for (const row of fundingByDeal.values()) {
+    if (row.mode !== "loan" && row.mode !== "lender") continue;
+    const overdue = { count: 0, totalAmount: 0, actions: [] as string[] };
+    for (const draw of row.funding_draws) {
+      const submitted = draw.date_submitted ?? draw.date_requested;
+      const remaining = Number(draw.amount_requested) - Number(draw.amount_funded ?? 0);
+      if (!submitted || remaining <= 0) continue;
+      const age = Math.floor((Date.parse(today) - Date.parse(submitted)) / 86400000);
+      if (age <= (row.days_to_fund ?? 10)) continue;
+      overdue.count++;
+      overdue.totalAmount += remaining;
+      overdue.actions.push(`Draw #${draw.draw_number}: $${remaining.toLocaleString("en-US")} unfunded after ${age} days. Follow up with the lender and confirm the disbursement date.`);
+    }
+    overdueFunding.set(row.deal_id, overdue);
+    if (overdue.count) {
+      const deal = deals.find((item) => item.id === row.deal_id);
+      const entity = {
+        entity_kind: "deal" as const, entity_id: row.deal_id,
+        entity_label: deal?.address ?? "Project",
+      };
+      drawAlerts.push({ ...entity, severity: "warning", title: "Overdue lender funding",
+        detail: overdue.actions.join(" ") });
+      drawActions.push({ ...entity, priority: "high", action: "Follow up with the lender and confirm the disbursement date.",
+        why: `${overdue.count} submitted draw(s) remain unfunded by $${overdue.totalAmount.toLocaleString("en-US")}.` });
+    }
+  }
   const checklist: any[] = checklistRes.data ?? [];
   const projects: any[] = projectsRes.data ?? [];
   const schedules: any[] = schedulesRes.data ?? [];
@@ -239,7 +281,7 @@ export async function buildAccountSnapshot(
   const orders: any[] = ordersRes.data ?? [];
   const tasks: any[] = tasksRes.data ?? [];
 
-  const today = new Date().toISOString().slice(0, 10);
+
 
   // ---- estimate totals ----
   const itemsByEstimate = new Map<string, any[]>();
@@ -288,7 +330,7 @@ export async function buildAccountSnapshot(
   // draw_schedule is stored as JSON: [{label, due_date, amount, status}] or similar
   const parsePendingDraws = (drawSchedule: any): { count: number; totalAmount: number } => {
     if (!drawSchedule) return { count: 0, totalAmount: 0 };
-    const draws = Array.isArray(drawSchedule) ? drawSchedule : [];
+    const draws = Array.isArray(drawSchedule) ? drawSchedule : Array.isArray(drawSchedule.draws) ? drawSchedule.draws : [];
     const overdue = draws.filter(
       (d: any) => d.due_date && d.due_date < today && d.status !== "paid" && d.status !== "complete",
     );
@@ -324,7 +366,7 @@ export async function buildAccountSnapshot(
     const costOveragePct = budget > 0 ? ((((estTotal - budget) / budget) * 100).toFixed(1)) : "N/A";
 
     // Pending lender draws across all estimates for this deal
-    const allDraws = est.reduce(
+    const allDraws = overdueFunding.get(d.id) ?? est.reduce(
       (acc, e) => {
         const { count, totalAmount } = parsePendingDraws(e.draw_schedule);
         return { count: acc.count + count, totalAmount: acc.totalAmount + totalAmount };
@@ -345,6 +387,7 @@ export async function buildAccountSnapshot(
         `estimated_cost=${estTotal || "none"}`,
         costOverage !== null ? `cost_overage=${costOverage} (${costOveragePct}%)` : "cost_overage=N/A",
         `pending_lender_draws=${allDraws.count}`,
+        ...(overdueFunding.get(d.id)?.actions ?? []),
         allDraws.count > 0 ? `overdue_draw_amount=$${allDraws.totalAmount.toLocaleString("en-US")}` : "",
         `open_checklist_items=${open.length}`,
         `overdue_checklist_items=${overdue}`,
@@ -562,7 +605,7 @@ export async function buildAccountSnapshot(
     const deal = deals.find((d: any) => d.id === e.deal_id);
     const arv = deal?.arv_estimate == null ? null : Number(deal.arv_estimate);
     const spread = arv != null && t ? Math.round(arv - t.total) : null;
-    const { count: pendingDraws, totalAmount: pendingDrawAmt } = parsePendingDraws(e.draw_schedule);
+    const { count: pendingDraws, totalAmount: pendingDrawAmt } = overdueFunding.get(e.deal_id) ?? parsePendingDraws(e.draw_schedule);
     lines.push(
       [
         `- id=${e.id}`,
@@ -621,6 +664,8 @@ export async function buildAccountSnapshot(
     companyId: companyRes.data?.id ?? null,
     text: lines.join("\n"),
     stats,
+    drawAlerts,
+    drawActions,
     isEmpty: deals.length === 0 && projects.length === 0 && estimates.length === 0 && schedules.length === 0,
   };
 }
@@ -733,6 +778,11 @@ export async function generateBriefingForOwner(
 
   try {
     const payload = await runBriefingModel(snapshot);
+    if (snapshot.drawAlerts.length) {
+      payload.summary = "Submitted lender draws are overdue for funding. " + payload.summary;
+      payload.alerts = [...snapshot.drawAlerts, ...payload.alerts].slice(0, 25);
+      payload.actions = [...snapshot.drawActions, ...payload.actions].slice(0, 15);
+    }
     await upsertBriefing(supabase, {
       ...base,
       ...payload,

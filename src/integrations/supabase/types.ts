@@ -6,6 +6,58 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[]
 
+type ProjectBill = {
+  estimate_bill_id: string | null
+  id: string
+  project_id: string
+  vendor: string
+  bill_number: string
+  amount: number
+  paid_amount: number
+  balance: number
+}
+
+type ProjectPayment = {
+  bill_splits: Record<string, number>
+  coi_release_reason: string | null
+  refund_of: string | null
+  applied_amount: number | null
+  retainer_id: string | null
+  id: string
+  project_id: string
+  bill_id: string | null
+  receivable_id: string | null
+  receipt_source: "Client" | "Lender" | "Self-funded" | "Other" | null
+  funding_draw_id: string | null
+  submitted_by: string | null
+  approved_by: string | null
+  approval_status: "posted" | "pending"
+  direction: "received" | "paid_out"
+  payment_date: string
+  method: "Check" | "Wire" | "ACH" | "Cash" | "Card" | "Other"
+  reference: string | null
+  check_number: string | null
+  amount: number
+  attachment_path: string | null
+  void_reason: string | null
+  updated_at: string
+}
+
+type ProjectPaymentAudit = {
+  id: string
+  project_id: string
+  payment_id: string
+  actor_id: string
+  action: "created" | "edited" | "voided" | "approved"
+  before_data: Json | null
+  after_data: Json
+  created_at: string
+}
+
+type ProjectPaymentDetails = Pick<ProjectPayment,
+  "bill_id" | "payment_date" | "method" | "reference" | "check_number" | "amount" | "attachment_path"
+>
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -14,6 +66,69 @@ export type Database = {
   }
   public: {
     Tables: {
+      project_retainers: {
+        Row: { id: string; project_id: string; label: string; amount: number; created_at: string; sent_at: string | null }
+        Insert: { project_id: string; label: string; amount: number }
+        Update: { sent_at: string }
+        Relationships: []
+      }
+      payment_accounting_preferences: {
+        Row: { user_id: string; received_account: string; paid_out_account: string; class_name: string | null; cost_code: string | null }
+        Insert: { user_id: string; received_account: string; paid_out_account: string; class_name: string | null; cost_code: string | null }
+        Update: never
+        Relationships: []
+      }
+      payment_accounting_exports: {
+        Row: { payment_id: string; project_id: string; exported_at: string; exported_by: string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      project_bills: {
+        Row: ProjectBill
+        Insert: Pick<ProjectBill, "project_id" | "vendor" | "bill_number" | "amount">
+        Update: never
+        Relationships: []
+      }
+      project_payment_settings: {
+        Row: { project_id: string; payout_approval_limit: number | null }
+        Insert: { project_id: string; payout_approval_limit: number | null }
+        Update: { payout_approval_limit?: number | null }
+        Relationships: []
+      }
+      project_receivables: {
+        Row: {
+          id: string
+          project_id: string
+          kind: "Invoice" | "Milestone"
+          label: string
+          due_date: string | null
+          amount: number
+          paid_amount: number
+          balance: number
+        }
+        Insert: {
+          project_id: string
+          kind: "Invoice" | "Milestone"
+          label: string
+          due_date: string | null
+          amount: number
+        }
+        Update: never
+        Relationships: []
+      }
+      project_payments: {
+        Row: ProjectPayment
+        Insert: ProjectPaymentDetails & Pick<ProjectPayment, "id" | "project_id" | "direction"> & Partial<Pick<ProjectPayment, "receipt_source" | "receivable_id" | "bill_splits" | "coi_release_reason" | "applied_amount" | "refund_of" | "retainer_id">>
+        Update: Partial<ProjectPaymentDetails & Pick<ProjectPayment, "void_reason" | "receipt_source" | "receivable_id" | "bill_splits" | "coi_release_reason" | "applied_amount">>
+        Relationships: []
+      }
+      project_payment_audit: {
+        Row: ProjectPaymentAudit
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       account_subscriptions: {
         Row: {
           autopay_enabled: boolean
@@ -1761,6 +1876,8 @@ export type Database = {
           date_expected: string | null
           date_funded: string | null
           date_requested: string | null
+          date_submitted: string | null
+          funding_notice_reference: string | null
           description: string | null
           draw_number: number
           funding_id: string
@@ -1781,6 +1898,8 @@ export type Database = {
           date_expected?: string | null
           date_funded?: string | null
           date_requested?: string | null
+          date_submitted?: string | null
+          funding_notice_reference?: string | null
           description?: string | null
           draw_number?: number
           funding_id: string
@@ -1801,6 +1920,8 @@ export type Database = {
           date_expected?: string | null
           date_funded?: string | null
           date_requested?: string | null
+          date_submitted?: string | null
+          funding_notice_reference?: string | null
           description?: string | null
           draw_number?: number
           funding_id?: string
@@ -3515,6 +3636,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      import_project_estimate_bills: { Args: { project_key: string }; Returns: number }
+      record_draw_funding_notice: { Args: { deal_key: string; draw_number_arg: number; document_key_arg: string; paid_amount_arg: number; paid_date_arg: string; reference_arg: string }; Returns: undefined }
+      payout_coi_warning: { Args: { project_key: string; bill_keys: string[]; as_of: string }; Returns: boolean }
+      vendor_project_balance: { Args: { vendor_key: string }; Returns: number }
+      export_project_payments: { Args: { project_key: string; payment_keys: string[] }; Returns: { payment_date: string; direction: string; received: number | null; paid_out: number | null; account: string; class_project: string; cost_code: string | null; reference: string | null }[] }
+      approve_project_payout: { Args: { payment_key: string; expected_updated_at: string }; Returns: undefined }
+      project_payment_capabilities: { Args: { project_key: string }; Returns: { edit: boolean; approve: boolean; userId: string } }
       cu_project_overviews: { Args: { project_id?: string }; Returns: Json[] }
       cu_workspace_permission: { Args: { resource_owner: string; permission_key: string }; Returns: boolean }
       trigger_foreman_briefing_job: { Args: never; Returns: undefined }

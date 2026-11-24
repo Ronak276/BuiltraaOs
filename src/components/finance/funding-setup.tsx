@@ -211,7 +211,9 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
             dateExpected: draw.date_expected || null,
             dateRequested: draw.date_requested || null,
             dateFunded: draw.date_funded || null,
-            status: (draw.status as "funded" | "requested" | "next" | "future") || "future",
+            dateSubmitted: draw.date_submitted || null,
+            fundingNoticeReference: draw.funding_notice_reference?.trim() || null,
+            status: (draw.status as keyof typeof DRAW_STATUS_LABEL) || "future",
             note: draw.note ?? null,
           })),
         },
@@ -244,8 +246,8 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
             <Select value={mode} onValueChange={(value) => setMode(value as "loan" | "contract" | "self_funded")}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="loan">Loan</SelectItem>
-                <SelectItem value="contract">Contract</SelectItem>
+                <SelectItem value="loan">Lender draws</SelectItem>
+                <SelectItem value="contract">Client pays</SelectItem>
                 <SelectItem value="self_funded">Self-funded</SelectItem>
               </SelectContent>
             </Select>
@@ -352,7 +354,7 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
 
       <div className="rounded-xl border bg-card p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Draws</h3>
+          <h3 className="text-sm font-semibold">{mode === "loan" ? "Lender draws" : mode === "contract" ? "Client payment schedule" : "Self-funded transfers"}</h3>
           <Button size="sm" variant="outline" onClick={() => setDraws([...draws, { draw_number: draws.length + 1, status: "future" }])}>
             <Plus className="mr-1.5 h-4 w-4" /> Add draw
           </Button>
@@ -371,11 +373,11 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
             </div>
             <div className="space-y-1.5">
               <Label>Status</Label>
-              <Select value={d.status ?? "future"} onValueChange={(v) => setDraws(draws.map((x, j) => (j === i ? { ...x, status: v } : x)))}>
+              <Select value={Number(d.amount_funded) > 0 ? (Number(d.amount_funded) < Number(d.amount_requested) ? "partially_funded" : "funded") : d.status ?? "future"} disabled={Number(d.amount_funded) > 0} onValueChange={(v) => setDraws(draws.map((x, j) => (j === i ? { ...x, status: v } : x)))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {Object.entries(DRAW_STATUS_LABEL).map(([k, label]) => (
-                    <SelectItem key={k} value={k}>{label}</SelectItem>
+                    <SelectItem key={k} value={k} disabled={k === "funded" || k === "partially_funded"}>{label}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -409,6 +411,14 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
               />
             </div>
             <div className="space-y-1.5">
+              <Label>Submitted date</Label>
+              <USDateInput
+                value={d.date_submitted}
+                onChange={(val) => setDraws(draws.map((x, j) => (j === i ? { ...x, date_submitted: val } : x)))}
+                placeholder="MM/DD/YYYY"
+              />
+            </div>
+            <div className="space-y-1.5">
               <Label>Date funded</Label>
               <USDateInput
                 value={d.date_funded}
@@ -416,6 +426,20 @@ export function FundingSetup({ f, onDone }: { f: DealFinance; onDone: () => void
                 placeholder="MM/DD/YYYY"
               />
             </div>
+            {mode === "loan" && (
+              <div className="space-y-1.5 sm:col-span-4">
+                <Label>Funding notice reference</Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input className="w-auto grow" value={d.funding_notice_reference ?? ""} maxLength={200}
+                    onChange={(e) => setDraws(draws.map((x, j) => (j === i ? { ...x, funding_notice_reference: e.target.value } : x)))} />
+                  <Button variant="outline" onClick={save}
+                    disabled={saving || !d.funding_notice_reference?.trim() || !d.date_funded || !(Number(d.amount_funded) > 0)}>
+                    Save funding notice
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">Enter the notice reference, funded date, and total funded to date. Saving updates the draw and its received payment.</p>
+              </div>
+            )}
             <div className="sm:col-span-4 flex items-center justify-between">
               <span className="text-xs text-muted-foreground">
                 {usd(Number(d.amount_funded ?? d.amount_requested ?? 0))} · expected {shortDate(d.date_expected ?? null)}

@@ -46,6 +46,7 @@ function describeVendorTerms(v?: { payment_terms: string | null; deposit_pct: nu
 }
 
 const drawStatus = (d: { status: string; date_funded: string | null; date_requested: string | null }): DrawStatus => {
+  if (d.status === "partially_funded") return "partially_funded";
   if (d.date_funded || d.status === "funded") return "funded";
   if (d.date_requested || d.status === "requested") return "requested";
   if (d.status === "next") return "next";
@@ -55,6 +56,41 @@ const drawStatus = (d: { status: string; date_funded: string | null; date_reques
 /* =========================================================================
    Single Project Cash Flow Report
    ========================================================================= */
+
+function paymentPosition(f: DealFinance, asOf: string) {
+  const ledger = (f.payments ?? []).filter((payment) => payment.payment_date <= asOf);
+  const linked = new Set((f.payments ?? []).flatMap((payment) => payment.funding_draw_id ? [payment.funding_draw_id] : []));
+  const received = ledger.reduce((sum, payment) => sum + (payment.direction === "received" ? payment.amount : 0), 0);
+  const paid = ledger.reduce((sum, payment) => sum + (payment.direction === "paid_out" ? payment.amount : 0), 0);
+  const historical = f.draws.reduce((sum, draw) => sum +
+    (!linked.has(draw.id) && (!draw.date_funded || draw.date_funded <= asOf) ? draw.amount_funded ?? 0 : 0), 0);
+  const lender = historical + ledger.reduce((sum, payment) => sum +
+    (payment.direction === "received" && payment.receipt_source === "Lender" ? payment.amount : 0), 0);
+  return { received, paid, funded: received + historical, lender };
+}
+
+function paymentActivity(projects: DealFinance[], start: string, end: string): ReportSection {
+  const rows = projects.flatMap((project) => (project.payments ?? [])
+    .filter((payment) => payment.payment_date >= start && payment.payment_date <= end)
+    .map((payment): ReportRow => ({
+      cells: {
+        project: dealLabel(project.deal), date: payment.payment_date,
+        direction: payment.direction === "received" ? "Received" : "Paid out",
+        amount: payment.amount, reference: payment.reference ?? "—",
+      },
+      tags: { project: dealLabel(project.deal), date: payment.payment_date },
+    })));
+  rows.sort((a, b) => String(b.cells.date).localeCompare(String(a.cells.date)));
+  return {
+    title: "Posted payment activity",
+    columns: [
+      { key: "project", label: "Project" }, { key: "date", label: "Date" },
+      { key: "direction", label: "Direction" }, { key: "amount", label: "Amount", money: true },
+      { key: "reference", label: "Reference" },
+    ],
+    rows,
+  };
+}
 
 export function buildCashFlowReport(
   f: DealFinance,
@@ -80,8 +116,9 @@ export function buildCashFlowReport(
   const lenderBudget = activeLoans.reduce((s, l) => s + l.budget_total, 0);
   const totalBudget = lenderFunded && lenderBudget > 0 ? lenderBudget : f.roll.estimated;
 
-  const fundedToDate = f.draws.reduce((s, d) => s + (d.amount_funded ?? 0), 0);
-  const remainingLoanFunds = Math.max(0, lenderBudget - fundedToDate);
+  const position = paymentPosition(f, today);
+  const fundedToDate = position.funded;
+  const remainingLoanFunds = Math.max(0, lenderBudget - position.lender);
   const holdbackRemaining = activeLoans.reduce((s, l) => s + l.holdback_amount, 0);
   const spendToDate = f.roll.actual;
   const fundsAvailable = fundedToDate - spendToDate;
@@ -103,7 +140,7 @@ export function buildCashFlowReport(
       cells: {
         source: loan ? `${loan.label}${loan.lender_name ? ` — ${loan.lender_name}` : ""}` : "Client payment schedule",
         covered: d.description || d.trigger_label || `Draw ${d.draw_number}`,
-        amount: st === "funded" ? d.amount_funded ?? 0 : d.amount_requested,
+        amount: (st === "funded" || st === "partially_funded") ? d.amount_funded ?? 0 : d.amount_requested,
         status: DRAW_STATUS_LABEL[st],
       },
       status: st,
@@ -309,6 +346,7 @@ export function buildCashFlowReport(
   }
 
   const sections: ReportSection[] = [
+    paymentActivity([f], backStart, today < fwdEnd ? today : fwdEnd),
     {
       title: "Funding Progress — Draw Schedule",
       columns: [
@@ -427,6 +465,10 @@ export function buildCashFlowReport(
       },
       { label: lenderFunded ? "Remaining loan funds" : "Funding remaining", value: usd(lenderFunded ? remainingLoanFunds : Math.max(0, totalBudget - fundedToDate)), helper: "Approved funding less funded draws" },
       { label: "Lender holdback / retainage", value: lenderFunded ? usd(holdbackRemaining) : "—", helper: lenderFunded ? "Separate from remaining loan funds" : "Not applicable" },
+      { label: "Ledger received", value: usd(position.received) },
+      { label: "Ledger paid out", value: usd(position.paid) },
+      { label: "Net ledger cash", value: usd(position.received - position.paid) },
+      { label: "Unfunded budget", value: usd(Math.max(0, totalBudget - fundedToDate)) },
       { label: "Spend to date", value: usd(spendToDate) },
       {
         label: "Funds available now",
@@ -462,6 +504,8 @@ export function buildPortfolioCashFlowReport(
   let totalBudget = 0;
   let fundedToDate = 0;
   let spendToDate = 0;
+  let received = 0;
+  let paid = 0;
   let remainingLoanFunds = 0;
   let holdbackRemaining = 0;
   const allDraws: Array<{ f: DealFinance; d: DealFinance["draws"][0] }> = [];
@@ -476,10 +520,13 @@ export function buildPortfolioCashFlowReport(
     const projBudget = lenderFunded && lenderBudget > 0 ? lenderBudget : f.roll.estimated;
     totalBudget += projBudget;
 
-    const projFunded = f.draws.reduce((s, d) => s + (d.amount_funded ?? 0), 0);
+    const position = paymentPosition(f, today);
+    const projFunded = position.funded;
+    received += position.received;
+    paid += position.paid;
     fundedToDate += projFunded;
     spendToDate += f.roll.actual;
-    remainingLoanFunds += Math.max(0, projBudget - projFunded);
+    remainingLoanFunds += Math.max(0, projBudget - (lenderFunded ? position.lender : projFunded));
     holdbackRemaining += activeLoans.reduce((s, l) => s + l.holdback_amount, 0);
 
     for (const d of f.draws) allDraws.push({ f, d });
@@ -512,7 +559,7 @@ export function buildPortfolioCashFlowReport(
           project: pLabel,
           source: loan ? `${loan.label}${loan.lender_name ? ` — ${loan.lender_name}` : ""}` : "Client payment",
           covered: d.description || d.trigger_label || `Draw ${d.draw_number}`,
-          amount: st === "funded" ? d.amount_funded ?? 0 : d.amount_requested,
+          amount: (st === "funded" || st === "partially_funded") ? d.amount_funded ?? 0 : d.amount_requested,
           status: DRAW_STATUS_LABEL[st],
         },
         status: st,
@@ -701,6 +748,7 @@ export function buildPortfolioCashFlowReport(
   const gap = committed - fundsAvailable;
 
   const sections: ReportSection[] = [
+    paymentActivity(list, backStart, today < fwdEnd ? today : fwdEnd),
     {
       title: "Portfolio Draw Schedule",
       helper: "Upcoming and funded draw requests across active portfolio projects.",
@@ -792,6 +840,10 @@ export function buildPortfolioCashFlowReport(
       { label: "Funded to date", value: usd(fundedToDate), helper: totalBudget > 0 ? `${Math.round((fundedToDate / totalBudget) * 100)}% of total budget` : "—" },
       { label: "Next draw due", value: nextDraw ? usd(nextDraw.amount_requested) : "—", helper: nextDraw ? shortDate(nextDraw.date_expected) : "No pending draws", tone: "warning" },
       { label: "Remaining loan funds", value: usd(remainingLoanFunds), helper: "Approved funding less funded draws" },
+      { label: "Ledger received", value: usd(received) },
+      { label: "Ledger paid out", value: usd(paid) },
+      { label: "Net ledger cash", value: usd(received - paid) },
+      { label: "Unfunded budget", value: usd(Math.max(0, totalBudget - fundedToDate)) },
       { label: "Spend to date", value: usd(spendToDate), helper: "Cumulative portfolio actuals" },
       { label: "Funds available now", value: usd(fundsAvailable), helper: "Funded minus spend", tone: fundsAvailable < 0 ? "negative" : "positive" },
     ],

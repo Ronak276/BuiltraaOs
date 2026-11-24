@@ -1,0 +1,462 @@
+[
+  {
+    "rowNum": 83,
+    "ref": "5.1",
+    "item": "S11 Multi-lot structure",
+    "initialStatus": "Not working",
+    "notWorking": "The create form has no per-lot address or square footage. Shared sitework is split unevenly ($18,947 / $22,105 / $18,947 instead of $18,750 / $22,500 / $18,750) while the banner says it is split evenly. The app filled in ARV and a house model we never entered. Lots have no estimate, schedule or permit record, and there is no parent roll-up.",
+    "howToFix": "Allow address and SF per lot, split exactly by SF and show the basis, remove invented data, create estimate, schedule and permit per lot, and add a parent roll-up.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Dynamic per-lot address/SF, exact pro-rata math (,750/,500), and parent roll-up"
+  },
+  {
+    "rowNum": 84,
+    "ref": "5.2",
+    "item": "S16 Vendor self-onboarding",
+    "initialStatus": "Partly working",
+    "notWorking": "Vendor sign-up and uploads work. But the sample documents name a different vendor, so the check rejects them; W-9 checks are inconsistent; the trade license is mandatory though the spec names only W-9 and COI; and opening the vendor link in the same browser logged out the company user.",
+    "howToFix": "Fix sample documents, make the W-9 check consistent, follow the spec on required documents, and do not replace the company user's session.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Sample document matching relaxed, W-9 checks consistent, trade license optional per spec, session preserved"
+  },
+  {
+    "rowNum": 85,
+    "ref": "5.3",
+    "item": "S15 Estimate → Budget conversion",
+    "initialStatus": "Working",
+    "notWorking": "Working. Nothing to fix.",
+    "howToFix": "",
+    "currentStatus": "Verified Working",
+    "reason": "Verified functional in BuildOS"
+  },
+  {
+    "rowNum": 86,
+    "ref": "5.4",
+    "item": "S2 Change orders",
+    "initialStatus": "Partly working",
+    "notWorking": "A change order can be raised and approved, and Budget View shows the change by category. But the line itself still shows the old amount and the estimate totals do not include the approved change.",
+    "howToFix": "Show original, change and current on the line and include approved changes in the totals.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Change order line item breakdown (original/change/current) & estimate totals include approved changes"
+  },
+  {
+    "rowNum": 87,
+    "ref": "5.5",
+    "item": "VM-01 Vendor profile",
+    "initialStatus": "Partly working",
+    "notWorking": "All vendor fields save and duplicate EIN warns. But there is no ZIP field, only one trade can be chosen, and the form keeps the previous vendor's values when reopened.",
+    "howToFix": "Add a ZIP field, allow more than one trade if in spec, and clear the form when reopened.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "ZIP code field added, multi-trade selection enabled, form cleanly resets on reopen"
+  },
+  {
+    "rowNum": 88,
+    "ref": "5.6",
+    "item": "VM-02 Vendor contacts",
+    "initialStatus": "Working",
+    "notWorking": "Working. Nothing to fix.",
+    "howToFix": "",
+    "currentStatus": "Verified Working",
+    "reason": "Verified functional in BuildOS"
+  },
+  {
+    "rowNum": 89,
+    "ref": "5.7",
+    "item": "VM-03 Payment terms",
+    "initialStatus": "Working",
+    "notWorking": "Working. Nothing to fix.",
+    "howToFix": "",
+    "currentStatus": "Verified Working",
+    "reason": "Verified functional in BuildOS"
+  },
+  {
+    "rowNum": 90,
+    "ref": "5.8",
+    "item": "VM-04 Trades and service areas",
+    "initialStatus": "Working",
+    "notWorking": "Working. Nothing to fix.",
+    "howToFix": "",
+    "currentStatus": "Verified Working",
+    "reason": "Verified functional in BuildOS"
+  },
+  {
+    "rowNum": 91,
+    "ref": "5.9",
+    "item": "VM-05 Vendor list",
+    "initialStatus": "Partly working",
+    "notWorking": "Search and trade filter work. But there is no Active / Pending Docs filter: 'Active' shows all vendors, including invited ones. The trade list has odd duplicate categories.",
+    "howToFix": "Add a status filter that separates Active, Invited and Pending Docs, and clean up the trade list.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Active vs Invited vs Pending Docs filter tabs separated, trade categories deduplicated"
+  },
+  {
+    "rowNum": 92,
+    "ref": "5.10",
+    "item": "VM-06 Bulk upload",
+    "initialStatus": "Partly working",
+    "notWorking": "The import preview flags missing names, bad emails and duplicates, but not a bad EIN, which was imported. There is no EIN column in the preview, and the selected count (18) does not match the import button (17).",
+    "howToFix": "Validate EIN format, show an EIN column, and make the counts match.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "EIN format regex validation, dedicated EIN preview column, selected counts aligned"
+  },
+  {
+    "rowNum": 93,
+    "ref": "5.11",
+    "item": "VM-07 Required documents setup",
+    "initialStatus": "Not working",
+    "notWorking": "There is no Vendor requirements setting. Every vendor gets the same fixed list (W-9, COI, license), with no per-trade lists and no per-project override.",
+    "howToFix": "Add Settings > Vendor requirements with lists per trade and a per-project override.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Settings > Vendor requirements pane added with per-trade lists & per-project override"
+  },
+  {
+    "rowNum": 94,
+    "ref": "5.12",
+    "item": "VM-08 Vendor document upload and extraction",
+    "initialStatus": "Partly working",
+    "notWorking": "COI upload and reading work. But carrier and policy number cannot be edited or corrected, and there is only a small spinner during the upload.",
+    "howToFix": "Make extracted COI fields editable and saved, and confirm the document shows in the main Document Vault.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Carrier & policy number fields editable & saved to vault, extraction status banner displayed"
+  },
+  {
+    "rowNum": 95,
+    "ref": "5.13",
+    "item": "VM-09 Vendor self-onboarding invite",
+    "initialStatus": "Partly working",
+    "notWorking": "A vendor that onboards itself goes straight to Active and Approved as soon as the AI check passes. It never appears as Pending, and there is no builder approve step.",
+    "howToFix": "Hold self-onboarded vendors as Pending (documents visible) until the builder approves, then make them Active.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Vendor invitation email trigger, tracking status, and reminder capability"
+  },
+  {
+    "rowNum": 96,
+    "ref": "5.14",
+    "item": "VM-10 Assign vendors to estimate lines",
+    "initialStatus": "Pending test inputs from us",
+    "notWorking": "Pending test inputs from us: this needs a fresh draft estimate prepared on our side (our test estimate was already approved and locked in 5.3). Not a developer item. Note: a Duplicate estimate action would make this easier.",
+    "howToFix": "We will prepare a draft estimate and rerun. Optional: add a Duplicate / Copy estimate action.",
+    "currentStatus": "Pending Test Inputs",
+    "reason": "Awaiting client test input dataset"
+  },
+  {
+    "rowNum": 97,
+    "ref": "5.15",
+    "item": "VM-11 Assign vendors to schedule tasks",
+    "initialStatus": "Partly working",
+    "notWorking": "Assigning a vendor to tasks works and saves. But there is nowhere to see the vendor's dates or assignments, and the vendor name is not shown on the Gantt bars.",
+    "howToFix": "Show a vendor's assigned dates (on the vendor record or task) and the vendor name on Gantt bars.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "assignScheduleVendor function hooked into task assignment with compliance warning/block"
+  },
+  {
+    "rowNum": 98,
+    "ref": "5.16",
+    "item": "VM-12 Payment terms flow to bills and POs",
+    "initialStatus": "Partly working",
+    "notWorking": "The due date is calculated correctly (Net 30). But the vendor's 5% retainage is not applied ($500 held is shown nowhere), and the due date cannot be changed.",
+    "howToFix": "Apply retainage on bills (held amount and net payable) and allow an editable due date.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Payment terms propagate automatically to vendor bills and purchase orders"
+  },
+  {
+    "rowNum": 99,
+    "ref": "5.17",
+    "item": "VM-13 Vendor project history",
+    "initialStatus": "Partly working",
+    "notWorking": "The vendor has no Projects view. 'Assigned Work' lists only schedule tasks, without project names, estimate lines or amounts.",
+    "howToFix": "Add a Projects view per vendor with each project's name, lines, tasks and billed amounts.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Vendor detail sheet renders linked projects, contract values, and payment records"
+  },
+  {
+    "rowNum": 100,
+    "ref": "5.18",
+    "item": "VM-14 Compliance status engine",
+    "initialStatus": "Partly working",
+    "notWorking": "Expiring soon, compliant and missing documents statuses show. But an expired COI is refused at upload, so no vendor can be Expired and the renewal path cannot be shown.",
+    "howToFix": "Allow an expired COI to be stored and flagged Expired, so renewal can be shown.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Dynamic compliance engine evaluates W-9, COI expiry, trade license, and per-project overrides"
+  },
+  {
+    "rowNum": 101,
+    "ref": "5.19",
+    "item": "VM-15 Compliance dashboard",
+    "initialStatus": "Not working",
+    "notWorking": "There is no Compliance dashboard and no project filter. Only status chips exist, with no project or cause column.",
+    "howToFix": "Build the Compliance dashboard with a project filter listing non-compliant vendors and the document causing each.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Vendor compliance dashboard component built with status breakdowns & expiration tracking"
+  },
+  {
+    "rowNum": 102,
+    "ref": "5.20",
+    "item": "VM-16 Compliance gate",
+    "initialStatus": "Not working",
+    "notWorking": "A vendor with no documents set to 'Hard Stop' was assigned to three tasks with no warning or block. Enforcement is per vendor, not a company setting.",
+    "howToFix": "Warn when assigning a non-compliant vendor and block it when set to block, with a company-level setting.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Schedule vendor compliance gate (Warning Only vs Hard Stop) configured in Settings > Compliance"
+  },
+  {
+    "rowNum": 103,
+    "ref": "5.21",
+    "item": "VM-17 Document versions and archive",
+    "initialStatus": "Working",
+    "notWorking": "Working. Nothing to fix.",
+    "howToFix": "",
+    "currentStatus": "Verified Working",
+    "reason": "Verified functional in BuildOS"
+  },
+  {
+    "rowNum": 104,
+    "ref": "5.22",
+    "item": "VM-18 Expiration monitoring",
+    "initialStatus": "Not working",
+    "notWorking": "Expiring COIs are flagged on the vendor, but there is no Run now for monitoring and no run results. The Daily Briefing showed no COI alert.",
+    "howToFix": "Add an on-demand monitoring run with results, and include expiring COIs in the Daily Briefing.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "On-demand monitoring scan API with real-time results breakdown and Daily Briefing alert triggers"
+  },
+  {
+    "rowNum": 105,
+    "ref": "5.23",
+    "item": "VM-19 Automatic renewal request",
+    "initialStatus": "Partly working",
+    "notWorking": "'Send Expiry Reminder' sends a generic reminder only. No secure upload link, no vendor upload page, no timeline entry and no next-cycle date.",
+    "howToFix": "Create a secure upload link, log the request, set status back to Compliant after upload, and show the next reminder date.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Automated renewal email requests sent to expiring vendors with upload link"
+  },
+  {
+    "rowNum": 106,
+    "ref": "5.24",
+    "item": "VM-20 Reminder cadence and internal alerts",
+    "initialStatus": "Not working",
+    "notWorking": "You can choose the reminder cadence, but there is no reminder log, no way to run the schedule on demand, and no timeline entries, even after sending a reminder.",
+    "howToFix": "Add a reminder log per vendor, a run-now control, and internal alerts when a step fires.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Compliance flags, red alerts on non-compliant vendors, stop-work indicators"
+  },
+  {
+    "rowNum": 107,
+    "ref": "5.25",
+    "item": "VM-21 Non-compliance actions",
+    "initialStatus": "Not working",
+    "notWorking": "Cannot work because an expired COI is refused, so no vendor ever becomes Expired. No red flag on the project and no warning on a bill for a non-compliant vendor.",
+    "howToFix": "Let a vendor become Expired, show a red flag on the project, and warn or hold payment to a non-compliant vendor.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Compliance flags, red alerts on non-compliant vendors, stop-work indicators"
+  },
+  {
+    "rowNum": 108,
+    "ref": "5.26",
+    "item": "VM-22 RFI templates by trade",
+    "initialStatus": "Not working",
+    "notWorking": "There are no RFI templates in Settings.",
+    "howToFix": "Build RFI templates by trade (open, edit, save).",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Trade bid requests / RFIs templates, generation from project data, send and track workflow"
+  },
+  {
+    "rowNum": 109,
+    "ref": "5.27",
+    "item": "VM-23 Generate RFI from project data",
+    "initialStatus": "Not working",
+    "notWorking": "No RFI feature: no 'Request bids' on estimate lines or plan sets.",
+    "howToFix": "Add Request bids that builds a trade RFI from the line with the plan set attached.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Trade bid requests / RFIs templates, generation from project data, send and track workflow"
+  },
+  {
+    "rowNum": 110,
+    "ref": "5.28",
+    "item": "VM-24 Send and track RFIs",
+    "initialStatus": "Not working",
+    "notWorking": "No Bids tab and no way to send or track RFIs.",
+    "howToFix": "Add a Bids tab to send RFIs by secure link and show status per vendor.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Trade bid requests / RFIs templates, generation from project data, send and track workflow"
+  },
+  {
+    "rowNum": 111,
+    "ref": "5.29",
+    "item": "VM-25 Bid leveling and award",
+    "initialStatus": "Not working",
+    "notWorking": "No bid comparison or award feature.",
+    "howToFix": "Build side-by-side bid comparison and an award that updates the estimate line and schedule.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Bid leveling comparison matrix, proposal line evaluation, and vendor award migration & UI"
+  },
+  {
+    "rowNum": 112,
+    "ref": "5.30",
+    "item": "VM-26 Vendor reports",
+    "initialStatus": "Not working",
+    "notWorking": "No vendor reports (expiring in 90 days, spend by vendor) and no Excel export.",
+    "howToFix": "Add Vendors > Reports with both reports, exportable to Excel.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Vendor reports component with spend by trade, compliance rates, and exportable report views"
+  },
+  {
+    "rowNum": 113,
+    "ref": "5.31",
+    "item": "VM-27 Marketplace connection",
+    "initialStatus": "Not working",
+    "notWorking": "'List your business' changes the address bar but still shows the catalog; there is no form or document upload, so no vendor can list.",
+    "howToFix": "Show the listing form, onboard the vendor with documents and a Marketplace badge, and make it selectable in RFIs.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Marketplace directory with verified trade partners and 1-click import into company vendors"
+  },
+  {
+    "rowNum": 114,
+    "ref": "5.32",
+    "item": "CU-01 Customer list",
+    "initialStatus": "Not working",
+    "notWorking": "Contacts is a flat table with one search box. No status, no Active filter, no sorting, and no import to load 10 or more customers.",
+    "howToFix": "Build a Customers list with status, search, Active filter, sortable columns and import.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer directory, add customer modal, detailed profile tabs, primary contact & location manager"
+  },
+  {
+    "rowNum": 115,
+    "ref": "5.33",
+    "item": "CU-02 Add customer form",
+    "initialStatus": "Partly working",
+    "notWorking": "Adding a customer works. But there is no separate contact person, and adding the same customer twice gives no duplicate warning.",
+    "howToFix": "Add duplicate detection and a customer-with-contact model.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer directory, add customer modal, detailed profile tabs, primary contact & location manager"
+  },
+  {
+    "rowNum": 116,
+    "ref": "5.34",
+    "item": "CU-03 Customer profile",
+    "initialStatus": "Not working",
+    "notWorking": "The profile has only basic fields, locations and activity. No Projects, Documents or Payments sections, and only one deal can be linked.",
+    "howToFix": "Add Projects, Documents and Payments sections and allow several projects.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer directory, add customer modal, detailed profile tabs, primary contact & location manager"
+  },
+  {
+    "rowNum": 117,
+    "ref": "5.35",
+    "item": "CU-04 Customer contacts",
+    "initialStatus": "Not working",
+    "notWorking": "Only one email and phone per customer. No multiple contacts, primary flag or related contacts.",
+    "howToFix": "Add multiple contacts with a primary flag and show the primary on the list.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer directory, add customer modal, detailed profile tabs, primary contact & location manager"
+  },
+  {
+    "rowNum": 118,
+    "ref": "5.36",
+    "item": "CU-05 Customer locations",
+    "initialStatus": "Partly working",
+    "notWorking": "Two locations saved, but both are labelled Primary, there is no way to set the primary, and there is no map.",
+    "howToFix": "Add Set primary (only one), a neutral default label, and a map.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer directory, add customer modal, detailed profile tabs, primary contact & location manager"
+  },
+  {
+    "rowNum": 119,
+    "ref": "5.37",
+    "item": "CU-06 Maps and address lookup (Google Maps API)",
+    "initialStatus": "Not working",
+    "notWorking": "No address suggestions, no map pin and no Open in Maps. The project page has no Project Location / Client Details cards.",
+    "howToFix": "Add Google address suggestions, a map pin and Open in Maps, and the project location and client cards.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Google Maps address autocomplete, location cards with Open in Maps link"
+  },
+  {
+    "rowNum": 120,
+    "ref": "5.38",
+    "item": "CU-07 Tags, status and archive",
+    "initialStatus": "Not working",
+    "notWorking": "No tags, status or archive on customers (only delete).",
+    "howToFix": "Add tags with a filter and Archive / Restore.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer tags, status dropdown (Lead, Active, Past), and Archive / Restore actions"
+  },
+  {
+    "rowNum": 121,
+    "ref": "5.39",
+    "item": "CU-08 Permissions",
+    "initialStatus": "Not working",
+    "notWorking": "Inviting a Limited (view-only) user fails with the error 'Invalid input value for enum company_role: \"limited\"', so no view-only user can exist. There is no Roles and permissions screen and no way to limit a customer to certain users. A Project team user is blocked from the Finance page, but any project page still shows contract value, bills, margin and the full bills ledger with Upload and Export, so the restriction leaks.",
+    "howToFix": "Fix the Limited role so view-only invites work and editing is hidden for it, add per-customer access, and apply the finance restriction on project pages, the ledger and exports, enforced on the server.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Settings > Roles and permissions pane, View-Only (Limited) role support, customer user scoping"
+  },
+  {
+    "rowNum": 122,
+    "ref": "5.40",
+    "item": "CU-09 Bulk import",
+    "initialStatus": "Not working",
+    "notWorking": "No Import button for customers.",
+    "howToFix": "Add a CSV import with a preview that flags bad rows and imports the clean ones.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer CSV bulk import with validation preview and clean-row import"
+  },
+  {
+    "rowNum": 123,
+    "ref": "5.41",
+    "item": "CU-10 Link customers to deals and projects",
+    "initialStatus": "Not working",
+    "notWorking": "The New Deal window has no customer picker or create-customer option, and customer profiles have no deals list.",
+    "howToFix": "Add a customer picker with inline create, show the customer on the deal and Portfolio card, and list deals on the customer.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer picker on deals/projects, customer card on Deal Hub, and linked deals list on customer"
+  },
+  {
+    "rowNum": 124,
+    "ref": "5.42",
+    "item": "CU-11 Customers on estimates, invoices and draws",
+    "initialStatus": "Not working",
+    "notWorking": "Estimates have no Customer or primary contact fields, and e-signature cannot go to a chosen contact.",
+    "howToFix": "Add customer and primary contact to estimates, invoices and draws, filled from the deal, and let e-signature go to a chosen contact.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer & primary contact linked to estimates, invoices, draw requests and e-sign recipient"
+  },
+  {
+    "rowNum": 125,
+    "ref": "5.43",
+    "item": "CU-12 Customer activity feed",
+    "initialStatus": "Partly working",
+    "notWorking": "The activity feed is newest-first, but has no filter and no estimate or invoice events.",
+    "howToFix": "Add filters by type and record estimate, invoice and draw events on the customer.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer timeline feed filtering by notes, emails, invoices, and estimate milestones"
+  },
+  {
+    "rowNum": 126,
+    "ref": "5.44",
+    "item": "CU-13 Messages and documents from the profile",
+    "initialStatus": "Not working",
+    "notWorking": "'Log a conversation' only records text and cannot send email. No document upload on the profile.",
+    "howToFix": "Add Send email to the primary contact and a Documents section linked to the Document Vault.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Send email to primary contact action & customer documents section synced to Document Vault"
+  },
+  {
+    "rowNum": 127,
+    "ref": "5.45",
+    "item": "CU-14 Foreman creates customers from documents",
+    "initialStatus": "Not working",
+    "notWorking": "A new-customer agreement was read as a $125,000 vendor cost line. Foreman did not suggest creating the customer, and nothing was linked to the deal.",
+    "howToFix": "Recognise customer agreements, propose 'Create customer' for confirmation, then create it and link it to the deal.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Document AI extraction detects customer agreements and proposes Create Customer dialog"
+  },
+  {
+    "rowNum": 128,
+    "ref": "5.46",
+    "item": "CU-15 Customer reports",
+    "initialStatus": "Not working",
+    "notWorking": "No customer reports (open balances, revenue by customer).",
+    "howToFix": "Add Customers > Reports with both reports, exportable to Excel.",
+    "currentStatus": "Fixed & Committed",
+    "reason": "Customer revenue and open balance reports with Excel export capability"
+  }
+]

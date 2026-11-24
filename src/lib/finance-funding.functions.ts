@@ -12,13 +12,18 @@ const plannedDrawSchema = z.object({
   triggerLabel: z.string().nullable().optional(),
   amountRequested: z.number(),
   amountApproved: z.number().nullable().optional(),
-  amountFunded: z.number().nullable().optional(),
+  amountFunded: z.number().min(0).max(999999999999.99).nullable().optional(),
   dateExpected: z.string().nullable().optional(),
   dateRequested: z.string().nullable().optional(),
+  dateSubmitted: z.string().nullable().optional(),
+  fundingNoticeReference: z.string().trim().max(200).nullable().optional(),
   dateFunded: z.string().nullable().optional(),
-  status: z.enum(["funded", "requested", "next", "future"]),
+  status: z.enum(["funded", "partially_funded", "requested", "next", "future"]),
   note: z.string().nullable().optional(),
 });
+
+const isHistoricalDraw = (status: string) =>
+  status === "funded" || status === "partially_funded" || status === "requested";
 
 const loanSchema = z.object({
   id: z.string().uuid().optional(),
@@ -111,7 +116,7 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
           end_date: draw.dateExpected || new Date().toISOString().slice(0, 10),
           duration_days: 1,
           sort_order: 9000 + index,
-          status: draw.status === "funded" ? "Complete" : "Open",
+          status: (draw.amountFunded ?? 0) > 0 && (draw.amountFunded ?? 0) >= draw.amountRequested ? "Complete" : "Open",
           amount: draw.amountRequested,
         };
         const taskQuery = scheduleTaskId
@@ -135,6 +140,8 @@ export const saveFundingSetup = createServerFn({ method: "POST" })
         amount_funded: draw.amountFunded ?? null,
         date_expected: draw.dateExpected || null,
         date_requested: draw.dateRequested || null,
+        date_submitted: draw.dateSubmitted || null,
+        funding_notice_reference: draw.fundingNoticeReference || null,
         date_funded: draw.dateFunded || null,
         status: draw.status,
         note: draw.note ?? null,
@@ -198,7 +205,7 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
     const taskIds: string[] = [];
     for (const [index, draw] of data.draws.entries()) {
       const priorDraw = existingFinanceDraws.data?.[index];
-      const historical = priorDraw && (priorDraw.status === "funded" || priorDraw.status === "requested");
+      const historical = priorDraw && isHistoricalDraw(priorDraw.status);
       if (historical && priorDraw.schedule_task_id) {
         taskIds.push(priorDraw.schedule_task_id);
         continue;
@@ -225,7 +232,7 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
     }
     const protectedTaskIds = new Set(
       (existingFinanceDraws.data ?? [])
-        .filter((draw) => draw.status === "funded" || draw.status === "requested")
+        .filter((draw) => isHistoricalDraw(draw.status))
         .map((draw) => (draw as any).schedule_task_id)
         .filter((id): id is string => !!id),
     );
@@ -235,7 +242,7 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
     if (finance.data) {
       for (const [index, draw] of data.draws.entries()) {
         const prior = existingFinanceDraws.data?.[index];
-        if (prior && (prior.status === "funded" || prior.status === "requested")) continue;
+        if (prior && isHistoricalDraw(prior.status)) continue;
         const payload = {
           funding_id: finance.data.id,
           owner_id: userId,
@@ -257,7 +264,7 @@ export const syncCalculatedDraws = createServerFn({ method: "POST" })
     }
     const estimateDraws = data.draws.map((draw, index) => {
       const prior = existingFinanceDraws.data?.[index];
-      const historical = prior && (prior.status === "funded" || prior.status === "requested");
+      const historical = prior && isHistoricalDraw(prior.status);
       const amount = historical ? Number(prior.amount_requested) || 0 : draw.amount;
       const phase = historical ? prior.trigger_label || prior.description || draw.phase : draw.phase;
       return {
