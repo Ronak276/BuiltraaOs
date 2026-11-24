@@ -163,18 +163,27 @@ export function PaymentCsvActions({
     <>
       <Button
         variant="outline"
+        className="select-none cursor-pointer"
         onClick={() => downloadCsv(paymentCsv(payments), "project-payments.csv")}
       >
         Export CSV
       </Button>
       {canEdit && (
-        <Button variant="outline" onClick={exportAccounting} disabled={exporting || !posted.length}>
-          Export QuickBooks CSV
-        </Button>
+        <span title={!posted.length ? "No posted payments available to export" : undefined}>
+          <Button
+            variant="outline"
+            className="select-none cursor-pointer disabled:cursor-not-allowed"
+            onClick={exportAccounting}
+            disabled={exporting || !posted.length}
+          >
+            Export QuickBooks CSV
+          </Button>
+        </span>
       )}
       {canEdit && (
         <Button
           variant="outline"
+          className="select-none cursor-pointer"
           onClick={() => {
             setRows([]);
             setError("");

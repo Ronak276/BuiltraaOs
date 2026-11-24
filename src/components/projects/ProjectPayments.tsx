@@ -33,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { MoreHorizontal } from "lucide-react";
 
 type Payment = Tables<"project_payments">;
 type Bill = Tables<"project_bills">;
@@ -327,12 +328,15 @@ export function ProjectPayments({
     });
 
   return (
-    <section className="space-y-6 rounded-lg border bg-card p-4 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold">Payments</h2>
-        <div className="flex flex-wrap gap-2">
+    <section className="w-full space-y-6 rounded-xl border bg-card p-6 lg:p-8 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border/40">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">Payments</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">Manage project disbursements, lender draws, and accounting ledger</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
           {dealId && (
-            <Button variant="outline" asChild>
+            <Button variant="outline" size="sm" className="h-8 text-xs font-medium" asChild>
               <Link to="/finance" search={{ project: dealId, view: "funding" }}>
                 Funding setup
               </Link>
@@ -352,7 +356,7 @@ export function ProjectPayments({
           {canEdit && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button disabled={!ledger.data}>+ Payment</Button>
+                <Button size="sm" className="h-8 text-xs font-medium" disabled={!ledger.data}>+ Payment</Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => startPayment("received")}>
@@ -435,15 +439,24 @@ export function ProjectPayments({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="w-full max-w-xs space-y-1 text-sm">
-              Search by reference, vendor or invoice
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} />
-            </label>
-            <label className="space-y-1 text-sm">
-              Payment type
+          <div className="flex flex-wrap items-end gap-4 py-1">
+            <div className="flex-1 min-w-[240px] max-w-sm space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground block">
+                Search by reference, vendor or invoice
+              </label>
+              <Input
+                placeholder="Search payments…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-9 w-full"
+              />
+            </div>
+            <div className="w-[180px] space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground block">
+                Payment type
+              </label>
               <select
-                className={fieldStyle}
+                className={`${fieldStyle} cursor-pointer`}
                 value={direction}
                 onChange={(e) => setDirection(e.target.value as Direction | "all")}
               >
@@ -451,175 +464,197 @@ export function ProjectPayments({
                 <option value="received">Received only</option>
                 <option value="paid_out">Paid out only</option>
               </select>
-            </label>
+            </div>
           </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {[
-                  "Date",
-                  "Type",
-                  "Method",
-                  "Reference",
-                  "Bill / Invoice / Milestone",
-                  "Amount",
-                  "Attachment",
-                  "Actions",
-                ].map((heading) => (
-                  <TableHead key={heading}>{heading}</TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={8}>No payments found.</TableCell>
+          <div className="overflow-x-auto rounded-lg border border-border/60">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="w-[12%] min-w-[100px]">Date</TableHead>
+                  <TableHead className="w-[12%] min-w-[110px]">Type</TableHead>
+                  <TableHead className="w-[10%] min-w-[90px]">Method</TableHead>
+                  <TableHead className="w-[16%] min-w-[130px]">Reference</TableHead>
+                  <TableHead className="w-[26%] min-w-[160px]">Bill / Invoice</TableHead>
+                  <TableHead className="w-[14%] min-w-[120px] text-right">Amount</TableHead>
+                  <TableHead className="w-[5%] min-w-[70px] text-center">Attachment</TableHead>
+                  <TableHead className="w-[5%] min-w-[60px] text-right pr-4">Actions</TableHead>
                 </TableRow>
-              )}
-              {visible.map((payment) => {
-                const bill = payment.bill_id ? billsById.get(payment.bill_id) : undefined;
-                const splits = Object.entries(payment.bill_splits || {});
-                const credit = paymentCredit(payment, allPayments);
-                const receivable = receivablesById.get(payment.receivable_id ?? "");
-                const pending = payment.approval_status === "pending" && !payment.void_reason;
-                return (
-                  <TableRow
-                    key={payment.id}
-                    className={payment.void_reason ? "bg-muted text-muted-foreground" : undefined}
-                  >
-                    <TableCell>{payment.payment_date}</TableCell>
-                    <TableCell>
-                      {directions[payment.direction]}
-                      {payment.receipt_source && (
-                        <div className="text-muted-foreground">{payment.receipt_source}</div>
-                      )}
-                      {payment.refund_of && <div>Refund</div>}
-                      {payment.retainer_id && <div>Retainer</div>}
-                      {exported.has(payment.id) && (
-                        <div className="text-muted-foreground">Exported</div>
-                      )}
-                      {payment.funding_draw_id && (
-                        <div className="text-muted-foreground">Funding draw</div>
-                      )}
-                      {pending && (
-                        <div className="font-medium text-amber-700 dark:text-amber-300">
-                          Pending approval
-                        </div>
-                      )}
-                      {payment.void_reason && (
-                        <div className="whitespace-normal">Voided · {payment.void_reason}</div>
-                      )}
-                    </TableCell>
-                    <TableCell>{payment.method}</TableCell>
-                    <TableCell>
-                      {payment.reference || (!payment.check_number && "—")}
-                      {payment.coi_release_reason && (
-                        <div>COI release · {payment.coi_release_reason}</div>
-                      )}
-                      {payment.check_number && <div>Check #{payment.check_number}</div>}
-                    </TableCell>
-                    <TableCell>
-                      {bill ? `${bill.vendor} / ${bill.bill_number}` : (receivable?.label ?? "—")}
-                    </TableCell>
-                    <TableCell>
-                      {currency.format(payment.amount)}
-                      {credit > 0 && <div>Credit {currency.format(credit)}</div>}
-                      {splits.map(([id, amount]) => (
-                        <div key={id}>
-                          {billsById.get(id)?.bill_number} · {currency.format(amount)}
-                        </div>
-                      ))}
-                    </TableCell>
-                    <TableCell>
-                      {payment.attachment_path && (
-                        <Button
-                          size="sm"
-                          variant="link"
-                          onClick={() => openAttachment(payment.attachment_path!)}
-                        >
-                          Download
-                        </Button>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {pending &&
-                        canApprove &&
-                        payment.submitted_by !== ledger.data?.access?.userId && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={approve.isPending}
-                            onClick={() => approve.mutate(payment)}
-                          >
-                            Approve
-                          </Button>
-                        )}
-                      {!payment.void_reason && payment.direction === "received" && (
-                        <div className="flex gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              paymentReceipt(payment, projectName).save("payment-receipt.pdf")
-                            }
-                          >
-                            Receipt PDF
-                          </Button>
-                          {canEdit && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={email.isPending}
-                              onClick={() => email.mutate({ rowId: payment.id, kind: "receipt" })}
-                            >
-                              Email receipt
-                            </Button>
-                          )}
-                          {canEdit && credit > 0 && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                setEditor({
-                                  kind: "payment",
-                                  id: crypto.randomUUID(),
-                                  direction: "paid_out",
-                                  refund: payment,
-                                })
-                              }
-                            >
-                              Refund
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                      {!payment.void_reason && canEdit && (
-                        <div className="flex gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => startPayment(payment.direction, payment)}
-                          >
-                            {payment.funding_draw_id ? "Apply" : "Edit"}
-                          </Button>
-                          {!payment.funding_draw_id && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setEditor({ kind: "void", payment })}
-                            >
-                              Void
-                            </Button>
-                          )}
-                        </div>
-                      )}
+              </TableHeader>
+              <TableBody>
+                {visible.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
+                      No payments found.
                     </TableCell>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                )}
+                {visible.map((payment) => {
+                  const bill = payment.bill_id ? billsById.get(payment.bill_id) : undefined;
+                  const splits = Object.entries(payment.bill_splits || {});
+                  const credit = paymentCredit(payment, allPayments);
+                  const receivable = receivablesById.get(payment.receivable_id ?? "");
+                  const pending = payment.approval_status === "pending" && !payment.void_reason;
+                  return (
+                    <TableRow
+                      key={payment.id}
+                      className={payment.void_reason ? "bg-muted/50 text-muted-foreground opacity-60" : undefined}
+                    >
+                      <TableCell className="font-mono text-xs whitespace-nowrap">{payment.payment_date}</TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-0.5">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium w-fit ${
+                            payment.direction === "received"
+                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                          }`}>
+                            {directions[payment.direction]}
+                          </span>
+                          {payment.receipt_source && (
+                            <span className="text-[11px] text-muted-foreground">{payment.receipt_source}</span>
+                          )}
+                          {payment.refund_of && <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">Refund</span>}
+                          {payment.retainer_id && <span className="text-[11px] text-purple-600 dark:text-purple-400 font-medium">Retainer</span>}
+                          {exported.has(payment.id) && (
+                            <span className="text-[10px] uppercase font-mono text-muted-foreground">Exported</span>
+                          )}
+                          {payment.funding_draw_id && (
+                            <span className="text-[11px] text-muted-foreground">Funding draw</span>
+                          )}
+                          {pending && (
+                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                              Pending approval
+                            </span>
+                          )}
+                          {payment.void_reason && (
+                            <span className="text-[11px] text-destructive">Voided · {payment.void_reason}</span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs font-medium">{payment.method}</TableCell>
+                      <TableCell className="text-xs">
+                        <div className="space-y-0.5">
+                          <div className="font-mono">{payment.reference || (!payment.check_number && "—")}</div>
+                          {payment.coi_release_reason && (
+                            <div className="text-[11px] text-muted-foreground">COI · {payment.coi_release_reason}</div>
+                          )}
+                          {payment.check_number && <div className="text-[11px] text-muted-foreground">Check #{payment.check_number}</div>}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {bill ? (
+                          <div className="font-medium text-foreground">{bill.vendor} <span className="text-muted-foreground font-normal">/ {bill.bill_number}</span></div>
+                        ) : (
+                          <span className="text-muted-foreground">{receivable?.label ?? "—"}</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="font-semibold text-foreground">{currency.format(payment.amount)}</div>
+                        {credit > 0 && (
+                          <div className="text-xs text-emerald-600 dark:text-emerald-400">
+                            Credit: {currency.format(credit)}
+                          </div>
+                        )}
+                        {splits.map(([id, amount]) => (
+                          <div key={id} className="text-[11px] text-muted-foreground font-mono">
+                            {billsById.get(id)?.bill_number} · {currency.format(amount)}
+                          </div>
+                        ))}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        {payment.attachment_path ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs text-primary underline-offset-4 hover:underline"
+                            onClick={() => openAttachment(payment.attachment_path!)}
+                          >
+                            Download
+                          </Button>
+                        ) : (
+                          <span className="text-muted-foreground text-xs">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right pr-4">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8 p-0 rounded-lg hover:bg-muted"
+                            >
+                              <MoreHorizontal className="size-4" />
+                              <span className="sr-only">Actions</span>
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-44">
+                            {pending &&
+                              canApprove &&
+                              payment.submitted_by !== ledger.data?.access?.userId && (
+                                <DropdownMenuItem
+                                  disabled={approve.isPending}
+                                  onClick={() => approve.mutate(payment)}
+                                  className="font-medium text-primary"
+                                >
+                                  Approve payment
+                                </DropdownMenuItem>
+                              )}
+                            {!payment.void_reason && payment.direction === "received" && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  paymentReceipt(payment, projectName).save("payment-receipt.pdf")
+                                }
+                              >
+                                Download receipt PDF
+                              </DropdownMenuItem>
+                            )}
+                            {!payment.void_reason && payment.direction === "received" && canEdit && (
+                              <DropdownMenuItem
+                                disabled={email.isPending}
+                                onClick={() => email.mutate({ rowId: payment.id, kind: "receipt" })}
+                              >
+                                Email receipt
+                              </DropdownMenuItem>
+                            )}
+                            {!payment.void_reason && payment.direction === "received" && canEdit && credit > 0 && (
+                              <DropdownMenuItem
+                                className="text-amber-600 dark:text-amber-400"
+                                onClick={() =>
+                                  setEditor({
+                                    kind: "payment",
+                                    id: crypto.randomUUID(),
+                                    direction: "paid_out",
+                                    refund: payment,
+                                  })
+                                }
+                              >
+                                Issue refund
+                              </DropdownMenuItem>
+                            )}
+                            {!payment.void_reason && canEdit && (
+                              <DropdownMenuItem
+                                onClick={() => startPayment(payment.direction, payment)}
+                              >
+                                {payment.funding_draw_id ? "Apply draw" : "Edit payment"}
+                              </DropdownMenuItem>
+                            )}
+                            {!payment.void_reason && canEdit && !payment.funding_draw_id && (
+                              <DropdownMenuItem
+                                className="text-destructive focus:text-destructive"
+                                onClick={() => setEditor({ kind: "void", payment })}
+                              >
+                                Void payment
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
 
           <RetainersRegister
             projectId={projectId}

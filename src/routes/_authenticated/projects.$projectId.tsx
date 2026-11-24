@@ -696,7 +696,7 @@ function ProjectDetail() {
           </div>
         }
       />
-      <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
+      <div className="p-4 sm:p-6 w-full space-y-6">
         <DealCustomer dealId={dealId} />
         <Tabs defaultValue="overview">
           <TabsList>

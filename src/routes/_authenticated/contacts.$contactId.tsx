@@ -281,7 +281,7 @@ function ContactProfilePage() {
   return (
     <div className="min-h-full">
       <TopBar title={contact.name || "Client Profile"} />
-      <main className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
+      <main className="w-full space-y-5 p-4 sm:p-6 lg:p-8">
         <div className="flex items-center justify-between gap-3">
           <div><Button asChild size="sm" variant="ghost"><Link to="/contacts"><ArrowLeft className="mr-2 size-4" />Contacts</Link></Button><h1 className="mt-2 flex items-center gap-2 text-2xl font-bold"><UserRound className="size-6 text-primary" />{contact.name}</h1></div>
           {linkedDeal && <Button asChild variant="outline"><Link to="/deals/$dealId" params={{ dealId: linkedDeal.id }}>Open Deal Hub: {[linkedDeal.address, linkedDeal.city].filter(Boolean).join(", ")}</Link></Button>}

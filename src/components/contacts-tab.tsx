@@ -5,13 +5,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Plus, Trash2, Search, Contact as ContactIcon, Loader2, Eye, Edit3 } from "lucide-react";
+import { Plus, Trash2, Search, Contact as ContactIcon, Loader2, Eye, Edit3, MoreHorizontal, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -677,48 +684,60 @@ export function ContactsTab() {
                     </select>
                   </td>
                   <td className="px-2.5 py-1.5 text-right whitespace-nowrap align-middle">
-                    <Button type="button" size="sm" variant="ghost" disabled={archiveSaving !== null} onClick={() => void setArchived(c)}>
-                      {archiveSaving === c.id ? "Saving…" : c.archived_at ? "Restore" : "Archive"}
-                    </Button>
-                    <Link to="/contacts/$contactId" params={{ contactId: c.id }} className="mr-2 text-primary hover:underline">
-                      Profile
-                    </Link>
-                    {savingIds.has(c.id) && <span className="mr-2 text-[10px] text-muted-foreground">Saving…</span>}
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => {
-                        setSelectedContactId(c.id);
-                        setSheetInitialEdit(false);
-                      }}
-                      className="size-7 text-muted-foreground hover:text-primary mr-0.5 cursor-pointer"
-                      title="View Details in Sheet"
-                      aria-label="View contact"
-                    >
-                      <Eye className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => {
-                        setSelectedContactId(c.id);
-                        setSheetInitialEdit(true);
-                      }}
-                      className="size-7 text-muted-foreground hover:text-primary mr-0.5 cursor-pointer"
-                      title="Edit Details in Sheet"
-                      aria-label="Edit contact"
-                    >
-                      <Edit3 className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => deleteContact(c.id)}
-                      className="size-7 text-muted-foreground hover:text-destructive cursor-pointer"
-                      aria-label="Remove contact"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
+                    <div className="flex items-center justify-end gap-1">
+                      {savingIds.has(c.id) && <span className="mr-2 text-[10px] text-muted-foreground font-mono">Saving…</span>}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 p-0 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                            aria-label="Contact actions"
+                          >
+                            <MoreHorizontal className="size-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem asChild>
+                            <Link to="/contacts/$contactId" params={{ contactId: c.id }} className="flex items-center gap-2 cursor-pointer">
+                              <User className="size-3.5" /> Full Profile
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSelectedContactId(c.id);
+                              setSheetInitialEdit(false);
+                            }}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <Eye className="size-3.5" /> Quick View
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSelectedContactId(c.id);
+                              setSheetInitialEdit(true);
+                            }}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <Edit3 className="size-3.5" /> Edit Details
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={archiveSaving !== null}
+                            onClick={() => void setArchived(c)}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            {archiveSaving === c.id ? "Saving…" : c.archived_at ? "Restore Contact" : "Archive Contact"}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() => deleteContact(c.id)}
+                            className="flex items-center gap-2 text-destructive focus:text-destructive cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" /> Delete Contact
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
                   </td>
                 </tr>
               ))}
