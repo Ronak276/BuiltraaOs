@@ -348,7 +348,13 @@ export function CostCodesPage() {
         });
       }
 
-      toast.success(`Imported ${imported} cost code${imported !== 1 ? "s" : ""}${skipped ? ` (${skipped} empty rows skipped)` : ""}`);
+      toast.success(
+        `Import Confirmed: Added ${imported} cost code${imported !== 1 ? "s" : ""} to catalog!`,
+        {
+          description: `${imported} codes ready for estimates and budgets.${skipped ? ` (${skipped} empty rows skipped)` : ""}`,
+          duration: 5000,
+        }
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to parse the file.");
     } finally {

@@ -8,7 +8,7 @@ import type { Database } from "@/integrations/supabase/types";
 export type PnlProject = Pick<Database["public"]["Tables"]["projects"]["Row"],
   "id" | "name" | "estimate_id" | "deal_id" | "source_deal_id" | "contract_value"> & { budget_allocated?: number | null };
 
-export const PROJECT_PNL_COLUMNS = ["Budget", "Actual cost", "Projected cost", "Revenue", "Net profit", "Margin"];
+export const PROJECT_PNL_COLUMNS = ["Construction Budget", "Actual Bills", "Projected Cost", "Revenue", "Net Profit", "Margin"];
 
 export function useProjectPnl(project: PnlProject) {
   const dealId = project.deal_id || project.source_deal_id;
@@ -20,7 +20,7 @@ export function useProjectPnl(project: PnlProject) {
         project.estimate_id ? estimates().eq("id", project.estimate_id).maybeSingle() : null,
         estimates().eq("project_id", project.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
         dealId ? supabase.from("deals").select("arv_estimate, project_id").eq("id", dealId).maybeSingle() : null,
-        (supabase as any).from("project_cost_items").select("amount, is_excluded").eq("project_id", project.id),
+        (supabase as any).from("project_cost_items").select("amount, is_excluded, spine_category, description, subcategory").eq("project_id", project.id),
       ]);
       const error = directEstimate?.error || projectEstimate.error || dealRevenue?.error || projectCosts.error;
       if (error) throw error;
@@ -42,12 +42,30 @@ export function useProjectPnl(project: PnlProject) {
         : null;
       if (lines?.error) throw lines.error;
 
-      const costs = (projectCosts.data ?? []) as { amount: number; is_excluded: boolean | null }[];
+      const costs = (projectCosts.data ?? []) as {
+        amount: number;
+        is_excluded: boolean | null;
+        spine_category?: string | null;
+        description?: string | null;
+        subcategory?: string | null;
+      }[];
+
+      // Keep real estate acquisition, land purchase, and closing statements out of construction actual bills
+      const isConstructionCost = (c: typeof costs[0]) => {
+        if (c.is_excluded) return false;
+        const cat = (c.spine_category || "").toUpperCase();
+        if (cat === "ACQ") return false; // Acquisition / Land purchase / Closing fees
+        const desc = `${c.description || ""} ${c.subcategory || ""}`.toLowerCase();
+        if (/closing|settlement|alta|purchase price|sales price of property/i.test(desc)) return false;
+        return true;
+      };
+
       return {
         estimate,
         lines: lines?.data ?? [],
         revenue: dealBelongsToProject ? dealRevenue?.data?.arv_estimate ?? null : null,
-        projectActual: costs.filter((cost) => !cost.is_excluded)
+        projectActual: costs
+          .filter(isConstructionCost)
           .reduce((sum, cost) => sum + Number(cost.amount || 0), 0),
       };
     },
@@ -77,17 +95,26 @@ export function useProjectPnl(project: PnlProject) {
   const storedBudget = Number(params?.total_cost ?? params?.totalCost ?? params?.grand_total) || 0;
   const budget = Number(project.budget_allocated) || lineBudget * adjustment || storedBudget || null;
   const itemIds = new Set(inputs.data.lines.map((item) => item.id));
+
+  // Filter unallocated bills: exclude closing, ALTA settlement, and purchase price lines
   const unallocated = bills.bills
-    .filter((bill) => (!bill.item_id || !itemIds.has(bill.item_id))
-      && !["void", "committed", "po", "subcontract"].includes(String(bill.status ?? "").toLowerCase()))
+    .filter((bill) => {
+      if (bill.item_id && itemIds.has(bill.item_id)) return false;
+      const status = String(bill.status ?? "").toLowerCase();
+      if (["void", "committed", "po", "subcontract"].includes(status)) return false;
+      const ref = `${bill.reference || ""} ${bill.document_name || ""} ${bill.vendor_name || ""}`.toLowerCase();
+      if (/alta|settlement|closing|purchase price|closing disclosure/i.test(ref)) return false;
+      return true;
+    })
     .reduce((sum, bill) => sum + Number(bill.amount || 0), 0);
+
   const actual = lineActual + unallocated || inputs.data.projectActual;
   const projected = lineBudget !== 0 || lineRemaining !== 0
     ? actual + lineRemaining * adjustment
     : budget != null || actual !== 0 ? Math.max(actual, budget ?? 0) : null;
   const revenue = Number(project.contract_value) || Number(inputs.data.revenue) || null;
   const profit = revenue != null && projected != null ? revenue - projected : null;
-  const margin = revenue != null && revenue > 0 && profit != null ? profit / revenue * 100 : null;
+  const margin = revenue != null && revenue > 0 && profit != null ? (profit / revenue) * 100 : null;
   return { loading, error: false, values: [budget, actual, projected, revenue, profit, margin] };
 }
 

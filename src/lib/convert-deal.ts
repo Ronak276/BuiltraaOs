@@ -7,7 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 export async function convertDealToProject(dealId: string): Promise<string> {
   const { data: deal, error: dealErr } = await supabase
     .from("deals")
-    .select("id, address, city, state, arv_estimate, project_id, owner_id, max_buildable_sf, strategy, zoning_code, feasibility_data")
+    .select("id, address, city, state, arv_estimate, project_id, owner_id, max_buildable_sf, strategy, zoning_code, feasibility_data, subject_program, model_name")
     .eq("id", dealId)
     .maybeSingle();
   if (dealErr) throw new Error(dealErr.message);
@@ -34,25 +34,83 @@ export async function convertDealToProject(dealId: string): Promise<string> {
     .limit(1)
     .maybeSingle();
 
-  const projectName = [deal.address, deal.city].filter(Boolean).join(", ") || deal.address || "New project";
+  // Carry over the schedule on the deal, if there is one, to populate dates
+  const { data: sched } = await supabase
+    .from("schedules")
+    .select("id, start_date")
+    .eq("deal_id", dealId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  let schedEnd: string | null = null;
+  if (sched?.id) {
+    const { data: tasks } = await supabase
+      .from("schedule_tasks")
+      .select("end_date")
+      .eq("schedule_id", sched.id)
+      .order("end_date", { ascending: false })
+      .limit(1);
+    schedEnd = tasks?.[0]?.end_date ?? null;
+  }
+
+  // Name preference: deal model_name (e.g. "TEST ZEUS Demo 1118") > address/city > fallback
+  const projectName =
+    (deal as any)?.model_name?.trim() ||
+    [deal.address, deal.city].filter(Boolean).join(", ") ||
+    deal.address ||
+    "New project";
+
   const estParams = (est?.params ?? {}) as Record<string, unknown>;
+  const sp = ((deal as any)?.subject_program ?? {}) as Record<string, { value?: unknown } | undefined>;
+  const feas = ((deal as any)?.feasibility_data ?? {}) as Record<string, any>;
+
   const livingSf =
     typeof estParams.living_sf === "number"
       ? estParams.living_sf
-      : typeof estParams.total_sf === "number"
+    : typeof estParams.total_sf === "number"
       ? estParams.total_sf
-      : typeof deal.max_buildable_sf === "number"
+    : sp.finished_living_sf?.value != null && !isNaN(Number(sp.finished_living_sf.value))
+      ? Number(sp.finished_living_sf.value)
+    : typeof deal.max_buildable_sf === "number"
       ? deal.max_buildable_sf
-      : null;
+    : null;
 
-  const beds = typeof estParams.bedrooms === "number" ? estParams.bedrooms : null;
-  const baths = typeof estParams.bathrooms === "number" ? estParams.bathrooms : null;
+  const grossSf =
+    sp.gross_construction_sf?.value != null && !isNaN(Number(sp.gross_construction_sf.value))
+      ? Number(sp.gross_construction_sf.value)
+    : livingSf;
+
+  const beds =
+    typeof estParams.bedrooms === "number"
+      ? estParams.bedrooms
+    : sp.bedrooms?.value != null && !isNaN(Number(sp.bedrooms.value))
+      ? Number(sp.bedrooms.value)
+    : null;
+
+  const baths =
+    typeof estParams.bathrooms === "number"
+      ? estParams.bathrooms
+    : sp.bathrooms?.value != null && !isNaN(Number(sp.bathrooms.value))
+      ? Number(sp.bathrooms.value)
+    : null;
+
+  const finishLvl =
+    (sp.finish_level?.value as string) ||
+    (estParams.finish_level as string) ||
+    "builder_standard";
+
   const propType =
     typeof estParams.asset_type === "string"
       ? estParams.asset_type.toUpperCase()
+    : sp.product_type?.value
+      ? String(sp.product_type.value).toUpperCase()
       : "Single Family";
+
   const contractVal = typeof deal.arv_estimate === "number" ? deal.arv_estimate : null;
   const desc = [deal.address, deal.city, deal.state].filter(Boolean).join(", ") || null;
+  const startDate = sched?.start_date ?? new Date().toISOString().slice(0, 10);
+  const targetDate = schedEnd ?? null;
 
   if (!projectId) {
     const { data: created, error: insErr } = await supabase
@@ -68,10 +126,14 @@ export async function convertDealToProject(dealId: string): Promise<string> {
         converted_from_deal: true,
         contract_value: contractVal,
         finished_living_sf: livingSf,
+        gross_construction_sf: grossSf,
         bedrooms: beds,
         bathrooms: baths,
         property_type: propType,
+        finish_level: finishLvl,
         description: desc,
+        start_date: startDate,
+        target_completion: targetDate,
       })
       .select("id")
       .single();
@@ -86,11 +148,15 @@ export async function convertDealToProject(dealId: string): Promise<string> {
     if (projectName) patch.name = projectName;
     if (contractVal != null) patch.contract_value = contractVal;
     if (livingSf != null) patch.finished_living_sf = livingSf;
+    if (grossSf != null) patch.gross_construction_sf = grossSf;
     if (beds != null) patch.bedrooms = beds;
     if (baths != null) patch.bathrooms = baths;
     if (propType) patch.property_type = propType;
+    if (finishLvl) patch.finish_level = finishLvl;
     if (est?.id) patch.estimate_id = est.id;
     if (desc) patch.description = desc;
+    if (startDate) patch.start_date = startDate;
+    if (targetDate) patch.target_completion = targetDate;
 
     await supabase.from("projects").update(patch as never).eq("id", projectId);
   }

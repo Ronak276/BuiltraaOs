@@ -1367,8 +1367,26 @@ function DealDetail() {
           )}
         </div>
 
-        {/* quick shortcuts to generated estimate / schedule */}
+        {/* quick shortcuts to generated estimate / schedule / project card */}
         <div className="flex flex-wrap items-center gap-2">
+          {linkedProjectId ? (
+            <Link
+              to="/projects/$projectId"
+              params={{ projectId: linkedProjectId }}
+              className="inline-flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-primary shadow-sm hover:bg-primary/20 transition"
+            >
+              <FolderKanban className="size-4" /> Project Card
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={convert}
+              title="Activate this deal to open its Project Card"
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-display font-bold uppercase tracking-wide text-foreground shadow-sm hover:bg-accent/60 transition"
+            >
+              <FolderKanban className="size-4 text-muted-foreground" /> Project Card
+            </button>
+          )}
           {dealLinks?.estimateId ? (
             <Link
               to="/estimates/$estimateId"
@@ -5266,6 +5284,7 @@ function SubjectProgramPanel({
   };
 
   const isVerified = arvStatus === "verified" || (deal.arv_estimate != null && Number(deal.arv_estimate) > 0);
+  const arvFigure = deal.arv_estimate ? Number(deal.arv_estimate) : 0;
   const showSummaryCard = isVerified && !forceOpen && !isEditing;
 
   if (showSummaryCard) {
@@ -5286,7 +5305,24 @@ function SubjectProgramPanel({
           </span>
         </header>
 
-        <div className="p-4 space-y-3 text-xs">
+        <div className="p-4 space-y-3.5 text-xs">
+          {/* Prominent ARV Metric Display */}
+          <div className="rounded-xl bg-primary/5 border border-primary/20 p-3 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
+                Estimated ARV
+              </span>
+              <span className="text-xl font-display font-extrabold text-foreground">
+                {arvFigure > 0 ? money(arvFigure) : "—"}
+              </span>
+            </div>
+            {toNum(livingSf) && arvFigure > 0 && (
+              <span className="text-[11px] font-mono text-muted-foreground">
+                ${Math.round(arvFigure / Number(livingSf)).toLocaleString()}/SF
+              </span>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-2 text-[11px]">
             <div className="bg-muted/30 p-2 rounded-lg border border-border/50">
               <span className="text-muted-foreground block text-[10px] uppercase font-mono">Product</span>
@@ -5313,7 +5349,7 @@ function SubjectProgramPanel({
               className="text-xs h-7.5 gap-1.5 flex-1"
               onClick={() => setIsEditing(true)}
             >
-              <Pencil className="size-3" /> Edit Parameters
+              <Pencil className="size-3" /> Calculator / Edit
             </Button>
             {onOpenChat ? (
               <Button

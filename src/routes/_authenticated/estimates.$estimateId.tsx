@@ -186,6 +186,7 @@ export function resolveItemSpineCategory(it: any): SpineCategory {
 }
 
 type ColKey =
+  | "cost_code"
   | "description"
   | "category"
   | "subcategory"
@@ -208,6 +209,7 @@ type ColKey =
 
 /** `tracking` columns are the live budget columns, hidden until cost tracking is switched on. */
 const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tracking?: boolean }[] = [
+  { key: "cost_code", label: "Cost Code" },
   { key: "description", label: "Description" },
   { key: "category", label: "Category" },
   { key: "subcategory", label: "Subcategory" },
@@ -700,6 +702,7 @@ function EstimateDetail() {
 
   // Column visibility state
   const [visibleCols, setVisibleCols] = useState<Record<ColKey, boolean>>({
+    cost_code: true,
     description: true,
     category: true,
     subcategory: true,
@@ -878,10 +881,34 @@ function EstimateDetail() {
     }
   };
 
-  const addItem = async (spineCode: SpineCategory, subcategoryName?: string, customDesc?: string) => {
+  const addItem = async (spineCode: SpineCategory, subcategoryName?: string, customDesc?: string, initialCost?: number) => {
     const catDef = SPINE_CATEGORIES[spineCode] || SPINE_CATEGORIES.CON;
     const subcat = subcategoryName || catDef.subcategories[0]?.name || "General";
     const defaultCostCode = catDef.subcategories.find((s) => s.name === subcat)?.defaultCostCode || `${spineCode}-100`;
+
+    // Benchmark default unit costs for standard trades to avoid starting at $0 when not specified
+    const DEFAULT_TRADE_BENCHMARKS: Record<string, number> = {
+      Framing: 15000,
+      Concrete: 12500,
+      Plumbing: 9500,
+      Electrical: 8500,
+      HVAC: 11000,
+      Roofing: 8000,
+      Drywall: 7500,
+      Painting: 5500,
+      Foundation: 14000,
+      Site: 6500,
+    };
+    let unitCost = initialCost ?? 0;
+    if (unitCost === 0) {
+      for (const [trade, cost] of Object.entries(DEFAULT_TRADE_BENCHMARKS)) {
+        if (subcat.toLowerCase().includes(trade.toLowerCase())) {
+          unitCost = cost;
+          break;
+        }
+      }
+      if (unitCost === 0 && spineCode === "CON") unitCost = 2500;
+    }
 
     try {
       await addEstimateItem({
@@ -893,7 +920,7 @@ function EstimateDetail() {
           description: customDesc || `[${defaultCostCode}] New ${subcat} item`,
           quantity: 1,
           unit: "ea",
-          unit_cost: 0,
+          unit_cost: unitCost,
           markup_pct: Number(estimate?.margin_pct || 0),
         },
       });
@@ -1931,6 +1958,7 @@ function EstimateDetail() {
                     <colgroup>
                       <col className="w-8 no-print" style={{ width: "32px" }} />
                       <col className="w-8 no-print" style={{ width: "32px" }} />
+                      {isVisible("cost_code") && <col className="w-28" style={{ width: "115px" }} />}
                       {isVisible("description") && <col className="w-72 sm:w-80 md:w-96" style={{ width: "320px", minWidth: "220px" }} />}
                       {isVisible("category") && <col className="w-28 sm:w-32" style={{ width: "120px" }} />}
                       {isVisible("subcategory") && <col className="w-32 sm:w-36" style={{ width: "135px" }} />}
@@ -1975,6 +2003,11 @@ function EstimateDetail() {
                           />
                         </th>
                         <th className="sticky left-8 z-30 bg-card/95 backdrop-blur px-1 py-1.5 no-print w-8" style={{ width: "32px", minWidth: "32px" }}></th>
+                        {isVisible("cost_code") && (
+                          <th className="px-1.5 py-1.5 font-medium text-left whitespace-nowrap" style={{ width: "115px", minWidth: "115px" }}>
+                            Cost Code
+                          </th>
+                        )}
                         {isVisible("description") && (
                           <th className="sticky left-16 z-30 bg-card/95 backdrop-blur px-2 py-1.5 font-medium text-left whitespace-nowrap shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)] border-r border-border/40" style={{ width: "320px", minWidth: "220px" }}>
                             Description
@@ -2062,6 +2095,34 @@ function EstimateDetail() {
                                     <GripVertical className="size-3.5" />
                                   </button>
                                 </td>
+                                {isVisible("cost_code") && (
+                                  <td className="px-1.5 py-1.5 align-middle">
+                                    <CostCodeDropdown
+                                      currentCode={
+                                        (() => {
+                                          const match = it.description.match(/^\[([A-Z0-9-]+)\]/);
+                                          return match ? match[1] : "";
+                                        })()
+                                      }
+                                      currentSpine={resolveItemSpineCategory(it)}
+                                      currentSub={(it.line_type as string) || ""}
+                                      disabled={isBudgetOrLocked}
+                                      onSelect={(newCode, newSub) => {
+                                        let newDesc = it.description;
+                                        if (/^\[[A-Z0-9-]+\]\s*/.test(newDesc)) {
+                                          newDesc = newDesc.replace(/^\[[A-Z0-9-]+\]\s*/, `[${newCode}] `);
+                                        } else {
+                                          newDesc = `[${newCode}] ${newDesc}`;
+                                        }
+                                        updateItem(it.id, {
+                                          line_type: newSub,
+                                          description: newDesc,
+                                        });
+                                        toast.success(`Cost code set to ${newCode}`);
+                                      }}
+                                    />
+                                  </td>
+                                )}
                                 {isVisible("description") && (
                                   <td className="sticky left-16 z-20 bg-card px-2 py-1.5 align-middle shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)] border-r border-border/40">
                                     <div className="flex items-center gap-1.5 min-w-0">
@@ -3290,6 +3351,95 @@ function CategoryDropdown({
             </SelectItem>
           );
         })}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function CostCodeDropdown({
+  currentCode,
+  currentSpine,
+  currentSub,
+  disabled,
+  onSelect,
+}: {
+  currentCode: string;
+  currentSpine: SpineCategory;
+  currentSub: string;
+  disabled?: boolean;
+  onSelect: (code: string, subcategoryName: string) => void;
+}) {
+  const { config } = useCompanyConfiguration();
+  const spineDef = SPINE_CATEGORIES[currentSpine] || SPINE_CATEGORIES.CON;
+  const canonicalSubs = spineDef.subcategories || [];
+
+  const customCodes: SubcategoryDef[] = Array.isArray(config?.cost_codes)
+    ? (config.cost_codes as SubcategoryDef[])
+    : getCustomCostCodes();
+  const categoryCustomSubs = customCodes.filter((c) => c.category === currentSpine);
+
+  const seen = new Set<string>();
+  const allOptions: { name: string; code: string }[] = [];
+
+  // Custom uploaded company codes first
+  for (const s of [...categoryCustomSubs, ...canonicalSubs]) {
+    const code = s.defaultCostCode || `${currentSpine}-100`;
+    const key = `${code}-${s.name}`.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    allOptions.push({
+      name: s.name,
+      code,
+    });
+  }
+
+  // Also include CSI codes relevant to this category if CON
+  if (currentSpine === "CON") {
+    for (const csi of CSI_COST_CODES) {
+      const key = `${csi.code}-${csi.category}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      allOptions.push({
+        name: csi.category,
+        code: csi.code,
+      });
+    }
+  }
+
+  const effectiveCode = currentCode || findCostCodeForSubcategory(currentSpine, currentSub);
+
+  if (disabled) {
+    return (
+      <span className="font-mono text-[11px] font-semibold text-primary px-1.5 py-0.5 rounded bg-primary/10 border border-primary/20 block truncate text-center">
+        {effectiveCode || "—"}
+      </span>
+    );
+  }
+
+  return (
+    <Select
+      value={effectiveCode}
+      onValueChange={(val) => {
+        const found = allOptions.find((o) => o.code === val);
+        onSelect(val, found?.name || currentSub);
+      }}
+    >
+      <SelectTrigger className="h-7 text-xs bg-muted/30 border-border/70 px-1.5 py-0 min-w-0 font-mono font-semibold text-primary">
+        <span className="truncate text-left block w-full">
+          {effectiveCode || "Select Code"}
+        </span>
+      </SelectTrigger>
+      <SelectContent className="bg-card border-border shadow-lg max-h-72 w-64">
+        {allOptions.map((opt) => (
+          <SelectItem key={opt.code + opt.name} value={opt.code} className="text-xs py-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-mono text-[10px] font-bold text-primary shrink-0 bg-primary/10 px-1 py-0.5 rounded border border-primary/20">
+                {opt.code}
+              </span>
+              <span className="truncate text-foreground text-xs">{opt.name}</span>
+            </div>
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
   );

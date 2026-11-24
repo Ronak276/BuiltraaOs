@@ -10,7 +10,7 @@ import {
   getActiveBrandFont,
 } from "@/lib/pdf-brand-template";
 
-export const FOREMAN_FOLDER_NAME = "Foreman";
+export const FOREMAN_FOLDER_NAME = "Foreman Deliverables";
 const BUCKET = "deal-files";
 
 export type ArvComp = {

@@ -478,6 +478,15 @@ export function useEstimateBills(estimateId: string, dealId?: string | null) {
                   continue;
                 }
 
+                // Explicitly keep closing, ALTA settlement, loan payoff, and purchase price documents out of construction bills
+                const isClosingDoc =
+                  /alta|settlement|closing|hud1|hud-1|escrow|purchase.*statement|closing.*statement/i.test(name) ||
+                  /alta|settlement|closing/i.test(folder) ||
+                  /alta|settlement|closing/i.test(cat);
+                if (isClosingDoc) {
+                  continue;
+                }
+
                 const isBillFolder = /bill|invoice|receipt/i.test(folder);
                 const isBillCat = /estimate|invoice|bill/i.test(cat);
                 const isForeman = (/foreman/i.test(folder) || /foreman/i.test(name)) && /\.[a-z0-9]{2,5}$/i.test(name);
