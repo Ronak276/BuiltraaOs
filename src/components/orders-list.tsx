@@ -36,7 +36,7 @@ function statusBadge(status: string) {
 
 export function OrdersList({ dealId }: { dealId?: string }) {
   const qc = useQueryClient();
-  const { data: orders = [], isLoading } = useQuery({
+  const { data: orders = [], isLoading, isError, refetch } = useQuery({
     queryKey: dealId ? ["orders", "deal", dealId, "rich"] : ["orders", "all", "rich"],
     queryFn: async () => {
       let q = supabase
@@ -64,6 +64,10 @@ export function OrdersList({ dealId }: { dealId?: string }) {
       toast.error(e instanceof Error ? e.message : "Failed");
     }
   };
+
+  if (isError) {
+    return <div role="alert">Could not load orders. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></div>;
+  }
 
   if (isLoading) {
     return (

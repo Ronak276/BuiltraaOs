@@ -778,11 +778,12 @@ export function DealDocumentVault({
         await logDealActivity({
           deal_id: dealId,
           actor: "Foreman AI",
-          activity_type: isInvoice ? "bill_posted" : "document_categorized",
+          activity_type: "document_categorized",
           title: isInvoice ? `Foreman categorized invoice "${file.name}"` : `Uploaded document "${file.name}"`,
           description: isInvoice
-            ? `Foreman tagged as Project Cost ("${(aiClassification.type && CANONICAL_5_DOC_TYPES[aiClassification.type]?.shortLabel) || "Vendor Invoice"}") and produced Estimate line with source bill attached.`
+            ? "Foreman categorized this upload as an invoice."
             : `Uploaded into Document Vault.`,
+          created_at: newDoc.created_at,
           file_name: file.name,
           file_url: fileUrl,
           storage_path: path,
@@ -1438,6 +1439,7 @@ export function DealDocumentVault({
                                       });
                                       qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
                                       qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
+                                      qc.invalidateQueries({ queryKey: ["deal-activity-estimate-bills", dealId] });
                                       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
                                       toast.success(`✨ Foreman posted ${row.name} to Estimate line & Activity Feed`);
                                     }

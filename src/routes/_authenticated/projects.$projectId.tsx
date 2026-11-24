@@ -44,8 +44,7 @@ import {
 import { ProjectDrawsCard } from "@/components/projects/ProjectDrawsCard";
 import { ProjectPayments } from "@/components/projects/ProjectPayments";
 import { ProjectBillsLedger, ProjectBillsLedgerDialog } from "@/components/project-bills-ledger";
-import { useEstimateBills } from "@/hooks/use-estimate-bills";
-import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
+import { ProjectPnl, ProjectPnlValues, useProjectPnl } from "@/components/project-pnl";
 import { formatUSD, formatDateUS, formatNumber } from "@/lib/formatters";
 import { DailyLogChat } from "@/components/daily-log-chat";
 import { DailyLogFeed, useDailyLogs } from "@/components/daily-log-feed";
@@ -87,6 +86,7 @@ type ProjectRow = {
   bedrooms: number | null;
   bathrooms: number | null;
   contract_value: number | null;
+  budget_allocated?: number | null;
   start_date: string | null;
   target_completion: string | null;
   photo_url: string | null;
@@ -446,62 +446,6 @@ function ProjectDetail() {
     },
   });
 
-  const estimatedBuildCost = useMemo(() => {
-    if (!estimateItems || estimateItems.length === 0) {
-      const params = (linkedEstimate as { params?: Record<string, unknown> } | null)?.params ?? {};
-      return asNum(params.total_cost) ?? asNum(params.totalCost) ?? asNum(params.grand_total) ?? null;
-    }
-    const markedUpSubtotal = estimateItems.reduce((acc, it) => {
-      const qty = Number(it.quantity) || 1;
-      const uc = Number(it.unit_cost) || 0;
-      const markup = 1 + ((Number(it.markup_pct) || 0) / 100);
-      return acc + (qty * uc * markup);
-    }, 0);
-    const tax = markedUpSubtotal * (Number((linkedEstimate as any)?.tax_pct ?? 0) / 100);
-    const margin = (markedUpSubtotal + tax) * (Number((linkedEstimate as any)?.margin_pct ?? 0) / 100);
-    return Math.round(markedUpSubtotal + tax + margin);
-  }, [estimateItems, linkedEstimate]);
-
-  // Fetch actual project cost items incurred
-  const { data: costItems = [] } = useQuery({
-    queryKey: ["project_cost_items", projectId],
-    enabled: finance,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("project_cost_items" as any)
-        .select("amount, is_excluded")
-        .eq("project_id", projectId);
-      if (error) return [];
-      return data ?? [];
-    },
-  });
-
-  // Fetch bills from estimate/deal ledger to ensure Budget & Finance card matches Bills & Invoices Ledger exactly
-  const targetEstimateId = liveEstimateId || effectiveEstimateId || "";
-  const { bills: activeBills = [] } = useEstimateBills(finance ? targetEstimateId : "", finance ? dealId : null);
-  const ledgerIncurredCost = useMemo(() => {
-    return activeBills
-      .filter((b) => (b.status || "").toLowerCase() !== "void")
-      .reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
-  }, [activeBills]);
-
-  const actualIncurredCost = useMemo(() => {
-    if (ledgerIncurredCost > 0) return ledgerIncurredCost;
-    return costItems
-      .filter((it: any) => !it.is_excluded)
-      .reduce((acc: number, it: any) => acc + (Number(it.amount) || 0), 0);
-  }, [ledgerIncurredCost, costItems]);
-
-  // Single source of truth underwriting for Deal <-> Project financial parity
-  const { uw: dealUw } = useDealUnderwriting({
-    dealId: dealId || linkedDeal?.id || "",
-    feasibilityData: (linkedDeal as any)?.feasibility_data ?? {},
-    maxBuildableSf: (linkedDeal as any)?.max_buildable_sf ?? null,
-    arvEstimate: (linkedDeal as any)?.arv_estimate ?? null,
-    strategyKey: (linkedDeal as any)?.strategy ?? "build_sell",
-    dealPurchasePrice: (linkedDeal as any)?.purchase_price ?? null,
-  });
-
   // Documents (unified files from projects/<projectId>/ AND deal_documents / deal vault)
   const { data: docs = [], refetch: refetchDocs } = useQuery({
     queryKey: ["project", projectId, "docs", dealId],
@@ -644,6 +588,12 @@ function ProjectDetail() {
               <Stat label="Progress" value={`${project.progress_pct ?? 0}%`} />
             </div>
           </section>
+          {finance && (
+            <section className="space-y-4 rounded-xl border border-border bg-card p-5">
+              <SectionHeader title="Project P&L" />
+              <ProjectPnl project={project} showMargin={accessGuard?.capabilities.can_view_margins ?? true} />
+            </section>
+          )}
           {schedule && <SectionB project={project} scheduleId={schedule.id} tasks={scheduleTasks} phases={phases} />}
         </main>
       </>
@@ -816,14 +766,10 @@ function ProjectDetail() {
         <SectionC
           project={project}
           estimate={linkedEstimate}
-          buildCost={estimatedBuildCost}
-          actuals={actualIncurredCost}
           canViewMargins={accessGuard?.capabilities.can_view_margins ?? true}
           effectiveEstimateId={effectiveEstimateId}
           estimateItems={estimateItems}
           dealId={dealId}
-          deal={linkedDeal}
-          underwriting={dealUw}
         />
         <ProjectDrawsCard
           projectId={projectId}
@@ -1499,83 +1445,22 @@ function normalizePhase(raw: string | null): typeof DEFAULT_PHASES[number] | nul
 function SectionC({
   project,
   estimate,
-  buildCost,
-  actuals = 0,
   canViewMargins = true,
   effectiveEstimateId,
   estimateItems = [],
   dealId,
-  deal,
-  underwriting,
 }: {
   project: ProjectRow;
   estimate: unknown;
-  buildCost?: number | null;
-  actuals?: number;
   canViewMargins?: boolean;
   effectiveEstimateId?: string | null;
   estimateItems?: any[];
   dealId?: string | null;
-  deal?: any;
-  underwriting?: any;
 }) {
   const [billsLedgerOpen, setBillsLedgerOpen] = useState(false);
-  const params = (estimate as { params?: Record<string, unknown> } | null | undefined)?.params ?? {};
-  const effectiveBuildCost =
-    buildCost ??
-    asNum((params as Record<string, unknown>).total_cost) ??
-    asNum((params as Record<string, unknown>).totalCost) ??
-    asNum((params as Record<string, unknown>).grand_total) ??
-    null;
-  const contractVal = project.contract_value ?? (deal ? asNum(deal.arv_estimate) : null);
-  const estimateMargin = asNum((estimate as { margin_pct?: number } | null | undefined)?.margin_pct);
-
-  // Multi-tier smart margin derivation:
-  // 1. Explicit positive estimate.margin_pct (builder contractor markup)
-  // 2. Deal Underwriting Net Margin (100% mathematical parity with Deal Detail Finance Module)
-  // 3. Fallback to deal underwriting target margin if available in feasibility_data
-  // 4. Standalone Contract Value / ARV vs Build Cost
-  const marginPct = useMemo(() => {
-    if (estimateMargin != null && estimateMargin > 0) {
-      return estimateMargin;
-    }
-    // Deal Underwriting Net Margin (single source of truth with Deal Detail)
-    if (underwriting?.arv > 0 && typeof underwriting?.margin === "number" && Number.isFinite(underwriting.margin)) {
-      return Number(underwriting.margin.toFixed(1));
-    }
-    // Fallback to deal underwriting target margin if available
-    const fd = deal?.feasibility_data as any;
-    if (fd?.target_margin_pct) return Number(fd.target_margin_pct);
-    if (fd?.underwriting?.margin_pct) return Number(fd.underwriting.margin_pct);
-
-    // Calculate from estimateItems markup
-    if (estimateItems && estimateItems.length > 0) {
-      const itemsWithCost = estimateItems.filter((i) => Number(i.unit_cost) > 0);
-      if (itemsWithCost.length > 0) {
-        const totalBase = itemsWithCost.reduce((sum, i) => sum + (Number(i.quantity) || 1) * Number(i.unit_cost), 0);
-        const totalMarkedUp = itemsWithCost.reduce(
-          (sum, i) => sum + (Number(i.quantity) || 1) * Number(i.unit_cost) * (1 + (Number(i.markup_pct) || 0) / 100),
-          0,
-        );
-        if (totalMarkedUp > totalBase && totalMarkedUp > 0) {
-          const avgMarkup = Math.round(((totalMarkedUp - totalBase) / totalMarkedUp) * 100);
-          if (avgMarkup > 0) return avgMarkup;
-        }
-      }
-    }
-
-    if (contractVal && effectiveBuildCost && contractVal > effectiveBuildCost) {
-      const derived = Math.round(((contractVal - effectiveBuildCost) / contractVal) * 100);
-      if (derived > 0) return derived;
-    }
-
-    if (effectiveBuildCost && effectiveBuildCost > 0) {
-      return estimateMargin != null && estimateMargin > 0 ? estimateMargin : 18;
-    }
-
-    return null;
-  }, [estimateMargin, underwriting, deal, contractVal, effectiveBuildCost, estimateItems]);
-
+  const pnl = useProjectPnl(project);
+  const [effectiveBuildCost, incurred] = pnl.values ?? [];
+  const actuals = incurred ?? 0;
   const variance = effectiveBuildCost != null ? effectiveBuildCost - actuals : null;
   const estDraws = Array.isArray((estimate as any)?.draw_schedule?.draws)
     ? (estimate as any).draw_schedule.draws
@@ -1585,7 +1470,7 @@ function SectionC({
   return (
     <section className="bg-card border border-border p-6 rounded-2xl space-y-4">
       <SectionHeader
-        title="Budget & Finance"
+        title="Budget & Finance · Project P&L"
         right={
           <div className="flex items-center gap-2 flex-wrap">
             {dealId && (
@@ -1623,45 +1508,18 @@ function SectionC({
           </div>
         }
       />
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-6">
-        <Stat label="Contract Value (ARV)" value={<span className="font-mono text-emerald-400 font-bold">{money(contractVal)}</span>} />
-        <Stat label="Construction Budget" value={<span className="font-mono text-foreground font-bold">{money(effectiveBuildCost)}</span>} />
-        <Stat
-          label="Scheduled Draws"
-          value={
-            scheduledDrawsTotal > 0 ? (
-              <span className="font-mono text-emerald-400 font-bold">{money(scheduledDrawsTotal)}</span>
-            ) : (
-              <span className="font-mono text-muted-foreground">—</span>
-            )
-          }
-        />
-        <Stat label="Actual Bills Incurred" value={<span className="font-mono text-sky-400 font-bold">{money(actuals)}</span>} />
-        <Stat
-          label="Projected Margin"
-          value={
-            !canViewMargins ? (
-              <span className="font-mono text-xs text-muted-foreground italic">Masked (Owner View)</span>
-            ) : marginPct == null ? (
-              "—"
-            ) : (
-              <span className={`font-mono font-bold ${marginPct >= 15 ? "text-emerald-400" : marginPct >= 0 ? "text-amber-400" : "text-rose-400"}`}>
-                {marginPct}%
-              </span>
-            )
-          }
-        />
-      </div>
+      <ProjectPnlValues pnl={pnl} showMargin={canViewMargins} />
+      {scheduledDrawsTotal > 0 && <Stat label="Scheduled Draws" value={money(scheduledDrawsTotal)} />}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
         <div className="border border-border/80 bg-background/50 rounded-xl p-4">
           <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Remaining Budget Buffer</div>
           <div className="text-base font-bold font-mono text-foreground mt-1">
             {variance != null ? money(variance) : "—"}
           </div>
-          <div className="text-[11px] text-muted-foreground mt-0.5">Budget less actual invoices logged</div>
+          <div className="text-[11px] text-muted-foreground mt-0.5">Budget less incurred project costs</div>
         </div>
         <div className="border border-border/80 bg-background/50 rounded-xl p-4">
-          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Invoiced Actuals Ratio</div>
+          <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Budget Used</div>
           <div className="text-base font-bold font-mono text-foreground mt-1">
             {effectiveBuildCost && effectiveBuildCost > 0 ? `${Math.min(100, Math.round((actuals / effectiveBuildCost) * 100))}%` : "0%"}
           </div>

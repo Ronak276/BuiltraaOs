@@ -483,6 +483,8 @@ export function DocumentExtractionModal({
 
       qc.invalidateQueries({ queryKey: ["estimate-bills"] });
       qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
+      qc.invalidateQueries({ queryKey: ["deal-activity-estimate-bills", dealId] });
       qc.invalidateQueries({ queryKey: ["deal-estimate-items", dealId] });
       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
       qc.invalidateQueries({ queryKey: ["deal-document-attached-bills", dealId] });
@@ -731,6 +733,8 @@ export function DocumentExtractionModal({
 
         qc.invalidateQueries({ queryKey: ["estimate-bills"] });
         qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal-activities", dealId] });
+        qc.invalidateQueries({ queryKey: ["deal-activity-estimate-bills", dealId] });
         qc.invalidateQueries({ queryKey: ["deal-estimate-items", dealId] });
         qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
         qc.invalidateQueries({ queryKey: ["deal-document-attached-bills", dealId] });

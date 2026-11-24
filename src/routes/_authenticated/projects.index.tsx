@@ -60,28 +60,36 @@ function ProjectsIndex() {
   const [phaseFilter, setPhaseFilter] = useState("all");
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
-  const { data: projects = [], isLoading } = useQuery({
-    queryKey: ["projects_index_enriched", can.deal_financials ? "full" : "overview"],
+  const { data: projects = [], isLoading, isError, refetch } = useQuery({
+    queryKey: ["projects", "index", can.deal_financials ? "full" : "overview"],
     enabled: ready,
     queryFn: async () => {
-      if (!can.deal_financials) {
-        const { data, error } = await supabase.rpc("cu_project_overviews");
-        if (error) throw error;
-        return (data ?? []) as unknown as (Database["public"]["Tables"]["projects"]["Row"] & { effectivePhase?: string; effectiveBudget?: number })[];
-      }
-      const { data: projs, error } = await supabase
-        .from("projects")
-        .select("*")
+      type Project = Database["public"]["Tables"]["projects"]["Row"] & {
+        effectivePhase?: string;
+        effectiveBudget?: number;
+      };
+      const overview = await supabase.rpc("cu_project_overviews");
+      if (overview.error && !can.deal_financials) throw overview.error;
+      const visible = (overview.data ?? []) as unknown as Project[];
+      if (!can.deal_financials) return visible;
+
+      const { data: full, error } = await supabase.from("projects").select("*")
         .order("created_at", { ascending: false });
-      if (error) throw error;
-      if (!projs || projs.length === 0) return [];
+      if (error && !visible.length) throw error;
+      const byId = new Map(visible.map((project) => [project.id, project]));
+      for (const project of full ?? []) byId.set(project.id, project);
+      const projs = [...byId.values()];
+      if (!projs.length) {
+        if (overview.error) throw overview.error;
+        return [];
+      }
 
       const estimateIds = projs.map((p) => p.estimate_id).filter((id): id is string => !!id);
       const dealIds = projs.map((p) => p.deal_id || p.source_deal_id).filter((id): id is string => !!id);
 
       const [estimatesRes, dealsRes] = await Promise.all([
         estimateIds.length > 0
-          ? supabase.from("estimates").select("id, params, total_cost, grand_total").in("id", estimateIds)
+          ? supabase.from("estimates").select("id, params").in("id", estimateIds)
           : Promise.resolve({ data: [] }),
         dealIds.length > 0
           ? supabase.from("deals").select("id, lifecycle, status, arv_estimate").in("id", dealIds)
@@ -132,7 +140,7 @@ function ProjectsIndex() {
             budget = Math.round(itemsSum);
           } else if (est) {
             const params = (est.params || {}) as Record<string, any>;
-            budget = Number(est.grand_total || est.total_cost || params.total_cost || params.grand_total || 0);
+            budget = Number(params.total_cost || params.totalCost || params.grand_total || 0);
           }
         }
         if (budget === 0 && p.contract_value) {
@@ -180,6 +188,22 @@ function ProjectsIndex() {
     });
   }, [projects, searchQuery, phaseFilter]);
 
+  if (!ready || isLoading || isError) {
+    return (
+      <>
+        <TopBar title="Projects" />
+        <main className="space-y-3 p-6">
+          {isError ? (
+            <div role="alert" className="flex items-center gap-3">
+              <p>Could not load projects.</p>
+              <Button variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button>
+            </div>
+          ) : <p role="status">Loading projects…</p>}
+        </main>
+      </>
+    );
+  }
+
   if (!can.deal_financials || !can.edit) {
     return (
       <>
@@ -187,7 +211,7 @@ function ProjectsIndex() {
         {can.edit && <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />}
         <main className="space-y-3 p-6">
           <Input aria-label="Search projects" placeholder="Search projects" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} />
-          {isLoading && <p>Loading projects…</p>}
+          {!projects.length && <p>No projects yet.</p>}
           {(projects as Array<{ id: string; name: string; status?: string; current_phase?: string }>).filter((project) =>
             project.name.toLowerCase().includes(searchQuery.toLowerCase())
           ).map((project) => <Link key={project.id} to="/projects/$projectId" params={{ projectId: project.id }} className="block rounded-lg border p-4">

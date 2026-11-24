@@ -1,3 +1,4 @@
+import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
 import { DealCustomer } from "@/components/deal-customer";
 import { RequestBids } from "@/components/bid-workflow";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -355,7 +356,7 @@ function EstimateDetail() {
       if (!dealId) return null;
       const { data } = await supabase
         .from("deals")
-        .select("id, address, city, state, max_buildable_sf, arv_estimate")
+        .select("*")
         .eq("id", dealId)
         .maybeSingle();
       return data;
@@ -363,6 +364,14 @@ function EstimateDetail() {
   });
 
   const resolvedDealId = (estimate as any)?.deal_id || attachedDeal?.id || null;
+  const { uw: dealUw, estimateFacts: dealEstimateFacts } = useDealUnderwriting({
+    dealId: attachedDeal?.id ?? "",
+    feasibilityData: attachedDeal?.feasibility_data,
+    maxBuildableSf: attachedDeal?.max_buildable_sf ?? null,
+    arvEstimate: attachedDeal?.arv_estimate ?? null,
+    dealPurchasePrice: (attachedDeal as { purchase_price?: number | null } | null | undefined)?.purchase_price,
+    strategyKey: attachedDeal?.strategy ?? "build_sell",
+  });
 
   const { data: branding } = useQuery({
     queryKey: ["company_branding"],
@@ -766,8 +775,8 @@ function EstimateDetail() {
     return map;
   }, [approvedCOs, localItems]);
 
-  const subtotal = spineGroups.reduce((s, g) => s + subtotalFor(g.items), 0);
-  const markedUpSubtotal = spineGroups.reduce((s, g) => s + totalWithMarkupFor(g.items), 0);
+  const subtotal = spineGroups.reduce((s, g) => s + subtotalFor(g.allItems), 0);
+  const markedUpSubtotal = spineGroups.reduce((s, g) => s + totalWithMarkupFor(g.allItems), 0);
   const effectiveBase = markedUpSubtotal + approvedCOTotal;
   const tax = effectiveBase * (Number(estimate?.tax_pct ?? 0) / 100);
   const margin = (effectiveBase + tax) * (Number(estimate?.margin_pct ?? 0) / 100);
@@ -777,6 +786,9 @@ function EstimateDetail() {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) await supabase.from("estimates").update({ updated_by: user.id }).eq("id", estimateId);
     qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
+    qc.invalidateQueries({ queryKey: ["deal_uw_estimate", resolvedDealId] });
+    qc.invalidateQueries({ queryKey: ["deal-activities", resolvedDealId] });
+    qc.invalidateQueries({ queryKey: ["projects", "pnl"] });
   };
 
   // Item selection & batch margin state
@@ -1086,7 +1098,7 @@ function EstimateDetail() {
     await supabase.from("estimates").update({ ...patch, ...(user ? { updated_by: user.id } : {}) }).eq("id", estimateId);
     qc.invalidateQueries({ queryKey: ["estimate", estimateId] });
     qc.invalidateQueries({ queryKey: ["estimates"] });
-  };
+    qc.invalidateQueries({ queryKey: ["projects", "pnl"] });  };
 
   // ---------- Drag & drop ----------
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
@@ -1479,12 +1491,31 @@ function EstimateDetail() {
             )}
           </div>
           <div className="print-card bg-gradient-to-br from-accent-yellow/10 to-transparent border border-accent-yellow/40 rounded-xl p-4 shadow-sm">
-            <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Grand Total</p>
+            <p className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-1">Estimate Grand Total</p>
             <p className="text-2xl sm:text-3xl font-display font-extrabold text-accent-yellow tabular-nums leading-none">
               {formatUSD(total, { decimals: 2 })}
             </p>
           </div>
         </div>
+
+        {dealEstimateFacts?.estimateId === estimateId && (
+          <div className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-3">
+            <div>
+              <div className="text-xs text-muted-foreground">Deal construction forecast</div>
+              <strong>{formatUSD(dealUw.constructionTotal, { decimals: 2 })}</strong>
+            </div>
+            <div>
+              <div className="text-xs text-muted-foreground">Total deal cost</div>
+              <strong>{formatUSD(dealUw.totalCost, { decimals: 2 })}</strong>
+            </div>
+            {dealUw.arv > 0 && (
+              <div>
+                <div className="text-xs text-muted-foreground">Deal margin on ARV</div>
+                <strong>{dealUw.margin.toFixed(1)}%</strong>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Spine Categories Filter Bar (R1 / R2 Framework) */}
         <div className="no-print flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
@@ -2534,7 +2565,7 @@ function EstimateDetail() {
           <Row label={`Tax (${estimate.tax_pct}%)`} value={tax} muted />
           <Row label={`Margin (${estimate.margin_pct}%)`} value={margin} muted />
           <div className="h-px bg-border my-3" />
-          <Row label="Grand Total (Current)" value={total} bold />
+          <Row label="Estimate Grand Total" value={total} bold />
         </div>
 
         <div className="no-print" id="estimate-schedule-trigger">

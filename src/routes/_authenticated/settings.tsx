@@ -1,7 +1,8 @@
 import { AccountingPane } from "@/components/settings/accounting";
 import { RolesPermissionsPane } from "@/components/settings/roles-permissions";
 import { RfiTemplatesPane } from "@/components/bid-workflow";
-import { createFileRoute } from "@tanstack/react-router";
+import { OrdersList } from "@/components/orders-list";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
@@ -20,6 +21,8 @@ import {
   ShieldCheck,
   CalendarDays,
   Timer,
+  FolderOpen,
+  ShoppingBag,
 } from "lucide-react";
 import { CompanyProfilePane } from "@/components/settings/company-profile";
 import { CompliancePane } from "@/components/settings/compliance";
@@ -41,7 +44,7 @@ export const Route = createFileRoute("/_authenticated/settings")({
 type TabId =
   | "profile" | "billing" | "notifications"
   | "company" | "compliance" | "vendor-requirements" | "workdays" | "time" | "team"
-  | "estimate-defaults" | "rfi-templates" | "roles" | "accounting";
+  | "estimate-defaults" | "rfi-templates" | "roles" | "accounting" | "orders" | "documents";
 
 type TabDef = {
   id: TabId;
@@ -78,6 +81,8 @@ const GROUPS: Group[] = [
   {
     label: "Platform",
     items: [
+      { id: "orders", label: "Orders", icon: ShoppingBag, needs: "marketplace_orders" },
+      { id: "documents", label: "Documents", icon: FolderOpen, needs: "documents_send" },
       { id: "estimate-defaults", label: "Estimate & Cash-Flow Defaults", icon: Calculator },
     ],
   },
@@ -146,6 +151,13 @@ function SettingsPage() {
             {visibleTab === "time" && <TimeManagementPane />}
             {visibleTab === "team" && <TeamMembersPane />}
             {visibleTab === "roles" && <RolesPermissionsPane />}
+            {visibleTab === "orders" && (
+              <section className="space-y-4">
+                <h2 className="font-display text-xl font-bold">Orders</h2>
+                <OrdersList />
+              </section>
+            )}
+            {visibleTab === "documents" && <DocumentsPane />}
             {visibleTab === "estimate-defaults" && <EstimateDefaultsPane />}
           </main>
         </div>
@@ -157,6 +169,39 @@ function SettingsPage() {
 /* ============================================================
    MY PROFILE
    ============================================================ */
+function DocumentsPane() {
+  const deals = useQuery({
+    queryKey: ["deals", "document-vaults"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("deals").select("id, address").order("address");
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  return (
+    <section className="space-y-4">
+      <h2 className="font-display text-xl font-bold">Documents</h2>
+      <p className="text-sm text-muted-foreground">Choose a deal to open its document vault.</p>
+      {deals.isLoading ? <p role="status">Loading deal vaults…</p>
+        : deals.isError ? <div role="alert">Could not load deal vaults. <button type="button" className="underline" onClick={() => void deals.refetch()}>Try again</button></div>
+        : !deals.data?.length ? <p>No deal vaults available.</p>
+        : (
+          <ul className="divide-y rounded-xl border border-border bg-card">
+            {deals.data.map((deal) => (
+              <li key={deal.id}>
+                <Link to="/deals/$dealId" params={{ dealId: deal.id }} search={{ tab: "documents" }}
+                  className="flex items-center gap-2 p-3 text-primary hover:bg-muted/40">
+                  <FolderOpen className="size-4" /> {deal.address || "Untitled deal"}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
+  );
+}
+
 function MyProfile() {
   const qc = useQueryClient();
   const { data: profile } = useQuery({

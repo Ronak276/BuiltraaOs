@@ -127,6 +127,7 @@ export type UwInput = {
   estimateHardCost: number;
   /** Soft cost from the linked estimate (0 when no estimate soft costs exist). */
   estimateSoftCost?: number;
+  constructionFromEstimate?: boolean;
   /** Fallback $/SF from the selected strategy preset. */
   presetHardPerSf: number;
   /** Fallback soft-cost ratio from the selected strategy preset. */
@@ -186,8 +187,8 @@ export function computeUnderwriting(input: UwInput) {
   const costingSf = builtSf || envelopeSf || defaultLivingSf;
   const hardPerSf = numOr(ov.hard_per_sf, input.presetHardPerSf);
 
-  const hardFromEstimate = input.estimateHardCost > 0;
-  const hard = Math.round(
+  const hardFromEstimate = input.constructionFromEstimate || input.estimateHardCost > 0;
+  const hard = input.constructionFromEstimate ? input.estimateHardCost : Math.round(
     numOr(
       ov.hard_cost,
       hardFromEstimate
@@ -198,14 +199,14 @@ export function computeUnderwriting(input: UwInput) {
     ),
   );
 
-  const softFromEstimate = (input.estimateSoftCost ?? 0) > 0;
-  const soft = Math.round(
+  const softFromEstimate = input.constructionFromEstimate || (input.estimateSoftCost ?? 0) > 0;
+  const soft = input.constructionFromEstimate ? (input.estimateSoftCost ?? 0) : Math.round(
     numOr(
       ov.soft_cost,
       softFromEstimate ? (input.estimateSoftCost ?? 0) : hard * input.presetSoftPct,
     ),
   );
-  const contingencyPct = numOr(ov.contingency_pct, UW_DEFAULTS.contingencyPct);
+  const contingencyPct = numOr(ov.contingency_pct, input.constructionFromEstimate ? 0 : UW_DEFAULTS.contingencyPct);
   const contingency = Math.round(numOr(ov.contingency, ((hard + soft) * contingencyPct) / 100));
 
   const act = input.actuals ?? null;
@@ -343,8 +344,8 @@ export function computeUnderwriting(input: UwInput) {
 
     // Construction and disposition carry no document trail yet — they stay
     // modeled until real contracts and closing numbers land against them.
-    hard: src(ov.hard_cost, null),
-    soft: src(ov.soft_cost, null),
+    hard: src(input.constructionFromEstimate ? null : ov.hard_cost, null),
+    soft: src(input.constructionFromEstimate ? null : ov.soft_cost, null),
     contingency: src(ov.contingency, null),
     sales: src(ov.sales_cost, null),
   } as const;

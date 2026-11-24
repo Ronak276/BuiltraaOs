@@ -497,7 +497,7 @@ export const updateEstimateItem = createServerFn({ method: "POST" })
         }
       }
 
-      const { data: savedItem, error } = await supabaseAdmin
+      const { data: savedItem, error } = await context.supabase
         .from("estimate_items")
         .update(dbPatch as never)
         .eq("id", data.id)
@@ -617,7 +617,7 @@ export const batchUpdateEstimateItems = createServerFn({ method: "POST" })
       }
     }
 
-    let query = supabaseAdmin
+    let query = context.supabase
       .from("estimate_items")
       .update(updatePayload as never)
       .eq("estimate_id", data.estimateId);

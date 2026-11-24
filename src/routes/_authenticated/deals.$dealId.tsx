@@ -370,7 +370,7 @@ function DealDetail() {
     }
   }, [search.tab]);
 
-  const { uw: dealUw, estimateFacts: dealEstimateFacts } = useDealUnderwriting({
+  const underwriting = useDealUnderwriting({
     dealId,
     feasibilityData: form.feasibility_data ?? deal?.feasibility_data,
     maxBuildableSf: ((form.max_buildable_sf as number | null) ?? deal?.max_buildable_sf) as number | null,
@@ -378,6 +378,8 @@ function DealDetail() {
     strategyKey,
     dealPurchasePrice: ((form.purchase_price as number | null) ?? (deal as Record<string, unknown>)?.purchase_price) as number | null,
   });
+
+  const { uw: dealUw, estimateFacts: dealEstimateFacts } = underwriting;
 
   const currentFd = ((form.feasibility_data ?? deal?.feasibility_data ?? {}) as Record<string, unknown>) || {};
   const currentCounty = ((currentFd.county_property_data ?? {}) as Record<string, unknown>) || {};
@@ -1428,6 +1430,7 @@ function DealDetail() {
                 <ZoningEnvelopePanel deal={deal as Record<string, unknown>} form={form} set={set} save={save} num={num} />
                 <UnderwritingPanel
                   deal={deal}
+                  underwriting={underwriting}
                   form={form}
                   set={set}
                   save={save}
@@ -1978,6 +1981,7 @@ function DealDetail() {
               <TabsContent value="underwriting" className="mt-5 space-y-4">
                 <UnderwritingPanel
                   deal={deal}
+                  underwriting={underwriting}
                   form={form}
                   set={set}
                   save={save}
@@ -3074,6 +3078,7 @@ function UwLine({
 
 function UnderwritingPanel({
   deal,
+  underwriting,
   form,
   set,
   save,
@@ -3094,6 +3099,7 @@ function UnderwritingPanel({
     arv_status?: string | null;
     arv_assumptions?: unknown;
   };
+  underwriting: ReturnType<typeof useDealUnderwriting>;
   form: Record<string, unknown>;
   set: (k: string, v: unknown) => void;
   save: (overrides?: Record<string, unknown>) => Promise<boolean>;
@@ -3142,8 +3148,6 @@ function UnderwritingPanel({
     void save({ feasibility_data: nextFd });
   };
 
-  // All underwriting inputs + results come from one shared hook so the
-  // Underwriting tab and the Deal Financials tab always agree.
   const dealLand = Number((form.purchase_price as number | null) ?? (deal as Record<string, unknown>).purchase_price) || null;
   const initialLand = overrides.land_cost ?? dealLand ?? null;
 
@@ -3165,16 +3169,7 @@ function UnderwritingPanel({
     holdingRecord,
     financingRecord,
     uw,
-  } = useDealUnderwriting({
-    dealId: deal.id,
-    feasibilityData,
-    maxBuildableSf:
-      ((form.max_buildable_sf as number | null) ?? deal.max_buildable_sf) as number | null,
-    arvEstimate: ((form.arv_estimate as number | null) ?? deal.arv_estimate) as number | null,
-    strategyKey,
-    landOverride: localAcq !== "" && localAcq != null ? Number(localAcq) : (overrides.land_cost ?? null),
-    dealPurchasePrice: ((form.purchase_price as number | null) ?? (deal as Record<string, unknown>).purchase_price) as number | null,
-  });
+  } = underwriting;
 
   useEffect(() => {
     if (acquisition?.purchase_price != null && Number(acquisition.purchase_price) > 0) {
@@ -3192,9 +3187,6 @@ function UnderwritingPanel({
 
   const saveAcq = async () => {
     const next = localAcq === "" || localAcq == null ? null : Number(localAcq);
-    if (next !== null) {
-      set("purchase_price", next);
-    }
     if (next === (acquisition?.purchase_price ?? null)) return;
     const { data: u } = await supabase.auth.getUser();
     if (!u.user) return;
@@ -3208,6 +3200,7 @@ function UnderwritingPanel({
       console.warn("Could not save to deal_acquisition:", error.message);
       return;
     }
+    set("purchase_price", next);
     qc.invalidateQueries({ queryKey: ["deal_acquisition", deal.id] });
     toast.success("Land cost saved");
   };
@@ -3449,20 +3442,24 @@ function UnderwritingPanel({
                 : "Modeled from SF × cost per SF until an estimate exists."
             }
           >
-            <EditableInput
-              value={overrides.hard_cost ?? uw.hard}
-              onChange={(v) => applyOverride("hard_cost", v, true)}
-              type="number"
-              suffix="$"
-            />
+            {estimateFacts?.hasPricedItems ? money(uw.hard) : (
+              <EditableInput
+                value={overrides.hard_cost ?? uw.hard}
+                onChange={(v) => applyOverride("hard_cost", v, true)}
+                type="number"
+                suffix="$"
+              />
+            )}
           </UwLine>
           <UwLine label="Soft cost" hint="Design, engineering, permits, impact fees, insurance during the build.">
-            <EditableInput
-              value={overrides.soft_cost ?? uw.soft}
-              onChange={(v) => applyOverride("soft_cost", v, true)}
-              type="number"
-              suffix="$"
-            />
+            {estimateFacts?.hasPricedItems ? money(uw.soft) : (
+              <EditableInput
+                value={overrides.soft_cost ?? uw.soft}
+                onChange={(v) => applyOverride("soft_cost", v, true)}
+                type="number"
+                suffix="$"
+              />
+            )}
           </UwLine>
           <UwLine label={`Contingency (${uw.contingencyPct}%)`} hint="Buffer on hard + soft cost for the unknowns.">
             <div className="flex items-center gap-2 justify-end">
@@ -3482,7 +3479,7 @@ function UnderwritingPanel({
           </UwLine>
           <div className="flex items-center justify-between border-t border-border/60 pt-2 mt-1 text-sm font-semibold">
             <span>Total construction</span>
-            <span className="font-mono tabular-nums">{money(uw.constructionTotal)}</span>
+            <span className="font-mono tabular-nums">{uw.constructionTotal.toLocaleString("en-US", { style: "currency", currency: "USD" })}</span>
           </div>
         </div>
 
@@ -3917,7 +3914,7 @@ function UnderwritingPanel({
                 <span className="text-sm font-bold">
                   {isHomeowner ? "Total cost to build" : "Total development cost"}
                 </span>
-                <span className="text-sm font-bold font-mono tabular-nums text-right">{money(uw.totalCost)}</span>
+                <span className="text-sm font-bold font-mono tabular-nums text-right">{uw.totalCost.toLocaleString("en-US", { style: "currency", currency: "USD" })}</span>
                 <span />
               </div>
               {uw.builtSf > 0 && (
@@ -4760,29 +4757,18 @@ function ActivityTimeline({
         // Also check if any project has deal_id or source_deal_id matching this deal
         const { data: linkedProjects } = await supabase
           .from("projects")
-          .select("id")
+          .select("id, estimate_id")
           .or(`deal_id.eq.${dealId},source_deal_id.eq.${dealId}`);
 
         if (linkedProjects && linkedProjects.length > 0) {
           const projectIds = linkedProjects.map((p) => p.id);
+          allEstIds = Array.from(new Set([...allEstIds, ...linkedProjects.flatMap((project) => project.estimate_id ? [project.estimate_id] : [])]));
           const { data: projEsts } = await supabase
             .from("estimates")
             .select("id, name")
             .in("project_id", projectIds);
           if (projEsts) {
             allEstIds = Array.from(new Set([...allEstIds, ...projEsts.map((e) => e.id)]));
-          }
-        }
-
-        // If no direct link found yet, check all estimates or app_settings keys
-        if (allEstIds.length === 0) {
-          const { data: recentEsts } = await supabase
-            .from("estimates")
-            .select("id, name")
-            .order("created_at", { ascending: false })
-            .limit(10);
-          if (recentEsts) {
-            allEstIds = recentEsts.map((e) => e.id);
           }
         }
 
@@ -4802,39 +4788,51 @@ function ActivityTimeline({
         }> = [];
 
         for (const estId of allEstIds) {
-          // Fetch bills from app_settings
-          const { data: appData } = await supabase
-            .from("app_settings")
-            .select("value")
-            .eq("key", `estimate_bills:${estId}`)
-            .maybeSingle();
-
-          if (appData?.value) {
-            try {
-              const parsed = JSON.parse(appData.value);
-              if (Array.isArray(parsed)) {
-                // Fetch estimate items to resolve descriptions
-                const itemIds = parsed.map((b: any) => b.item_id).filter(Boolean);
-                let itemMap = new Map<string, string>();
-                if (itemIds.length > 0) {
-                  const { data: items } = await supabase
-                    .from("estimate_items")
-                    .select("id, description")
-                    .in("id", itemIds);
-                  if (items) {
-                    items.forEach((it) => itemMap.set(it.id, it.description));
-                  }
-                }
-
-                for (const b of parsed) {
-                  billsList.push({
-                    ...b,
-                    item_description: b.item_id ? itemMap.get(b.item_id) || "Estimate line item" : "Estimate line item",
-                  });
-                }
+          const [{ data: currentBills, error }, { data: legacyBills }, { data: items }] = await Promise.all([
+            supabase.from("estimate_item_bills")
+              .select("id, estimate_id, item_id, vendor_name, amount, notes, created_at")
+              .eq("estimate_id", estId),
+            (supabase as any).from("app_settings").select("value").eq("key", `estimate_bills:${estId}`).maybeSingle(),
+            supabase.from("estimate_items").select("id, description").eq("estimate_id", estId),
+          ]);
+          if (error) console.warn("[ActivityTimeline] could not load current bills:", error);
+          const descriptionById = new Map(items?.map((item) => [item.id, item.description]));
+          const byId = new Map<string, (typeof billsList)[number]>();
+          try {
+            const raw = legacyBills?.value;
+            const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+            if (Array.isArray(parsed)) {
+              for (const bill of parsed) {
+                if (!bill.id || !bill.item_id) continue;
+                byId.set(bill.id, { ...bill, item_description: descriptionById.get(bill.item_id) });
               }
-            } catch {}
+            }
+          } catch {
+            // An invalid legacy record must not hide current postings.
           }
+          for (const bill of currentBills ?? []) {
+            if (!bill.item_id) continue;
+            let source: Pick<(typeof billsList)[number], "document_name" | "document_url" | "storage_path"> = {};
+            try {
+              const notes = bill.notes ? JSON.parse(bill.notes) : null;
+              source = {
+                document_name: notes?.document_name,
+                document_url: notes?.document_url,
+                storage_path: notes?.storage_path,
+              };
+            } catch {
+              // Older bills may have plain text notes.
+            }
+            const legacy = byId.get(bill.id);
+            byId.set(bill.id, {
+              ...bill,
+              document_name: source.document_name ?? legacy?.document_name,
+              document_url: source.document_url ?? legacy?.document_url,
+              storage_path: source.storage_path ?? legacy?.storage_path,
+              item_description: descriptionById.get(bill.item_id),
+            });
+          }
+          billsList.push(...byId.values());
         }
 
         return billsList;
@@ -4847,7 +4845,8 @@ function ActivityTimeline({
 
   const events = useMemo(() => {
     const list: Array<{
-      ts: string;
+      id?: string;
+      ts?: string | null;
       title: string;
       detail: string;
       actor?: string;
@@ -4857,7 +4856,6 @@ function ActivityTimeline({
       tone: "primary" | "amber" | "emerald" | "blue";
     }> = [
       { ts: deal.created_at, title: "Deal created", detail: `Added by ${ownerName ?? "—"}`, actor: ownerName || "User", tone: "primary" },
-      { ts: deal.updated_at, title: `Stage: ${deal.status}`, detail: deal.decision ? `Decision marked ${deal.decision}` : "Updated", tone: "amber" },
     ];
 
     // Add local fallback activities
@@ -4865,7 +4863,8 @@ function ActivityTimeline({
       const local = getLocalActivities(dealId);
       for (const act of local) {
         list.push({
-          ts: act.created_at || deal.updated_at,
+          id: act.id,
+          ts: act.created_at,
           title: act.title,
           detail: act.description || "",
           actor: act.actor || "Foreman AI",
@@ -4880,6 +4879,7 @@ function ActivityTimeline({
     // Add database activities
     for (const act of dbActivities) {
       list.push({
+        id: act.id,
         ts: act.created_at,
         title: act.title,
         detail: act.description || "",
@@ -4893,13 +4893,13 @@ function ActivityTimeline({
 
     // Add estimate bills linked to deal/estimates
     for (const bill of linkedBills) {
-      const amtStr = bill.amount ? `$${bill.amount.toLocaleString()}` : "";
+      const amtStr = bill.amount != null ? Number(bill.amount).toLocaleString("en-US", { style: "currency", currency: "USD" }) : "";
       const vendor = bill.vendor_name || "Vendor";
       list.push({
-        ts: bill.created_at || deal.updated_at,
+        id: bill.id,
+        ts: bill.created_at,
         title: `Posted bill "${bill.document_name || vendor}" (${amtStr})`,
-        detail: `Posted to estimate line: "${bill.item_description || "Estimate line item"}" (Vendor: ${vendor})`,
-        actor: bill.vendor_name ? "Foreman AI" : (ownerName || "User"),
+        detail: `Posted to estimate line: "${bill.item_description || bill.item_id}" (Vendor: ${vendor})`,
         fileName: bill.document_name,
         fileUrl: bill.document_url,
         storagePath: bill.storage_path,
@@ -4925,7 +4925,7 @@ function ActivityTimeline({
                 let folderLabel = isForemanDoc ? "Foreman Deliverables" : (d.folder || d.category || "Document Vault");
 
                 list.push({
-                  ts: d.created_at || d.added_at || deal.updated_at,
+                  ts: d.created_at || d.added_at,
                   title: isInvoice
                     ? `Categorized invoice "${d.name}"`
                     : isFeasibility
@@ -4934,7 +4934,7 @@ function ActivityTimeline({
                         ? `Foreman generated ARV Report "${d.name}"`
                         : `Document uploaded "${d.name}"`,
                   detail: isInvoice
-                    ? `AI Tagged as Vendor Invoice and surfaced on estimate line item.`
+                    ? "Categorized as an invoice."
                     : `Organized into "${folderLabel}".`,
                   actor: isForemanDoc ? "Foreman AI" : "Document Vault",
                   fileName: d.name,
@@ -4985,15 +4985,15 @@ function ActivityTimeline({
     // Deduplicate by fileName or title + ts
     const unique: typeof list = [];
     const seenKeys = new Set<string>();
-    for (const item of list.sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())) {
-      const key = item.fileName ? `${item.fileName}_${item.title}` : `${item.title}_${item.ts.slice(0, 16)}`;
+    for (const item of list.sort((a, b) => (b.ts ? Date.parse(b.ts) : 0) - (a.ts ? Date.parse(a.ts) : 0))) {
+      const key = item.id ?? `${item.fileName ?? ""}_${item.title}_${item.ts ?? ""}`;
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
         unique.push(item);
       }
     }
     return unique;
-  }, [deal, ownerName, dbActivities, dealId]);
+  }, [deal, ownerName, dbActivities, dealId, linkedBills]);
 
   const openDoc = async (doc: { storagePath?: string | null; fileUrl?: string | null; fileName?: string | null }) => {
     if (doc.fileUrl) {
@@ -5019,16 +5019,13 @@ function ActivityTimeline({
           <h2 className="font-display font-bold text-lg mb-1 flex items-center gap-2">
             <ActivityIcon className="size-5 text-primary" /> Activity Feed
           </h2>
-          <p className="text-xs text-muted-foreground">Timeline of Foreman actions, document categorizations, and stage updates.</p>
+          <p className="text-xs text-muted-foreground">Document uploads, estimate postings, and line corrections.</p>
         </div>
-        <span className="rounded-full bg-primary/10 border border-primary/20 px-2.5 py-1 text-[11px] font-mono font-semibold text-primary">
-          Sprint 4 Live Log
-        </span>
       </div>
 
       <ol className="space-y-5">
         {events.map((e, i) => (
-          <li key={i} className="flex gap-4">
+          <li key={e.id ?? `${e.title}_${e.ts ?? ""}_${e.fileName ?? ""}`} className="flex gap-4">
             <div className="flex flex-col items-center">
               <div
                 className={`size-3 rounded-full mt-1 flex items-center justify-center ${
@@ -5058,11 +5055,11 @@ function ActivityTimeline({
                   )}
                 </div>
                 <div className="text-[10px] font-mono text-muted-foreground shrink-0">
-                  {new Date(e.ts).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
+                  {e.ts ? new Date(e.ts).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "medium" }) : "Time unavailable"}
                 </div>
               </div>
 
-              {e.detail && <div className="text-xs text-muted-foreground mt-1">{e.detail}</div>}
+              {e.detail && <div className="text-xs text-muted-foreground mt-1 whitespace-pre-line">{e.detail}</div>}
 
               {e.fileName && (
                 <div className="mt-2.5 flex items-center gap-2">

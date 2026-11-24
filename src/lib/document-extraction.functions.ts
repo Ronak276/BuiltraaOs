@@ -1,3 +1,4 @@
+import { logDealActivity } from "@/lib/activity-logger";
 import { isFundingNoticeName, type FundingNotice } from "@/lib/funding-notice";
 import { isCustomerAgreementName } from "@/lib/customer-directory";
 import { supabase } from "@/integrations/supabase/client";
@@ -812,7 +813,7 @@ export async function postExtractedLinesToProjectActuals({
 
   const rowsToInsert = lines.map((l) => {
     const qty = cleanNumber(l.quantity) ?? 1;
-    let unitCost = cleanNumber(l.unitCost);
+    const unitCost = cleanNumber(l.unitCost);
     const total = cleanNumber(l.total) ?? (qty * (unitCost || 0));
 
     if (unitCost === null && total !== null && qty > 0) {
@@ -1028,6 +1029,29 @@ export async function postExtractedLinesToEstimate({
     }
 
     if (createdRows && createdRows.length === newTargetLines.length) {
+      const unbilledLines = newItemsPayload.flatMap((item, index) =>
+        newTargetLines[index].attachAsBill === false
+          ? [{
+              item_id: createdRows[index].id,
+              description: item.description,
+              amount: item.quantity * item.unit_cost,
+            }]
+          : [],
+      );
+      if (unbilledLines.length > 0) {
+        await logDealActivity({
+          deal_id: dealId,
+          activity_type: "estimate_created",
+          title: `Posted estimate lines from "${docName}"`,
+          description: unbilledLines.map((line) =>
+            `${line.description}: ${line.amount.toLocaleString("en-US", { style: "currency", currency: "USD" })}`,
+          ).join("\n"),
+          file_name: docName,
+          file_url: docUrl,
+          storage_path: storagePath,
+          metadata: { estimate_id: estimateId, lines: unbilledLines },
+        });
+      }
       newTargetLines.forEach((l, i) => {
         if (l.attachAsBill === false) return;
         const createdId = createdRows[i].id;
@@ -1358,7 +1382,10 @@ export async function attachDocumentAsInlineBillToEstimate({
     storage_path: storagePath || null,
   };
 
-  // 1. Save to localStorage for instant UI reactivity
+  const { error: billError } = await supabase.from("estimate_item_bills").insert([dbBill] as any);
+  if (billError) throw new Error(`Could not post document to the estimate line: ${billError.message}`);
+
+  // Mirror the saved bill for instant UI reactivity
   if (typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem(`estimate-bills:${resolvedEstId}`);
@@ -1370,14 +1397,7 @@ export async function attachDocumentAsInlineBillToEstimate({
     }
   }
 
-  // 2. Insert to Supabase estimate_item_bills
-  try {
-    await supabase.from("estimate_item_bills").insert([dbBill] as any);
-  } catch (e) {
-    console.warn("[attachDocumentAsInlineBillToEstimate] Supabase bill insert warning:", e);
-  }
-
-  // 3. Ensure document is preserved in the deal's Document Vault & marked relevant/attached
+  // Ensure document is preserved in the deal's Document Vault & marked relevant/attached
   if (dealId && docName) {
     try {
       const attachedExtractionData: ExtractedDocumentData = {

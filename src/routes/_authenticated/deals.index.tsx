@@ -31,6 +31,7 @@ import {
 import { DeleteDealDialog, type DeletableDeal } from "@/components/delete-deal-dialog";
 import { CreateDealDialog } from "@/components/create-deal-dialog";
 import { setDealLifecycle, type DealLifecycle } from "@/lib/convert-deal";
+import { PortfolioProjectPnl } from "@/components/portfolio-project-pnl";
 import { PortfolioRollupTable } from "@/components/portfolio-rollup-table";
 
 import { Skeleton } from "@/components/ui/skeleton";
@@ -622,10 +623,13 @@ function DeveloperDealsPage() {
       {showingDeleted ? (
         <DeletedArchiveView rows={filteredDeleted} isLoading={deletedLoading} />
       ) : effectiveView === "rollup" ? (
-        <PortfolioRollupTable
-          searchQuery={search}
-          lifecycleFilter={lifecycle === "all" ? "all" : lifecycle === "pipeline" && pipelineView !== "active" ? "all" : lifecycle}
-        />
+        <>
+          <PortfolioRollupTable
+            searchQuery={search}
+            lifecycleFilter={lifecycle === "all" ? "all" : lifecycle === "pipeline" && pipelineView !== "active" ? "all" : lifecycle}
+          />
+          <PortfolioProjectPnl searchQuery={search} />
+        </>
       ) : isLoading && deals.length === 0 ? (
         effectiveView === "board" ? <BoardSkeleton /> : <ListSkeleton />
       ) : effectiveView === "board" ? (

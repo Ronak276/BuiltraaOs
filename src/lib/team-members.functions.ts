@@ -7,6 +7,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   type CompanyRole,
   type PermissionMap,
+  type PermissionKey,
   ROLE_LABEL,
   ROLE_DESC,
   ROLE_PRESET,
@@ -539,16 +540,28 @@ export const updateTeamMember = createServerFn({ method: "POST" })
 
     if (!member) throw new Error("Member not found.");
 
-    const company = await resolveCompanyForUser(userId, member.company_id);
-    if (!company?.id) throw new Error("Permission denied.");
+    const { data: company, error: companyError } = await context.supabase
+      .from("companies")
+      .select("id")
+      .eq("id", member.company_id)
+      .eq("owner_id", userId)
+      .maybeSingle();
+    if (companyError || !company || member.user_id === userId) {
+      throw new Error("Only the company owner can change another member’s role and permissions.");
+    }
 
-    const dbRole = toDbRole(data.role);
+    const role: CompanyRole = data.role;
+    const dbRole = toDbRole(role);
+    const preset = ROLE_PRESET[role];
+    const effectivePermissions = Object.fromEntries(
+      (Object.keys(preset) as PermissionKey[]).map((key) => [key, data.permissions?.[key] ?? preset[key]]),
+    );
     const updatedPermissions = {
       ...(member.permissions || {}),
-      ...(data.permissions || {}),
+      ...effectivePermissions,
       ...(data.displayName !== undefined ? { display_name: data.displayName.trim() || null } : {}),
       ...(data.allowedEntities !== undefined ? { _allowed_entities: data.allowedEntities } : {}),
-      _industry_role: data.role,
+      _industry_role: role,
     };
 
     const payload: any = {
@@ -560,7 +573,8 @@ export const updateTeamMember = createServerFn({ method: "POST" })
     const { error } = await (supabaseAdmin as any)
       .from("company_members")
       .update(payload)
-      .eq("id", data.memberId);
+      .eq("id", data.memberId)
+      .eq("company_id", company.id);
 
     if (error) throw new Error(error.message);
 

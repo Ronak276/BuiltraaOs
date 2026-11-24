@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
@@ -58,6 +59,7 @@ export const TEAM_MEMBERS_KEY = ["team_members_context"];
 
 export function TeamMembersPane() {
   const qc = useQueryClient();
+  const { ready, companyId } = usePermissions();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
@@ -66,9 +68,10 @@ export function TeamMembersPane() {
   const resendInviteFn = useServerFn(resendTeamInvite);
   const revokeInviteFn = useServerFn(revokeTeamInvite);
 
-  const { data: teamData, isLoading } = useQuery({
-    queryKey: TEAM_MEMBERS_KEY,
-    queryFn: () => fetchTeamContextFn({ data: {} }),
+  const { data: teamData, isLoading, isError, refetch } = useQuery({
+    queryKey: [...TEAM_MEMBERS_KEY, companyId],
+    enabled: ready,
+    queryFn: () => fetchTeamContextFn({ data: { companyId: companyId ?? undefined } }),
   });
 
   const company = teamData?.company;
@@ -141,7 +144,11 @@ export function TeamMembersPane() {
     );
   }
 
-  if (isLoading) {
+  if (isError) {
+    return <div role="alert">Could not load the team. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></div>;
+  }
+
+  if (!ready || isLoading) {
     return (
       <div className="space-y-6">
         <div className="flex justify-between items-center">
@@ -297,7 +304,7 @@ export function TeamMembersPane() {
               status={m.status}
               invitedAt={m.invited_at}
               joinedAt={m.joined_at}
-              onClick={() => setEditingId(m.id)}
+              onClick={teamData?.isOwner && m.user_id !== owner?.userId ? () => setEditingId(m.id) : undefined}
             />
           ))}
         </ul>
@@ -388,7 +395,9 @@ function MemberRow({
       </div>
       <div><StatusPill status={status} /></div>
       <div className="text-[11px] font-mono text-muted-foreground">
-        {owner ? "—" : joinedAt ? new Date(joinedAt).toLocaleDateString() : invitedAt ? `Invited ${new Date(invitedAt).toLocaleDateString()}` : "—"}
+        {onClick ? <span className="font-semibold text-primary">Edit permissions</span>
+          : owner ? "—" : joinedAt ? new Date(joinedAt).toLocaleDateString()
+          : invitedAt ? `Invited ${new Date(invitedAt).toLocaleDateString()}` : "—"}
       </div>
     </>
   );
@@ -423,8 +432,6 @@ function MemberEditor({
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { setPerms(resolvePermissions(role, null)); }, [role]);
-
   const currentEntities = member.permissions?._allowed_entities || ["*"];
   const isCurrentlyAll = currentEntities.includes("*");
   const [allEntities, setAllEntities] = useState<boolean>(isCurrentlyAll);
@@ -456,7 +463,7 @@ function MemberEditor({
         data: {
           memberId: member.id,
           role,
-          displayName: name.trim() || undefined,
+          displayName: name.trim(),
           permissions: overrides as Record<string, boolean>,
           allowedEntities,
         },
@@ -531,7 +538,11 @@ function MemberEditor({
             <span className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground">Role</span>
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value as CompanyRole)}
+              onChange={(event) => {
+                const nextRole = event.target.value as CompanyRole;
+                setRole(nextRole);
+                setPerms(resolvePermissions(nextRole, nextRole === member.role ? member.permissions : null));
+              }}
               className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
             >
               {ASSIGNABLE_ROLES.map((r) => (

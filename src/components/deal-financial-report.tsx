@@ -9,14 +9,10 @@ import {
   Landmark,
   Tag,
   CheckCircle2,
-  ShieldCheck,
   Layers,
 } from "lucide-react";
 
-const money = (n: number) =>
-  n === 0
-    ? "$0"
-    : n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 export type DealFinancialReportProps = {
   dealId: string;
@@ -200,22 +196,11 @@ export function DealFinancialReport({
               </button>
             </div>
 
-            <span
-              title={Math.abs((uw.constructionTotal || 0) - ((estimateFacts?.hard || 0) + (estimateFacts?.soft || 0))) < 100 ? "Numbers are mathematically identical across Underwriting and Deal Financials." : "P&L synchronized with Underwriting model."}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0"
-            >
-              <ShieldCheck className="size-3" />
-              {Math.abs((uw.constructionTotal || 0) - ((estimateFacts?.hard || 0) + (estimateFacts?.soft || 0))) < 100
-                ? "100% Parity"
-                : (uw.contingency || 0) > 0
-                ? "Underwriting (+Contingency)"
-                : "Underwriting Synchronized"}
-            </span>
           </div>
         </div>
 
         <p className="text-[11px] text-muted-foreground mt-1.5">
-          Single source of truth P&amp;L in guaranteed parity with Underwriting, Estimates, and Schedule.
+          Accrual totals use the shared underwriting model.
         </p>
       </header>
 
@@ -247,7 +232,7 @@ export function DealFinancialReport({
                 <span className="truncate">{c.label}</span>
               </div>
               <div className="mt-1.5 font-display font-bold text-lg tabular-nums text-foreground">
-                {money(Math.round(c.value))}
+                {money(c.value)}
               </div>
               <div className="mt-1 text-[10px] text-muted-foreground leading-snug line-clamp-2">{c.note}</div>
             </div>
@@ -263,7 +248,7 @@ export function DealFinancialReport({
             <div key={c.key} className="flex items-center justify-between text-sm gap-4">
               <span className="text-muted-foreground">{c.label}</span>
               <span className="font-mono tabular-nums text-foreground font-medium shrink-0">
-                {money(Math.round(c.value))}
+                {money(c.value)}
               </span>
             </div>
           ))}
@@ -271,14 +256,14 @@ export function DealFinancialReport({
           <div className="flex items-center justify-between border-t border-border/80 pt-2 text-sm font-bold gap-4">
             <span>{basis === "accrual" ? "Total Project Cost" : "Total Cash Spent to Date"}</span>
             <span className="font-mono tabular-nums text-foreground shrink-0">
-              {money(Math.round(basis === "accrual" ? uw.totalCost : actualTotalSpent))}
+              {money(basis === "accrual" ? uw.totalCost : actualTotalSpent)}
             </span>
           </div>
 
           <div className="flex items-center justify-between text-sm gap-4">
             <span className="text-muted-foreground">After Repair Value (ARV)</span>
             <span className="font-mono tabular-nums text-primary font-bold shrink-0">
-              {money(Math.round(uw.arv))}
+              {money(uw.arv)}
             </span>
           </div>
 
@@ -289,14 +274,14 @@ export function DealFinancialReport({
                 uw.profit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"
               }`}
             >
-              {money(Math.round(uw.profit))}
+              {money(uw.profit)}
             </span>
           </div>
 
           <div className="flex items-center justify-between text-xs text-muted-foreground pt-1 gap-4">
             <span>Return on Cost / Margin on ARV</span>
             <span className="font-mono tabular-nums font-semibold text-foreground shrink-0">
-              {uw.roi.toFixed(1)}% / {uw.margin.toFixed(1)}%
+              {uw.arv > 0 ? `${uw.roi.toFixed(1)}% / ${uw.margin.toFixed(1)}%` : "—"}
             </span>
           </div>
         </div>

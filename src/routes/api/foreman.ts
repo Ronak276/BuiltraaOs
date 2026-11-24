@@ -1,3 +1,4 @@
+import { getForemanSupportAnswer } from "@/lib/foreman-support";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -580,6 +581,12 @@ export const Route = createFileRoute("/api/foreman")({
           order_context?: OrderContext;
           page_context?: string;
         };
+
+        const latestRequest = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
+        const supportAnswer = !body.order_context && typeof latestRequest?.content === "string"
+          ? getForemanSupportAnswer(latestRequest.content)
+          : null;
+        if (supportAnswer) return Response.json({ text: supportAnswer });
 
         const apiKey = await getClaudeApiKey({ userId });
 

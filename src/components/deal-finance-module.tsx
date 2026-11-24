@@ -6,7 +6,6 @@ import {
   Calculator,
   CalendarRange,
   ArrowUpRight,
-  CheckCircle2,
   Clock,
   Hammer,
   FileSpreadsheet,
@@ -50,10 +49,11 @@ import {
 const money = (n: number | null | undefined) =>
   n == null || !Number.isFinite(Number(n))
     ? "$0"
-    : Math.round(Number(n)).toLocaleString("en-US", {
+    : Number(n).toLocaleString("en-US", {
       style: "currency",
       currency: "USD",
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     });
 
 export type DealFinanceModuleProps = {
@@ -149,33 +149,18 @@ export function DealFinanceModule({
     (roll?.estimated ?? 0) > 0 ||
     !!(estimateFacts as any)?.hasPricedItems;
 
-  const origHard = uw.hard;
-  const origSoft = uw.soft;
+  const origHard = hasLiveEstimate ? estimateFacts?.hard ?? 0 : uw.hard;
+  const origSoft = hasLiveEstimate ? estimateFacts?.soft ?? 0 : uw.soft;
   const origCont = uw.contingency;
-  const originalBudget = uw.constructionTotal > 0 ? uw.constructionTotal : origHard + origSoft + origCont;
-
-  const hardSoftBase = origHard + origSoft;
-  const hardShare = hardSoftBase > 0 ? origHard / hardSoftBase : 1;
-
-  // Forecast delta from line-level tracking (overruns/underruns relative to line estimated baseline)
-  const rawForecastDelta =
-    hasLiveEstimate && roll && roll.estimated > 0 ? Math.round(roll.projectedCost - roll.estimated) : 0;
-  const hardDelta = Math.round(rawForecastDelta * hardShare);
-  const softDelta = rawForecastDelta - hardDelta;
-
-  const hardActual = Math.round(actualCost * hardShare);
+  const originalBudget = origHard + origSoft + origCont;
+  const projectedFinalCost = uw.constructionTotal;
+  const { hard: projHard, soft: projSoft, contingency: projCont } = uw;
+  const hardActual = Math.round(actualCost * (projHard + projSoft > 0 ? projHard / (projHard + projSoft) : 1));
   const softActual = actualCost - hardActual;
-
-  const projHard = Math.max(hardActual, origHard + hardDelta);
-  const projSoft = Math.max(softActual, origSoft + softDelta);
-  const projCont = origCont;
-
   const hardCtc = Math.max(0, projHard - hardActual);
   const softCtc = Math.max(0, projSoft - softActual);
   const contCtc = projCont;
-
   const costToComplete = hardCtc + softCtc + contCtc;
-  const projectedFinalCost = projHard + projSoft + projCont;
   const variance = projectedFinalCost - originalBudget;
 
   // Monthly Cash Flow projection (clean, no complicated charts)
@@ -244,28 +229,12 @@ export function DealFinanceModule({
                 <CircleDollarSign className="size-3.5" />
                 Finance Module
               </span>
-              {Math.abs((uw.constructionTotal || 0) - (originalBudget || 0)) < 100 ? (
-                <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/5">
-                  <CheckCircle2 className="size-3 text-emerald-500" />
-                  Exact Parity with Underwriting &amp; Estimate
-                </Badge>
-              ) : (uw.contingency || 0) > 0 && Math.abs((uw.constructionTotal - uw.contingency) - (originalBudget || 0)) < 100 ? (
-                <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/5" title="Underwriting model includes contingency on top of estimate baseline budget">
-                  <CheckCircle2 className="size-3 text-amber-500" />
-                  Underwriting (+Contingency Reserve)
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="text-[11px] font-mono font-medium gap-1 text-muted-foreground border-border bg-muted/20">
-                  <SlidersHorizontal className="size-3 text-muted-foreground" />
-                  Synchronized with Underwriting Model
-                </Badge>
-              )}
             </div>
             <h2 className="font-display font-bold text-xl lg:text-2xl text-foreground tracking-tight">
               Financial Overview &amp; Forecast
             </h2>
             <p className="text-xs lg:text-sm text-muted-foreground leading-relaxed">
-              High-level presentation view reading the same underlying data as the estimate and underwriting model. Zero recalculation, 100% single source of truth.
+              Construction forecasts and deal totals use the underwriting model.
             </p>
           </div>
 
@@ -533,7 +502,7 @@ export function DealFinanceModule({
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Every construction figure is computed directly from estimate line items. No secondary calculations.
+                The construction forecast uses the linked estimate’s projected line costs.
               </p>
             </div>
           </div>
@@ -724,7 +693,7 @@ export function DealFinanceModule({
           <div className="p-3 rounded-xl border border-border/70 bg-muted/20 space-y-1">
             <div className="text-[11px] text-muted-foreground font-mono uppercase">Construction Total</div>
             <div className="font-display font-bold text-base text-foreground font-mono">
-              {money(hasLiveEstimate && projectedFinalCost > 0 ? projectedFinalCost : uw.constructionTotal)}
+              {money(uw.constructionTotal)}
             </div>
             <div className="text-[10px] text-muted-foreground truncate">
               {hasLiveEstimate ? "Live Estimate Forecast" : "Hard + Soft + Cont."}
@@ -754,11 +723,7 @@ export function DealFinanceModule({
           <div>
             <div className="text-xs text-muted-foreground">Total Project Development Cost</div>
             <div className="text-xl font-display font-extrabold text-foreground font-mono mt-0.5">
-              {money(
-                hasLiveEstimate && projectedFinalCost > 0
-                  ? uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales
-                  : uw.totalCost
-              )}
+              {money(uw.totalCost)}
             </div>
           </div>
           <div className="h-8 w-px bg-border hidden sm:block" />
@@ -773,22 +738,14 @@ export function DealFinanceModule({
             <div className="text-xs text-muted-foreground">Projected Net Profit</div>
             <div
               className={`text-xl font-display font-extrabold font-mono mt-0.5 ${uw.arv > 0
-                ? (
-                  hasLiveEstimate && projectedFinalCost > 0
-                    ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
-                    : uw.profit
-                ) >= 0
+                ? uw.profit >= 0
                   ? "text-emerald-600 dark:text-emerald-400"
                   : "text-rose-600 dark:text-rose-400"
                 : "text-muted-foreground"
                 }`}
             >
               {uw.arv > 0
-                ? money(
-                  hasLiveEstimate && projectedFinalCost > 0
-                    ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
-                    : uw.profit
-                )
+                ? money(uw.profit)
                 : "—"}
             </div>
           </div>
@@ -796,15 +753,7 @@ export function DealFinanceModule({
           <div>
             <div className="text-xs text-muted-foreground">Net Margin on ARV</div>
             <div className="text-xl font-display font-extrabold text-foreground font-mono mt-0.5">
-              {uw.arv > 0
-                ? `${(
-                  ((hasLiveEstimate && projectedFinalCost > 0
-                    ? uw.arv - (uw.acquisitionTotal + projectedFinalCost + uw.holding + uw.financing + uw.sales)
-                    : uw.profit) /
-                    uw.arv) *
-                  100
-                ).toFixed(1)}%`
-                : "—"}
+              {uw.arv > 0 ? `${uw.margin.toFixed(1)}%` : "—"}
             </div>
           </div>
         </div>

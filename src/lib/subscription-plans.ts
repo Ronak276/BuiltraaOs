@@ -47,7 +47,7 @@ export const PLAN_CATALOG: SubscriptionPlan[] = [
     monthly: 499,
     yearlyMonthly: 416,
     tagline: "For active developers running a full pipeline.",
-    seats: "Up to 5 seats",
+    seats: "Up to 10 seats",
     features: [
       "Unlimited deals and projects",
       "Full underwriting and pro-forma",

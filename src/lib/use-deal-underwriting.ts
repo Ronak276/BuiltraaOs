@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { computeUnderwriting, type UwOverrides } from "@/lib/underwriting-model";
+import { resolveItemSpineCategory } from "@/lib/cost-categories";
 import { monthsBetween } from "@/lib/deal-budget";
 import { deriveLineCosting, rollupCosting, type CostingItem } from "@/lib/estimate-costing";
 import type { HoldingActualsRecord } from "@/lib/holding-costs.functions";
@@ -197,7 +198,7 @@ export function useDealUnderwriting({
         supabase
           .from("estimate_items")
           .select(
-            "id, quantity, unit_cost, markup_pct, category_name, description, actual_cost, cost_to_complete, is_complete",
+            "id, quantity, unit_cost, markup_pct, category, category_name, line_type, description, actual_cost, cost_to_complete, is_complete",
           )
           .eq("estimate_id", est.id),
         supabase
@@ -257,12 +258,10 @@ export function useDealUnderwriting({
       }
 
       const billsIndex: Record<string, { total: number; count: number }> = {};
-      let totalAllBills = 0;
       for (const b of allBillsMap.values()) {
         const st = String(b.status || "").toLowerCase();
         if (st === "void") continue;
         const amt = Number(b.amount) || 0;
-        totalAllBills += amt;
         if (b.item_id) {
           const cur = billsIndex[b.item_id] ?? { total: 0, count: 0 };
           billsIndex[b.item_id] = { total: cur.total + amt, count: cur.count + 1 };
@@ -273,14 +272,15 @@ export function useDealUnderwriting({
       let soft = 0;
       let projectedHard = 0;
       let projectedSoft = 0;
-      for (const it of items ?? []) {
+      const constructionItems = (items ?? []).filter((item) => ["PRE", "CON"].includes(resolveItemSpineCategory(item)));
+      for (const it of constructionItems) {
         const markupMult = 1 + (Number(it.markup_pct) || 0) / 100;
         const base = (Number(it.quantity) || 0) * (Number(it.unit_cost) || 0);
         const line = base * markupMult;
         const c = deriveLineCosting(it as CostingItem, billsIndex);
         const projLine = c.projectedCost * markupMult;
 
-        if (/soft/i.test(String(it.category_name ?? ""))) {
+        if (resolveItemSpineCategory(it) === "PRE" || /soft/i.test(String(it.category_name ?? ""))) {
           soft += line;
           projectedSoft += projLine;
         } else {
@@ -295,20 +295,14 @@ export function useDealUnderwriting({
       const porch = Number(params.front_porch_sf) || 0;
 
       const fallbackCost = Number(params.total_cost || params.totalCost || params.grand_total || params.grandTotal || params.build_cost || 0);
-      if (hard === 0 && soft === 0 && fallbackCost > 0) {
+      if (!items?.length && fallbackCost > 0) {
         hard = Math.round(fallbackCost * 0.85);
         soft = Math.round(fallbackCost * 0.15);
         projectedHard = hard;
         projectedSoft = soft;
       }
 
-      const roll = rollupCosting((items ?? []) as CostingItem[], billsIndex);
-      if (totalAllBills > roll.actual) {
-        roll.actual = totalAllBills;
-        roll.actualRemaining = Math.max(0, roll.estimated - roll.actual);
-        roll.projectedCost = roll.actual + roll.costToComplete;
-        if (roll.actual > 0) roll.hasActivity = true;
-      }
+      const roll = rollupCosting(constructionItems as CostingItem[], billsIndex);
 
       return {
         estimateId: est.id as string,
@@ -316,19 +310,11 @@ export function useDealUnderwriting({
         livingSf,
         lanai,
         porch,
-        hard: Math.round(hard),
-        soft: Math.round(soft),
-        projectedHard: Math.round(projectedHard),
-        projectedSoft: Math.round(projectedSoft),
-        hasPricedItems:
-          hard > 0 ||
-          soft > 0 ||
-          roll.actual > 0 ||
-          (items ?? []).some(
-            (it) => ((it as any).actual_cost != null && Number((it as any).actual_cost) > 0) ||
-                    ((it as any).cost_to_complete != null && Number((it as any).cost_to_complete) > 0) ||
-                    (Number(it.quantity) || 0) * (Number(it.unit_cost) || 0) > 0,
-          ),
+        hard,
+        soft,
+        projectedHard,
+        projectedSoft,
+        hasPricedItems: hard !== 0 || soft !== 0 || projectedHard !== 0 || projectedSoft !== 0,
         itemCount: (items ?? []).length,
         /** actual-to-date / cost-to-complete / projected final cost */
         roll,
@@ -516,15 +502,9 @@ export function useDealUnderwriting({
         envelopeSf,
         estimateSf: estimateFacts?.livingSf ?? 0,
         defaultLivingSf,
-        // Construction uses projected final cost, not cost-to-complete or static estimated basis
-        estimateHardCost:
-          estimateFacts?.projectedHard && estimateFacts.projectedHard > 0
-            ? estimateFacts.projectedHard
-            : estimateFacts?.hard ?? 0,
-        estimateSoftCost:
-          estimateFacts?.projectedSoft && estimateFacts.projectedSoft > 0
-            ? estimateFacts.projectedSoft
-            : estimateFacts?.soft ?? 0,
+        estimateHardCost: estimateFacts?.projectedHard ?? 0,
+        estimateSoftCost: estimateFacts?.projectedSoft ?? 0,
+        constructionFromEstimate: !!estimateFacts?.hasPricedItems,
         presetHardPerSf: preset.hardPerSf,
         presetSoftPct: preset.softPct,
         landCost: landFromDb,

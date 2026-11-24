@@ -10,6 +10,7 @@ import { useFirstName } from "@/hooks/use-first-name";
 import { getGreeting } from "@/lib/utils";
 import { useIsHomeowner } from "@/hooks/use-user-type";
 import { runFeasibilityStream } from "@/lib/feasibility-client";
+import { getForemanSupportAnswer } from "@/lib/foreman-support";
 import { validateAddressInMessage } from "@/lib/address-validation";
 import { geocodeAddress } from "@/lib/geocoder";
 import { promoteDraftAndCheckout } from "@/lib/payments.functions";
@@ -366,7 +367,8 @@ export function FloatingChat() {
 
     // Client-side guard: don't ship half-addresses to Foreman.
     const effectiveCtxForCheck = ctx ?? orderContext;
-    if (!effectiveCtxForCheck) {
+    const isSupportQuestion = !effectiveCtxForCheck && !!getForemanSupportAnswer(text);
+    if (!effectiveCtxForCheck && !isSupportQuestion) {
       const check = validateAddressInMessage(text);
       if (!check.ok) {
         const userMsg: Msg = { id: crypto.randomUUID(), role: "user", text };
@@ -407,7 +409,7 @@ export function FloatingChat() {
     setStatusLabel(
       effectiveCtx
         ? "Preparing order…"
-        : /\b(add|new|log|analy[sz]e|feasibility)\b/i.test(text)
+        : !isSupportQuestion && /\b(?:add|new|log|analy[sz]e)\b.*\b(?:deal|property|address)\b|\bfeasibility\b/i.test(text)
           ? "Adding deal… Running feasibility…"
           : "Thinking…",
     );
