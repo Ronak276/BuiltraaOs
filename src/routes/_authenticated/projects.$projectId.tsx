@@ -1,3 +1,4 @@
+import { projectPhaseLabel } from "@/lib/project-phase-label";
 import { DealCustomer } from "@/components/deal-customer";
 import { usePermissions } from "@/hooks/use-permissions";
 import { BidsPanel } from "@/components/bid-workflow";
@@ -111,7 +112,7 @@ type ScheduleTask = {
   percent_complete?: number | null;
 };
 
-export const DEFAULT_PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
+export const DEFAULT_PHASES = ["Predevelopment", "Permitting", "Horizontal", "Vertical", "Closeout"];
 const STATUSES = ["Active", "On Hold", "Complete"] as const;
 
 // ---------- utils ----------
@@ -217,7 +218,7 @@ function ProjectDetail() {
   const [isLinkingDeal, setIsLinkingDeal] = useState(false);
   const { config: companyConfig } = useCompanyConfiguration();
   const phases = companyConfig?.phase_taxonomy && companyConfig.phase_taxonomy.length > 0
-    ? companyConfig.phase_taxonomy
+    ? [...new Set(companyConfig.phase_taxonomy.map(projectPhaseLabel))]
     : DEFAULT_PHASES;
 
   const { data: project, isLoading, isError, error } = useQuery({
@@ -584,7 +585,7 @@ function ProjectDetail() {
             <p className="text-sm text-muted-foreground">{project.address || project.description}</p>
             <div className="mt-4 flex flex-wrap gap-6">
               <Stat label="Status" value={project.status || "—"} />
-              <Stat label="Phase" value={project.current_phase || "—"} />
+              <Stat label="Phase" value={projectPhaseLabel(project.current_phase || "—")} />
               <Stat label="Progress" value={`${project.progress_pct ?? 0}%`} />
             </div>
           </section>
@@ -639,7 +640,7 @@ function ProjectDetail() {
                 variant="outline"
                 className="bg-primary/5 text-primary border-primary/20 text-[10px] font-mono uppercase tracking-wider hidden md:inline-flex"
               >
-                {project.current_phase}
+                {projectPhaseLabel(project.current_phase)}
               </Badge>
             )}
             {project.status && (
@@ -932,14 +933,14 @@ function SectionA({
     qc.invalidateQueries({ queryKey: ["projects"] });
     if (patch.current_phase) {
       const phaseToLifecycle: Record<string, string> = {
-        "Pre-Construction": "preconstruction",
+        "Predevelopment": "preconstruction",
         "Permitting": "permitting",
         "Under Construction": "construction",
         "Horizontal": "construction",
         "Vertical": "construction",
         "Closeout": "disposition",
       };
-      const nextLifecycle = phaseToLifecycle[patch.current_phase] ?? "construction";
+      const nextLifecycle = phaseToLifecycle[projectPhaseLabel(patch.current_phase)] ?? "construction";
       if (deal?.id) {
         await supabase.from("deals").update({ lifecycle: nextLifecycle }).eq("id", deal.id);
       } else {
@@ -1129,12 +1130,12 @@ function SectionA({
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Select value={project.current_phase ?? phases[0]} onValueChange={(v) => update({ current_phase: v })}>
+              <Select value={projectPhaseLabel(project.current_phase ?? phases[0])} onValueChange={(v) => update({ current_phase: v })}>
                 <SelectTrigger className="w-[180px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {[...new Set(["Pre-Construction", "Permitting", ...phases, "Horizontal", "Vertical", "Closeout", "Under Construction"])].map((p) => (
+                  {[...new Set(["Predevelopment", "Permitting", ...phases, "Horizontal", "Vertical", "Closeout", "Under Construction"])].map((p) => (
                     <SelectItem key={p} value={p}>{p}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1248,7 +1249,7 @@ function SectionB({
     const map = new Map<string, { total: number; done: number }>();
     for (const p of phases) map.set(p, { total: 0, done: 0 });
     for (const t of tasks) {
-      const rawPhase = (t.phase?.trim() || t.name?.trim() || "").toLowerCase();
+      const rawPhase = projectPhaseLabel(t.phase?.trim() || t.name?.trim() || "").toLowerCase();
       let matched: string | undefined;
 
       if (rawPhase) {
@@ -1432,7 +1433,7 @@ function normalizePhase(raw: string | null): typeof DEFAULT_PHASES[number] | nul
   if (!raw) return null;
   const r = raw.toLowerCase();
   if (r.includes("permit")) return "Permitting";
-  if (r.includes("pre")) return "Pre-Construction";
+  if (r.includes("pre")) return "Predevelopment";
   if (r.includes("horiz") || r.includes("site")) return "Horizontal";
   if (r.includes("vert") || r.includes("build")) return "Vertical";
   if (r.includes("close") || r.includes("finish")) return "Closeout";
@@ -1573,7 +1574,7 @@ function SectionD({ deal }: { deal: { id: string; feasibility_data: unknown } | 
 
   const [milestones, setMilestones] = useState([
     { id: "zoning", name: "Zoning & Land Use Verification", status: "Approved", date: "Pre-Development", notes: `Jurisdiction: ${authority} (${zoning})` },
-    { id: "civil", name: "Civil Engineering & Grading Review", status: "In Review", date: "Pre-Construction", notes: "Stormwater runoff & erosion control plan" },
+    { id: "civil", name: "Civil Engineering & Grading Review", status: "In Review", date: "Predevelopment", notes: "Stormwater runoff & erosion control plan" },
     { id: "building", name: "Building Permit Submission (Architectural & Structural)", status: "In Review", date: "Target 30 Days", notes: "Full construction plan set submitted for municipal review" },
     { id: "environmental", name: "Environmental & Arborist Sign-off", status: "Approved", date: "Initial Intake", notes: "Critical areas & tree retention evaluated" },
     { id: "utilities", name: "Water, Sewer & Electrical Availability", status: "Pending", date: "Horizontal Phase", notes: "Service connection meter & lateral applications" },

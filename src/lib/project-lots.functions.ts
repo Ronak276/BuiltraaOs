@@ -1,3 +1,4 @@
+import { projectPhaseLabel } from "@/lib/project-phase-label";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -289,7 +290,7 @@ export const getSubdivisionRollup = createServerFn({ method: "GET" })
         total_cost: totalCost,
         arv,
         margin_pct: marginPct,
-        phase: p.current_phase || p.phase || "Pre-Construction",
+        phase: projectPhaseLabel(p.current_phase || p.phase || "Predevelopment"),
         status: p.status || "active",
         permit_status: (p.permit_record as any)?.status || "Pending",
         schedule_progress: Number(p.progress_pct) || 0,
@@ -406,7 +407,7 @@ export const createParentWithLots = createServerFn({ method: "POST" })
             description: lotAddress,
             owner_id: userId,
             status: "active",
-            current_phase: "Pre-Construction",
+            current_phase: "Predevelopment",
             phase: "Pre-Construction",
             parent_project_id: parentId,
             is_parent: false,
@@ -429,7 +430,7 @@ export const createParentWithLots = createServerFn({ method: "POST" })
             description: lotAddress,
             owner_id: userId,
             status: "active",
-            current_phase: "Pre-Construction",
+            current_phase: "Predevelopment",
             phase: "Pre-Construction",
             finished_living_sf: livingSf,
             budget_allocated: verticalCost,
@@ -514,7 +515,7 @@ export const addLotChild = createServerFn({ method: "POST" })
           budget_allocated: vBudget,
           contract_value: Math.round(vBudget * 1.4),
           status: "active",
-          current_phase: "Pre-Construction",
+          current_phase: "Predevelopment",
           phase: "Pre-Construction",
         })
         .select()
@@ -533,7 +534,7 @@ export const addLotChild = createServerFn({ method: "POST" })
           budget_allocated: vBudget,
           contract_value: Math.round(vBudget * 1.4),
           status: "active",
-          current_phase: "Pre-Construction",
+          current_phase: "Predevelopment",
           phase: "Pre-Construction",
         })
         .select()

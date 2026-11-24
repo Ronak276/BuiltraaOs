@@ -714,7 +714,7 @@ export const generateScheduleFromBrief = createServerFn({ method: "POST" })
             deal_id: dealId,
             source_deal_id: dealId,
             estimate_id: estimateId,
-            current_phase: "Pre-Construction",
+            current_phase: "Predevelopment",
             converted_from_deal: Boolean(dealId),
           })
           .select("id")

@@ -26,6 +26,7 @@ import { SubscriptionForemanChat } from "@/components/settings/subscription-fore
 import { ScheduleCallDialog } from "@/components/settings/schedule-call-dialog";
 import { UpgradeDialog } from "@/components/settings/upgrade-dialog";
 import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
+import type { StripeCheckoutSession } from "@/lib/stripe";
 import { promoteDraftAndCheckout } from "@/lib/payments.functions";
 import {
   type BillingCycle,
@@ -80,7 +81,7 @@ export function Subscriptions() {
   const [working, setWorking] = useState(false);
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
   const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
-  const [marketplaceCheckoutSecret, setMarketplaceCheckoutSecret] = useState<string | null>(null);
+  const [marketplaceCheckoutSession, setMarketplaceCheckoutSession] = useState<StripeCheckoutSession | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [upgradeTarget, setUpgradeTarget] = useState<{
     plan: PlanId;
@@ -183,7 +184,7 @@ export function Subscriptions() {
 
       if ("error" in res) throw new Error(res.error);
       toast.dismiss(t);
-      setMarketplaceCheckoutSecret(res.clientSecret);
+      setMarketplaceCheckoutSession(res);
     } catch (err: any) {
       toast.error(err?.message || "Could not open checkout", { id: t });
     } finally {
@@ -741,11 +742,11 @@ export function Subscriptions() {
 
       {/* Stripe Checkout Dialog for pending Marketplace orders */}
       <StripeCheckoutDialog
-        clientSecret={marketplaceCheckoutSecret}
-        open={!!marketplaceCheckoutSecret}
+        session={marketplaceCheckoutSession}
+        open={!!marketplaceCheckoutSession}
         onOpenChange={(open) => {
           if (!open) {
-            setMarketplaceCheckoutSecret(null);
+            setMarketplaceCheckoutSession(null);
             refresh();
           }
         }}

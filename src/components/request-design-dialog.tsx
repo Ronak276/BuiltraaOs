@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { Loader2, Upload, X, Sparkles } from "lucide-react";
 import { createOrderAndCheckout } from "@/lib/payments.functions";
-import { getStripeEnvironment } from "@/lib/stripe";
+import { getStripeEnvironment, type StripeCheckoutSession } from "@/lib/stripe";
 import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
 
 const DESIGN_SERVICE_FALLBACK_PRICE = 3000;
@@ -74,7 +74,7 @@ export function RequestDesignDialog({
   const [budgetRange, setBudgetRange] = useState<typeof BUDGET_RANGES[number]["id"]>("750k_1m");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [checkoutSecret, setCheckoutSecret] = useState<string | null>(null);
+  const [checkoutSession, setCheckoutSession] = useState<StripeCheckoutSession | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
 
   useEffect(() => {
@@ -232,7 +232,7 @@ export function RequestDesignDialog({
 
       toast.success("Complete payment to submit your request", { id: t });
       qc.invalidateQueries({ queryKey: ["orders"] });
-      setCheckoutSecret(res.clientSecret);
+      setCheckoutSession(res);
       setCheckoutOpen(true);
       setSubmitting(false);
     } catch (e) {
@@ -244,7 +244,7 @@ export function RequestDesignDialog({
   const closeCheckout = (v: boolean) => {
     setCheckoutOpen(v);
     if (!v) {
-      setCheckoutSecret(null);
+      setCheckoutSession(null);
       qc.invalidateQueries({ queryKey: ["orders"] });
     }
   };
@@ -443,7 +443,7 @@ export function RequestDesignDialog({
       </DialogContent>
     </Dialog>
     <StripeCheckoutDialog
-      clientSecret={checkoutSecret}
+      session={checkoutSession}
       open={checkoutOpen}
       onOpenChange={closeCheckout}
       title="Complete your design request"

@@ -39,10 +39,10 @@ export const BUILTIN_TEMPLATES: Array<{
     description: "Complete 30-task lifecycle from Survey & Permitting, Site Pad Prep, Monolithic Slab Pour, Framing, Dry-in, MEP Roughs, Drywall, Finishes, to Final Inspections and CO.",
     is_builtin: true,
     tasks: [
-      { category_name: "Pre-Construction", name: "Boundary Survey & Soil Borings", task_type: "build", duration_days: 4, offset_days: 0, cost_code: "01-1000" },
-      { category_name: "Pre-Construction", name: "Builder's Risk Insurance Placement", task_type: "build", duration_days: 2, offset_days: 4, cost_code: "01-2000" },
-      { category_name: "Pre-Construction", name: "Building Permit Plan Review & Issuance", task_type: "build", duration_days: 10, offset_days: 6, cost_code: "01-3000" },
-      { category_name: "Pre-Construction", name: "Mobilization & Deposit Draw Request", task_type: "milestone", duration_days: 1, offset_days: 16, cost_code: "01-4000" },
+      { category_name: "Predevelopment", name: "Boundary Survey & Soil Borings", task_type: "build", duration_days: 4, offset_days: 0, cost_code: "01-1000" },
+      { category_name: "Predevelopment", name: "Builder's Risk Insurance Placement", task_type: "build", duration_days: 2, offset_days: 4, cost_code: "01-2000" },
+      { category_name: "Predevelopment", name: "Building Permit Plan Review & Issuance", task_type: "build", duration_days: 10, offset_days: 6, cost_code: "01-3000" },
+      { category_name: "Predevelopment", name: "Mobilization & Deposit Draw Request", task_type: "milestone", duration_days: 1, offset_days: 16, cost_code: "01-4000" },
       { category_name: "Site Prep", name: "Raw Land Clearing & Tree Grubbing", task_type: "build", duration_days: 4, offset_days: 17, cost_code: "02-1000" },
       { category_name: "Site Prep", name: "Silt Fence & Erosion Control Installation", task_type: "build", duration_days: 2, offset_days: 21, cost_code: "02-2000" },
       { category_name: "Site Prep", name: "Dirt Fill Import & House Pad Compaction", task_type: "build", duration_days: 5, offset_days: 23, cost_code: "02-3000" },
@@ -88,8 +88,8 @@ export const BUILTIN_TEMPLATES: Array<{
     description: "Standard residential build on raised stem wall foundation with crawlspace vapor barrier, subfloor framing, wall framing, rough MEPs, and complete finishes.",
     is_builtin: true,
     tasks: [
-      { category_name: "Pre-Construction", name: "Boundary Survey & Soil Borings", task_type: "build", duration_days: 4, offset_days: 0, cost_code: "01-1000" },
-      { category_name: "Pre-Construction", name: "Building Permit Plan Review & Issuance", task_type: "build", duration_days: 10, offset_days: 4, cost_code: "01-3000" },
+      { category_name: "Predevelopment", name: "Boundary Survey & Soil Borings", task_type: "build", duration_days: 4, offset_days: 0, cost_code: "01-1000" },
+      { category_name: "Predevelopment", name: "Building Permit Plan Review & Issuance", task_type: "build", duration_days: 10, offset_days: 4, cost_code: "01-3000" },
       { category_name: "Site Prep", name: "Excavation & Stem Wall Trenching", task_type: "build", duration_days: 4, offset_days: 14, cost_code: "02-1000" },
       { category_name: "Foundation", name: "Continuous Concrete Footing Pour", task_type: "build", duration_days: 3, offset_days: 18, cost_code: "03-1000" },
       { category_name: "Foundation", name: "Stem Wall CMU Block / Poured Wall", task_type: "build", duration_days: 5, offset_days: 21, cost_code: "03-2000" },
@@ -116,7 +116,7 @@ export const BUILTIN_TEMPLATES: Array<{
     description: "Fast-track 50-day schedule for accessory dwelling units and garage conversions (demolition, trenching, subpanel, framing, drywall, mini-split HVAC, finishes, final CO).",
     is_builtin: true,
     tasks: [
-      { category_name: "Pre-Construction", name: "ADU Permit Expediting & Site Plan Approval", task_type: "build", duration_days: 7, offset_days: 0, cost_code: "01-1000" },
+      { category_name: "Predevelopment", name: "ADU Permit Expediting & Site Plan Approval", task_type: "build", duration_days: 7, offset_days: 0, cost_code: "01-1000" },
       { category_name: "Demolition & Site", name: "Garage Interior Demolition & Slab Prep", task_type: "build", duration_days: 3, offset_days: 7, cost_code: "02-1000" },
       { category_name: "Plumbing Underground", name: "Sewer Line Trenching & Plumbing Groundwork", task_type: "build", duration_days: 4, offset_days: 10, cost_code: "22-1000" },
       { category_name: "Plumbing Underground", name: "Trench & Plumbing Underground Inspection", task_type: "inspection", duration_days: 1, offset_days: 14, cost_code: "22-2000" },
@@ -138,7 +138,7 @@ export const BUILTIN_TEMPLATES: Array<{
     description: "Multi-family 2-unit residential build with split meters, 1-hour firewall partition, dual plumbing/electrical systems, and phased draw schedule.",
     is_builtin: true,
     tasks: [
-      { category_name: "Pre-Construction", name: "Entitlement / SB 9 Verification & Building Permit", task_type: "build", duration_days: 12, offset_days: 0, cost_code: "01-1000" },
+      { category_name: "Predevelopment", name: "Entitlement / SB 9 Verification & Building Permit", task_type: "build", duration_days: 12, offset_days: 0, cost_code: "01-1000" },
       { category_name: "Site & Utilities", name: "Dual Water & Sewer Lateral Excavation", task_type: "build", duration_days: 5, offset_days: 12, cost_code: "02-1000" },
       { category_name: "Foundation", name: "Monolithic Dual-Unit Slab Pour & Cure", task_type: "build", duration_days: 6, offset_days: 17, cost_code: "03-1000" },
       { category_name: "Framing", name: "Framing, 1-Hour Firewall & Roof Structure", task_type: "build", duration_days: 12, offset_days: 23, cost_code: "06-1000" },
@@ -156,7 +156,7 @@ export const BUILTIN_TEMPLATES: Array<{
     description: "Core & shell buildout including civil grading, structural steel framing, storefront glass, rooftop HVAC units (RTU), concrete slab, electrical mains, and shell CO.",
     is_builtin: true,
     tasks: [
-      { category_name: "Pre-Construction", name: "Commercial Site Plan & Building Permit", task_type: "build", duration_days: 14, offset_days: 0, cost_code: "01-1000" },
+      { category_name: "Predevelopment", name: "Commercial Site Plan & Building Permit", task_type: "build", duration_days: 14, offset_days: 0, cost_code: "01-1000" },
       { category_name: "Civil & Site", name: "Civil Utilities & Commercial Building Pad", task_type: "build", duration_days: 6, offset_days: 14, cost_code: "02-1000" },
       { category_name: "Structural", name: "Concrete Footings, Grade Beams & Slab", task_type: "build", duration_days: 8, offset_days: 20, cost_code: "03-1000" },
       { category_name: "Structural", name: "Structural Steel / Masonry Wall Erection", task_type: "build", duration_days: 10, offset_days: 28, cost_code: "05-1000" },

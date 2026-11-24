@@ -158,7 +158,7 @@ const ACTIVE_PHASES: Lifecycle[] = ["preconstruction", "permitting", "constructi
 const LIFECYCLE_TABS: { id: Lifecycle; label: string }[] = [
   { id: "all", label: "All" },
   { id: "pipeline", label: "Pipeline" },
-  { id: "preconstruction", label: "Pre-Construction" },
+  { id: "preconstruction", label: "Predevelopment" },
   { id: "permitting", label: "Permitting" },
   { id: "construction", label: "Under Construction" },
   { id: "disposition", label: "Disposition" },
@@ -167,7 +167,7 @@ const LIFECYCLE_TABS: { id: Lifecycle; label: string }[] = [
 
 const MOVEABLE_PHASES: { id: Exclude<Lifecycle, "all">; label: string }[] = [
   { id: "pipeline", label: "Pipeline" },
-  { id: "preconstruction", label: "Pre-Construction" },
+  { id: "preconstruction", label: "Predevelopment" },
   { id: "permitting", label: "Permitting" },
   { id: "construction", label: "Under Construction" },
   { id: "disposition", label: "Disposition" },
@@ -177,7 +177,7 @@ const MOVEABLE_PHASES: { id: Exclude<Lifecycle, "all">; label: string }[] = [
 const PHASE_LABEL: Record<Lifecycle, string> = {
   all: "All",
   pipeline: "Pipeline",
-  preconstruction: "Pre-Construction",
+  preconstruction: "Predevelopment",
   permitting: "Permitting",
   construction: "Under Construction",
   disposition: "Disposition",
@@ -459,7 +459,7 @@ function DeveloperDealsPage() {
   const create = () => setCreateOpen(true);
 
   // The stage board makes sense in the evaluation pipeline and the full "All" overview.
-  // Specific active phases (Pre-Construction, etc.) are a single phase, so they default to list.
+  // Specific active phases (Predevelopment, etc.) are a single phase, so they default to list.
   const effectiveView: PortfolioView =
     view === "rollup"
       ? "rollup"

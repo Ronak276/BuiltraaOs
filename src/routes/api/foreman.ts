@@ -1,3 +1,4 @@
+import { formatDealStagePrompt, parseDealIntakeStage, readPendingDealStagePrompt } from "@/lib/deal-intake";
 import { getForemanSupportAnswer } from "@/lib/foreman-support";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -20,7 +21,7 @@ const ANTHROPIC_VERSION = "2023-06-01";
 
 const AGENT_SYSTEM = `You are Foreman, the BuildOS in-platform agent. You help developers manage deals and place service orders.
 
-DEAL INTAKE & FEASIBILITY: When the user asks to add a deal, log a property, or analyze an address, extract the address and call create_deal — feasibility analysis starts automatically. Tell the user feasibility is running and the deal card will update shortly. Every distinct property address the user provides is a NEW deal — call create_deal for it even if you already created one earlier in this conversation; never assume a new address refers to an existing deal.
+DEAL INTAKE & FEASIBILITY: When the user asks to add a deal, log a property, or analyze a new address, collect the address and use create_deal to start intake. The app will ask the user for the pipeline stage. Do not claim the deal was created before that confirmation.
 Once feasibility analysis is run and a report is generated for a deal, that feasibility report is permanent for that deal — do NOT re-run feasibility on it when stages change or during normal conversation. If the user asks about feasibility on an existing deal that already has a report (or when browsing deals), use get_deals or get_deal_dossier to read and report the existing completed feasibility data. Only use run_feasibility if a previous attempt failed/errored or if the user explicitly demands a forced re-run.
 This initial feasibility pass ONLY covers: the corrected/normalized address, zoning district, permitted property types, the buildable envelope (setbacks, height limit, lot coverage/max buildable SF) pulled from the actual municipal code, and optional best-effort county parcel data (lot dimensions, existing structure) when found. It does NOT include strategy or ARV — never tell the user a strategy or projected ARV is coming from this pass; those are a separate, later step once they pick what they want to build. If the user asks about their pipeline, use get_deals.
 
@@ -127,7 +128,7 @@ function routePersona(userText: string): PersonaKey | null {
 const TOOLS = [
   {
     name: "create_deal",
-    description: "Create a new deal record for a property address. Returns the new deal_id. If the user provides a custom deal name or project title (e.g. 'Balsam Fix-and-Flip', 'Cape Coral Villa'), pass it in deal_name so it is preserved. Ask the user for or infer the city, state (2-letter code), and APN (Assessor Parcel Number) when creating a deal — include them whenever known.",
+    description: "Start intake for a new property address and ask the user to choose a stage. If the user provides a custom deal name or project title (e.g. 'Balsam Fix-and-Flip', 'Cape Coral Villa'), pass it in deal_name so it is preserved. Ask the user for or infer the city, state (2-letter code), and APN (Assessor Parcel Number) when creating a deal — include them whenever known.",
     input_schema: {
       type: "object",
       properties: {
@@ -588,6 +589,39 @@ export const Route = createFileRoute("/api/foreman")({
           : null;
         if (supportAnswer) return Response.json({ text: supportAnswer });
 
+        const previousTurn = body.messages?.at(-2);
+        const pendingDeal = !body.order_context && previousTurn?.role === "assistant"
+          ? readPendingDealStagePrompt(previousTurn.content)
+          : null;
+        if (pendingDeal && typeof latestRequest?.content === "string") {
+          if (/^\s*cancel[.!]?\s*$/i.test(latestRequest.content)) {
+            return Response.json({ text: "Deal creation cancelled." });
+          }
+          const stage = parseDealIntakeStage(latestRequest.content);
+          if (!stage) return Response.json({ text: formatDealStagePrompt(pendingDeal) });
+
+          const queueFeasibility = stage === "Feasibility";
+          const dealInput: Database["public"]["Tables"]["deals"]["Insert"] & { model_name: string | null } = {
+            owner_id: userId,
+            address: pendingDeal.address,
+            model_name: pendingDeal.deal_name ?? null,
+            city: pendingDeal.city ?? null,
+            state: pendingDeal.state ?? null,
+            apn: pendingDeal.apn ?? null,
+            status: stage,
+            ...(queueFeasibility ? { feasibility_data: createFeasibilityJob(pendingDeal.address) as never } : {}),
+          };
+          const { data: deal, error } = await supabase.from("deals")
+            .insert(dealInput as Database["public"]["Tables"]["deals"]["Insert"]).select("id").single();
+          if (error) return new Response(`Deal creation failed: ${error.message}`, { status: 500 });
+
+          return Response.json({
+            text: `Created the deal for **${pendingDeal.address}** in **${stage}**.${queueFeasibility ? " Feasibility analysis has started." : ""}`,
+            created_deal_id: deal.id,
+            queued_feasibility_deal_id: queueFeasibility ? deal.id : null,
+          });
+        }
+
         const apiKey = await getClaudeApiKey({ userId });
 
         if (!apiKey) {
@@ -751,29 +785,12 @@ export const Route = createFileRoute("/api/foreman")({
             });
           }
 
-          const envelope = createFeasibilityJob(normalizedAddress);
-
-          const { data: newDeal, error: dealErr } = await supabase
-            .from("deals")
-            .insert({
-              owner_id: userId,
-              address: normalizedAddress,
-              city: geocoded.city !== "Unknown City" ? geocoded.city : parsedAddr.city !== "Unknown City" ? parsedAddr.city : null,
-              state: geocoded.state || parsedAddr.state,
-              status: "Feasibility",
-              feasibility_data: envelope as never,
-            })
-            .select("id")
-            .single();
-
-          if (dealErr) {
-            return new Response(`Deal creation failed: ${dealErr.message}`, { status: 500 });
-          }
-
           return Response.json({
-            text: `Created new property deal for **${normalizedAddress}**.\n\nFeasibility analysis has started. You will be notified when the feasibility analysis is done.`,
-            created_deal_id: newDeal.id,
-            queued_feasibility_deal_id: newDeal.id,
+            text: formatDealStagePrompt({
+              address: normalizedAddress,
+              city: geocoded.city !== "Unknown City" ? geocoded.city : parsedAddr.city !== "Unknown City" ? parsedAddr.city : undefined,
+              state: geocoded.state || parsedAddr.state || undefined,
+            }),
           });
         }
         // Merge consecutive same-role turns before handing history to the model.
@@ -805,12 +822,10 @@ export const Route = createFileRoute("/api/foreman")({
           system += `\n\nDOMAIN EXPERT MODE — ${persona}:\n${PERSONAS[persona]}\n\nAnswer as Foreman, but apply the above expertise. Stay concise and operational.`;
         }
 
-        let createdDealId: string | null = null;
         let lastDraftOrderId: string | null = null;
         let lastConfirmedOrderId: string | null = null;
         let queuedFeasibilityDealId: string | null = null;
         let createdEstimateId: string | null = null;
-        let justCreatedDealId: string | null = null;
         let documentUploadPrompt: any = null;
         let planReaderPrompt = false;
         let finalText = "";
@@ -844,41 +859,11 @@ export const Route = createFileRoute("/api/foreman")({
             try {
               let out: unknown = {};
               if (block.name === "create_deal") {
-                // Feasibility is queued deterministically here rather than
-                // waiting for the model to separately decide to call
-                // run_feasibility — that second call was discretionary and
-                // could simply not happen.
-                const input = block.input as { address: string; deal_name?: string; city?: string; state?: string; apn?: string };
-                // Repro instrumentation for the single-deal-per-chat bug: a log
-                // line here confirms from Worker logs that a second address in a
-                // resumed thread actually reaches create_deal (vs. the model
-                // treating it as a follow-up). incomingTurns lets us correlate
-                // with transcript length. Remove once the fix is confirmed.
-                console.log("[foreman] create_deal fired", {
-                  address: input.address,
-                  deal_name: input.deal_name,
-                  incomingTurns: body.messages.length,
-                });
-                const envelope = createFeasibilityJob(input.address);
-                const { data, error } = await supabase
-                  .from("deals")
-                  .insert({
-                    owner_id: userId,
-                    address: input.address,
-                    model_name: input.deal_name ?? null,
-                    city: input.city ?? null,
-                    state: input.state ?? null,
-                    apn: input.apn ?? null,
-                    status: "Feasibility",
-                    feasibility_data: envelope as never,
-                  })
-                  .select("id")
-                  .single();
-                if (error) throw error;
-                createdDealId = data.id;
-                justCreatedDealId = data.id;
-                queuedFeasibilityDealId = data.id;
-                out = { deal_id: data.id, deal_name: input.deal_name || null, feasibility: "queued_automatically" };
+                const input = block.input as Parameters<typeof formatDealStagePrompt>[0];
+                if (typeof input?.address !== "string" || !input.address.trim()) {
+                  throw new Error("A property address is required to start deal intake.");
+                }
+                return Response.json({ text: formatDealStagePrompt(input) });
               } else if (block.name === "run_feasibility") {
                 const input = block.input as { deal_id: string; address: string; force?: boolean };
                 const { data: existingDeal, error: dealErr } = await supabase
@@ -1432,7 +1417,7 @@ export const Route = createFileRoute("/api/foreman")({
           messages.push({ role: "user", content: toolResults });
         }
 
-        // Feasibility is only queued here (create_deal / run_feasibility
+        // Feasibility is only queued here (run_feasibility
         // above already persisted a "queued" envelope). The actual research
         // runs client-side against /api/feasibility/stream (SSE) so it can
         // stay open as long as the pass needs, with web_search/web_fetch
@@ -1441,7 +1426,7 @@ export const Route = createFileRoute("/api/foreman")({
 
         return Response.json({
           text: finalText,
-          created_deal_id: createdDealId,
+          created_deal_id: null,
           queued_feasibility_deal_id: queuedFeasibilityDealId,
           draft_order_id: lastDraftOrderId,
           confirmed_order_id: lastConfirmedOrderId,

@@ -1,3 +1,4 @@
+import { DEAL_INTAKE_STAGES } from "@/lib/deal-intake";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveCompanyId } from "@/hooks/use-company-vendors";
@@ -11,7 +12,7 @@ export type PipelineStageRow = {
   is_default: boolean;
 };
 
-export const DEFAULT_STAGE_NAMES = ["New", "Feasibility", "Strategy", "Underwriting", "Decision"] as const;
+export const DEFAULT_STAGE_NAMES = DEAL_INTAKE_STAGES;
 
 export const PIPELINE_STAGES_QUERY_KEY = ["deal-pipeline-stages"] as const;
 

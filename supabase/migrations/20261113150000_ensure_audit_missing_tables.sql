@@ -13,6 +13,11 @@ CREATE TABLE IF NOT EXISTS public.deal_activities (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- An earlier migration may already have created this table without these columns.
+ALTER TABLE public.deal_activities
+  ADD COLUMN IF NOT EXISTS company_id uuid,
+  ADD COLUMN IF NOT EXISTS user_id uuid;
+
 CREATE INDEX IF NOT EXISTS idx_deal_activities_deal_id ON public.deal_activities(deal_id);
 CREATE INDEX IF NOT EXISTS idx_deal_activities_company_id ON public.deal_activities(company_id);
 

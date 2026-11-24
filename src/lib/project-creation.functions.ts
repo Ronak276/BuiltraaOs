@@ -119,7 +119,7 @@ export const autoCreateOrAttachProject = createServerFn({ method: "POST" })
           address: deal?.address ?? null,
           deal_id: estDealId,
           estimate_id: estimateId,
-          current_phase: "Pre-Construction",
+          current_phase: "Predevelopment",
           status: "Active",
           contract_value: totalCost,
           property_type: propertyType,

@@ -242,7 +242,7 @@ const ROADMAP_STAGES: RoadmapStage[] = [
   },
   {
     n: 6,
-    title: "Pre-Construction & Bid-Out",
+    title: "Predevelopment & Bid-Out",
     subtitle: "Line up your builder, finalize the budget, and get ready to build.",
     explainer:
       "You send the approved plans to qualified general contractors for bids, compare apples-to-apples, sign a construction contract, and lock the final budget and schedule before breaking ground.",
@@ -1100,13 +1100,13 @@ function DealDetail() {
   };
 
 
-  /** Turn this property into an active project, starting in Pre-Construction. */
+  /** Turn this property into an active project, starting in Predevelopment. */
   const convert = async () => {
     if (
       !(await confirm({
         title: "Make this an active project?",
         description:
-          "It moves out of the pipeline and into Pre-Construction in your portfolio. You can move it to Permitting, Under Construction, Disposition or Completed at any time.",
+          "It moves out of the pipeline and into Predevelopment in your portfolio. You can move it to Permitting, Under Construction, Disposition or Completed at any time.",
         confirmLabel: "Activate",
       }))
     )
@@ -1114,7 +1114,7 @@ function DealDetail() {
 
     try {
       const newProjectId = await setDealLifecycle(dealId, "preconstruction");
-      toast.success("Now an active project", { description: "Phase set to Pre-Construction." });
+      toast.success("Now an active project", { description: "Phase set to Predevelopment." });
       qc.invalidateQueries({ queryKey: ["project", "by-deal", dealId] });
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["deals"] });
@@ -4736,7 +4736,7 @@ function ActivityTimeline({
 }) {
   const dealId = propsDealId || deal.id || "";
 
-  const { data: dbActivities = [] } = useQuery({
+  const { data: dbActivities = [], isError: activityLoadFailed, refetch: reloadActivities } = useQuery({
     queryKey: ["deal-activities", dealId],
     enabled: !!dealId,
     queryFn: async () => {
@@ -4745,7 +4745,7 @@ function ActivityTimeline({
         .select("*")
         .eq("deal_id", dealId)
         .order("created_at", { ascending: false });
-      if (error) return [];
+      if (error) throw error;
       return (data as any[]) || [];
     },
   });
@@ -5033,6 +5033,14 @@ function ActivityTimeline({
         </div>
       </div>
 
+      {activityLoadFailed && (
+        <div role="alert" className="mb-4 flex items-center gap-3 text-sm">
+          <span>Could not load saved activity.</span>
+          <button type="button" className="font-medium text-primary underline" onClick={() => void reloadActivities()}>
+            Try again
+          </button>
+        </div>
+      )}
       <ol className="space-y-5">
         {events.map((e, i) => (
           <li key={e.id ?? `${e.title}_${e.ts ?? ""}_${e.fileName ?? ""}`} className="flex gap-4">

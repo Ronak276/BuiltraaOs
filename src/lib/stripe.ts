@@ -3,6 +3,8 @@ import { loadStripe, type Stripe } from "@stripe/stripe-js";
 
 type StripeEnv = "sandbox" | "live";
 
+export type StripeCheckoutSession = { clientSecret: string; liveMode: boolean };
+
 const clientToken = (import.meta.env.VITE_PAYMENTS_CLIENT_TOKEN ||
   import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY ||
   "pk_test_51UGXa7CVdYVxO2DEtQlfp4waG5IL8lSnMqYqMdsUnvLUB29q7d6e7WDPBioAFiGTyFXP7We1pTPMus5fnMKQn8MB00w7N0KtA5") as string;

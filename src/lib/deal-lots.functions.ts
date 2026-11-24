@@ -1,3 +1,4 @@
+import { parseDealIntakeStage, type DealIntakeStage } from "@/lib/deal-intake";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -80,11 +81,13 @@ export interface CreateParentDealWithLotsParams {
   sharedSiteworkBudget?: number;
   lots?: LotChildInput[];
   userId: string;
+  stage?: DealIntakeStage;
 }
 
 /** Core logic for creating a parent deal with lots */
 export async function createParentDealWithLotsInternal(params: CreateParentDealWithLotsParams) {
   const { userId } = params;
+  const stage = params.stage ?? "Feasibility";
   const lotCount = Math.max(Number(params.lotCount) || 3, 1);
   const allocationBasis: DealAllocationBasis = params.allocationBasis || "even";
   const addressBase = params.address?.trim() || params.name.trim();
@@ -106,7 +109,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
         model_name: params.name.trim(),
         city: params.city?.trim() || null,
         state: params.state?.trim() || null,
-        status: "Feasibility",
+        status: stage,
         decision: null,
         strategy: "subdivide",
         is_parent: true,
@@ -126,7 +129,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
         model_name: params.name.trim(),
         city: params.city?.trim() || null,
         state: params.state?.trim() || null,
-        status: "Feasibility",
+        status: stage,
         decision: null,
         strategy: "subdivide",
         owner_id: userId,
@@ -175,7 +178,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
             is_parent: false,
             city: params.city?.trim() || null,
             state: params.state?.trim() || null,
-            status: "Feasibility",
+            status: stage,
             strategy: "spec",
             arv_estimate: arv,
             owner_id: userId,
@@ -195,7 +198,7 @@ export async function createParentDealWithLotsInternal(params: CreateParentDealW
             lot_number: lotNumber,
             city: params.city?.trim() || null,
             state: params.state?.trim() || null,
-            status: "Feasibility",
+            status: stage,
             strategy: "spec",
             arv_estimate: arv,
             owner_id: userId,
@@ -288,6 +291,7 @@ export const createParentDealWithLots = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: {
     name: string;
+    stage?: DealIntakeStage;
     address?: string;
     city?: string;
     state?: string;
@@ -297,7 +301,11 @@ export const createParentDealWithLots = createServerFn({ method: "POST" })
     models?: string[];
     sharedSiteworkBudget?: number;
     lots?: LotChildInput[];
-  }) => data)
+  }) => {
+    const stage = parseDealIntakeStage(data.stage);
+    if (data.stage !== undefined && !stage) throw new Error("Choose a valid deal stage.");
+    return { ...data, stage };
+  })
   .handler(async ({ data, context }) => {
     const userId = (context as any).userId as string;
     if (data.customerId) {

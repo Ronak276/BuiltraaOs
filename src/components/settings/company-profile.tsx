@@ -1,3 +1,4 @@
+import { projectPhaseLabel } from "@/lib/project-phase-label";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -976,7 +977,10 @@ function CompanyTaxonomyAndTermsCard({ companyId }: { companyId: string }) {
 
   useEffect(() => {
     if (config) {
-      setPhases(config.phase_taxonomy || ["Pre-Construction", "Horizontal", "Vertical", "Closeout"]);
+      const configuredPhases: string[] = Array.isArray(config.phase_taxonomy)
+        ? config.phase_taxonomy.filter((phase: unknown): phase is string => typeof phase === "string")
+        : ["Predevelopment", "Horizontal", "Vertical", "Closeout"];
+      setPhases([...new Set(configuredPhases.map(projectPhaseLabel))]);
       setVendorTerms(config.vendor_net_terms_days ?? 15);
       setDrawLag(config.draw_funding_lag_days ?? 7);
       setCoLimit(config.approval_thresholds?.co_limit ?? 5000);
@@ -1028,7 +1032,7 @@ function CompanyTaxonomyAndTermsCard({ companyId }: { companyId: string }) {
   };
 
   const handleResetPhases = () => {
-    const standard = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
+    const standard = ["Predevelopment", "Permitting", "Horizontal", "Vertical", "Closeout"];
     setPhases(standard);
     updateConfig.mutate({
       companyId,

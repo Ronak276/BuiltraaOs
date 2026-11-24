@@ -1,3 +1,4 @@
+import { projectPhaseLabel } from "@/lib/project-phase-label";
 import type { Database } from "@/integrations/supabase/types";
 import { usePermissions } from "@/hooks/use-permissions";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -121,10 +122,10 @@ function ProjectsIndex() {
         const dealId = p.deal_id || p.source_deal_id;
         const deal = dealId ? dealMap.get(dealId) : null;
 
-        let effectivePhase = p.current_phase || p.phase || "Pre-Construction";
-        if (effectivePhase === "Pre-Construction" && deal?.lifecycle && deal.lifecycle !== "pipeline") {
+        let effectivePhase = projectPhaseLabel(p.current_phase || p.phase || "Predevelopment");
+        if (effectivePhase === "Predevelopment" && deal?.lifecycle && deal.lifecycle !== "pipeline") {
           const LIFECYCLE_MAP: Record<string, string> = {
-            preconstruction: "Pre-Construction",
+            preconstruction: "Predevelopment",
             permitting: "Permitting",
             construction: "Under Construction",
             disposition: "Disposition",
@@ -158,11 +159,11 @@ function ProjectsIndex() {
   });
 
   // Standard phases list plus any custom ones in DB
-  const STANDARD_PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"];
+  const STANDARD_PHASES = ["Predevelopment", "Permitting", "Horizontal", "Vertical", "Closeout"];
   const availablePhases = useMemo(() => {
     const set = new Set<string>(STANDARD_PHASES);
     projects.forEach((p) => {
-      if (p.phase) set.add(p.phase);
+      if (p.phase) set.add(projectPhaseLabel(p.phase));
     });
     return Array.from(set);
   }, [projects]);
@@ -171,7 +172,7 @@ function ProjectsIndex() {
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return projects.filter((p) => {
-      const effectivePhase = p.phase || "Pre-Construction";
+      const effectivePhase = p.effectivePhase ?? projectPhaseLabel(p.current_phase || p.phase || "Predevelopment");
       const matchesSearch =
         !q ||
         (p.name && p.name.toLowerCase().includes(q)) ||
@@ -216,7 +217,7 @@ function ProjectsIndex() {
             project.name.toLowerCase().includes(searchQuery.toLowerCase())
           ).map((project) => <Link key={project.id} to="/projects/$projectId" params={{ projectId: project.id }} className="block rounded-lg border p-4">
             <strong>{project.name}</strong>
-            <span className="ml-2 text-sm text-muted-foreground">{[project.status, project.current_phase].filter(Boolean).join(" · ")}</span>
+            <span className="ml-2 text-sm text-muted-foreground">{[project.status, project.current_phase && projectPhaseLabel(project.current_phase)].filter(Boolean).join(" · ")}</span>
           </Link>)}
         </main>
       </>
@@ -387,7 +388,7 @@ function ProjectsIndex() {
                 <tbody className="divide-y divide-border text-xs">
                   {filteredProjects.map((p) => {
                     const dealId = (p as any).deal_id ?? (p as any).source_deal_id ?? null;
-                    const effectivePhase = p.phase || "Pre-Construction";
+                    const effectivePhase = p.effectivePhase ?? projectPhaseLabel(p.current_phase || p.phase || "Predevelopment");
                     return (
                       <tr
                         key={p.id}
@@ -577,7 +578,7 @@ function ProjectsIndex() {
 
                     <div className="flex items-center gap-2 mb-3 flex-wrap">
                       <span className="inline-block text-[10px] font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                        {p.phase ?? "Pre-Construction"}
+                        {p.effectivePhase ?? projectPhaseLabel(p.current_phase || p.phase || "Predevelopment")}
                       </span>
                       {(p as any).is_parent && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-semibold">

@@ -63,7 +63,7 @@ export async function convertDealToProject(dealId: string): Promise<string> {
         deal_id: dealId,
         source_deal_id: dealId,
         estimate_id: est?.id ?? null,
-        current_phase: "Pre-Construction",
+        current_phase: "Predevelopment",
         phase: "Pre-Construction",
         converted_from_deal: true,
         contract_value: contractVal,
@@ -123,7 +123,7 @@ export type DealLifecycle = "pipeline" | (typeof ACTIVE_PROJECT_PHASES)[number];
 
 export const DEAL_LIFECYCLE_LABELS: Record<DealLifecycle, string> = {
   pipeline: "Pipeline",
-  preconstruction: "Pre-Construction",
+  preconstruction: "Predevelopment",
   permitting: "Permitting",
   construction: "Under Construction",
   disposition: "Disposition",
@@ -158,7 +158,7 @@ export async function setDealLifecycle(
     projectId = await convertDealToProject(dealId);
   }
   if (projectId) {
-    const phaseLabel = DEAL_LIFECYCLE_LABELS[phase] || "Pre-Construction";
+    const phaseLabel = DEAL_LIFECYCLE_LABELS[phase] || "Predevelopment";
     const validPhase = mapLifecycleToProjectPhase(phase);
     await supabase.from("projects").update({ current_phase: phaseLabel, phase: validPhase }).eq("id", projectId);
   }

@@ -8,9 +8,10 @@ import {
   createStripeClient,
   getStripeErrorMessage,
 } from "@/lib/stripe.server";
+import type { StripeCheckoutSession } from "@/lib/stripe";
 import { sendNotificationEmail } from "@/lib/notifications.functions";
 
-type CheckoutResult = { orderId: string; clientSecret: string } | { error: string };
+type CheckoutResult = ({ orderId: string } & StripeCheckoutSession) | { error: string };
 
 // Shared: open a Stripe embedded checkout session for a given order row and
 // return the client_secret + order id.
@@ -22,7 +23,7 @@ async function openEmbeddedCheckout(params: {
   returnUrl: string;
   userEmail?: string;
   userId: string;
-}): Promise<{ clientSecret: string }> {
+}): Promise<StripeCheckoutSession> {
   const stripe = createStripeClient(params.env);
   const sep = params.returnUrl.includes("?") ? "&" : "?";
   const finalReturnUrl = params.returnUrl.includes("order_id=")
@@ -47,7 +48,8 @@ async function openEmbeddedCheckout(params: {
     metadata: { order_id: params.orderId, user_id: params.userId },
     ...(params.userEmail && { customer_email: params.userEmail }),
   });
-  return { clientSecret: session.client_secret ?? "" };
+  if (!session.client_secret) throw new Error("Stripe did not return an embedded checkout session.");
+  return { clientSecret: session.client_secret, liveMode: session.livemode };
 }
 
 // (A) Create a brand-new order row AND its checkout session.
@@ -104,7 +106,7 @@ export const createOrderAndCheckout = createServerFn({ method: "POST" })
         .single();
       if (oErr || !inserted) throw new Error(oErr?.message ?? "Could not create order");
 
-      const { clientSecret } = await openEmbeddedCheckout({
+      const checkout = await openEmbeddedCheckout({
         env: data.environment,
         orderId: inserted.id,
         serviceName: service.name,
@@ -114,7 +116,7 @@ export const createOrderAndCheckout = createServerFn({ method: "POST" })
         userId,
       });
 
-      return { orderId: inserted.id, clientSecret };
+      return { orderId: inserted.id, ...checkout };
     } catch (error) {
       return { error: getStripeErrorMessage(error) };
     }
@@ -156,7 +158,7 @@ export const promoteDraftAndCheckout = createServerFn({ method: "POST" })
         .eq("id", draft.id);
       if (uErr) throw uErr;
 
-      const { clientSecret } = await openEmbeddedCheckout({
+      const checkout = await openEmbeddedCheckout({
         env: data.environment,
         orderId: draft.id,
         serviceName,
@@ -166,7 +168,7 @@ export const promoteDraftAndCheckout = createServerFn({ method: "POST" })
         userId,
       });
 
-      return { orderId: draft.id, clientSecret };
+      return { orderId: draft.id, ...checkout };
     } catch (error) {
       return { error: getStripeErrorMessage(error) };
     }

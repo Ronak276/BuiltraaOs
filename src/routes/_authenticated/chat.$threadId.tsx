@@ -1,3 +1,4 @@
+import { DealCreatedDialog } from "@/components/deal-created-dialog";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -69,6 +70,7 @@ function ChatPage() {
 function ChatInner({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [createdDealId, setCreatedDealId] = useState<string | null>(null);
   const isHomeowner = useIsHomeowner();
 
   const { data: threads = [] } = useQuery({
@@ -219,6 +221,7 @@ function ChatInner({ threadId }: { threadId: string }) {
       void persist("assistant", aText);
 
       if (data.created_deal_id) {
+        setCreatedDealId(data.created_deal_id);
         qc.invalidateQueries({ queryKey: ["deals"] });
       }
 
@@ -317,6 +320,7 @@ function ChatInner({ threadId }: { threadId: string }) {
 
   return (
     <>
+      <DealCreatedDialog dealId={createdDealId} onClose={() => setCreatedDealId(null)} />
       <TopBar
         title={isHomeowner ? "Your Building Guide" : "Foreman"}
         action={

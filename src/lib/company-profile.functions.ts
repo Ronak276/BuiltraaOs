@@ -412,7 +412,7 @@ export interface CompanyConfiguration {
 }
 
 export const DEFAULT_COMPANY_CONFIG: Omit<CompanyConfiguration, "company_id"> = {
-  phase_taxonomy: ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"],
+  phase_taxonomy: ["Predevelopment", "Permitting", "Horizontal", "Vertical", "Closeout"],
   cost_codes: [],
   vendor_net_terms_days: 15,
   draw_funding_lag_days: 7,

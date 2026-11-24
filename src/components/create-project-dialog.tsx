@@ -31,7 +31,7 @@ export interface CreateProjectDialogProps {
   onCreated?: (projectId: string) => void;
 }
 
-const PHASES = ["Pre-Construction", "Permitting", "Horizontal", "Vertical", "Closeout"] as const;
+const PHASES = ["Predevelopment", "Permitting", "Horizontal", "Vertical", "Closeout"] as const;
 
 export function CreateProjectDialog({
   open,
@@ -43,7 +43,7 @@ export function CreateProjectDialog({
 
   const [projectKind, setProjectKind] = useState<"single" | "multi_lot">("single");
   const [name, setName] = useState("");
-  const [phase, setPhase] = useState<string>("Pre-Construction");
+  const [phase, setPhase] = useState<string>("Predevelopment");
   const [description, setDescription] = useState("");
   const [address, setAddress] = useState("");
   const [estimateType, setEstimateType] = useState<"standard" | "blank">("standard");
@@ -56,7 +56,7 @@ export function CreateProjectDialog({
     if (!open) {
       setProjectKind("single");
       setName("");
-      setPhase("Pre-Construction");
+      setPhase("Predevelopment");
       setDescription("");
       setAddress("");
       setEstimateType("standard");

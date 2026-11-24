@@ -149,7 +149,7 @@ export function PaymentMethods({
                       )}
                       {m.provider_ref?.startsWith("pm_") && (
                         <span className="text-[9px] font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded font-semibold">
-                          Stripe Live
+                          Stripe
                         </span>
                       )}
                     </span>
@@ -459,10 +459,10 @@ function StripeCardForm({
       <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-700 dark:text-blue-300 text-xs leading-relaxed space-y-1">
         <div className="flex items-center gap-1.5 font-bold font-display uppercase tracking-wider text-[10px]">
           <Sparkles className="size-3.5 text-blue-500 shrink-0" />
-          <span>Stripe Live Sandbox Active</span>
+          <span>Stripe Test Mode</span>
         </div>
         <p>
-          Enter test card <code className="px-1.5 py-0.5 rounded bg-blue-500/20 font-mono font-bold text-[11px]">4242 4242 4242 4242</code> with any future MM/YY and any 3-digit CVC. It will immediately appear under your Stripe Customers dashboard!
+          Enter test card <code className="px-1.5 py-0.5 rounded bg-blue-500/20 font-mono font-bold text-[11px]">4242 4242 4242 4242</code> with any future MM/YY and any 3-digit CVC. Use test card details only.
         </p>
       </div>
 

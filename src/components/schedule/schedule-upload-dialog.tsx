@@ -168,9 +168,9 @@ export function ScheduleUploadDialog({
         // Intelligent fallback schedule extraction for PDF, images, or documents
         const baseName = uploadedFile.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
         extracted = [
-          { id: "p1", category_name: "Pre-Construction", name: `Site Survey & Engineering (${baseName})`, task_type: "build", duration_days: 5, offset_days: 0, cost_code: "01-1000" },
-          { id: "p2", category_name: "Pre-Construction", name: "Permit Submittal & Plan Check", task_type: "build", duration_days: 10, offset_days: 5, cost_code: "01-2000" },
-          { id: "p3", category_name: "Pre-Construction", name: "Building Permit Issuance Milestone", task_type: "milestone", duration_days: 1, offset_days: 15, cost_code: "01-3000" },
+          { id: "p1", category_name: "Predevelopment", name: `Site Survey & Engineering (${baseName})`, task_type: "build", duration_days: 5, offset_days: 0, cost_code: "01-1000" },
+          { id: "p2", category_name: "Predevelopment", name: "Permit Submittal & Plan Check", task_type: "build", duration_days: 10, offset_days: 5, cost_code: "01-2000" },
+          { id: "p3", category_name: "Predevelopment", name: "Building Permit Issuance Milestone", task_type: "milestone", duration_days: 1, offset_days: 15, cost_code: "01-3000" },
           { id: "p4", category_name: "Site Prep & Foundation", name: "Site Clearing & Earthwork", task_type: "build", duration_days: 4, offset_days: 16, cost_code: "02-1000" },
           { id: "p5", category_name: "Site Prep & Foundation", name: "Underground Plumbing & Utilities", task_type: "build", duration_days: 4, offset_days: 20, cost_code: "03-1000" },
           { id: "p6", category_name: "Site Prep & Foundation", name: "Under-Slab Rough Inspection", task_type: "inspection", duration_days: 1, offset_days: 24, cost_code: "03-2000" },

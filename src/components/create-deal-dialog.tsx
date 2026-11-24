@@ -3,7 +3,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { useContacts, useContactActions } from "@/hooks/use-contacts";
 import * as React from "react";
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { DealCreatedDialog } from "@/components/deal-created-dialog";
+import { DEAL_INTAKE_STAGES, parseDealIntakeStage } from "@/lib/deal-intake";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -41,7 +43,9 @@ interface CustomLotItem {
 }
 
 export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDealDialogProps) {
-  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [stage, setStage] = useState("");
+  const [createdDealId, setCreatedDealId] = useState<string | null>(null);
   const { data: contacts = [] } = useContacts();
   const { create } = useContactActions();
   const [customerId, setCustomerId] = useState("");
@@ -98,6 +102,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
     setAddress("");
     setCity("");
     setState("");
+    setStage("");
     setLotCount(3);
     setAllocationBasis("sf_pro_rata");
     setSharedSiteworkBudget("");
@@ -116,9 +121,9 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (dealKind === "single" && !customerId) {
-      onOpenChange(false);
-      if (onOpenForeman) onOpenForeman();
+    const selectedStage = parseDealIntakeStage(stage);
+    if (!selectedStage) {
+      toast.error("Choose a deal stage.");
       return;
     }
 
@@ -156,12 +161,13 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
       if (dealKind === "single") {
         const { data, error } = await supabase.from("deals").insert({
           address: address.trim(), city: city.trim() || null, state: state.trim() || null,
-          status: "Feasibility", customer_id: selectedCustomer, owner_id: user.id,
+          status: selectedStage, customer_id: selectedCustomer, owner_id: user.id,
         }).select("id").single();
         if (error) throw error;
         reset();
         onOpenChange(false);
-        navigate({ to: "/deals/$dealId", params: { dealId: data.id } });
+        setCreatedDealId(data.id);
+        void qc.invalidateQueries({ queryKey: ["deals"] });
         return;
       }
       const res = await createParentDealWithLots({
@@ -171,6 +177,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
           city: city.trim() || undefined,
           state: state.trim() || undefined,
           customerId: selectedCustomer,
+          stage: selectedStage,
           lotCount,
           allocationBasis,
           sharedSiteworkBudget: parsedSiteworkBudget,
@@ -182,7 +189,8 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
         toast.success(`Created ${name} with ${lotCount} lot children!`);
         reset();
         onOpenChange(false);
-        navigate({ to: "/deals/$dealId", params: { dealId: res.parentDealId } });
+        setCreatedDealId(res.parentDealId);
+        void qc.invalidateQueries({ queryKey: ["deals"] });
       }
     } catch (err: any) {
       toast.error(err?.message || "Failed to create subdivision deal.");
@@ -192,8 +200,10 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
   };
 
   return (
+    <>
+    <DealCreatedDialog dealId={createdDealId} onClose={() => setCreatedDealId(null)} />
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[520px] bg-card border-border rounded-2xl shadow-xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[520px] bg-card border-border rounded-2xl shadow-xl">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle className="font-display font-bold text-xl text-foreground flex items-center gap-2">
@@ -217,7 +227,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                 <Input required aria-label="Customer name" placeholder="Customer name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
                 <Input type="email" aria-label="Customer email" placeholder="Customer email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} />
               </>}
-              {dealKind === "single" && customerId && <Input required aria-label="Property address" placeholder="Property address" value={address} onChange={(event) => setAddress(event.target.value)} />}
+              {dealKind === "single" && <Input required aria-label="Property address" placeholder="Property address" value={address} onChange={(event) => setAddress(event.target.value)} />}
             </div>
             {/* Kind Switcher */}
             <div className="grid grid-cols-2 gap-2 p-1 bg-muted/40 rounded-xl border border-border/80">
@@ -245,12 +255,23 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
               </button>
             </div>
 
+            <div className="space-y-1.5">
+              <Label htmlFor="new-deal-stage">Deal stage</Label>
+              <select id="new-deal-stage" required value={stage} onChange={(event) => setStage(event.target.value)}
+                className="h-10 w-full rounded-md border bg-background px-3 text-sm">
+                <option value="">Select a stage</option>
+                {DEAL_INTAKE_STAGES.map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </div>
             {dealKind === "single" ? (
               <div className="p-4 rounded-xl border border-border/60 bg-muted/20 text-center space-y-2">
-                <p className="text-xs text-foreground font-medium">{customerId ? "Single property deal" : "Single Parcel Instant Evaluation"}</p>
-                <p className="text-[11px] text-muted-foreground">
-                  {customerId ? "Create a deal at this address with the selected customer." : "Use Foreman AI to parse address, GIS, zoning code and generate real-time feasibility."}
-                </p>
+                <p className="text-xs text-foreground font-medium">Single property deal</p>
+                {onOpenForeman && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => {
+                    onOpenChange(false);
+                    onOpenForeman();
+                  }}>Create with Foreman</Button>
+                )}
               </div>
             ) : (
               <div className="space-y-3.5">
@@ -455,7 +476,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
                   <Loader2 className="size-3.5 animate-spin mr-1.5" /> Initializing...
                 </>
               ) : dealKind === "single" ? (
-                customerId ? "Create deal" : "Launch Foreman"
+                "Create deal"
               ) : (
                 `Create Subdivision (${lotCount} Lots)`
               )}
@@ -464,6 +485,7 @@ export function CreateDealDialog({ open, onOpenChange, onOpenForeman }: CreateDe
         </form>
       </DialogContent>
     </Dialog>
+    </>
   );
 }
 

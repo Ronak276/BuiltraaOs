@@ -1,3 +1,4 @@
+import { DealCreatedDialog } from "@/components/deal-created-dialog";
 import { useEffect, useRef, useState } from "react";
 import { MessageSquare, X, Send, ShoppingCart, CheckCircle2, Sparkles, Building2, Calculator, GitCompare, FileDown, Paperclip, Upload, RefreshCw, Plus, FileSearch } from "lucide-react";
 import { Link } from "@tanstack/react-router";
@@ -14,7 +15,7 @@ import { getForemanSupportAnswer } from "@/lib/foreman-support";
 import { validateAddressInMessage } from "@/lib/address-validation";
 import { geocodeAddress } from "@/lib/geocoder";
 import { promoteDraftAndCheckout } from "@/lib/payments.functions";
-import { getStripeEnvironment } from "@/lib/stripe";
+import { getStripeEnvironment, type StripeCheckoutSession } from "@/lib/stripe";
 import { StripeCheckoutDialog } from "@/components/StripeCheckoutDialog";
 import { exportChatAnswerToPdf } from "@/lib/chat-report-export";
 import { DocumentUploadCard } from "@/components/document-upload-card";
@@ -98,6 +99,7 @@ async function persistChatMessage(threadId: string, role: "user" | "assistant", 
 
 export function FloatingChat() {
   const [open, setOpen] = useState(false);
+  const [createdDealId, setCreatedDealId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -105,7 +107,7 @@ export function FloatingChat() {
   const [statusLabel, setStatusLabel] = useState("Thinking…");
   const [orderContext, setOrderContext] = useState<OrderContext | null>(null);
   const [pendingFeasibility, setPendingFeasibility] = useState<FeasibilityStatus | null>(null);
-  const [checkoutSecret, setCheckoutSecret] = useState<string | null>(null);
+  const [checkoutSession, setCheckoutSession] = useState<StripeCheckoutSession | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -448,6 +450,7 @@ export function FloatingChat() {
 
       let dealCard: DealCard | undefined;
       if (data.created_deal_id) {
+        setCreatedDealId(data.created_deal_id);
         const { data: deal } = await supabase
           .from("deals")
           .select("id, address, zoning_code")
@@ -547,7 +550,7 @@ export function FloatingChat() {
       });
       if ("error" in result) throw new Error(result.error);
       setCheckoutOrderId(result.orderId);
-      setCheckoutSecret(result.clientSecret);
+      setCheckoutSession(result);
       setCheckoutOpen(true);
       setStatus("idle");
     } catch (err) {
@@ -559,7 +562,7 @@ export function FloatingChat() {
   const closeCheckout = (open: boolean) => {
     setCheckoutOpen(open);
     if (!open) {
-      setCheckoutSecret(null);
+      setCheckoutSession(null);
       setCheckoutOrderId(null);
       qc.invalidateQueries({ queryKey: ["orders"] });
     }
@@ -583,6 +586,7 @@ export function FloatingChat() {
 
   return (
     <>
+      <DealCreatedDialog dealId={createdDealId} onClose={() => setCreatedDealId(null)} />
       {!open && (
         <button
           onClick={() => setOpen(true)}
@@ -868,7 +872,7 @@ export function FloatingChat() {
         </div>
       )}
       <StripeCheckoutDialog
-        clientSecret={checkoutSecret}
+        session={checkoutSession}
         open={checkoutOpen}
         onOpenChange={closeCheckout}
         title="Confirm your order"
