@@ -1,3 +1,5 @@
+import { useTaskAssignees, type TaskAssigneeOption } from "@/hooks/use-assignable-team";
+import { TaskAssigneeSelect } from "@/components/task-assignee-select";
 import { CustomerInvoices } from "@/components/customer-invoices";
 import { AssignDealCustomer, DealCustomer } from "@/components/deal-customer";
 import { BidsPanel } from "@/components/bid-workflow";
@@ -750,22 +752,7 @@ function DealDetail() {
       return res.data as ChecklistItem[];
     },
   });
-  const { data: teamMembers = [] } = useQuery({
-    queryKey: ["assignable-team"],
-    queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return [] as string[];
-      const { data: memberships } = await supabase.from("company_members").select("company_id");
-      const companyIds = [...new Set((memberships ?? []).map((m) => m.company_id))];
-      const names = new Set<string>();
-      if (companyIds.length) {
-        const { data: peers } = await supabase.from("company_members").select("email").in("company_id", companyIds);
-        for (const pm of peers ?? []) if (pm.email) names.add(pm.email);
-      }
-      if (user.email) names.add(user.email);
-      return [...names].sort();
-    },
-  });
+  const { data: teamMembers = [] } = useTaskAssignees();
   const checklistByStage = useMemo(() => {
     const m = new Map<number, ChecklistItem[]>();
     for (const it of checklist) {
@@ -775,49 +762,8 @@ function DealDetail() {
     return m;
   }, [checklist]);
 
-  // Seed defaults the first time this deal is opened with an empty checklist.
-  // Guarded by a DB count check + unique index (deal_id, stage, title) so
-  // remounts / StrictMode double-invokes can never duplicate rows.
-  const seededRef = useRef(false);
-  useEffect(() => {
-    if (!deal || seededRef.current) return;
-    if (checklist.length > 0) { seededRef.current = true; return; }
-    seededRef.current = true;
-    (async () => {
-      // Re-check on the server right before inserting to avoid races
-      const { count, error: countErr } = await supabase
-        .from("deal_checklist_items")
-        .select("id", { count: "exact", head: true })
-        .eq("deal_id", dealId);
-      if (countErr) { console.warn("checklist count failed:", countErr.message); return; }
-      if ((count ?? 0) > 0) {
-        qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
-        return;
-      }
-      const { data: { user } } = await supabase.auth.getUser();
-      const ownerId = user?.id || deal.owner_id;
-      if (!ownerId) return;
-
-      const rows = ROADMAP_STAGES.flatMap((s) =>
-        s.defaultTasks.map((title, i) => ({
-          deal_id: dealId,
-          owner_id: ownerId,
-          stage: s.n,
-          title,
-          position: i,
-          done: false,
-        })),
-      );
-      const { error } = await supabase
-        .from("deal_checklist_items")
-        .upsert(rows as never, { onConflict: "deal_id,stage,title", ignoreDuplicates: true });
-      if (error) {
-        console.warn("Failed to seed checklist defaults:", error.message);
-        return;
-      }
-      qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
-    })();
-  }, [deal, checklist.length, dealId, qc]);
+  // Manual checklist management: No auto-seeding in background.
+  // User has full control. If checklist is empty, they can click "Add template tasks" button.
 
   const addChecklistItem = async (stage: number, title: string) => {
     if (!deal || !title.trim()) return;
@@ -895,6 +841,7 @@ function DealDetail() {
       );
     }
     qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    void qc.invalidateQueries({ queryKey: ["dash-checklist"] });
   };
   const toggleChecklistItem = async (id: string, done: boolean) => {
     qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
@@ -904,6 +851,8 @@ function DealDetail() {
     if (error) {
       toast.error(error.message);
       qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    } else {
+      void qc.invalidateQueries({ queryKey: ["dash-checklist"] });
     }
   };
   const updateChecklistTitle = async (id: string, title: string) => {
@@ -911,6 +860,7 @@ function DealDetail() {
     const { error } = await supabase.from("deal_checklist_items").update({ title: title.trim() } as never).eq("id", id);
     if (error) { toast.error(error.message); return; }
     qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    void qc.invalidateQueries({ queryKey: ["dash-checklist"] });
   };
   const updateChecklistMeta = async (id: string, patch: { assignee?: string | null; due_date?: string | null }) => {
     qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
@@ -922,7 +872,11 @@ function DealDetail() {
       qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
       return;
     }
-    if (patch.assignee !== undefined) toast.success(patch.assignee ? `Assigned to ${patch.assignee}` : "Owner cleared");
+    void qc.invalidateQueries({ queryKey: ["dash-checklist"] });
+    if (patch.assignee !== undefined) {
+      const name = teamMembers.find((member) => member.email === patch.assignee)?.name;
+      toast.success(name ? `Assigned to ${name}` : "Owner cleared");
+    }
   };
   const deleteChecklistItem = async (id: string) => {
     qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], (prev) =>
@@ -962,7 +916,75 @@ function DealDetail() {
     );
     setSelectedTaskIds(new Set());
     setTaskSelectionMode(false);
+    try {
+      localStorage.setItem(`deal_tasks_initialized_${dealId}`, "true");
+    } catch {}
     toast.success(`Deleted ${ids.length} task${ids.length === 1 ? "" : "s"}`);
+  };
+
+  const deleteAllChecklistItems = async () => {
+    if (checklist.length === 0) return;
+    const ok = await confirm({
+      title: `Delete all ${checklist.length} tasks?`,
+      description: "This permanently removes all checklist tasks from this deal. They will not be recreated on reload.",
+      confirmLabel: `Delete all (${checklist.length})`,
+      destructive: true,
+    });
+    if (!ok) return;
+
+    const { error } = await supabase
+      .from("deal_checklist_items")
+      .delete()
+      .eq("deal_id", dealId);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    try {
+      localStorage.setItem(`deal_tasks_initialized_${dealId}`, "true");
+    } catch {}
+    qc.setQueryData<ChecklistItem[]>(["deal-checklist", dealId], []);
+    setSelectedTaskIds(new Set());
+    setTaskSelectionMode(false);
+    void qc.invalidateQueries({ queryKey: ["dash-checklist"] });
+    toast.success(`All ${checklist.length} tasks deleted permanently`);
+  };
+
+  const resetDefaultChecklistItems = async () => {
+    const ok = await confirm({
+      title: "Reset to default template tasks?",
+      description: "This will restore the standard 29 template tasks across all stages for this deal.",
+      confirmLabel: "Reset to templates",
+    });
+    if (!ok) return;
+
+    const { data: { user } } = await supabase.auth.getUser();
+    const ownerId = user?.id || deal?.owner_id;
+    if (!ownerId) return;
+
+    const rows = ROADMAP_STAGES.flatMap((s) =>
+      s.defaultTasks.map((title, i) => ({
+        deal_id: dealId,
+        owner_id: ownerId,
+        stage: s.n,
+        title,
+        position: i,
+        done: false,
+      })),
+    );
+    const { error } = await supabase
+      .from("deal_checklist_items")
+      .upsert(rows as never, { onConflict: "deal_id,stage,title", ignoreDuplicates: true });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    try {
+      localStorage.setItem(`deal_tasks_initialized_${dealId}`, "true");
+    } catch {}
+    qc.invalidateQueries({ queryKey: ["deal-checklist", dealId] });
+    void qc.invalidateQueries({ queryKey: ["dash-checklist"] });
+    toast.success("Default template tasks restored");
   };
   const markStageSkipped = async (stage: number) => {
     const items = checklistByStage.get(stage) ?? [];
@@ -1757,9 +1779,22 @@ function DealDetail() {
                             </Button>
                           </>
                         ) : (
-                          <Button size="sm" variant="outline" onClick={() => setTaskSelectionMode(true)} disabled={checklist.length === 0}>
-                            Select tasks
-                          </Button>
+                          <>
+                            {checklist.length > 0 ? (
+                              <>
+                                <Button size="sm" variant="outline" onClick={() => setTaskSelectionMode(true)}>
+                                  Select tasks
+                                </Button>
+                                <Button size="sm" variant="outline" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => void deleteAllChecklistItems()}>
+                                  Delete all ({checklist.length})
+                                </Button>
+                              </>
+                            ) : (
+                              <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void resetDefaultChecklistItems()}>
+                                <Sparkles className="size-3.5" /> Load template tasks
+                              </Button>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -4097,7 +4132,7 @@ function RoadmapPhase({
   onRenameTask: (id: string, title: string) => void | Promise<void>;
   onDeleteTask: (id: string) => void | Promise<void>;
   onUpdateTaskMeta: (id: string, patch: { assignee?: string | null; due_date?: string | null }) => void | Promise<void>;
-  team: string[];
+  team: TaskAssigneeOption[];
   onSkip: () => void | Promise<void>;
   defaultOpen?: boolean;
   children?: React.ReactNode;
@@ -4529,7 +4564,7 @@ function TaskRow({
   onRename: (title: string) => void | Promise<void>;
   onDelete: () => void | Promise<void>;
   onUpdateMeta: (patch: { assignee?: string | null; due_date?: string | null }) => void | Promise<void>;
-  team: string[];
+  team: TaskAssigneeOption[];
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(task.title);
@@ -4576,23 +4611,8 @@ function TaskRow({
           {task.title}
         </button>
       )}
-      <Select
-        value={task.assignee ?? "__unassigned"}
-        onValueChange={(v) => void onUpdateMeta({ assignee: v === "__unassigned" ? null : v })}
-      >
-        <SelectTrigger className="h-7 w-[150px] text-xs shrink-0">
-          <SelectValue placeholder="Unassigned" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="__unassigned">Unassigned</SelectItem>
-          {team.map((m) => (
-            <SelectItem key={m} value={m}>{m}</SelectItem>
-          ))}
-          {task.assignee && !team.includes(task.assignee) && (
-            <SelectItem value={task.assignee}>{task.assignee}</SelectItem>
-          )}
-        </SelectContent>
-      </Select>
+      <TaskAssigneeSelect value={task.assignee} onChange={(assignee) => void onUpdateMeta({ assignee })}
+        options={team} className="h-7 w-[150px] text-xs shrink-0" />
       <input
         type="date"
         value={task.due_date ?? ""}

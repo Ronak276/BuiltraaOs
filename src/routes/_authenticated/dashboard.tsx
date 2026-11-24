@@ -5,7 +5,8 @@ import { TopBar } from "@/components/app-shell";
 import { DocumentUploadModal } from "@/components/document-upload-modal";
 import { openForeman } from "@/components/floating-chat";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useTaskAssignees, type TaskAssigneeOption } from "@/hooks/use-assignable-team";
+import { TaskAssigneeSelect } from "@/components/task-assignee-select";
 import { useMemo, useState, useCallback } from "react";
 import { toast } from "sonner";
 import {
@@ -89,8 +90,8 @@ type EstimateItemRow = {
 };
 type ScheduleHealthRow = { schedule_id: string; status: string; end_date: string | null; percent_complete?: number | null };
 type OrderRow = { id: string; status: string };
-type TaskRow = { id: string; project_id: string; title: string; status: string; due_date: string | null; assignee: string | null; created_at: string };
-type ChecklistRow = { id: string; deal_id: string; title: string; done: boolean; stage: number; assignee: string | null; due_date: string | null; created_at: string };
+type TaskRow = { id: string; project_id: string | null; title: string; status: string; due_date: string | null; assignee: string | null; created_at: string };
+type ChecklistRow = { id: string; deal_id: string; title: string; assignee: string | null; due_date: string | null; created_at: string; deals: { address: string | null } };
 type ScheduleMetaRow = { id: string; title: string; project_id: string | null; estimate_id: string | null; deal_id: string | null };
 type ScheduleTaskRow = { id: string; schedule_id: string; name: string; status: string; end_date: string | null; assignee: string | null; created_at: string };
 
@@ -118,7 +119,7 @@ const moneyCompact = (n: number | null | undefined) => {
 };
 
 
-type TaskCategory = "Deal" | "Project" | "Estimate";
+type TaskCategory = "Company" | "Deal" | "Project" | "Estimate";
 
 type UnifiedTask = {
   id: string;
@@ -248,15 +249,21 @@ function Dashboard() {
 
   const { data: checklist = [] } = useQuery({
     queryKey: ["dash-checklist"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("deal_checklist_items")
-        .select("id, deal_id, title, done, stage, assignee, due_date, created_at")
-        .eq("done", false)
-        .order("created_at", { ascending: true })
-        .limit(500);
-      if (error) throw error;
-      return (data ?? []) as ChecklistRow[];
+    queryFn: async (): Promise<ChecklistRow[]> => {
+      const rows: ChecklistRow[] = [];
+      const pageSize = 500;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await supabase
+          .from("deal_checklist_items")
+          .select("id, deal_id, title, assignee, due_date, created_at, deals!inner(address)")
+          .eq("done", false)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        rows.push(...data);
+        if (data.length < pageSize) return rows;
+      }
     },
   });
 
@@ -309,28 +316,7 @@ function Dashboard() {
   });
 
 
-  // Team members available to assign work to (company owner + active/pending members)
-  const { data: teamMembers = [] } = useQuery({
-    queryKey: ["assignable-team"],
-    queryFn: async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return [] as string[];
-      const { data: memberships } = await supabase
-        .from("company_members")
-        .select("company_id");
-      const companyIds = [...new Set((memberships ?? []).map((m) => m.company_id))];
-      const names = new Set<string>();
-      if (companyIds.length) {
-        const { data: peers } = await supabase
-          .from("company_members")
-          .select("email")
-          .in("company_id", companyIds);
-        for (const p of peers ?? []) if (p.email) names.add(p.email);
-      }
-      if (user.email) names.add(user.email);
-      return [...names].sort();
-    },
-  });
+  const { data: teamMembers = [] } = useTaskAssignees();
 
   // Consistent lifecycle resolver exactly matching Portfolio (deals.index.tsx)
   const lifecycleOfDeal = useCallback((d: DealRow): string => {
@@ -522,36 +508,32 @@ function Dashboard() {
   }, [deals, PIPELINE_STAGES]);
 
   // ============= Tasks: merge deal-checklist + project tasks =============
-  const dealById = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals]);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   const allTasks: UnifiedTask[] = useMemo(() => {
-    // Only surface checklist items whose deal still exists — a deleted deal's
-    // to-dos must disappear from the dashboard immediately.
-    const a: UnifiedTask[] = checklist.filter((c) => dealById.has(c.deal_id)).map((c) => {
-      const d = dealById.get(c.deal_id);
+    const a: UnifiedTask[] = checklist.map((c) => {
       return {
         id: `c-${c.id}`,
         source: "checklist" as const,
         rowId: c.id,
         title: c.title,
-        contextLabel: d?.address ?? "Deal",
+        contextLabel: c.deals.address ?? "Deal",
         contextKind: "Deal" as const,
-        contextHref: d ? { to: "/deals/$dealId", params: { dealId: d.id } } : undefined,
+        contextHref: { to: "/deals/$dealId", params: { dealId: c.deal_id } },
         assignee: c.assignee,
         created: new Date(c.created_at),
         due: c.due_date ? new Date(c.due_date + "T00:00:00") : null,
       };
     });
-    const b: UnifiedTask[] = tasks.filter((t) => projectById.has(t.project_id)).map((t) => {
-      const p = projectById.get(t.project_id);
+    const b: UnifiedTask[] = tasks.filter((t) => t.project_id == null || projectById.has(t.project_id)).map((t) => {
+      const p = t.project_id ? projectById.get(t.project_id) : undefined;
       return {
         id: `t-${t.id}`,
         source: "task" as const,
         rowId: t.id,
         title: t.title,
-        contextLabel: p?.name ?? "Project",
-        contextKind: "Project" as const,
+        contextLabel: p?.name ?? "Company task",
+        contextKind: t.project_id ? "Project" : "Company",
         contextHref: p ? { to: "/projects/$projectId", params: { projectId: p.id } } : undefined,
         assignee: t.assignee,
         created: new Date(t.created_at),
@@ -560,8 +542,8 @@ function Dashboard() {
     });
     // NOTE: schedule_tasks are deliberately excluded — they are build-schedule
     // action items owned by their schedule, not portfolio to-dos.
-    return [...b, ...a];
-  }, [checklist, tasks, dealById, projectById]);
+    return [...b, ...a].sort((left, right) => right.created.getTime() - left.created.getTime());
+  }, [checklist, tasks, projectById]);
 
   const newProject = () => setNewProjectOpen(true);
 
@@ -1193,7 +1175,7 @@ function TodayTasks({
   onCreate,
 }: {
   tasks: UnifiedTask[];
-  team: string[];
+  team: TaskAssigneeOption[];
   onCreate: () => void;
 }) {
   const qc = useQueryClient();
@@ -1205,6 +1187,7 @@ function TodayTasks({
   const counts = useMemo(
     () => ({
       all: tasks.length,
+      Company: tasks.filter((t) => t.contextKind === "Company").length,
       Deal: tasks.filter((t) => t.contextKind === "Deal").length,
       Project: tasks.filter((t) => t.contextKind === "Project").length,
       Estimate: tasks.filter((t) => t.contextKind === "Estimate").length,
@@ -1217,8 +1200,8 @@ function TodayTasks({
     [tasks, filter],
   );
 
-  const assign = async (t: UnifiedTask, value: string) => {
-    const assignee = value === "__unassigned" ? null : value;
+  const assign = async (t: UnifiedTask, value: string | null) => {
+    const assignee = value;
     const table =
       t.source === "task" ? "tasks" : t.source === "schedule" ? "schedule_tasks" : "deal_checklist_items";
     const { error } = await supabase.from(table).update({ assignee }).eq("id", t.rowId);
@@ -1226,7 +1209,9 @@ function TodayTasks({
       toast.error("Couldn't update the owner. Please try again.");
       return;
     }
-    toast.success(assignee ? `Assigned to ${assignee}` : "Owner cleared");
+    const name = team.find((member) => member.email === assignee)?.name;
+    toast.success(name ? `Assigned to ${name}` : "Owner cleared");
+    if (t.source === "checklist") void qc.invalidateQueries({ queryKey: ["deal-checklist"] });
     qc.invalidateQueries({ queryKey: ["tasks-all"] });
     qc.invalidateQueries({ queryKey: ["dash-checklist"] });
     qc.invalidateQueries({ queryKey: ["dash-schedule-tasks"] });
@@ -1237,6 +1222,7 @@ function TodayTasks({
 
   const filterTabs: { key: "all" | TaskCategory; label: string }[] = [
     { key: "all", label: "All" },
+    { key: "Company", label: "Company" },
     { key: "Deal", label: "Deals" },
     { key: "Project", label: "Construction" },
     { key: "Estimate", label: "Estimates" },
@@ -1288,7 +1274,7 @@ function TodayTasks({
             {tasks.length === 0 ? "Nothing due right now." : "No to-dos in this category."}
           </div>
           <div className="text-xs leading-relaxed max-w-xs mx-auto">
-            Tasks you create on deals, estimates and construction schedules will show up here with their owner and due date.
+            Company, deal, and project tasks appear here with their owner and due date.
           </div>
         </div>
       ) : (
@@ -1344,25 +1330,8 @@ function TodayTasks({
                       </span>
                     </td>
                     <td className="px-2 sm:px-3 py-2.5">
-                      <Select
-                        value={t.assignee ?? "__unassigned"}
-                        onValueChange={(v) => assign(t, v)}
-                      >
-                        <SelectTrigger className="h-7 w-[110px] sm:w-[125px] text-xs px-2 truncate bg-background">
-                          <SelectValue placeholder="Unassigned" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__unassigned">Unassigned</SelectItem>
-                          {team.map((m) => (
-                            <SelectItem key={m} value={m}>
-                              {m}
-                            </SelectItem>
-                          ))}
-                          {t.assignee && !team.includes(t.assignee) && (
-                            <SelectItem value={t.assignee}>{t.assignee}</SelectItem>
-                          )}
-                        </SelectContent>
-                      </Select>
+                      <TaskAssigneeSelect value={t.assignee} onChange={(value) => void assign(t, value)}
+                        options={team} className="h-7 w-[110px] sm:w-[125px] text-xs px-2 truncate bg-background" />
                     </td>
                     <td className="px-2 sm:px-3 py-2.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
                       {fmtDate(t.created)}

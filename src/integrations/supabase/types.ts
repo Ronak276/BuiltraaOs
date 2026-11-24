@@ -3242,7 +3242,7 @@ export type Database = {
           due_date: string | null
           id: string
           owner_id: string
-          project_id: string
+          project_id: string | null
           status: string
           title: string
           updated_at: string
@@ -3253,7 +3253,7 @@ export type Database = {
           due_date?: string | null
           id?: string
           owner_id: string
-          project_id: string
+          project_id: string | null
           status?: string
           title: string
           updated_at?: string
@@ -3264,7 +3264,7 @@ export type Database = {
           due_date?: string | null
           id?: string
           owner_id?: string
-          project_id?: string
+          project_id?: string | null
           status?: string
           title?: string
           updated_at?: string

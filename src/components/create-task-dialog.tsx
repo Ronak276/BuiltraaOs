@@ -1,3 +1,5 @@
+import { useTaskAssignees } from "@/hooks/use-assignable-team";
+import { TaskAssigneeSelect } from "@/components/task-assignee-select";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -39,10 +41,10 @@ export function CreateTaskDialog({
   const qc = useQueryClient();
 
   const [title, setTitle] = useState("");
-  const [projectId, setProjectId] = useState<string>("");
+  const [projectId, setProjectId] = useState("__company");
   const [newProjectName, setNewProjectName] = useState("");
   const [isCreatingNewProject, setIsCreatingNewProject] = useState(false);
-  const [assignee, setAssignee] = useState("");
+  const [assignee, setAssignee] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState("");
   const [status, setStatus] = useState<"todo" | "in_progress">("todo");
   const [submitting, setSubmitting] = useState(false);
@@ -78,44 +80,20 @@ export function CreateTaskDialog({
     return unique;
   }, [projectRows, defaultProjectId]);
 
-  // Fetch team members for assignee dropdown
-  const { data: teamMembers = [] } = useQuery({
-    queryKey: ["team-members-list"],
-    enabled: open,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("id, full_name, display_name")
-        .order("full_name", { ascending: true });
-      if (error) return [];
-      return (data ?? [])
-        .map((p) => p.full_name || p.display_name || "")
-        .filter(Boolean);
-    },
-  });
+  const { data: teamMembers = [], isError: teamFailed } = useTaskAssignees(open);
 
-  // Initialize selected project
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setProjectId(defaultProjectId ?? "__company");
+    } else {
       setTitle("");
       setNewProjectName("");
       setIsCreatingNewProject(false);
-      setAssignee("");
+      setAssignee(null);
       setDueDate("");
       setStatus("todo");
-      return;
     }
-
-    if (defaultProjectId) {
-      setProjectId(defaultProjectId);
-      setIsCreatingNewProject(false);
-    } else if (projects.length > 0 && (!projectId || !projects.some((p) => p.id === projectId))) {
-      setProjectId(projects[0].id);
-      setIsCreatingNewProject(false);
-    } else if (projects.length === 0 && !projectsLoading) {
-      setIsCreatingNewProject(true);
-    }
-  }, [open, defaultProjectId, projects, projectsLoading]);
+  }, [open, defaultProjectId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -124,16 +102,24 @@ export function CreateTaskDialog({
       return;
     }
 
+    if (assignee && !teamMembers.some((member) => member.email === assignee)) {
+      toast.error("Choose an assignee from your team.");
+      return;
+    }
+    if (isCreatingNewProject && !newProjectName.trim()) {
+      toast.error("Enter a name for the new project.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("You must be signed in to create a task");
 
-      let targetProjectId = projectId;
+      let targetProjectId = projectId === "__company" ? null : projectId;
 
-      // Create a project on the fly if needed
-      if (isCreatingNewProject || !targetProjectId) {
-        const pName = newProjectName.trim() || (title.trim() ? `${title.trim().slice(0, 30)} Project` : "New Project");
+      if (isCreatingNewProject) {
+        const pName = newProjectName.trim();
         const { data: newP, error: pErr } = await supabase
           .from("projects")
           .insert({
@@ -146,6 +132,8 @@ export function CreateTaskDialog({
 
         if (pErr) throw pErr;
         targetProjectId = newP.id;
+        setProjectId(newP.id);
+        setIsCreatingNewProject(false);
         qc.invalidateQueries({ queryKey: ["projects"] });
       }
 
@@ -155,7 +143,7 @@ export function CreateTaskDialog({
           title: title.trim(),
           project_id: targetProjectId,
           owner_id: user.id,
-          assignee: assignee.trim() || null,
+          assignee,
           due_date: dueDate || null,
           status: status || "todo",
         })
@@ -165,8 +153,7 @@ export function CreateTaskDialog({
       if (tErr) throw tErr;
 
       qc.invalidateQueries({ queryKey: ["tasks-all"] });
-      qc.invalidateQueries({ queryKey: ["dash-checklist"] });
-      qc.invalidateQueries({ queryKey: ["projects"] });
+
 
       toast.success("Task created successfully");
       onOpenChange(false);
@@ -189,7 +176,7 @@ export function CreateTaskDialog({
             Create Task
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Add a roadmap or action item to your projects and track due dates.
+            Create a company task or link it to a project.
           </DialogDescription>
         </DialogHeader>
 
@@ -216,7 +203,7 @@ export function CreateTaskDialog({
               <Label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <FolderKanban className="size-3.5" /> Project
               </Label>
-              {projects.length > 0 && (
+              {!projectsLoading && (
                 <button
                   type="button"
                   onClick={() => setIsCreatingNewProject(!isCreatingNewProject)}
@@ -227,7 +214,7 @@ export function CreateTaskDialog({
               )}
             </div>
 
-            {isCreatingNewProject || projects.length === 0 ? (
+            {isCreatingNewProject ? (
               <Input
                 placeholder="New project name..."
                 value={newProjectName}
@@ -251,6 +238,7 @@ export function CreateTaskDialog({
                   <SelectValue placeholder="Select a project" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="__company">Company task (no project)</SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
                       {p.name}
@@ -271,22 +259,9 @@ export function CreateTaskDialog({
               <Label htmlFor="task-assignee" className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <User className="size-3.5" /> Assignee
               </Label>
-              <Input
-                id="task-assignee"
-                placeholder="Name or email (optional)"
-                value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
-                disabled={submitting}
-                list="team-members-datalist"
-                className="bg-background"
-              />
-              {teamMembers.length > 0 && (
-                <datalist id="team-members-datalist">
-                  {teamMembers.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              )}
+              <TaskAssigneeSelect id="task-assignee" value={assignee} onChange={setAssignee}
+                options={teamMembers} disabled={submitting} className="w-full bg-background" />
+              {teamFailed && <p role="alert" className="text-xs text-destructive">Could not load team members.</p>}
             </div>
 
             {/* Due Date */}
