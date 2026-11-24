@@ -1,3 +1,4 @@
+import { acceptsDocument, DOCUMENT_ACCEPT, DOCUMENT_TYPES_LABEL, isOfficeDocument, uploadDocumentWithProgress } from "@/lib/document-upload";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -61,7 +62,7 @@ import { logDealActivity } from "@/lib/activity-logger";
 import { autoPostInvoiceToEstimate } from "@/lib/documents.functions";
 import {
   extractDocumentDataWithGeminiPro,
-  getStoredExtraction,
+  getStoredExtraction, isLegacyUnverifiedExtraction,
   saveStoredExtraction,
   type ExtractedDocumentData,
 } from "@/lib/document-extraction.functions";
@@ -108,6 +109,7 @@ export function DealDocumentVault({
   const versionFileRef = useRef<HTMLInputElement>(null);
   const [cwd, setCwd] = useState<string | null>(initialFolderId ?? null); // current folder id
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [dragOver, setDragOver] = useState(false);
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -278,7 +280,7 @@ export function DealDocumentVault({
 
       const combined = Array.from(dedupedMap.values());
       for (const d of combined) {
-        if (d.extracted_data) {
+        if (d.extracted_data && !isLegacyUnverifiedExtraction(d.extracted_data)) {
           saveStoredExtraction(d.id, d.extracted_data, d.name);
         }
       }
@@ -351,7 +353,8 @@ export function DealDocumentVault({
     setBusy(true);
     try {
       const { data: auth } = await supabase.auth.getUser();
-      const uid = auth.user?.id || "user";
+      const uid = auth.user?.id;
+      if (!uid) throw new Error("Sign in again to upload documents.");
 
       const newFolder: DocRow = {
         id: crypto.randomUUID(),
@@ -433,21 +436,27 @@ export function DealDocumentVault({
             }
           }
 
-          // Also check localStorage bills
+          // Also query database-backed app_settings for verified bills to match ledger
           try {
-            const raw = localStorage.getItem(`estimate-bills:${est.id}`);
-            if (raw) {
-              const localList = JSON.parse(raw);
-              if (Array.isArray(localList)) {
-                for (const lb of localList) {
-                  allBills.push({
-                    id: lb.id,
-                    item_id: lb.item_id || lb.estimate_item_id,
-                    document_file_name: lb.document_file_name || lb.document_name || lb.doc_name,
-                    document_storage_path: lb.document_storage_path || lb.storage_path,
-                    amount: Number(lb.amount) || 0,
-                    vendor_name: lb.vendor_name || lb.vendor,
-                  });
+            const { data: bData } = await (supabase as any)
+              .from("app_settings")
+              .select("value")
+              .eq("key", `estimate_bills:${est.id}`)
+              .maybeSingle();
+            if (bData?.value) {
+              const list = typeof bData.value === "string" ? JSON.parse(bData.value) : bData.value;
+              if (Array.isArray(list)) {
+                for (const lb of list) {
+                  if (!allBills.some((b) => b.id === lb.id)) {
+                    allBills.push({
+                      id: lb.id,
+                      item_id: lb.item_id,
+                      document_file_name: lb.document_file_name || lb.document_name,
+                      document_storage_path: lb.document_storage_path || lb.storage_path,
+                      amount: Number(lb.amount) || 0,
+                      vendor_name: lb.vendor_name,
+                    });
+                  }
                 }
               }
             }
@@ -495,13 +504,13 @@ export function DealDocumentVault({
   };
 
   const getDocExtraction = (row: DocRow): ExtractedDocumentData | null => {
-    if (row.extracted_data && (row.extracted_data.isRelevant === false || (row.extracted_data.items && row.extracted_data.items.length > 0))) {
+    if (row.extracted_data && !isLegacyUnverifiedExtraction(row.extracted_data) && (row.extracted_data.isRelevant === false || (row.extracted_data.items && row.extracted_data.items.length > 0))) {
       if (row.extracted_data.items && row.extracted_data.items.length > 0) {
         return { ...row.extracted_data, isRelevant: true };
       }
       return row.extracted_data;
     }
-    const stored = getStoredExtraction(row.id) || getStoredExtraction(row.name);
+    const stored = getStoredExtraction(row.id);
     if (stored && stored.items && stored.items.length > 0) {
       return { ...stored, isRelevant: true };
     }
@@ -567,14 +576,14 @@ export function DealDocumentVault({
       const isInvoice =
         !isInternalReportName(doc.name) &&
         (/bill|invoice|receipt|paint|drywall|signature|draw/i.test(doc.name) || tag === "VENDOR_INVOICE");
-      const totalAmount = extracted.grandTotal || extracted.subtotal || (extracted.items ? extracted.items.reduce((s: number, i: any) => s + (Number(i.total) || 0), 0) : 0);
+      const totalAmount = extracted.grandTotal ?? 0;
 
       const updated = rows.map((r) =>
         r.id === doc.id
           ? {
               ...r,
               extracted_data: extracted,
-              amount: totalAmount > 0 ? totalAmount : (r as any).amount || null,
+              amount: totalAmount > 0 ? totalAmount : null,
               vendor: extracted.vendor || (r as any).vendor || null,
               folder: isInvoice ? "Bills & Invoices" : (r as any).folder || "Documents",
               category: isInvoice ? "Vendor Invoice" : (r as any).category,
@@ -662,8 +671,26 @@ export function DealDocumentVault({
   };
 
   const uploadFiles = async (list: FileList | File[]) => {
-    const arr = Array.from(list);
-    if (arr.length === 0) return;
+    if (uploading) return;
+    const selected = Array.from(list);
+    const unsupported = selected.filter((file) => !acceptsDocument(file.name));
+    if (unsupported.length) toast.error(`Unsupported files: ${unsupported.map((file) => file.name).join(", ")}. Accepted: ${DOCUMENT_TYPES_LABEL}.`);
+    const seen = new Set(rows.filter((row) => row.kind === "file")
+      .map((row) => `${row.name.trim().toLowerCase()}:${row.size_bytes}`));
+    const arr = selected.filter((file) => {
+      if (!acceptsDocument(file.name)) return false;
+      const key = `${file.name.trim().toLowerCase()}:${file.size}`;
+      if (seen.has(key)) {
+        toast.warning(`Duplicate file skipped: "${file.name}". Use Upload new version if needed.`);
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+    if (!arr.length) return;
+    const totalBytes = arr.reduce((total, file) => total + file.size, 0);
+    let uploadedBytes = 0;
+    setUploadProgress(0);
     setUploading(true);
     try {
       const { data: auth } = await supabase.auth.getUser();
@@ -675,8 +702,10 @@ export function DealDocumentVault({
       for (const file of arr) {
         const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
         const path = `${uid}/${dealId}/docs/${Date.now()}-${safe}`;
-        const up = await supabase.storage.from(BUCKET).upload(path, file, { upsert: true });
-        if (up.error) throw up.error;
+        await uploadDocumentWithProgress(BUCKET, path, file, (bytes) => {
+          setUploadProgress(totalBytes ? Math.min(100, Math.floor(100 * (uploadedBytes + bytes) / totalBytes)) : 100);
+        });
+        uploadedBytes += file.size;
 
         // Try getting public url or signed url
         let fileUrl: string | undefined;
@@ -920,15 +949,21 @@ export function DealDocumentVault({
   };
 
   const uploadNewVersion = async (file?: File) => {
-    if (!file || !versioning) return;
+    if (!file || !versioning || uploadingVersion) return;
+    if (!acceptsDocument(file.name)) {
+      toast.error(`Unsupported file type. Accepted: ${DOCUMENT_TYPES_LABEL}.`);
+      return;
+    }
+    setUploadProgress(0);
     setUploadingVersion(true);
     try {
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) throw new Error("Sign in again to upload a new version.");
       const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
       const path = `${auth.user.id}/${dealId}/docs/${Date.now()}-${safe}`;
-      const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false });
-      if (uploadError) throw uploadError;
+      await uploadDocumentWithProgress(BUCKET, path, file, (bytes) =>
+        setUploadProgress(file.size ? Math.floor(100 * bytes / file.size) : 100),
+      );
       const version: DocRow = {
         id: crypto.randomUUID(), deal_id: dealId, parent_id: versioning.id, kind: "file", name: versioning.name,
         storage_path: path, mime_type: file.type || null, size_bytes: file.size, created_at: new Date().toISOString(),
@@ -999,6 +1034,16 @@ export function DealDocumentVault({
     const isFeasibilityReport =
       row.name?.toLowerCase().includes("feasibility") ||
       row.storage_path?.toLowerCase().includes("feasibility");
+
+    if (isOfficeDocument(row.name) && row.storage_path) {
+      const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(row.storage_path, 600, { download: row.name });
+      if (error || !data?.signedUrl) {
+        toast.error("Could not download this document.");
+        return;
+      }
+      window.open(data.signedUrl, "_blank", "noopener");
+      return;
+    }
 
     // 1. If explicit web URL exists, open it directly
     if (row.url) {
@@ -1183,18 +1228,23 @@ export function DealDocumentVault({
             className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-[11px] font-display font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 transition disabled:opacity-60"
           >
             {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-            {uploading ? "Uploading & Tagging…" : "Upload"}
+            {uploading ? (uploadProgress < 100 ? `Uploading ${uploadProgress}%` : "Saving documents…") : "Upload"}
           </button>
           <input
             ref={fileRef}
+            accept={DOCUMENT_ACCEPT}
             type="file"
             multiple
             className="hidden"
-            onChange={(e) => e.target.files && uploadFiles(e.target.files)}
+            onChange={(e) => {
+              if (e.target.files) void uploadFiles(e.target.files);
+              e.target.value = "";
+            }}
           />
         </div>
       </div>
 
+      {uploading && <progress aria-label="Document upload progress" value={uploadProgress} max={100} className="mb-2 h-2 w-full" />}
       {/* 5 Canonical Rule Sets Filter Pills Bar */}
       <div className="flex flex-wrap items-center gap-1.5 py-2.5 my-1 border-b border-border/60">
         <button
@@ -1422,7 +1472,7 @@ export function DealDocumentVault({
                                   try {
                                     const { data: auth } = await supabase.auth.getUser();
                                     if (auth.user?.id) {
-                                      await autoPostInvoiceToEstimate({
+                                      const posted = await autoPostInvoiceToEstimate({
                                         dealId,
                                         docItem: {
                                           id: row.id,
@@ -1441,7 +1491,8 @@ export function DealDocumentVault({
                                       qc.invalidateQueries({ queryKey: ["deal_uw_estimate", dealId] });
                                       qc.invalidateQueries({ queryKey: ["deal-activity-estimate-bills", dealId] });
                                       qc.invalidateQueries({ queryKey: ["deal-documents", dealId] });
-                                      toast.success(`✨ Foreman posted ${row.name} to Estimate line & Activity Feed`);
+                                      if (posted) toast.success(`Posted ${row.name} to the estimate.`);
+                                      else setExtractingDoc(row);
                                     }
                                   } catch (err) {
                                     console.warn("[DealDocumentVault tag autoPost] note:", err);
@@ -1568,7 +1619,7 @@ export function DealDocumentVault({
                       {row.kind === "file" && (
                         <>
                           <DropdownMenuItem onClick={() => openFile(row)}>
-                            <Download className="size-3.5" /> Open
+                            <Download className="size-3.5" /> {isOfficeDocument(row.name) ? "Download file" : "Open"}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setExtractingDoc(row)}>
                             <Sparkles className="size-3.5 text-primary" /> {getDocExtraction(row)?.customerAgreement ? "Review customer agreement" : getDocExtraction(row) ? "View Extracted Lines" : "Extract Lines to Estimate"}
@@ -1654,6 +1705,7 @@ export function DealDocumentVault({
           </div>
           <input
             ref={versionFileRef}
+            accept={DOCUMENT_ACCEPT}
             type="file"
             className="hidden"
             onChange={(event) => void uploadNewVersion(event.target.files?.[0])}
@@ -1661,7 +1713,7 @@ export function DealDocumentVault({
           <DialogFooter>
             <Button variant="outline" onClick={() => versionFileRef.current?.click()} disabled={uploadingVersion}>
               {uploadingVersion ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Upload className="mr-2 size-4" />}
-              {uploadingVersion ? "Uploading…" : "Upload new version"}
+              {uploadingVersion ? `Uploading ${uploadProgress}%` : "Upload new version"}
             </Button>
           </DialogFooter>
         </DialogContent>

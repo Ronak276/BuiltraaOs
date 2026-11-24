@@ -1,3 +1,4 @@
+import { DOCUMENT_ACCEPT } from "@/lib/document-upload";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -170,23 +171,19 @@ export function DocumentUploadCard({
   const handleUpload = async () => {
     if (!selectedFile || !selectedProject) return;
     setIsUploading(true);
-    setUploadProgress(20);
+    setUploadProgress(0);
 
     try {
-      const progressTimer = setInterval(() => {
-        setUploadProgress((prev) => (prev < 85 ? prev + 15 : prev));
-      }, 200);
-
       const res = await uploadDocumentToProjectOrDeal({
         file: selectedFile,
         targetId: selectedProject.id,
         dealId: selectedProject.deal_id,
         projectId: selectedProject.project_id,
         category,
+        onProgress: setUploadProgress,
         ...(costCode ? { costCode } : {}),
       });
 
-      clearInterval(progressTimer);
       setUploadProgress(100);
       setUploadedDoc(res.docItem);
 
@@ -220,22 +217,10 @@ export function DocumentUploadCard({
         setExtractedData(ext);
 
         if (ext.isRelevant !== false && (ext.items?.length || 0) > 0) {
-          // If invoice is detected as paid, notify auto-posting
-          const isPaidInvoice = ext.isPaid || !!ext.checkNumber || /paid|bill-paid|tz-1001/i.test(selectedFile.name);
-          toast.success(
-            isPaidInvoice
-              ? `✨ Foreman Auto-Posted Paid Invoice ($${(ext.grandTotal || ext.subtotal || 0).toLocaleString()}) to Budget!`
-              : `✨ Foreman auto-extracted ${ext.items.length} line items from "${selectedFile.name}"!`,
-            {
-              description: isPaidInvoice
-                ? `Status: PAID${ext.checkNumber ? ` (Check #${ext.checkNumber})` : ""} · Routed to ${ext.items[0]?.subcategory || "Trade Division"}`
-                : `Total Amount: $${(ext.grandTotal || ext.subtotal || 0).toLocaleString()}`,
-              action: {
-                label: "View Extracted",
-                onClick: () => setShowExtractionModal(true),
-              },
-            }
-          );
+          toast.success(`Foreman extracted ${ext.items.length} line items. Review before posting.`, {
+            description: ext.grandTotal != null ? `Invoice total: ${ext.grandTotal.toLocaleString()}` : undefined,
+            action: { label: "View Extracted", onClick: () => setShowExtractionModal(true) },
+          });
         }
       } catch (extractErr) {
         console.warn("[DocumentUploadCard] Auto-extraction error:", extractErr);
@@ -450,6 +435,7 @@ export function DocumentUploadCard({
             <input
               ref={fileInputRef}
               type="file"
+              accept={DOCUMENT_ACCEPT}
               onChange={(e) => {
                 if (e.target.files && e.target.files.length > 0) {
                   handleFilePicked(e.target.files[0]);

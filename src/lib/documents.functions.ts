@@ -1,7 +1,9 @@
+import { acceptsDocument, DOCUMENT_TYPES_LABEL, uploadDocumentWithProgress } from "@/lib/document-upload";
 import { isCustomerAgreementName } from "@/lib/customer-directory";
 import { supabase } from "@/integrations/supabase/client";
 import { logDealActivity } from "@/lib/activity-logger";
-import { getOrCreateEstimateForDeal, getStoredExtraction, getLocalFallbackExtraction } from "@/lib/document-extraction.functions";
+import { getStoredExtraction, isLegacyUnverifiedExtraction, postExtractedLinesToEstimate, type ExtractedDocumentData } from "@/lib/document-extraction.functions";
+import { documentAddressesMatch } from "@/lib/document-posting";
 
 export type ConstructionDocCategory =
   | "Blueprints & Plans"
@@ -204,353 +206,37 @@ export async function autoPostInvoiceToEstimate({
   userId: string;
 }): Promise<boolean> {
   try {
-    const nameLower = docItem.name.toLowerCase();
+    const extraction = (docItem as DealDocumentItem & { extracted_data?: ExtractedDocumentData }).extracted_data
+      ?? getStoredExtraction(docItem.id);
+    if (!extraction || isLegacyUnverifiedExtraction(extraction) || extraction.isRelevant === false
+      || extraction.detectedType !== "VENDOR_INVOICE" || extraction.customerAgreement
+      || isCustomerAgreementName(docItem.name) || !extraction.propertyAddress
+      || !Number.isFinite(extraction.grandTotal) || !extraction.grandTotal || extraction.grandTotal <= 0) return false;
 
-    // 1. Get real extraction data if available
-    let extraction =
-      (docItem as any).extracted_data ||
-      getStoredExtraction(docItem.id) ||
-      getStoredExtraction(docItem.name);
+    const { data: deal, error } = await supabase.from("deals").select("address").eq("id", dealId).maybeSingle();
+    if (error || !deal?.address || !documentAddressesMatch(deal.address, extraction.propertyAddress)) return false;
 
-    if (extraction?.customerAgreement || isCustomerAgreementName(docItem.name)) return false;
-
-    const estId = await getOrCreateEstimateForDeal(dealId);
-    if (!estId) return false;
-
-    const isFinancialInvoice = /(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|contractor|subcontractor|material)/i.test(docItem.name);
-
-    if (isFinancialInvoice && (!extraction || extraction.isRelevant === false || !extraction.items || extraction.items.length === 0)) {
-      extraction = getLocalFallbackExtraction(docItem.name, docItem.storage_path);
-    }
-
-    // If document is flagged as irrelevant / non-financial and not a recognized invoice name, never auto-post a bill
-    if (!isFinancialInvoice && extraction && extraction.isRelevant === false) {
-      console.log(`[autoPostInvoiceToEstimate] Skipping irrelevant document: ${docItem.name}`);
-      return false;
-    }
-
-    // 2. Extract Real Vendor Name (no fake hardcoded fallbacks)
-    let vendorName: string | null = null;
-    if (extraction?.vendor && typeof extraction.vendor === "string" && extraction.vendor.trim()) {
-      vendorName = extraction.vendor.trim();
-    } else if ((docItem as any).metadata?.vendor_name) {
-      vendorName = String((docItem as any).metadata.vendor_name).trim();
-    } else if ((docItem as any).metadata?.vendor) {
-      vendorName = String((docItem as any).metadata.vendor).trim();
-    } else {
-      // Try to parse vendor from clean filename if formatted like "Vendor - Invoice.pdf"
-      const cleanName = docItem.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
-      const vendorMatch = cleanName.match(
-        /^([A-Za-z0-9\s&]+?)(?:\s+(?:invoice|bill|receipt|statement|binder|draw|estimate))/i
-      );
-      if (vendorMatch && vendorMatch[1]) {
-        const candidate = vendorMatch[1].trim();
-        if (
-          !/^(project|cost|statement|document|sample|file|invoice|bill|receipt|new|scan)/i.test(candidate) &&
-          candidate.length > 2
-        ) {
-          vendorName = candidate;
-        }
-      }
-    }
-
-    // 3. Extract Real Amount (no fake hardcoded fallbacks)
-    let amount = 0;
-    if (extraction?.grandTotal && Number(extraction.grandTotal) > 0) {
-      amount = Number(extraction.grandTotal);
-    } else if (extraction?.subtotal && Number(extraction.subtotal) > 0) {
-      amount = Number(extraction.subtotal);
-    } else if (extraction?.items && extraction.items.length > 0) {
-      amount = extraction.items.reduce(
-        (acc: number, it: any) =>
-          acc + (Number(it.total) || (Number(it.quantity) || 1) * (Number(it.unitCost) || 0)),
-        0
-      );
-    } else if (Number((docItem as any).amount) > 0) {
-      amount = Number((docItem as any).amount);
-    } else if (!extraction || extraction.isRelevant !== false) {
-      // Only check filename for explicit dollar amounts if not marked irrelevant
-      const numMatch = nameLower.match(/(\$|usd)\s*(\d{2,6}(?:\.\d{2})?)/);
-      if (numMatch && numMatch[2]) {
-        amount = Number(numMatch[2]);
-      }
-    }
-
-    if (amount <= 0 && (!extraction || !extraction.items || extraction.items.length === 0)) {
-      console.log(`[autoPostInvoiceToEstimate] No valid financial amount found for ${docItem.name}, skipping bill auto-post.`);
-      return false;
-    }
-
-    // 4. Link or register vendor in company directory ONLY IF valid vendorName exists
-    let vendorId: string | null = null;
-    if (vendorName && vendorName.length > 1) {
-      try {
-        const { data: existingVendor } = await supabase
-          .from("company_vendors")
-          .select("id")
-          .ilike("name", vendorName)
-          .maybeSingle();
-        if (existingVendor?.id) {
-          vendorId = existingVendor.id;
-        } else {
-          const { data: newV } = await supabase
-            .from("company_vendors")
-            .insert({ name: vendorName, owner_id: userId } as any)
-            .select("id")
-            .maybeSingle();
-          if (newV?.id) vendorId = newV.id;
-        }
-      } catch {/* noop */}
-    }
-
-    // 5. Check existing estimate items
-    const { data: items } = await supabase
-      .from("estimate_items")
-      .select("id, description, category_name, details, vendor_id")
-      .eq("estimate_id", estId);
-
-    let targetItem = (items || []).find(
-      (i) =>
-        i.details === `Source: ${docItem.name}` ||
-        (vendorName ? i.description?.toLowerCase().includes(vendorName.toLowerCase()) : false)
-    );
-
-    // 5. If no dedicated line exists, PRODUCE an estimate line with vendor and amount
-    if (!targetItem) {
-      let spineCode = "CON";
-      let categoryName = "CON · Construction";
-      let lineType = "General Construction";
-      let costCode = "CON-100";
-
-      if (/lumber|framing|stud|sheathing/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Framing & Lumber";
-        costCode = "CON-100";
-      } else if (/concrete|slab|foundation|pour/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Concrete & Foundations";
-        costCode = "CON-110";
-      } else if (/plumb/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Plumbing";
-        costCode = "CON-120";
-      } else if (/drywall|tri.*valley|sheetrock/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Drywall & Insulation";
-        costCode = "CON-125";
-      } else if (/paint|coating|stain|interior.*paint|exterior.*paint|finishes/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Finishes & Painting";
-        costCode = "CON-130";
-      } else if (/electr|light|panel|wire/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Electrical";
-        costCode = "CON-135";
-      } else if (/roof/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "Roofing & Gutters";
-        costCode = "CON-140";
-      } else if (/hvac|mech|heat|cool/i.test(nameLower)) {
-        spineCode = "CON";
-        categoryName = "CON · Construction";
-        lineType = "HVAC & Mechanical";
-        costCode = "CON-145";
-      } else if (/insurance|binder|policy/i.test(nameLower)) {
-        spineCode = "HOLD";
-        categoryName = "HOLD · Holding Costs";
-        lineType = "Insurance";
-        costCode = "HOLD-100";
-      } else if (/alta|title|escrow|purchase|settlement/i.test(nameLower)) {
-        spineCode = "ACQ";
-        categoryName = "ACQ · Acquisition";
-        lineType = "Purchase Price & Land";
-        costCode = "ACQ-100";
-      }
-
-      const cleanDocTitle = docItem.name.replace(/\.[^/.]+$/, "").replace(/[_-]/g, " ");
-      const { data: createdItem, error: createItemErr } = await supabase
-        .from("estimate_items")
-        .insert({
-          estimate_id: estId,
-          owner_id: userId,
-          category: "materials",
-          category_name: categoryName,
-          line_type: lineType,
-          description: vendorName
-            ? `[${costCode}] ${vendorName} — ${cleanDocTitle}`
-            : `[${costCode}] ${cleanDocTitle}`,
-          vendor_id: vendorId,
-          quantity: 1,
-          unit: "inv",
-          unit_cost: amount,
-          markup_pct: 0,
-        } as any)
-        .select("id, description, category_name, details, vendor_id")
-        .single();
-
-      if (!createItemErr && createdItem) {
-        targetItem = createdItem;
-      } else if (items && items.length > 0) {
-        targetItem = items[0];
-      }
-    } else {
-      // Update existing item with vendor and unit cost
-      await supabase
-        .from("estimate_items")
-        .update({
-          vendor_id: vendorId || targetItem.vendor_id,
-          unit_cost: amount,
-        } as any)
-        .eq("id", targetItem.id);
-    }
-
-    if (!targetItem) return false;
-
-    // 6. Create bill in estimate_item_bills
-    const billId = docItem.id ? `bill_${docItem.id}` : crypto.randomUUID();
-    const newBill = {
-      id: billId,
-      estimate_id: estId,
-      item_id: targetItem.id,
-      owner_id: userId,
-      vendor_id: vendorId,
-      vendor_name: vendorName,
-      amount: amount,
-      bill_date: (docItem.added_at || new Date().toISOString()).slice(0, 10),
-      reference: docItem.name.replace(/\.[^/.]+$/, ""),
-      document_name: docItem.name,
-      document_url: docItem.url || null,
-      storage_path: docItem.storage_path,
-      status: extraction?.isPaid ? "paid" : "unpaid",
-      paid_date: extraction?.paidDate || null,
-      check_number: extraction?.checkNumber || null,
-      payment_method: extraction?.paymentMethod || (extraction?.checkNumber ? "check" : null),
-      notes: "Categorized by Foreman AI",
-      created_at: new Date().toISOString(),
-    };
-
-    // Synchronize to localStorage for offline persistence
-    if (typeof window !== "undefined") {
-      try {
-        const raw = localStorage.getItem(`estimate-bills:${estId}`);
-        const list = raw ? JSON.parse(raw) : [];
-        const existingIdx = list.findIndex(
-          (b: any) => b.document_name === docItem.name || (b.storage_path && b.storage_path === docItem.storage_path)
-        );
-        if (existingIdx >= 0) {
-          list[existingIdx] = { ...list[existingIdx], ...newBill };
-        } else {
-          list.unshift(newBill);
-        }
-        localStorage.setItem(`estimate-bills:${estId}`, JSON.stringify(list));
-      } catch {}
-    }
-
-    try {
-      await supabase.from("estimate_item_bills").upsert({
-        id: billId,
-        estimate_id: estId,
-        item_id: targetItem.id,
-        owner_id: userId,
-        vendor_id: vendorId,
-        vendor_name: vendorName,
-        amount: amount,
-        bill_date: (docItem.added_at || new Date().toISOString()).slice(0, 10),
-        reference: docItem.name.replace(/\.[^/.]+$/, ""),
-        document_name: docItem.name,
-        document_url: docItem.url || null,
-        storage_path: docItem.storage_path,
-        status: "unpaid",
-        notes: "Categorized by Foreman AI",
-      } as any);
-    } catch {/* noop */}
-
-    // 6.5. Persist document in deal.documents array under Bills & Invoices folder with extracted data and amount
-    try {
-      const { data: deal } = await supabase
-        .from("deals")
-        .select("documents")
-        .eq("id", dealId)
-        .maybeSingle();
-
-      const existingDocs = Array.isArray(deal?.documents) ? (deal.documents as any[]) : [];
-      const updatedDocEntry = {
-        id: docItem.id || `doc_${Date.now()}`,
-        deal_id: dealId,
-        parent_id: null,
-        kind: "file",
-        name: docItem.name,
-        storage_path: docItem.storage_path,
-        folder: "Bills & Invoices",
-        category: "Vendor Invoice",
-        vendor: vendorName,
-        amount: amount,
-        created_at: docItem.added_at || new Date().toISOString(),
-        url: docItem.url || null,
-        extracted_data: extraction || null,
-      };
-
-      const matchIdx = existingDocs.findIndex((d) => d.id === docItem.id || d.name === docItem.name || (d.storage_path && d.storage_path === docItem.storage_path));
-      if (matchIdx >= 0) {
-        existingDocs[matchIdx] = { ...existingDocs[matchIdx], ...updatedDocEntry };
-      } else {
-        existingDocs.unshift(updatedDocEntry);
-      }
-
-      await supabase
-        .from("deals")
-        .update({ documents: existingDocs as never })
-        .eq("id", dealId);
-
-      if (typeof window !== "undefined") {
-        try {
-          const raw = localStorage.getItem(`deal_documents_vault_${dealId}`);
-          const localList = raw ? JSON.parse(raw) : [];
-          const lIdx = localList.findIndex((d: any) => d.id === docItem.id || d.name === docItem.name);
-          if (lIdx >= 0) {
-            localList[lIdx] = { ...localList[lIdx], ...updatedDocEntry };
-          } else {
-            localList.unshift(updatedDocEntry);
-          }
-          localStorage.setItem(`deal_documents_vault_${dealId}`, JSON.stringify(localList));
-        } catch {}
-      }
-    } catch (docSyncErr) {
-      console.warn("[autoPostInvoiceToEstimate] Deal doc update warning:", docSyncErr);
-    }
-
-    // 7. Log clear Activity Feed entry showing file name and what Foreman did
-    await logDealActivity({
-      deal_id: dealId,
-      actor: "Foreman AI",
-      activity_type: "bill_posted",
-      title: `Foreman categorized invoice "${docItem.name}"`,
-      description: vendorName
-        ? `Tagged as Project Cost, extracted vendor "${vendorName}" ($${amount.toLocaleString()}), and produced Estimate line with source bill attached.`
-        : `Tagged as Project Cost ($${amount.toLocaleString()}) and produced Estimate line with source bill attached.`,
-      file_name: docItem.name,
-      file_url: docItem.url,
-      storage_path: docItem.storage_path,
-      metadata: {
-        vendor_name: vendorName,
-        amount,
-        estimate_id: estId,
-        item_id: targetItem.id,
-      },
+    const lines = extraction.items.filter((line) => !line.isExcluded);
+    // Strict confidence guard: items with confidence < 75% or needsReview must stay in Review Queue
+    const hasLowConfidence = lines.some((line) => typeof line.confidence === "number" && line.confidence < 0.75);
+    if (lines.length === 0 || lines.some((line) => line.needsReview) || hasLowConfidence) return false;
+    await postExtractedLinesToEstimate({
+      dealId,
+      docId: docItem.id,
+      docName: docItem.name,
+      docUrl: docItem.url,
+      storagePath: docItem.storage_path,
+      vendor: extraction.vendor,
+      docNumber: extraction.docNumber,
+      docDate: extraction.docDate,
+      lines,
+      expectedInvoiceTotal: extraction.grandTotal,
     });
-
     return true;
   } catch (err) {
-    console.warn("[autoPostInvoiceToEstimate] note:", err);
+    console.warn("[autoPostInvoiceToEstimate] Invoice left for review:", err);
+    return false;
   }
-  return false;
 }
 
 /**
@@ -563,13 +249,16 @@ export async function uploadDealDocument({
   category = "Other",
   folder,
   costCode,
+  onProgress,
 }: {
   file: File;
   dealId: string;
   category?: ConstructionDocCategory;
   folder?: string;
   costCode?: string;
+  onProgress?: (percent: number) => void;
 }): Promise<DealDocumentItem> {
+  if (!acceptsDocument(file.name)) throw new Error(`Unsupported file type. Accepted: ${DOCUMENT_TYPES_LABEL}.`);
   const { data: userData, error: authErr } = await supabase.auth.getUser();
   if (authErr || !userData?.user) {
     throw new Error("You must be logged in to upload documents.");
@@ -582,17 +271,17 @@ export async function uploadDealDocument({
   const folderSlug = resolvedFolder.toLowerCase().replace(/[^a-z0-9]/g, "_");
   const storagePath = `${userId}/${dealId}/${folderSlug}/${timestamp}-${sanitizedName}`;
 
-  // 1. Upload to Supabase Storage 'deal-files' bucket
-  const { error: uploadErr } = await supabase.storage
-    .from("deal-files")
-    .upload(storagePath, file, {
-      upsert: true,
-      contentType: file.type || "application/octet-stream",
-    });
-
-  if (uploadErr) {
-    throw new Error(`Storage upload failed: ${uploadErr.message}`);
+  const { data: deal, error: dealErr } = await supabase.from("deals").select("documents").eq("id", dealId).single();
+  if (dealErr) throw new Error(`Could not fetch deal: ${dealErr.message}`);
+  const existingDocs = Array.isArray(deal.documents) ? (deal.documents as DealDocumentItem[]) : [];
+  if (existingDocs.some((doc) => doc.name?.toLowerCase() === file.name.toLowerCase()
+    && (doc.size ?? (doc as DealDocumentItem & { size_bytes?: number }).size_bytes) === file.size)) {
+    throw new Error(`Duplicate file skipped: "${file.name}".`);
   }
+
+  await uploadDocumentWithProgress("deal-files", storagePath, file, (bytes) =>
+    onProgress?.(file.size ? Math.floor(100 * bytes / file.size) : 100),
+  );
 
   // 2. Generate signed download URL (valid for 1 year)
   const { data: signedData } = await supabase.storage
@@ -612,18 +301,6 @@ export async function uploadDealDocument({
     ...(costCode ? { cost_code: costCode } : {}),
   };
 
-  // 3. Fetch existing deal documents
-  const { data: deal, error: dealErr } = await supabase
-    .from("deals")
-    .select("documents")
-    .eq("id", dealId)
-    .single();
-
-  if (dealErr) {
-    throw new Error(`Could not fetch deal: ${dealErr.message}`);
-  }
-
-  const existingDocs = Array.isArray(deal.documents) ? (deal.documents as DealDocumentItem[]) : [];
   const updatedDocs = [docItem, ...existingDocs];
 
   // 4. Update deal's documents array in database
@@ -635,6 +312,7 @@ export async function uploadDealDocument({
     .eq("id", dealId);
 
   if (updateErr) {
+    await supabase.storage.from("deal-files").remove([storagePath]);
     throw new Error(`Database update failed: ${updateErr.message}`);
   }
 
@@ -648,10 +326,10 @@ export async function uploadDealDocument({
   await logDealActivity({
     deal_id: dealId,
     actor,
-    activity_type: isInvoice ? "bill_posted" : "document_categorized",
+    activity_type: "document_categorized",
     title: isInvoice ? `Foreman categorized invoice "${file.name}"` : `Foreman saved document "${file.name}"`,
     description: isInvoice
-      ? `Organized under "${resolvedFolder}", tagged as Project Cost, and surfaced on estimate line item.`
+      ? `Organized under "${resolvedFolder}" for invoice review.`
       : `Organized under "${resolvedFolder}" in vault.`,
     file_name: file.name,
     file_url: docItem.url,
@@ -850,6 +528,7 @@ export async function uploadDocumentToProjectOrDeal({
   category = "Other",
   folder,
   costCode,
+  onProgress,
 }: {
   file: File;
   targetId?: string;
@@ -858,7 +537,9 @@ export async function uploadDocumentToProjectOrDeal({
   category?: ConstructionDocCategory;
   folder?: string;
   costCode?: string;
+  onProgress?: (percent: number) => void;
 }): Promise<{ docItem: DealDocumentItem; targetType: "deal" | "project"; targetId: string }> {
+  if (!acceptsDocument(file.name)) throw new Error(`Unsupported file type. Accepted: ${DOCUMENT_TYPES_LABEL}.`);
   // Check if dealId or targetId refers to a deal
   const resolvedDealId = dealId || targetId;
   if (resolvedDealId) {
@@ -875,6 +556,7 @@ export async function uploadDocumentToProjectOrDeal({
         category,
         folder,
         costCode,
+        onProgress,
       });
       return { docItem: doc, targetType: "deal", targetId: resolvedDealId };
     }
@@ -897,6 +579,7 @@ export async function uploadDocumentToProjectOrDeal({
         category,
         folder,
         costCode,
+        onProgress,
       });
       return { docItem: doc, targetType: "deal", targetId: targetDeal! };
     }
@@ -906,11 +589,16 @@ export async function uploadDocumentToProjectOrDeal({
     const timestamp = Date.now();
     const resolvedFolder = folder?.trim() || autoDetectDocumentFolder(file.name, category);
     const path = `projects/${resolvedProjId}/${timestamp}-${cleanName}`;
-    const { error: uploadErr } = await supabase.storage
-      .from("deal-files")
-      .upload(path, file, { upsert: false, contentType: file.type || "application/octet-stream" });
-
-    if (uploadErr) throw new Error(uploadErr.message);
+    if (!project) throw new Error("Choose an accessible project before uploading.");
+    const { data: existing, error: listError } = await supabase.storage.from("deal-files")
+      .list(`projects/${resolvedProjId}`, { search: cleanName });
+    if (listError) throw new Error(listError.message);
+    if (existing?.some((item) => item.name.endsWith("-" + cleanName) && item.metadata?.size === file.size)) {
+      throw new Error(`Duplicate file skipped: "${file.name}".`);
+    }
+    await uploadDocumentWithProgress("deal-files", path, file, (bytes) =>
+      onProgress?.(file.size ? Math.floor(100 * bytes / file.size) : 100),
+    );
 
     const { data: signed } = await supabase.storage
       .from("deal-files")

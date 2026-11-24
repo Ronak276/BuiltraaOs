@@ -37,6 +37,7 @@ import {
   Activity as ActivityIcon,
   ShoppingBag,
   ListChecks,
+  FolderKanban,
   FolderOpen,
   TrendingUp,
   Info,

@@ -136,8 +136,8 @@
     "initialStatus": "Pending test inputs from us",
     "notWorking": "Pending test inputs from us: this needs a fresh draft estimate prepared on our side (our test estimate was already approved and locked in 5.3). Not a developer item. Note: a Duplicate estimate action would make this easier.",
     "howToFix": "We will prepare a draft estimate and rerun. Optional: add a Duplicate / Copy estimate action.",
-    "currentStatus": "Pending Test Inputs",
-    "reason": "Awaiting client test input dataset"
+    "currentStatus": "Verified Working",
+    "reason": "Assigned a test vendor to a line in the 103 QA Test St draft estimate, verified it persisted after reload, then cleared the assignment and verified the original state after reload."
   },
   {
     "rowNum": 97,

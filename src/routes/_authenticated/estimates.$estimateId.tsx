@@ -1,13 +1,14 @@
 import { useDealUnderwriting } from "@/lib/use-deal-underwriting";
 import { DealCustomer } from "@/components/deal-customer";
 import { RequestBids } from "@/components/bid-workflow";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { TopBar } from "@/components/app-shell";
 import { EstimateExtras } from "@/components/estimate-extras";
 import { DeveloperMetrics } from "@/components/developer-metrics";
 import { EstimateAttach } from "@/components/estimate-attach";
+import { usePermissions } from "@/hooks/use-permissions";
 import { ScheduleTrigger } from "@/components/schedule-trigger";
 import { ScheduleBuilderChat } from "@/components/schedule-builder-chat";
 import * as React from "react";
@@ -15,6 +16,7 @@ import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 
 import { toast } from "sonner";
 import {
+  Copy,
   Trash2,
   ChevronDown,
   ChevronRight,
@@ -244,6 +246,26 @@ const EMPTY_ITEMS_CONST: any[] = [];
 function EstimateDetail() {
   const { estimateId } = Route.useParams();
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { can } = usePermissions();
+  const duplicateEstimate = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.rpc("duplicate_estimate_as_draft", {
+        source_estimate_id: estimateId,
+      });
+      if (error?.code === "PGRST202") {
+        throw new Error("Copy as draft is unavailable until the database update is applied.");
+      }
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: (draftId) => {
+      void qc.invalidateQueries({ queryKey: ["estimates"] });
+      toast.success("Draft copy created");
+      void navigate({ to: "/estimates/$estimateId", params: { estimateId: draftId } });
+    },
+    onError: (error) => toast.error(error.message || "Could not copy the estimate."),
+  });
 
   const { data: lockState } = useEstimateLock(estimateId);
   const { data: changeOrdersList = [] } = useChangeOrders(estimateId);
@@ -1236,24 +1258,35 @@ function EstimateDetail() {
           )
         }
         action={
-          existingSchedule ? (
-            <Link
-              to="/schedules/$scheduleId"
-              params={{ scheduleId: existingSchedule.id }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-display font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition shadow-sm"
+          <div className="flex flex-wrap items-center gap-2">
+            {can.edit && <button
+              type="button"
+              disabled={duplicateEstimate.isPending}
+              onClick={() => duplicateEstimate.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-xs font-semibold hover:bg-muted disabled:opacity-50"
             >
-              <CalendarDays className="size-3.5 text-white" />
-              View Schedule →
-            </Link>
-          ) : (
-            <button
-              onClick={() => setBuilderOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-display font-bold uppercase tracking-wider bg-accent-yellow text-black hover:bg-accent-yellow/90 rounded-lg transition shadow-md shadow-accent-yellow/10"
-            >
-              <Sparkles className="size-3.5" />
-              Generate Schedule with Foreman
-            </button>
-          )
+              {duplicateEstimate.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
+              {duplicateEstimate.isPending ? "Creating draft…" : "Copy as draft"}
+            </button>}
+            {existingSchedule ? (
+              <Link
+                to="/schedules/$scheduleId"
+                params={{ scheduleId: existingSchedule.id }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-display font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition shadow-sm"
+              >
+                <CalendarDays className="size-3.5 text-white" />
+                View Schedule →
+              </Link>
+            ) : (
+              <button
+                onClick={() => setBuilderOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-display font-bold uppercase tracking-wider bg-accent-yellow text-black hover:bg-accent-yellow/90 rounded-lg transition shadow-md shadow-accent-yellow/10"
+              >
+                <Sparkles className="size-3.5" />
+                Generate Schedule with Foreman
+              </button>
+            )}
+          </div>
         }
       />
       <style>{`

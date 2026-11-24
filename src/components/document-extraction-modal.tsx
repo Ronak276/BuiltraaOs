@@ -1,3 +1,5 @@
+import { documentAddressesMatch } from "@/lib/document-posting";
+import { confirm } from "@/components/confirm-dialog";
 import { isFundingNoticeName, type FundingNotice } from "@/lib/funding-notice";
 import React, { useEffect, useState, useMemo } from "react";
 import {
@@ -44,7 +46,6 @@ import {
   postExtractedLinesToEstimate,
   postExtractedLinesToProjectActuals,
   attachDocumentAsInlineBillToEstimate,
-  getLocalFallbackExtraction,
   CSI_COST_CODES,
   type ExtractedFinancialLine,
   type ExtractedDocumentData,
@@ -416,31 +417,48 @@ export function DocumentExtractionModal({
   });
   const existingEstimateItems: EstimateItemSummary[] = existingEstimate?.items || [];
 
-  const { data: dealRowData } = useQuery({
-    queryKey: ["deal-address-for-extract", dealId],
+  const { data: destinationAddress, isFetching: checkingDestination } = useQuery({
+    queryKey: ["document-posting-address", dealId, projectId, targetDestination],
     queryFn: async () => {
+      if (targetDestination === "project" && projectId) {
+        const { data, error } = await supabase.from("projects").select("*").eq("id", projectId).maybeSingle();
+        if (error) throw error;
+        const address = (data as { address?: string | null } | null)?.address;
+        if (address?.trim()) return address;
+      }
       if (!dealId) return null;
-      const { data } = await supabase
-        .from("deals")
-        .select("id, address")
-        .eq("id", dealId)
-        .maybeSingle();
-      return data;
+      const { data, error } = await supabase.from("deals").select("address").eq("id", dealId).maybeSingle();
+      if (error) throw error;
+      return data?.address ?? null;
     },
-    enabled: !!dealId && open,
+    enabled: !!(dealId || projectId) && open,
   });
 
-  const dealAddress = (dealRowData?.address || "").trim();
+  const dealAddress = destinationAddress?.trim() ?? "";
   const docAddress = (docMeta.propertyAddress || "").trim();
   const hasAddressMismatch = Boolean(
     dealAddress &&
     docAddress &&
-    dealAddress.toLowerCase() !== docAddress.toLowerCase() &&
-    !dealAddress.toLowerCase().includes(docAddress.toLowerCase()) &&
-    !docAddress.toLowerCase().includes(dealAddress.toLowerCase())
+    !documentAddressesMatch(dealAddress, docAddress)
   );
 
   // Direct Inline Bill Attachment States
+  const confirmDealDestination = async () => {
+    if (!docAddress) return true;
+    if (checkingDestination) {
+      toast.error("Wait for the destination address to load, then try again.");
+      return false;
+    }
+    if (dealAddress && !hasAddressMismatch) return true;
+    const destination = dealAddress ? `"${dealAddress}"` : "the open deal or project";
+    return confirm({
+      title: "Confirm posting destination",
+      description: `The document lists "${docAddress}". Posting would use ${destination}. Cancel to open the correct deal or project before posting.`,
+      confirmLabel: "Post to this destination",
+    });
+  };
+
+  const isInvoice = docMeta.detectedType === "VENDOR_INVOICE" || /\b(invoice|bill|receipt)\b/i.test(docName);
   const [directTargetItemId, setDirectTargetItemId] = useState<string>("NEW");
   const [directAmount, setDirectAmount] = useState<string>("");
   const [directVendor, setDirectVendor] = useState<string>("");
@@ -462,7 +480,7 @@ export function DocumentExtractionModal({
       if (docMeta.docDate && !directDocDate) {
         setDirectDocDate(docMeta.docDate);
       }
-      const initialAmt =
+      const initialAmt = isInvoice ? docMeta.grandTotal :
         docMeta.grandTotal ??
         docMeta.subtotal ??
         (items.length > 0 ? items.reduce((s, it) => s + (it.total || 0), 0) : null);
@@ -506,13 +524,19 @@ export function DocumentExtractionModal({
     const rawAmt = customAmount != null ? customAmount : parseFloat(directAmount.replace(/[^0-9.-]/g, ""));
     const finalAmt = isNaN(rawAmt) ? 0 : rawAmt;
 
-    if (finalAmt <= 0) {
+    if (!Number.isFinite(finalAmt) || finalAmt <= 0) {
       toast.error("Please enter a valid bill amount greater than $0");
       return;
     }
 
+    if (isInvoice && docMeta.grandTotal != null
+      && Math.round(finalAmt * 100) !== Math.round(docMeta.grandTotal * 100)) {
+      toast.error("Attach the full invoice total here, or post matching split lines from the review.");
+      return;
+    }
     setIsAttachingDirect(true);
     try {
+      if (!(await confirmDealDestination())) return;
       const res = await attachDocumentAsInlineBillToEstimate({
         dealId,
         targetEstimateItemId: targetId,
@@ -599,7 +623,7 @@ export function DocumentExtractionModal({
 
     if (open && (docId || docName)) {
       // 1. Check if we already have auto-extracted data in cache (instant load)
-      const cached = getStoredExtraction(docId) || getStoredExtraction(docName);
+      const cached = getStoredExtraction(docId || storagePath || docName);
       const isFinancialName = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
 
       setAgreement(cached?.customerAgreement ?? null);
@@ -654,18 +678,13 @@ export function DocumentExtractionModal({
   const handleRunExtraction = async (forceRefresh = false) => {
     setIsExtracting(true);
     try {
-      let data = await extractDocumentDataWithGeminiPro({
+      const data = await extractDocumentDataWithGeminiPro({
         docName,
         docId,
         docUrl,
         storagePath,
         docCategory: category,
       });
-
-      const isFinancial = (docName || storagePath || "").toLowerCase().match(/(invoice|bill|receipt|paint|drywall|draw|signature|voyager|finish|supply|contractor)/i);
-      if (!data.fundingNotice && !data.customerAgreement && isFinancial && (data.isRelevant === false || !data.items || data.items.length === 0)) {
-        data = getLocalFallbackExtraction(docName, storagePath);
-      }
 
       setAgreement(data.customerAgreement ?? null);
       setFundingNotice(data.fundingNotice ?? null);
@@ -738,15 +757,15 @@ export function DocumentExtractionModal({
       ...prev,
       {
         id: `ext_custom_${Date.now()}`,
-        description: "Interior Painting & Wall Finish",
+        description: "New invoice line",
         spineCategory: "CON",
         subcategory: "Finishes",
         costCode: "09-9000",
         categoryName: "Finishes",
         quantity: 1,
         unit: "ea",
-        unitCost: 500,
-        total: 500,
+        unitCost: 0,
+        total: 0,
         confidence: 1.0,
         needsReview: false,
         pageNum: 1,
@@ -762,8 +781,14 @@ export function DocumentExtractionModal({
       toast.error("Please add at least one line item to post.");
       return;
     }
+    if (isInvoice && docMeta.grandTotal == null) {
+      toast.error("Verify the total on the original invoice and enter it in Attach Bill.");
+      return;
+    }
     setIsPosting(true);
     try {
+      if (!(await confirmDealDestination())) return;
+      const expectedInvoiceTotal = isInvoice ? docMeta.grandTotal ?? undefined : undefined;
       if (targetDestination === "project" && projectId) {
         const res = await postExtractedLinesToProjectActuals({
           projectId,
@@ -775,6 +800,7 @@ export function DocumentExtractionModal({
           invoiceNumber: docMeta.docNumber,
           docDate: docMeta.docDate,
           lines: items,
+          expectedInvoiceTotal,
         });
 
         toast.success(`Posted ${res.postedCount} items to Project Actuals (The Build Sheet)!`);
@@ -790,6 +816,7 @@ export function DocumentExtractionModal({
           docDate: docMeta.docDate,
           lines: items,
           taxPct: docMeta.tax,
+          expectedInvoiceTotal,
         });
 
         qc.invalidateQueries({ queryKey: ["estimate-bills"] });
@@ -969,7 +996,7 @@ export function DocumentExtractionModal({
               <div className="space-y-0.5 min-w-0">
                 <div className="font-semibold text-foreground">Property Address Mismatch Warning</div>
                 <p className="text-muted-foreground leading-relaxed">
-                  The property address on this document (<span className="font-mono font-medium text-foreground">{docAddress}</span>) does not match the active deal address (<span className="font-mono font-medium text-foreground">{dealAddress}</span>). Please confirm before attaching costs.
+                  The property address on this document (<span className="font-mono font-medium text-foreground">{docAddress}</span>) does not match the active deal address (<span className="font-mono font-medium text-foreground">{dealAddress}</span>). Confirm the destination before posting costs.
                 </p>
               </div>
             </div>

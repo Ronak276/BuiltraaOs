@@ -3636,6 +3636,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      duplicate_estimate_as_draft: { Args: { source_estimate_id: string }; Returns: string }
       import_project_estimate_bills: { Args: { project_key: string }; Returns: number }
       record_draw_funding_notice: { Args: { deal_key: string; draw_number_arg: number; document_key_arg: string; paid_amount_arg: number; paid_date_arg: string; reference_arg: string }; Returns: undefined }
       payout_coi_warning: { Args: { project_key: string; bill_keys: string[]; as_of: string }; Returns: boolean }

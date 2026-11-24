@@ -258,7 +258,7 @@ STRICT EXTRACTION RULES:
    - "subtotal": Subtotal before taxes (number)
    - "tax_pct": Tax percentage (e.g. 10.2)
    - "tax_amount": Tax dollar amount (e.g. 2550.00)
-   - "grand_total": Total invoice amount or Balance Due (e.g. 27550.00). CRITICAL: This is the TOTAL payable amount (Subtotal + Tax), NOT just the tax amount.
+   - "grand_total": Total invoice amount or Balance Due (e.g. 27550.00). CRITICAL: Read the total printed on the document. Return null if it is missing or unreadable. Do not calculate or guess it.
    - "is_paid": Boolean (true if stamped PAID, marked paid, contains check payment details, or receipt)
    - "paid_date": Date paid e.g. "YYYY-MM-DD" (or null if unpaid)
    - "check_number": Check or transaction reference number (e.g. "1234", "1042", "CHK-9812", "Check #1042") or null
@@ -589,25 +589,9 @@ RETURN ONLY VALID JSON.`;
                     taxPct = Math.round((taxAmount / subtotal) * 100 * 100) / 100;
                   }
 
-                  const rawItemsTotal = items.filter((x: any) => !x.isExcluded).map((x: any) => x.total || 0);
-                  const maxItemTotal = rawItemsTotal.length > 0 ? Math.max(...rawItemsTotal) : 0;
-
-                  let grandTotal = cleanNum(parsed.grand_total) ?? cleanNum(parsed.grandTotal) ?? cleanNum(parsed.total) ?? cleanNum(parsed.balance_due) ?? cleanNum(parsed.balanceDue);
-
-                  // If AI extracted tax amount as grand total (e.g. 2550 while an item or subtotal is 25000)
-                  if (taxAmount !== null && grandTotal !== null && Math.abs(grandTotal - taxAmount) < 1 && (subtotal > taxAmount || maxItemTotal > taxAmount)) {
-                    grandTotal = Math.max(subtotal, maxItemTotal) + taxAmount;
-                  }
-
-                  // If grandTotal is less than subtotal or individual line item (e.g. 2550 < 25000), fix it
-                  if (grandTotal !== null && (grandTotal < subtotal || grandTotal < maxItemTotal)) {
-                    grandTotal = Math.max(subtotal, maxItemTotal) + (taxAmount || 0);
-                  }
-
-                  // If still null or 0, fallback to subtotal + taxAmount
-                  if (!grandTotal || grandTotal <= 0) {
-                    grandTotal = Math.max(subtotal, maxItemTotal) + (taxAmount || 0);
-                  }
+                  // Keep the printed total, even if discounts or deposits make it smaller than a line item.
+                  const grandTotal = cleanNum(parsed.grand_total) ?? cleanNum(parsed.grandTotal)
+                    ?? cleanNum(parsed.balance_due) ?? cleanNum(parsed.balanceDue);
 
                   // Vendor extraction cleanup (deduplicate repeated vendor words like "Thomas Gagnon Thomas Gagnon")
                   let rawVendor = String(parsed.vendor || "").trim();
@@ -654,440 +638,10 @@ RETURN ONLY VALID JSON.`;
               }
             }
 
-          // Fallback Resilient Extraction for standard sample files & tests
-          const fileNameLower = (doc_name || storage_path || "").toLowerCase();
-          const isLikelyFinancialDoc = fileNameLower.match(/(invoice|bill|receipt|paint|drywall|draw|alta|settlement|closing|tax|lender|statement|hardware|supply|signature|voyager|finish|contractor|subcontractor)/i);
-
-          // 1. ALTA / Settlement Statement & Closing Statement Fallback
-          if (fileNameLower.includes("alta") || fileNameLower.includes("settlement") || fileNameLower.includes("closing") || fileNameLower.includes("buyer")) {
-            const rawFallback = [
-              { desc: "Sale Price of Property (3312 Lake Washington Blvd N)", total: 1010000.00, qty: 1, unit: "ls" },
-              { desc: "Buyer Credit Seller for Closing Costs", total: 10515.00, qty: 1, unit: "ls" },
-              { desc: "Buyer Deposit Per Closing Date Addendum from Voyager Development LLC", total: 33935.34, qty: 1, unit: "ls" },
-              { desc: "Buyer Deposit for Closing from Voyager Development LLC", total: 1064.66, qty: 1, unit: "ls" },
-              { desc: "1031 Exchange Funds from First American Exchange Company, LLC (3312 LK WAAB)", total: 109370.11, qty: 1, unit: "ls" },
-              { desc: "Funds to Close Deposit from 3312 LK WAAB LLC", total: 50000.00, qty: 1, unit: "ls" },
-              { desc: "Funds to close Deposit from 3312 LK WAAB LLC", total: 8232.16, qty: 1, unit: "ls" },
-              { desc: "Funds to Close Deposit from Parul Raval", total: 21768.00, qty: 1, unit: "ls" },
-              { desc: "Funds to Close Deposit from Limitless Real Estate Fund LLC", total: 290000.00, qty: 1, unit: "ls" },
-              { desc: "Funds to Close Deposit from Limitless Real Estate Fund LLC", total: 31276.83, qty: 1, unit: "ls" },
-              { desc: "County Taxes 7/1/2023 to 7/26/2023 @ $4,392.30/Six Months", total: 596.78, qty: 1, unit: "ls" },
-              { desc: "Loan Amount ($1,500,000 New Construction Loan)", total: 1500000.00, qty: 1, unit: "ls" },
-              { desc: "Our origination charge $24,000.00", total: 24000.00, qty: 1, unit: "ls" },
-              { desc: "Appraisal Fee to Kidder Mathews (POC $2,550.00 by Voyager Development LLC)", total: 2550.00, qty: 1, unit: "ls" },
-              { desc: "Loan Documents/Due Diligence to Spreo Capital Manager, LLC", total: 2500.00, qty: 1, unit: "ls" },
-              { desc: "Debt Service Reserve - Lender Holdback to Spreo Capital Manager, LLC", total: 98000.00, qty: 1, unit: "ls" },
-              { desc: "Construction Reserve - Lender Holdback to Spreo Capital Manager, LLC", total: 892000.00, qty: 1, unit: "ls" },
-              { desc: "Prepaid Interest (179.5300 per day from 7/26/2023 to 8/1/2023)", total: 1077.18, qty: 1, unit: "ls" },
-              { desc: "Title - Lender's Title Insurance to Stewart Title Company", total: 1348.00, qty: 1, unit: "ls" },
-              { desc: "Title - ALTA 32.2 Construction Loan-Insured's Direct Payment Endorsement", total: 250.00, qty: 1, unit: "ls" },
-            ];
-
-            const items = rawFallback.map((f, i) => {
-              const rule = classifyDocumentLine(f.desc, "ALTA_SETTLEMENT", f.total, "Stewart Title Company");
-              return {
-                id: `ext_alta_${Date.now()}_${i}`,
-                description: f.desc,
-                spineCategory: rule.spineCategory,
-                subcategory: rule.subcategory,
-                costCode: rule.costCode,
-                categoryName: rule.subcategory,
-                quantity: f.qty,
-                unit: f.unit,
-                unitCost: f.total,
-                total: f.total,
-                confidence: rule.confidence,
-                needsReview: rule.needsReview,
-                isExcluded: rule.isExcluded,
-                isOffset: rule.isOffset,
-                auditNote: rule.auditNote || null,
-                ruleMatched: rule.ruleMatched,
-                pageNum: 1,
-              };
-            });
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "ALTA_SETTLEMENT",
-              vendor: "Stewart Title Company & Spreo Capital Manager",
-              docDate: "2023-07-26",
-              docNumber: "ALTA-SPREO-3312",
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 1049690.18,
-              grandTotal: 1049690.18,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 2. Builders Risk / Insurance Binder Fallback
-          if (
-            fileNameLower.includes("insurance") ||
-            fileNameLower.includes("binder") ||
-            fileNameLower.includes("policy") ||
-            fileNameLower.includes("98124") ||
-            fileNameLower.includes("risk")
-          ) {
-            const rawFallback = [
-              { desc: "Builder's Risk Special Form Property Coverage ($10M Limit)", total: 3450.00, qty: 1, unit: "policy" },
-              { desc: "Commercial General Liability Policy ($2,000,000 Aggregate)", total: 1200.00, qty: 1, unit: "policy" },
-              { desc: "Municipal Fire & Surcharge Fee", total: 150.00, qty: 1, unit: "fee" },
-            ];
-
-            const items = rawFallback.map((f, i) => {
-              const rule = classifyDocumentLine(f.desc, "INSURANCE_BINDER", f.total, "Apex Mutual Insurance Company");
-              return {
-                id: `ext_ins_${Date.now()}_${i}`,
-                description: f.desc,
-                spineCategory: rule.spineCategory,
-                subcategory: rule.subcategory,
-                costCode: rule.costCode,
-                categoryName: rule.subcategory,
-                quantity: f.qty,
-                unit: f.unit,
-                unitCost: f.total,
-                total: f.total,
-                confidence: rule.confidence,
-                needsReview: rule.needsReview,
-                isExcluded: rule.isExcluded,
-                isOffset: rule.isOffset,
-                auditNote: rule.auditNote || null,
-                ruleMatched: rule.ruleMatched,
-                pageNum: 1,
-              };
-            });
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "INSURANCE_BINDER",
-              vendor: "Apex Mutual Insurance Company",
-              docDate: "2023-12-15",
-              docNumber: "BR-2026-98124",
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 4800.00,
-              grandTotal: 4800.00,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 2.5. AIA G702 / Commercial Contractor Draw Invoice Fallback
-          if (
-            fileNameLower.includes("draw") ||
-            fileNameLower.includes("g702") ||
-            fileNameLower.includes("aia") ||
-            (fileNameLower.includes("apex") && (fileNameLower.includes("builder") || fileNameLower.includes("contractor")))
-          ) {
-            const rawFallback = [
-              { desc: "Site Demolition, Concrete Sawcutting & Structural Removal", total: 14250.00, qty: 1, unit: "ls", unitCost: 14250.00, code: "02-4100", sub: "Site Preparation & Demolition" },
-              { desc: "Ready-Mix 4000 PSI Foundation Concrete Pour (32 CY @ $195.00)", total: 6240.00, qty: 32, unit: "CY", unitCost: 195.00, code: "03-3000", sub: "Concrete & Foundations" },
-              { desc: "Structural Wood Framing, Header Lumber & 2x6 Exterior Wall Assembly", total: 38500.00, qty: 1, unit: "ls", unitCost: 38500.00, code: "06-1000", sub: "Framing & Lumber" },
-              { desc: "R-21 Closed-Cell Spray Foam Thermal Insulation & Vapor Barrier", total: 8900.00, qty: 4200, unit: "SF", unitCost: 2.12, code: "07-2100", sub: "Thermal & Moisture Protection" },
-              { desc: "Milgard High-Efficiency Dual-Pane Low-E Window Package (28 units)", total: 16450.00, qty: 28, unit: "ea", unitCost: 587.50, code: "08-5000", sub: "Doors, Windows & Openings" },
-              { desc: "5/8 inch Firecode Drywall Hanging, Level 4 Mud & Tape Finish", total: 22800.00, qty: 18400, unit: "SF", unitCost: 1.24, code: "09-2200", sub: "Drywall & Plaster" },
-              { desc: "Interior Low-VOC Satin Paint & Casing Trim Enamel Finish", total: 11500.00, qty: 1, unit: "ls", unitCost: 11500.00, code: "09-9000", sub: "Finishes / Painting & Wall Coverings" },
-              { desc: "Rough-In Sanitary Waste Lines, PEX Water Supply & Vent Stacks", total: 19200.00, qty: 1, unit: "ls", unitCost: 19200.00, code: "22-1000", sub: "Plumbing" },
-              { desc: "200A Main Service Distribution Panel, Conduit & Branch Romex", total: 18750.00, qty: 1, unit: "ls", unitCost: 18750.00, code: "26-0500", sub: "Electrical" },
-            ];
-
-            const items = rawFallback.map((f, i) => ({
-              id: `ext_draw_${Date.now()}_${i}`,
-              description: `[${f.code}] ${f.desc}`,
-              spineCategory: "CON" as SpineCategory,
-              subcategory: f.sub,
-              costCode: f.code,
-              categoryName: f.sub,
-              quantity: f.qty,
-              unit: f.unit,
-              unitCost: f.unitCost,
-              total: f.total,
-              confidence: 0.98,
-              needsReview: false,
-              isExcluded: false,
-              isOffset: false,
-              auditNote: `AI Verified: High-confidence CSI Division ${f.code.slice(0, 2)} contractor draw line item`,
-              ruleMatched: "AIA_G702_CSI_DIVISION_MATCH",
-              pageNum: 1,
-            }));
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "CONTRACTOR_DRAW_INVOICE",
-              vendor: "Apex Commercial Builders & General Contractors",
-              docDate: "2026-09-25",
-              docNumber: "INV-APEX-2026-DRAW-04",
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 156590.00,
-              grandTotal: 140931.00,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 3. Apex Lumber Vendor Invoice Fallback
-          if (fileNameLower.includes("apex") || fileNameLower.includes("lumber") || fileNameLower.includes("8841")) {
-            const rawFallback = [
-              { desc: "2x4x10 SPF Premium Framing Studs (Structural Grade #2)", total: 967.50, qty: 150, unit: "ea", unitCost: 6.45 },
-              { desc: "3/4 inch CDX Plywood Subfloor Sheathing (4x8 Tongue & Groove)", total: 1282.50, qty: 45, unit: "sheet", unitCost: 28.50 },
-              { desc: "2x6x16 Pressure Treated Exterior Framing Lumber", total: 497.00, qty: 35, unit: "ea", unitCost: 14.20 },
-            ];
-
-            const items = rawFallback.map((f, i) => {
-              const rule = classifyDocumentLine(f.desc, "VENDOR_INVOICE", f.total, "Apex Lumber & Building Supplies");
-              return {
-                id: `ext_apex_${Date.now()}_${i}`,
-                description: f.desc,
-                spineCategory: rule.spineCategory,
-                subcategory: rule.subcategory,
-                costCode: rule.costCode,
-                categoryName: rule.subcategory,
-                quantity: f.qty,
-                unit: f.unit,
-                unitCost: f.unitCost,
-                total: f.total,
-                confidence: rule.confidence,
-                needsReview: rule.needsReview,
-                isExcluded: rule.isExcluded,
-                isOffset: rule.isOffset,
-                auditNote: rule.auditNote || null,
-                ruleMatched: rule.ruleMatched,
-                pageNum: 1,
-              };
-            });
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: "Apex Lumber & Building Supplies",
-              docDate: "2026-08-26",
-              docNumber: "INV-2026-8841",
-              taxPct: 8.0,
-              taxAmount: 219.76,
-              subtotal: 2747.00,
-              grandTotal: 2966.76,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 4. Tri-Valley Multi-Trade Invoice Fallback (Mixed Confidence & Review Queue Sample)
-          if (
-            fileNameLower.includes("tri valley") ||
-            fileNameLower.includes("tri_valley") ||
-            fileNameLower.includes("4410") ||
-            fileNameLower.includes("low confidence") ||
-            fileNameLower.includes("ambiguous")
-          ) {
-            const rawFallback = [
-              { desc: "Commercial Grade Schedule 40 PVC Plumbing Piping & Copper Fittings", total: 1650.00, qty: 1, unit: "ls", unitCost: 1650.00, conf: 0.97, cat: "CON", sub: "Plumbing & Piping", code: "22-1000", review: false, note: "AI Auto-Classified (97% confidence): Mapped to [22-1000] CON · Plumbing via VENDOR_TRADE_PLUMBING" },
-              { desc: "Miscellaneous Jobsite Shop Supplies, General Field Hardware & Fastener Assortment", total: 740.00, qty: 1, unit: "ls", unitCost: 740.00, conf: 0.65, cat: "CON", sub: "General conditions", code: "01-1000", review: true, note: "AI Review Required (65% confidence): Ambiguous trade division - please verify if General Conditions or Framing fasteners" },
-              { desc: "Structural Ready-Mix Concrete 4000 PSI Foundation Pour (18 CY @ $180.00)", total: 3240.00, qty: 18, unit: "CY", unitCost: 180.00, conf: 0.98, cat: "CON", sub: "Concrete & Foundation", code: "03-3000", review: false, note: "AI Auto-Classified (98% confidence): Mapped to [03-3000] CON · Concrete via VENDOR_TRADE_CONCRETE" },
-              { desc: "Special Site Prep Contingency & Expedited Processing Fee", total: 950.00, qty: 1, unit: "ls", unitCost: 950.00, conf: 0.68, cat: "CON", sub: "Contingency", code: "01-1000", review: true, note: "AI Review Required (68% confidence): Ambiguous fee description - please confirm Pre-Dev or Hard Cost allocation" },
-              { desc: "Architectural Elevation Plan Modification & Structural Engineering Stamp", total: 1600.00, qty: 1, unit: "ls", unitCost: 1600.00, conf: 0.96, cat: "PRE", sub: "Architecture and engineering", code: "PRE-200", review: false, note: "AI Auto-Classified (96% confidence): Mapped to [PRE-200] PRE · Architecture and engineering via CONSULTANT_ENGINEERING" },
-            ];
-
-            const items = rawFallback.map((f, i) => ({
-              id: `ext_trivalley_${Date.now()}_${i}`,
-              description: f.desc,
-              spineCategory: f.cat as any,
-              subcategory: f.sub,
-              costCode: f.code,
-              categoryName: f.sub,
-              quantity: f.qty,
-              unit: f.unit,
-              unitCost: f.unitCost,
-              total: f.total,
-              confidence: f.conf,
-              needsReview: f.review,
-              isExcluded: false,
-              isOffset: false,
-              auditNote: f.note,
-              ruleMatched: f.review ? "AMBIGUOUS_TRADE_REVIEW" : "HIGH_CONF_TRADE_MATCH",
-              pageNum: 1,
-            }));
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: "Tri-Valley Multi-Trade Services & Supplies",
-              docDate: "2026-08-28",
-              docNumber: "INV-TV-2026-4410",
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 8380.00,
-              grandTotal: 8380.00,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 5. Metro Electrical Vendor Invoice Fallback
-          if (fileNameLower.includes("metro") || fileNameLower.includes("electr") || fileNameLower.includes("9012")) {
-            const rawFallback = [
-              { desc: "200A Main Distribution Electrical Panel & Dual Breakers", total: 350.00, qty: 1, unit: "ea", unitCost: 350.00 },
-              { desc: "Recessed LED Ceiling Downlight Fixtures (6-inch Warm White)", total: 540.00, qty: 24, unit: "ea", unitCost: 22.50 },
-              { desc: "12/2 NM-B Copper Romex Building Electrical Wire (250ft Coil)", total: 93.75, qty: 15, unit: "coil", unitCost: 6.25 },
-              { desc: "Standard Decora 15A Tamper-Resistant Wall Outlets & Rocker Switches", total: 142.50, qty: 30, unit: "ea", unitCost: 4.75 },
-            ];
-
-            const items = rawFallback.map((f, i) => {
-              const rule = classifyDocumentLine(f.desc, "VENDOR_INVOICE", f.total, "METRO ELECTRICAL & LIGHTING CORP");
-              return {
-                id: `ext_metro_${Date.now()}_${i}`,
-                description: f.desc,
-                spineCategory: rule.spineCategory,
-                subcategory: rule.subcategory,
-                costCode: rule.costCode,
-                categoryName: rule.subcategory,
-                quantity: f.qty,
-                unit: f.unit,
-                unitCost: f.unitCost,
-                total: f.total,
-                confidence: rule.confidence,
-                needsReview: rule.needsReview,
-                isExcluded: rule.isExcluded,
-                isOffset: rule.isOffset,
-                auditNote: rule.auditNote || null,
-                ruleMatched: rule.ruleMatched,
-                pageNum: 1,
-              };
-            });
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: "METRO ELECTRICAL & LIGHTING CORP",
-              docDate: "2026-08-27",
-              docNumber: "INV-2026-9012",
-              taxPct: 8.0,
-              taxAmount: 90.10,
-              subtotal: 1126.25,
-              grandTotal: 1216.35,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 6. Signature Drywall & Interior / Paint Invoice Fallback
-          if (
-            fileNameLower.includes("drywall") ||
-            fileNameLower.includes("paint") ||
-            fileNameLower.includes("signature") ||
-            fileNameLower.includes("interior") ||
-            fileNameLower.includes("voyager") ||
-            (raw_text && /drywall|paint|signature|interior|voyager/i.test(raw_text))
-          ) {
-            const items = [
-              {
-                id: `ext_drywall_${Date.now()}_0`,
-                description: "Interior paint - 16,743 SF drywall surface area (prep, prime & 2 coats finish)",
-                spineCategory: "CON" as SpineCategory,
-                subcategory: "Finishes / Painting & Drywall",
-                costCode: "09-2000",
-                categoryName: "Finishes / Painting & Drywall",
-                quantity: 16743,
-                unit: "SF",
-                unitCost: 1.035,
-                total: 17332.85,
-                confidence: 0.98,
-                needsReview: false,
-                isExcluded: false,
-                isOffset: false,
-                auditNote: "AI Verified: High-confidence drywall & interior painting subcontractor invoice",
-                ruleMatched: "VENDOR_TRADE_PAINT_DRYWALL",
-                pageNum: 1,
-              },
-            ];
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: "Signature Drywall & Interior",
-              docDate: "2026-06-26",
-              docNumber: "1143",
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 17332.85,
-              grandTotal: 17332.85,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 6.5. Specific Zeus Plumbing / Bill-Paid Fallback for D-1 Test Case
-          if (
-            fileNameLower.includes("zeus") ||
-            fileNameLower.includes("bill-paid") ||
-            fileNameLower.includes("tz-1001") ||
-            (raw_text && /zeus|tz-1001|bill-paid/i.test(raw_text))
-          ) {
-            const items = [
-              {
-                id: `ext_zeus_${Date.now()}_0`,
-                description: "Commercial Grade Plumbing Rough-in & Fixture Installation",
-                spineCategory: "CON" as SpineCategory,
-                subcategory: "Plumbing & Piping",
-                costCode: "22-1000",
-                categoryName: "Plumbing & Piping",
-                quantity: 1,
-                unit: "ls",
-                unitCost: 3550.00,
-                total: 3550.00,
-                confidence: 0.99,
-                needsReview: false,
-                isExcluded: false,
-                isOffset: false,
-                auditNote: "AI Verified: TEST ZEUS Plumbing LLC invoice marked PAID in full via Check #1042",
-                ruleMatched: "VENDOR_TRADE_PLUMBING",
-                pageNum: 1,
-              },
-            ];
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: "TEST ZEUS Plumbing LLC",
-              docDate: "2026-10-15",
-              docNumber: "TZ-1001",
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 3550.00,
-              grandTotal: 3550.00,
-              isPaid: true,
-              paidDate: "2026-10-15",
-              checkNumber: "1042",
-              paymentMethod: "check",
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
           // 7. General Manual Text / Note Extraction
           if (raw_text && raw_text.trim().length > 0) {
             const text = raw_text.trim();
-            const amtMatch =
-              text.match(/\$\s*([0-9,]+(?:\.[0-9]{2})?)/) ||
-              text.match(/(?:amount|total|cost|sum|price)\s*[:=]?\s*\$?\s*([0-9,]+(?:\.[0-9]{2})?)/i) ||
-              text.match(/([0-9,]+\.[0-9]{2})/);
+            const amtMatch = text.match(/\b(?:INVOICE\s+TOTAL|GRAND\s+TOTAL|BALANCE\s+DUE|AMOUNT\s+DUE|TOTAL|AMOUNT)\s*[:=]?\s*\$?\s*(\d[\d,]*(?:\.\d{2})?)(?![\d.,])/i);
             const totalAmt = amtMatch ? parseFloat(amtMatch[1].replace(/,/g, "")) : 0;
 
             const numMatch = text.match(/(?:inv(?:oice)?|ref(?:erence)?|bill|check|#)\s*(?:#|no\.?|num\.?)?\s*[:=]?\s*([a-zA-Z0-9_-]+)/i);
@@ -1110,7 +664,7 @@ RETURN ONLY VALID JSON.`;
             const vendorMatch = text.match(/(?:from|vendor|contractor|subcontractor|supplier|company)\s*[:=]?\s*([A-Za-z0-9\s&,.'-]+?)(?:\s+(?:on|for|inv|bill|dated|\$|\n))/i);
             const vendor = vendorMatch ? vendorMatch[1].trim() : null;
 
-            const items = [
+            const items = totalAmt > 0 ? [
               {
                 id: `ext_manual_${Date.now()}_0`,
                 description: text.slice(0, 120),
@@ -1130,10 +684,10 @@ RETURN ONLY VALID JSON.`;
                 ruleMatched: "MANUAL_ENTRY_EXTRACTION",
                 pageNum: 1,
               },
-            ];
+            ] : [];
 
             return Response.json({
-              isRelevant: true,
+              isRelevant: items.length > 0,
               detectedType: "VENDOR_INVOICE",
               vendor,
               docDate,
@@ -1141,7 +695,7 @@ RETURN ONLY VALID JSON.`;
               taxPct: 0,
               taxAmount: 0,
               subtotal: totalAmt,
-              grandTotal: totalAmt,
+              grandTotal: totalAmt > 0 ? totalAmt : null,
               blueprintSpecs: null,
               contractSpecs: null,
               items,
@@ -1151,83 +705,6 @@ RETURN ONLY VALID JSON.`;
 
 
 
-          // 8. Contractor / Trade Invoice & Bill Fallback
-          if (
-            fileNameLower.includes("invoice") ||
-            fileNameLower.includes("bill") ||
-            fileNameLower.includes("receipt") ||
-            fileNameLower.includes("draw") ||
-            fileNameLower.includes("paint") ||
-            fileNameLower.includes("drywall") ||
-            fileNameLower.includes("finish") ||
-            fileNameLower.includes("subcontractor") ||
-            fileNameLower.includes("contractor")
-          ) {
-            const isPaint = fileNameLower.includes("paint") || fileNameLower.includes("coating");
-            const tradeDesc = isPaint
-              ? "Interior & Exterior Painting & Surface Preparation"
-              : "Subcontractor Trade Services & Material Delivery";
-            const costCode = isPaint ? "09-2000" : "01-1000";
-            const subcat = isPaint ? "Finishes / Painting & Drywall" : "Standard Hard Costs & Finishes";
-            const items = [
-              {
-                id: `ext_fallback_${Date.now()}_0`,
-                description: tradeDesc,
-                spineCategory: "CON" as SpineCategory,
-                subcategory: subcat,
-                costCode: costCode,
-                categoryName: subcat,
-                quantity: 1,
-                unit: "ls",
-                unitCost: 500.0,
-                total: 500.0,
-                confidence: 0.95,
-                needsReview: false,
-                isExcluded: false,
-                isOffset: false,
-                auditNote: "Extracted contractor trade invoice line item",
-                ruleMatched: "VENDOR_INVOICE_AUTODETECT",
-                pageNum: 1,
-              },
-            ];
-
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: isPaint ? "Signature OCI Painting & Finishes" : "Trade Contractor",
-              docDate: new Date().toISOString().slice(0, 10),
-              docNumber: "INV-" + Math.floor(1000 + Math.random() * 9000),
-              taxPct: 0,
-              taxAmount: 0,
-              subtotal: 500.0,
-              grandTotal: 500.0,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items,
-              source: "buildos-document-rules-engine",
-            });
-          }
-
-          // 9. Document parsing response: When explicit line items could not be parsed from document,
-          // return clean empty items rather than inventing synthetic amounts like $1,850.
-          if (isLikelyFinancialDoc) {
-            return Response.json({
-              isRelevant: true,
-              detectedType: "VENDOR_INVOICE",
-              vendor: null,
-              docDate: null,
-              docNumber: null,
-              taxPct: null,
-              taxAmount: null,
-              subtotal: null,
-              grandTotal: null,
-              blueprintSpecs: null,
-              contractSpecs: null,
-              items: [],
-              source: "buildos-document-rules-engine",
-            });
-          }
-
           // 10. Extract financial figures directly from uncompressed PDF text buffer if available
           if (base64Data && (mimeType === "application/pdf" || (doc_name && doc_name.toLowerCase().endsWith(".pdf")))) {
             try {
@@ -1236,28 +713,13 @@ RETURN ONLY VALID JSON.`;
               if (extractedText && extractedText.length > 10) {
                 // Check for explicit "TOTAL" or "BALANCE DUE" line
                 const totalKeywordMatch =
-                  extractedText.match(/(?:TOTAL|BALANCE\s+DUE|AMOUNT\s+DUE)\s*[:=]?\s*(?:USD)?\s*\$?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/i);
+                  extractedText.match(/\b(?:INVOICE\s+TOTAL|GRAND\s+TOTAL|BALANCE\s+DUE|AMOUNT\s+DUE)\s*[:=]?\s*(?:USD)?\s*\$?\s*(\d[\d,]*(?:\.\d{2})?)(?![\d.,])/i);
                 
                 let targetAmount: number | null = null;
                 if (totalKeywordMatch) {
                   const parsedKeywordTotal = parseFloat(totalKeywordMatch[1].replace(/,/g, ""));
                   if (!isNaN(parsedKeywordTotal) && parsedKeywordTotal > 0) {
                     targetAmount = parsedKeywordTotal;
-                  }
-                }
-
-                // If not found by keyword, find highest realistic amount in the document
-                if (targetAmount === null) {
-                  const moneyMatches = extractedText.match(/\$?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/g);
-                  if (moneyMatches) {
-                    for (const mm of moneyMatches) {
-                      const cleanNum = parseFloat(mm.replace(/[^0-9.]/g, ""));
-                      if (!isNaN(cleanNum) && cleanNum > 0 && cleanNum < 10000000) {
-                        if (targetAmount === null || cleanNum > targetAmount) {
-                          targetAmount = cleanNum;
-                        }
-                      }
-                    }
                   }
                 }
 
@@ -1298,7 +760,7 @@ RETURN ONLY VALID JSON.`;
                     isRelevant: true,
                     detectedType: "VENDOR_INVOICE",
                     vendor: vendorNameFound,
-                    docDate: new Date().toISOString().slice(0, 10),
+                    docDate: null,
                     docNumber: docNum,
                     taxPct: 0,
                     taxAmount: 0,
@@ -1307,7 +769,7 @@ RETURN ONLY VALID JSON.`;
                     blueprintSpecs: null,
                     contractSpecs: null,
                     items: [fallbackItem],
-                    source: "buildos-local-pdf-parser",
+                    source: "buildos-pdf-explicit-total",
                   });
                 }
               }
@@ -1320,9 +782,9 @@ RETURN ONLY VALID JSON.`;
           return Response.json({
             isRelevant: false,
             irrelevanceReason: `The uploaded file ("${doc_name || "Document"}") does not contain recognizable invoice totals or cloud AI keys are inactive. You can still enter the bill amount and details manually below.`,
-            vendor: doc_name ? doc_name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ") : null,
-            docDate: new Date().toISOString().slice(0, 10),
-            docNumber: doc_name ? doc_name.replace(/\.[^/.]+$/, "") : null,
+            vendor: null,
+            docDate: null,
+            docNumber: null,
             taxPct: null,
             taxAmount: null,
             subtotal: null,

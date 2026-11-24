@@ -85,7 +85,11 @@ export function EstimateEditBillDialog({
       setVendorName(bill.vendor_name || "");
       setVendorId(bill.vendor_id || null);
       setReference(bill.reference || "");
-      setBillDate(bill.bill_date ? bill.bill_date.slice(0, 10) : new Date().toISOString().slice(0, 10));
+      const localToday = () => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      };
+      setBillDate(bill.bill_date ? bill.bill_date.slice(0, 10) : localToday());
       setDueDateOverride(undefined);
       setSelectedItemId(bill.item_id || "");
       setPoId(bill.po_id || "");
@@ -233,7 +237,10 @@ export function EstimateEditBillDialog({
                       selected={billDate ? new Date(billDate) : undefined}
                       onSelect={(d) => {
                         if (d) {
-                          setBillDate(d.toISOString().slice(0, 10));
+                          const y = d.getFullYear();
+                          const m = String(d.getMonth() + 1).padStart(2, "0");
+                          const day = String(d.getDate()).padStart(2, "0");
+                          setBillDate(`${y}-${m}-${day}`);
                           setCalendarOpen(false);
                         }
                       }}

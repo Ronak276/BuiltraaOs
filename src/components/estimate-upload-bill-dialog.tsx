@@ -42,7 +42,14 @@ import {
   type EstimateItemSummary,
 } from "@/components/document-extraction-modal";
 
-const today = () => new Date().toISOString().slice(0, 10);
+// Format date to local calendar ISO YYYY-MM-DD avoiding UTC date shifts
+const today = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
 
 function parseDateFlexible(val: string): Date | null {
   if (!val || typeof val !== "string" || !val.trim()) return null;
@@ -189,7 +196,7 @@ export function EstimateUploadBillDialog({
   const { data: companyVendors = [] } = useCompanyVendors();
   const qc = useQueryClient();
 
-  const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItemId || normalizedItems[0]?.id || "");
+  const [selectedItemId, setSelectedItemId] = useState<string>(preselectedItemId || "");
   const [vendorId, setVendorId] = useState<string | null>(null);
   const [vendorName, setVendorName] = useState("");
   const [amount, setAmount] = useState("");
@@ -202,12 +209,12 @@ export function EstimateUploadBillDialog({
   const [uploading, setUploading] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
 
-  // Sync selected item when items load or preselectedItemId changes
+  // Sync selected item when preselectedItemId changes; NEVER silently fallback to first item
   useEffect(() => {
-    if (!selectedItemId && normalizedItems.length > 0) {
-      setSelectedItemId(preselectedItemId || normalizedItems[0].id);
+    if (preselectedItemId) {
+      setSelectedItemId(preselectedItemId);
     }
-  }, [normalizedItems, preselectedItemId, selectedItemId]);
+  }, [preselectedItemId]);
 
   // Foreman AI Extraction States
   const [isExtracting, setIsExtracting] = useState(false);
@@ -220,7 +227,6 @@ export function EstimateUploadBillDialog({
     setOpen(isOpen);
     if (isOpen) {
       if (preselectedItemId) setSelectedItemId(preselectedItemId);
-      else if (!selectedItemId && normalizedItems.length > 0) setSelectedItemId(normalizedItems[0].id);
     } else {
       setSelectedFile(null);
       setAmount("");
