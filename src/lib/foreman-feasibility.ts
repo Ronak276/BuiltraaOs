@@ -865,21 +865,38 @@ export function formatFeasibilitySummary(feas: Record<string, unknown>): string 
   if (parcelId) {
     lines.push(`- 🏷️ **Parcel ID (APN):** \`${parcelId}\``);
   }
-  if (setbackParts.length > 0) {
-    lines.push(`- 📐 **Setbacks:** ${setbackParts.join(" · ")}`);
+  // Explicit Dimensional Reporting: if fields are present, display them; if absent, state clearly that they were not found.
+  const frontStr = dim(setbacks.front);
+  const sideStr = dim(setbacks.side);
+  const rearStr = dim(setbacks.rear);
+  
+  if (frontStr || sideStr || rearStr) {
+    const parts = [
+      frontStr ? `${frontStr} Front` : "Front: Not found in code",
+      sideStr ? `${sideStr} Side` : "Side: Not found in code",
+      rearStr ? `${rearStr} Rear` : "Rear: Not found in code",
+    ];
+    lines.push(`- 📐 **Setbacks:** ${parts.join(" · ")}`);
   } else {
-    lines.push(`- 📐 **Setbacks:** Pending official LDC confirmation`);
+    lines.push(`- 📐 **Setbacks:** Not found in municipal LDC (Survey/Code verification required)`);
   }
+
   const heightStr = dim(feas.max_height_ft);
   const covStr = cleanDimension(feas.max_lot_coverage_pct) !== null ? `${cleanDimension(feas.max_lot_coverage_pct)}%` : null;
   if (heightStr || covStr) {
-    const parts = [heightStr && `Max ${heightStr}`, covStr && `Coverage ${covStr}`].filter(Boolean);
-    lines.push(`- 📏 **Height / Coverage:** ${parts.join(" · ")}`);
+    const hPart = heightStr ? `Max ${heightStr}` : "Height: Not found in code";
+    const cPart = covStr ? `Coverage ${covStr}` : "Coverage: Not specified in code";
+    lines.push(`- 📏 **Height / Coverage:** ${hPart} · ${cPart}`);
+  } else {
+    lines.push(`- 📏 **Height / Coverage:** Not specified in official zoning schedule`);
   }
+
   if (cleanDimension(county.lot_size_sf) !== null) {
     const lotSizeStr = `${Number(county.lot_size_sf).toLocaleString()} SF`;
     const dimsStr = lotDims.length ? ` (${lotDims.join(" × ")})` : "";
     lines.push(`- 📦 **Lot Size:** ${lotSizeStr}${dimsStr}`);
+  } else {
+    lines.push(`- 📦 **Lot Size:** Not found in county property records (APN survey lookup required)`);
   }
   if (maxBuildableVal !== null) {
     lines.push(`- 🏗️ **Buildable Area:** up to **${Number(maxBuildableVal).toLocaleString()} SF**`);

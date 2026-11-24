@@ -2792,6 +2792,7 @@ function ZoningEnvelopePanel({
       <DetailRow label="Front Setback" value={
         <EditableInput
           value={frontVal}
+          placeholder="Not found in code — enter"
           onChange={(v) => {
             const val = num(v);
             set("setbacks_front", val);
@@ -2804,6 +2805,7 @@ function ZoningEnvelopePanel({
       <DetailRow label="Side Setback" value={
         <EditableInput
           value={sideVal}
+          placeholder="Not found in code — enter"
           onChange={(v) => {
             const val = num(v);
             set("setbacks_side", val);
@@ -2816,6 +2818,7 @@ function ZoningEnvelopePanel({
       <DetailRow label="Rear Setback" value={
         <EditableInput
           value={rearVal}
+          placeholder="Not found in code — enter"
           onChange={(v) => {
             const val = num(v);
             set("setbacks_rear", val);
@@ -2832,6 +2835,7 @@ function ZoningEnvelopePanel({
         <div className="flex items-center gap-1.5 justify-end">
           <EditableInput
             value={lotWidth}
+            placeholder="Width"
             onChange={(v) => {
               const val = num(v);
               const nextCounty = { ...county, lot_width_ft: val };
@@ -2845,6 +2849,7 @@ function ZoningEnvelopePanel({
           <span className="text-muted-foreground">×</span>
           <EditableInput
             value={lotDepth}
+            placeholder="Depth"
             onChange={(v) => {
               const val = num(v);
               const nextCounty = { ...county, lot_depth_ft: val };
@@ -2861,6 +2866,7 @@ function ZoningEnvelopePanel({
       <DetailRow label="Max Lot Coverage" value={
         <EditableInput
           value={coverage}
+          placeholder="Not found in code"
           onChange={(v) => {
             const val = num(v);
             const nextFd = { ...fd, max_lot_coverage_pct: val };
@@ -2874,6 +2880,7 @@ function ZoningEnvelopePanel({
       <DetailRow label="Max Height" value={
         <EditableInput
           value={heightVal}
+          placeholder="Not found in code"
           onChange={(v) => {
             const val = num(v);
             set("max_height_ft", val);
