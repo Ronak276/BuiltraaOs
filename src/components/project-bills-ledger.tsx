@@ -175,7 +175,7 @@ export function exportBillsToCsv({
       resolveBillPayee(b, item, vendorNameMap) || "Unassigned Vendor",
       b.reference || "",
       item?.category_name || "",
-      item?.description || "General Item",
+      item?.description || (b.item_id ? "General Item" : "Unassigned (Pending Match)"),
       item?.cost_code || "",
       Number(b.amount || 0).toFixed(2),
       paidAmt.toFixed(2),
@@ -666,8 +666,10 @@ function AuthorizedProjectBillsLedger({
                               <ExternalLink className="size-2.5 opacity-50 group-hover:opacity-100 group-hover:text-primary shrink-0 transition" />
                             </Link>
                           ) : (
-                            <p className="font-medium text-foreground truncate" title={item?.description || "General Line Item"}>
-                              {item?.description || <span className="text-muted-foreground italic">Line Item</span>}
+                            <p className="font-medium text-foreground truncate" title="Unassigned — pending line match">
+                              <span className="text-amber-500 font-semibold italic inline-flex items-center gap-1">
+                                <Clock className="size-3 shrink-0" /> Unassigned (Pending Match)
+                              </span>
                             </p>
                           )}
                           {item?.category_name && (

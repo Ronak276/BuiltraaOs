@@ -49,6 +49,7 @@ import {
   type ExtractedFinancialLine,
   type ExtractedDocumentData,
 } from "@/lib/document-extraction.functions";
+import { classifyDocumentLine } from "@/lib/document-rules-engine";
 import {
   SpineCategory,
   SPINE_CATEGORIES,
@@ -709,10 +710,19 @@ export function DocumentExtractionModal({
     setItems((prev) => {
       const next = [...prev];
       const item = { ...next[index], [field]: val };
-      if (field === "quantity" || field === "unitCost") {
+      if (field === "quantity" || field === "unitCost" || field === "description") {
         const q = item.quantity || 0;
         const uc = item.unitCost != null ? item.unitCost : 0;
         item.total = q * uc;
+        const recheck = classifyDocumentLine(
+          item.description || "",
+          (docMeta.detectedType as any) || "ALTA_SETTLEMENT",
+          item.total,
+          docMeta.vendor
+        );
+        item.confidence = recheck.confidence;
+        item.needsReview = recheck.needsReview;
+        item.auditNote = recheck.auditNote || null;
       }
       next[index] = item;
       return next;
