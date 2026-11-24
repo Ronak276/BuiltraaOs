@@ -601,9 +601,10 @@ export function ProjectPayments({
                               )}
                             {!payment.void_reason && payment.direction === "received" && (
                               <DropdownMenuItem
-                                onClick={() =>
-                                  paymentReceipt(payment, projectName).save("payment-receipt.pdf")
-                                }
+                                onClick={async () => {
+                                  const pdf = await paymentReceipt(payment, projectName);
+                                  pdf.save(`payment-receipt-${payment.reference || payment.id.slice(0, 8)}.pdf`);
+                                }}
                               >
                                 Download receipt PDF
                               </DropdownMenuItem>

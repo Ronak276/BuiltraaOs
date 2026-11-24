@@ -57,7 +57,7 @@ export const sendProjectPaymentEmail = createServerFn({ method: "POST" })
         .is("void_reason", null)
         .single();
       if (!payment) throw new Error("Received payment is unavailable.");
-      const pdf = paymentReceipt(payment, project.name);
+      const pdf = await paymentReceipt(payment, project.name);
       const result = await sendEmail({
         to: recipient.data,
         subject: "Payment receipt",

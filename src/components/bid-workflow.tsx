@@ -209,28 +209,6 @@ export function RequestBids({ source, onSaved }: { source: Source; onSaved?: () 
           <DialogTitle className="text-lg font-semibold">Draft Trade RFI</DialogTitle>
         </DialogHeader>
 
-        {!!availableLines.data?.lines.length && (
-          <label className="block space-y-1.5 text-sm font-medium">
-            <span>Pull from Estimate Line</span>
-            <select
-              className={control}
-              value={selected?.itemId ?? ""}
-              onChange={(event) => {
-                const line = availableLines.data?.lines.find((item) => item.id === event.target.value);
-                setSelected(line ? { ...source, estimateId: line.estimate_id, itemId: line.id } : null);
-                change(empty);
-              }}
-            >
-              <option value="">Enter scope manually</option>
-              {availableLines.data.lines.map((line) => (
-                <option key={line.id} value={line.id}>
-                  {line.description}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
         {seed.isError && <p role="alert" className="text-sm text-destructive">{seed.error.message}</p>}
 
         <form
