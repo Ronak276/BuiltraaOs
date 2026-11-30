@@ -5,22 +5,32 @@ type Props = {
 };
 
 /**
- * Builtraa wordmark + glyph. Uses the official logo asset from public.
+ * Builtra OS wordmark + glyph.
  */
 export function BrandLogo({ className = "", height = 32 }: Props) {
   return (
-    <img
-      src="/builtraa-logo.png"
-      onError={(e) => {
-        const target = e.currentTarget;
-        if (!target.src.includes("builtraa-icon")) {
-          target.src = "/builtraa-icon.png";
-        }
-      }}
-      alt="Builtraa — Modern Development"
-      style={{ height }}
-      className={`w-auto max-w-full select-none object-contain ${className}`}
-    />
+    <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
+      <img
+        src="/builtraa-icon.png"
+        alt="Builtra OS"
+        style={{ height, width: height }}
+        className="shrink-0 object-contain rounded-lg"
+      />
+      <div className="flex items-baseline gap-1">
+        <span
+          style={{ fontSize: Math.round(height * 0.72) }}
+          className="font-display font-black tracking-tight text-foreground leading-none"
+        >
+          Builtra
+        </span>
+        <span
+          style={{ fontSize: Math.round(height * 0.65) }}
+          className="font-display font-black tracking-tight text-primary leading-none"
+        >
+          OS
+        </span>
+      </div>
+    </div>
   );
 }
 
