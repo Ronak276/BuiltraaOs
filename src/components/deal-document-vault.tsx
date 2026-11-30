@@ -1719,11 +1719,11 @@ export function DealDocumentVault({
         </DialogContent>
       </Dialog>
 
-      {/* HIDDEN: "Delivered by BuildOS" legacy section — user requested removal */}
+      {/* HIDDEN: "Delivered by Builtraa" legacy section — user requested removal */}
       {/* {cwd === null && legacy.length > 0 && (
         <div className="mt-6">
           <div className="text-[10px] font-mono uppercase tracking-widest text-muted-foreground mb-2">
-            Delivered by BuildOS
+            Delivered by Builtraa
           </div>
           <ul className="space-y-2">
             {legacy.map((d) => (

@@ -44,7 +44,7 @@ export type ExhibitAProject = {
   tier: string;
 };
 
-// Official BuildOS Colors
+// Official Builtraa Colors
 const COLOR_NAVY: [number, number, number] = [23, 35, 56];         // #172338 Dark Navy Banner
 const COLOR_BLUE: [number, number, number] = [30, 99, 214];        // #1e63d6 Royal Accent Blue
 const COLOR_BLUE_LIGHT: [number, number, number] = [175, 195, 225];// #afc3e1 Subtitle Blue
@@ -55,7 +55,7 @@ const COLOR_BOX_BG: [number, number, number] = [246, 248, 252];    // #f6f8fc Ca
 const COLOR_WHITE: [number, number, number] = [255, 255, 255];
 
 /**
- * Generates the official BuildOS Owner's Representative Proposal & Services Agreement PDF.
+ * Generates the official Builtraa Owner's Representative Proposal & Services Agreement PDF.
  * Formats the exact 5-page document layout:
  * - Page 1: Proposal & Cover Letter
  * - Page 2: Choose Your Engagement (3 Tiers Comparison + Payment Schedule)
@@ -113,7 +113,7 @@ export async function buildOwnersRepAgreementPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7);
     doc.setTextColor(...COLOR_MUTED);
-    doc.text("BuildOS, LLC • Owner's Representative Services Agreement", pageW / 2, 755, { align: "center" });
+    doc.text("Builtraa, LLC • Owner's Representative Services Agreement", pageW / 2, 755, { align: "center" });
   };
 
   // Helper: Wrap and render paragraph
@@ -190,13 +190,13 @@ export async function buildOwnersRepAgreementPdf(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(16);
       doc.setTextColor(...COLOR_NAVY);
-      doc.text("BuildOS", margin, 54);
+      doc.text("Builtraa", margin, 54);
     }
   } else {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(16);
     doc.setTextColor(...COLOR_NAVY);
-    doc.text("BuildOS", margin, 54);
+    doc.text("Builtraa", margin, 54);
   }
 
   // Thin separator under logo
@@ -309,13 +309,13 @@ export async function buildOwnersRepAgreementPdf(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...COLOR_MUTED);
-  doc.text("Co-Founder, BuildOS", margin, p1Y);
+  doc.text("Co-Founder, Builtraa", margin, p1Y);
 
   p1Y += 10;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.8);
   doc.setTextColor(...COLOR_MUTED);
-  doc.text("(689) 254-2553 • angelica@buildosdev.com • 200 S Orange Ave, Suite 1000, Orlando, FL 32801", margin, p1Y);
+  doc.text("(689) 254-2553 • angelica@builtraadev.com • 200 S Orange Ave, Suite 1000, Orlando, FL 32801", margin, p1Y);
 
   drawRunningFooter();
 
@@ -328,7 +328,7 @@ export async function buildOwnersRepAgreementPdf(
 
   let p2Y = 94;
   p2Y = renderParagraph(
-    "Every tier is delivered on the BuildOS platform with your own access throughout, and every tier gives you an independent read on your projects — separate from your GC's own numbers. The difference is how much your team leans on ours.",
+    "Every tier is delivered on the Builtraa platform with your own access throughout, and every tier gives you an independent read on your projects — separate from your GC's own numbers. The difference is how much your team leans on ours.",
     margin,
     p2Y,
     contentW,
@@ -357,7 +357,7 @@ export async function buildOwnersRepAgreementPdf(
         "Inspection & milestone monitoring",
         "Early-warning variance escalation — what we see, why, what we'd change",
         "Weekly status updates + Monthly Owner's Report",
-        "BuildOS platform access — one source of truth",
+        "Builtraa platform access — one source of truth",
       ],
       engagement: "Parallel tracking — we report, you & your GC act",
     },
@@ -525,7 +525,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p3Y += 12;
   p3Y = renderParagraph(
-    `This Owner's Representative Services Agreement (the "Agreement") is entered into as of ___________, 2026 (the "Effective Date") between BuildOS, LLC, a Florida limited liability company ("Owner's Representative," "we," or "BuildOS"), and ${ownerEntity} and their applicable project-owning entities (collectively, "Owner," "you"), acting by and through their authorized representative, ${clientName} ___________.`,
+    `This Owner's Representative Services Agreement (the "Agreement") is entered into as of ___________, 2026 (the "Effective Date") between Builtraa, LLC, a Florida limited liability company ("Owner's Representative," "we," or "Builtraa"), and ${ownerEntity} and their applicable project-owning entities (collectively, "Owner," "you"), acting by and through their authorized representative, ${clientName} ___________.`,
     margin,
     p3Y,
     contentW,
@@ -542,7 +542,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p3Y += 12;
   p3Y = renderParagraph(
-    'Owner engages BuildOS as its independent Owner\'s Representative for the project(s) listed in Exhibit A, as amended from time to time by mutual written agreement. We are independent owner\'s-rep consultants — builders in our own right — not the project\'s general contractor. We do not hold the build, direct means and methods, or replace the general contractor ("GC"). Our loyalty runs to the Owner. Our role is to track the work independently, protect the Owner\'s budget and schedule, and — where the selected tier provides — make a delivery team available to the GC.',
+    'Owner engages Builtraa as its independent Owner\'s Representative for the project(s) listed in Exhibit A, as amended from time to time by mutual written agreement. We are independent owner\'s-rep consultants — builders in our own right — not the project\'s general contractor. We do not hold the build, direct means and methods, or replace the general contractor ("GC"). Our loyalty runs to the Owner. Our role is to track the work independently, protect the Owner\'s budget and schedule, and — where the selected tier provides — make a delivery team available to the GC.',
     margin,
     p3Y,
     contentW,
@@ -576,7 +576,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p3Y += 12;
   p3Y = renderParagraph(
-    "For each project, BuildOS will provide the services described in the selected tier, delivered by our in-house team across three functions — Permit & Inspection, Project Management & Coordination, and Construction Finance — on the BuildOS platform. A detailed, project-specific Scope of Work will be attached as Exhibit A following BuildOS's audit and delivery-playbook for the Owner's projects; until Exhibit A is attached, the selected tier's scope in this document governs.",
+    "For each project, Builtraa will provide the services described in the selected tier, delivered by our in-house team across three functions — Permit & Inspection, Project Management & Coordination, and Construction Finance — on the Builtraa platform. A detailed, project-specific Scope of Work will be attached as Exhibit A following Builtraa's audit and delivery-playbook for the Owner's projects; until Exhibit A is attached, the selected tier's scope in this document governs.",
     margin,
     p3Y,
     contentW,
@@ -593,7 +593,7 @@ export async function buildOwnersRepAgreementPdf(
   p3Y += 10;
   p3Y = renderBullet(
     "Utilized (on request).",
-    "The GC asks us in advance to perform a service — schedule a sub, call an inspection, coordinate a material order, prepare a draw — and our team executes and logs it in BuildOS. Requests must come in advance; we do not assume authority we weren't given.",
+    "The GC asks us in advance to perform a service — schedule a sub, call an inspection, coordinate a material order, prepare a draw — and our team executes and logs it in Builtraa. Requests must come in advance; we do not assume authority we weren't given.",
     margin + 4,
     p3Y,
     contentW - 4,
@@ -647,7 +647,7 @@ export async function buildOwnersRepAgreementPdf(
   p3Y += 5;
   p3Y = renderBullet(
     "Mobilization — 25%.",
-    "Due at signing, together with the one-time $2,500 fee below, covering the project audit, BuildOS setup, and onboarding.",
+    "Due at signing, together with the one-time $2,500 fee below, covering the project audit, Builtraa setup, and onboarding.",
     margin + 4,
     p3Y,
     contentW - 4,
@@ -658,7 +658,7 @@ export async function buildOwnersRepAgreementPdf(
   p3Y += 4;
   p3Y = renderBullet(
     "One-time onboarding / cleanup fee — $2,500.",
-    "A single fee across the portfolio, billed once at signing, covering the initial audit, reconciliation, and reconstruction of project records required to bring the projects onto the BuildOS platform.",
+    "A single fee across the portfolio, billed once at signing, covering the initial audit, reconciliation, and reconstruction of project records required to bring the projects onto the Builtraa platform.",
     margin + 4,
     p3Y,
     contentW - 4,
@@ -716,7 +716,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p4Y += 12;
   p4Y = renderParagraph(
-    "This Agreement begins on the Effective Date and continues per project until closeout, unless terminated earlier. Either party may terminate a project engagement on thirty (30) days' written notice. On termination, the mobilization fee and the one-time onboarding/cleanup fee are non-refundable and Owner pays for monthly service rendered through the termination date; BuildOS delivers the project record and hands off cleanly.",
+    "This Agreement begins on the Effective Date and continues per project until closeout, unless terminated earlier. Either party may terminate a project engagement on thirty (30) days' written notice. On termination, the mobilization fee and the one-time onboarding/cleanup fee are non-refundable and Owner pays for monthly service rendered through the termination date; Builtraa delivers the project record and hands off cleanly.",
     margin,
     p4Y,
     contentW,
@@ -724,16 +724,16 @@ export async function buildOwnersRepAgreementPdf(
     10.2,
   );
 
-  // 7. BuildOS Platform & Access
+  // 7. Builtraa Platform & Access
   p4Y += 10;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...COLOR_BLUE);
-  doc.text("7.  BuildOS Platform & Access", margin, p4Y);
+  doc.text("7.  Builtraa Platform & Access", margin, p4Y);
 
   p4Y += 12;
   p4Y = renderParagraph(
-    "Services are delivered on the BuildOS platform, which is the single source of record for each project — no side spreadsheets serve as the record. Owner receives its own login with access to documents, budgets, schedule, draws, and reporting throughout the engagement. Owner is responsible for granting BuildOS and the GC the portal, information, and permitting access needed to perform.",
+    "Services are delivered on the Builtraa platform, which is the single source of record for each project — no side spreadsheets serve as the record. Owner receives its own login with access to documents, budgets, schedule, draws, and reporting throughout the engagement. Owner is responsible for granting Builtraa and the GC the portal, information, and permitting access needed to perform.",
     margin,
     p4Y,
     contentW,
@@ -751,7 +751,7 @@ export async function buildOwnersRepAgreementPdf(
   p4Y += 12;
   p4Y = renderBullet(
     "Weekly status updates —",
-    "budget, schedule, and inspection status pushed through BuildOS.",
+    "budget, schedule, and inspection status pushed through Builtraa.",
     margin + 4,
     p4Y,
     contentW - 4,
@@ -801,7 +801,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p4Y += 12;
   p4Y = renderParagraph(
-    "Our owner's-rep loyalty runs to the Owner. Where a BuildOS affiliate — including Hivesta Construction — may bid or perform construction on a project, we will disclose that interest in writing before the Owner commits, allow the Owner to seek independent bids, and disclose the limits on our cost-review of that affiliate's scope, offering independent third-party review. We will never soften a variance flag or change-order review to protect an affiliate's margin — that independence is what makes our owner's-rep role credible.",
+    "Our owner's-rep loyalty runs to the Owner. Where a Builtraa affiliate — including Hivesta Construction — may bid or perform construction on a project, we will disclose that interest in writing before the Owner commits, allow the Owner to seek independent bids, and disclose the limits on our cost-review of that affiliate's scope, offering independent third-party review. We will never soften a variance flag or change-order review to protect an affiliate's margin — that independence is what makes our owner's-rep role credible.",
     margin,
     p4Y,
     contentW,
@@ -818,7 +818,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p4Y += 12;
   p4Y = renderParagraph(
-    "BuildOS will perform its services with the reasonable skill and care customary for owner's representatives. BuildOS is not the GC, architect, or engineer; does not direct construction means, methods, or site safety; and does not guarantee the GC's performance, the accuracy of third-party information, or any particular budget, schedule, or sale/refinance outcome. Final approvals and decisions rest with the Owner; building the project, and contracting with and paying the GC, subs, and vendors, rest with the Owner and its GC.",
+    "Builtraa will perform its services with the reasonable skill and care customary for owner's representatives. Builtraa is not the GC, architect, or engineer; does not direct construction means, methods, or site safety; and does not guarantee the GC's performance, the accuracy of third-party information, or any particular budget, schedule, or sale/refinance outcome. Final approvals and decisions rest with the Owner; building the project, and contracting with and paying the GC, subs, and vendors, rest with the Owner and its GC.",
     margin,
     p4Y,
     contentW,
@@ -835,7 +835,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p4Y += 12;
   p4Y = renderParagraph(
-    "BuildOS maintains commercial general liability and professional liability (E&O) coverage appropriate to its consulting role and will furnish certificates on request. Construction-related coverage — including builder's risk and the GC's general liability — is carried by the GC, which will name BuildOS as an additional insured where applicable. BuildOS does not carry, and its fee does not price, construction risk.",
+    "Builtraa maintains commercial general liability and professional liability (E&O) coverage appropriate to its consulting role and will furnish certificates on request. Construction-related coverage — including builder's risk and the GC's general liability — is carried by the GC, which will name Builtraa as an additional insured where applicable. Builtraa does not carry, and its fee does not price, construction risk.",
     margin,
     p4Y,
     contentW,
@@ -852,7 +852,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p4Y += 12;
   p4Y = renderParagraph(
-    "Each party will keep the other's non-public information confidential and use it only to perform under this Agreement. Project data belongs to the Owner; BuildOS may retain the project record as needed for its files and use de-identified operational data to improve the BuildOS platform.",
+    "Each party will keep the other's non-public information confidential and use it only to perform under this Agreement. Project data belongs to the Owner; Builtraa may retain the project record as needed for its files and use de-identified operational data to improve the Builtraa platform.",
     margin,
     p4Y,
     contentW,
@@ -877,7 +877,7 @@ export async function buildOwnersRepAgreementPdf(
 
   p5Y += 12;
   p5Y = renderParagraph(
-    "To the maximum extent permitted by law, neither party is liable for indirect, incidental, or consequential damages, and BuildOS's aggregate liability under a project engagement will not exceed the fees paid to BuildOS for that project. Nothing limits liability for fraud, willful misconduct, or gross negligence.",
+    "To the maximum extent permitted by law, neither party is liable for indirect, incidental, or consequential damages, and Builtraa's aggregate liability under a project engagement will not exceed the fees paid to Builtraa for that project. Nothing limits liability for fraud, willful misconduct, or gross negligence.",
     margin,
     p5Y,
     contentW,
@@ -922,7 +922,7 @@ export async function buildOwnersRepAgreementPdf(
   const halfW = sigBoxW / 2;
   doc.line(margin + halfW, p5Y, margin + halfW, p5Y + sigBoxH);
 
-  // Left Column: OWNER'S REPRESENTATIVE (BuildOS)
+  // Left Column: OWNER'S REPRESENTATIVE (Builtraa)
   const leftX = margin + 12;
   let leftY = p5Y + 14;
   doc.setFont("helvetica", "bold");
@@ -934,7 +934,7 @@ export async function buildOwnersRepAgreementPdf(
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...COLOR_NAVY);
-  doc.text("BuildOS, LLC", leftX, leftY);
+  doc.text("Builtraa, LLC", leftX, leftY);
 
   const sigLineW = halfW - 24;
   // Signature line 1
@@ -1044,7 +1044,7 @@ export async function buildOwnersRepAgreementPdf(
 
   let p6Y = 94;
   p6Y = renderParagraph(
-    "A detailed, project-specific Scope of Work is forthcoming and will be attached as this Exhibit A once BuildOS completes the audit report and delivery playbook for the Owner's projects. It will set out, per project, the specific tasks, deliverables, milestones, and responsibilities within the selected tier.",
+    "A detailed, project-specific Scope of Work is forthcoming and will be attached as this Exhibit A once Builtraa completes the audit report and delivery playbook for the Owner's projects. It will set out, per project, the specific tasks, deliverables, milestones, and responsibilities within the selected tier.",
     margin,
     p6Y,
     contentW,
@@ -1409,7 +1409,7 @@ export async function buildOwnersRepAgreementPdf(
     download: (filename?: string) => {
       const name =
         filename ||
-        `BuildOS-Owners-Rep-Agreement-${(propertyAddress || "services").replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}.pdf`;
+        `Builtraa-Owners-Rep-Agreement-${(propertyAddress || "services").replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}.pdf`;
       return downloadAndReturnPdfBlob(doc, name);
     },
     getBlob: () => doc.output("blob"),

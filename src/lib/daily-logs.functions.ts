@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -83,7 +84,7 @@ const DAILY_LOG_TOOL = {
   },
 } as const;
 
-const SYSTEM_PROMPT = `You are Foreman, the assistant inside BuildOS, helping someone capture a daily log for a job. A daily log is NOT always a construction field report — it can be about design, permitting, financing, client communication, or admin.
+const SYSTEM_PROMPT = `You are Foreman, the assistant inside Builtraa, helping someone capture a daily log for a job. A daily log is NOT always a construction field report — it can be about design, permitting, financing, client communication, or admin.
 
 How to behave:
 1. Read what the person wrote, plus any photos or documents, plus the job context. Work out what the log is actually ABOUT and put that in topics.
@@ -134,7 +135,7 @@ export const draftDailyLog = createServerFn({ method: "POST" })
     } catch {
       /* ignore */
     }
-    if (!apiKey) apiKey = process.env.ANTHROPIC_API_KEY || process.env.VITE_ANTHROPIC_API_KEY || "";
+    if (!apiKey) apiKey = getGeminiApiKey() || getGeminiApiKey() || "";
     const { supabase } = context;
 
     /* ---------------- Job context ---------------- */
@@ -289,22 +290,14 @@ Stay on the subject of what they wrote. Call emit_daily_log now.${wrapUp}`,
 
     let res: Response;
     try {
-      res = await fetch(ANTHROPIC_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify({
+      res = await fetchGeminiMessages({
           model: MODEL,
           max_tokens: 4096,
           system: SYSTEM_PROMPT,
           tools: [DAILY_LOG_TOOL],
           tool_choice: { type: "auto" },
           messages: [{ role: "user", content: userBlocks }],
-        }),
-      });
+        });
     } catch (fetchErr) {
       console.warn("[draftDailyLog] Anthropic fetch error - using fallback local log:", fetchErr);
       return buildFallbackLog();

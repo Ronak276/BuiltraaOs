@@ -475,7 +475,7 @@ export function ReportView({
         );
       })}
 
-      <p className="pt-2 text-xs text-muted-foreground">Underwritten on BuildOS.</p>
+      <p className="pt-2 text-xs text-muted-foreground">Underwritten on Builtraa.</p>
 
       <EmailReportDialog
         open={emailDialogOpen}

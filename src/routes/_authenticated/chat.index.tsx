@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
-  head: () => ({ meta: [{ title: "BuildOS — Foreman" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Foreman" }] }),
   component: ChatIndex,
 });
 

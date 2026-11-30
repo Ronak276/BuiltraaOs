@@ -183,7 +183,7 @@ export function PaymentMethods({
                           title: "Remove this payment method?",
                           description:
                             m.provider_ref?.startsWith("pm_")
-                              ? "This card will be detached from your Stripe customer account and removed from BuildOS."
+                              ? "This card will be detached from your Stripe customer account and removed from Builtraa."
                               : "You can add it again at any time.",
                           confirmLabel: "Remove",
                           destructive: true,
@@ -221,7 +221,7 @@ export function PaymentMethods({
         <div className="flex items-start gap-3 min-w-0">
           <ShieldCheck className="size-4 text-primary shrink-0 mt-0.5" />
           <p className="text-xs text-muted-foreground max-w-xl leading-relaxed">
-            Automatic payments keep your account and your team running smoothly. Cards entered are authenticated directly through Stripe's secure infrastructure — BuildOS never sees or stores full card numbers or CVCs.
+            Automatic payments keep your account and your team running smoothly. Cards entered are authenticated directly through Stripe's secure infrastructure — Builtraa never sees or stores full card numbers or CVCs.
           </p>
         </div>
         <label className="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider shrink-0 cursor-pointer">
@@ -865,7 +865,7 @@ function AddBankDialog({
         ) : (
           <div className="p-6 space-y-4">
             <p className="text-xs text-muted-foreground leading-relaxed p-3 rounded-xl bg-muted/30 border border-border">
-              For security, BuildOS stores only the bank name, account type, and last four digits for manual accounting records.
+              For security, Builtraa stores only the bank name, account type, and last four digits for manual accounting records.
             </p>
 
             <div>

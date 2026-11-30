@@ -264,7 +264,7 @@ export function ScheduleBuilderChat({
         {
           id: crypto.randomUUID(),
           role: "foreman",
-          text: "Let's build your schedule. First — is this tied to a deal or an estimate you already have in BuildOS?",
+          text: "Let's build your schedule. First — is this tied to a deal or an estimate you already have in Builtraa?",
         },
       ]);
       setStep("link");

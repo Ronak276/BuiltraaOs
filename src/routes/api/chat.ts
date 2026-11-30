@@ -6,7 +6,7 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const MODEL = "claude-sonnet-5-5";
 const ANTHROPIC_VERSION = "2023-06-01";
 
-const SYSTEM = `You are BuildOS Constructor, an assistant for developers and construction professionals.
+const SYSTEM = `You are Builtraa Constructor, an assistant for developers and construction professionals.
 You answer questions about software development (frameworks, code, architecture) AND construction (codes, materials, structural calcs, estimating).
 Be concise, technical, and practical. Use markdown for structure and code blocks for snippets or formulas.`;
 
@@ -154,21 +154,14 @@ export const Route = createFileRoute("/api/chat")({
 
         const { messages } = (await request.json()) as { messages?: UIMessage[] };
         if (!Array.isArray(messages)) return new Response("Messages required", { status: 400 });
-        const { getClaudeApiKey } = await import("@/lib/ai-config.server");
-        const apiKey = await getClaudeApiKey({ userId });
+        const { fetchGeminiMessages, getGeminiApiKey } = await import("@/lib/gemini-client.server");
+        const apiKey = getGeminiApiKey();
         if (!apiKey) {
-          return new Response("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.", { status: 500 });
+          return new Response("Missing GEMINI_API_KEY.", { status: 500 });
         }
 
-        const upstream = await fetch(ANTHROPIC_URL, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-api-key": apiKey,
-            "anthropic-version": ANTHROPIC_VERSION,
-          },
-          body: JSON.stringify({
-            model: MODEL,
+        const upstream = await fetchGeminiMessages(
+          {
             max_tokens: 4096,
             stream: true,
             tools: [
@@ -179,8 +172,9 @@ export const Route = createFileRoute("/api/chat")({
             ],
             system: SYSTEM,
             messages: toAnthropicMessages(messages),
-          }),
-        });
+          },
+          apiKey,
+        );
 
         if (!upstream.ok || !upstream.body) {
           const text = await upstream.text();

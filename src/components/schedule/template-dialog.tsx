@@ -514,7 +514,7 @@ export function TemplateDialog({
                   templateSource === "builtin" ? "bg-primary/10 text-primary font-semibold" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                BuildOS Standard ({BUILTIN_TEMPLATES.length})
+                Builtraa Standard ({BUILTIN_TEMPLATES.length})
               </button>
               {dbTemplates.length > 0 && (
                 <button
@@ -573,7 +573,7 @@ export function TemplateDialog({
                       <div className="flex items-center gap-1.5 shrink-0">
                         {t.source === "builtin" && (
                           <Badge variant="secondary" className="text-[10px] bg-primary/10 text-primary border-primary/20">
-                            BuildOS
+                            Builtraa
                           </Badge>
                         )}
                         {t.source === "previous_schedule" && (

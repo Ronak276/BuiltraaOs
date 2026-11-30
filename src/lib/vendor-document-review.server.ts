@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { z } from "zod";
@@ -236,7 +237,7 @@ function buildDecision(parsed: z.infer<typeof reviewSchema>, docType: VendorCred
 }
 
 function getAnthropicApiKey() {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+  if (getGeminiApiKey()) return getGeminiApiKey();
   try {
     const env = fs.readFileSync(".env", "utf8");
     const match = env.match(/ANTHROPIC_API_KEY=["']?([^"'\r\n]+)/);
@@ -282,22 +283,13 @@ Assess name match as match when names agree; possible_match for plausible legal/
   const userPrompt = `Independently inspect this file as a ${args.docType.toUpperCase()} uploaded by ${args.vendorName}. Return JSON with exactly these fields:
 {"document_type_matches":boolean,"readable":boolean,"confidence":number,"vendor_name_match":"match|possible_match|mismatch|unknown","taxpayer_name":string|null,"business_name":string|null,"taxpayer_name_present":boolean|null,"taxpayer_classification_present":boolean|null,"w9_signed":boolean|null,"is_irs_w9":boolean|null,"general_liability_present":boolean|null,"insured_name":string|null,"insurer_name":string|null,"policy_number":string|null,"is_official_license":boolean|null,"license_number":string|null,"license_holder_name":string|null,"license_status":"active|inactive|unknown"|null,"issuing_authority":string|null,"expiration_date":"YYYY-MM-DD"|null,"effective_date":"YYYY-MM-DD"|null,"evidence":string[],"rejection_reason":string|null}. Include no sensitive tax identifier values.`;
 
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
+  const response = await fetchGeminiMessages({
       model: "claude-sonnet-5-5",
       max_tokens: 1400,
       system,
       messages: [{ role: "user", content: [docBlock, { type: "text", text: userPrompt }] }],
-    }),
-    signal: AbortSignal.timeout(50_000),
-  });
-  if (!response.ok) {
+    });
+if (!response.ok) {
     const status = response.status;
     console.error("[vendor-document-review] Claude API error", status, await response.text());
     if (status === 400) {

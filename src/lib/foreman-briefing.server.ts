@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import type { Tables } from "@/integrations/supabase/types";
 // Foreman's daily portfolio briefing.
 //
@@ -111,7 +112,7 @@ const BRIEFING_TOOL = {
   },
 } as const;
 
-const SYSTEM_PROMPT = `You are Foreman, the AI development partner inside BuildOS. Every morning you review the team's entire portfolio — every project, every deal, every schedule, every estimate — and write them a short internal brief.
+const SYSTEM_PROMPT = `You are Foreman, the AI development partner inside Builtraa. Every morning you review the team's entire portfolio — every project, every deal, every schedule, every estimate — and write them a short internal brief.
 
 You are given a factual snapshot. Every number in it was computed deterministically; trust it, cite it, and never invent data that is not there.
 
@@ -678,14 +679,7 @@ export async function runBriefingModel(snapshot: AccountSnapshot): Promise<Brief
   const apiKey = await getClaudeApiKey({ userId: snapshot.ownerId });
   if (!apiKey) throw new Error("Missing Claude API key. Please configure it in Settings -> Integrations -> AI.");
 
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-    },
-    body: JSON.stringify({
+  const res = await fetchGeminiMessages({
       model: MODEL,
       max_tokens: 8192,
       system: SYSTEM_PROMPT,
@@ -697,8 +691,7 @@ export async function runBriefingModel(snapshot: AccountSnapshot): Promise<Brief
           content: `Here is this morning's portfolio snapshot. Review every deal, schedule and estimate individually, then emit the briefing.\n\n${snapshot.text}`,
         },
       ],
-    }),
-  });
+    });
 
   if (!res.ok) {
     const body = await res.text();

@@ -145,7 +145,7 @@ export const Route = createFileRoute("/api/extract-document")({
         const userId = auth.userId;
 
         const GEMINI_API_KEY = getGeminiApiKey();
-        const ANTHROPIC_API_KEY = getAnthropicApiKey();
+        const ANTHROPIC_API_KEY = ""; // Anthropic disabled — use Gemini key only
         const SUPABASE_SERVICE_ROLE_KEY = getSupabaseServiceRoleKey();
         const SUPABASE_URL =
           process.env.SUPABASE_URL ||
@@ -751,7 +751,7 @@ RETURN ONLY VALID JSON.`;
                     needsReview: false,
                     isExcluded: false,
                     isOffset: false,
-                    auditNote: "Extracted via BuildOS High-Precision PDF parser",
+                    auditNote: "Extracted via Builtraa High-Precision PDF parser",
                     ruleMatched: "LOCAL_PDF_TEXT_PARSE",
                     pageNum: 1,
                   };

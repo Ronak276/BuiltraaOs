@@ -124,7 +124,7 @@ export async function loadPurchases(userId: string): Promise<PurchaseRow[]> {
     const service = (o as { services?: { name?: string } | null }).services;
     return {
       id: o.id as string,
-      label: service?.name || (o.design_choice as string) || "BuildOS service",
+      label: service?.name || (o.design_choice as string) || "Builtraa service",
       amount: Number(o.total ?? o.amount ?? 0),
       status: (o.status as string) ?? "paid",
       created_at: o.created_at as string,

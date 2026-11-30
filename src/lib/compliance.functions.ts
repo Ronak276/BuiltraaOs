@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -307,7 +308,7 @@ export const reviewCompliancePremiums = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => ReviewInput.parse(input))
   .handler(async ({ data, context }) => {
-    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    const apiKey = getGeminiApiKey();
     if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
 
     const { data: company, error: cErr } = await (supabaseAdmin as any)
@@ -352,14 +353,7 @@ export const reviewCompliancePremiums = createServerFn({ method: "POST" })
       policies,
     };
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
+    const res = await fetchGeminiMessages({
         model: MODEL,
         max_tokens: 4096,
         system: SYSTEM,
@@ -371,8 +365,7 @@ export const reviewCompliancePremiums = createServerFn({ method: "POST" })
             content: `Review these policies for the company below.\n\n${JSON.stringify(payload, null, 2)}`,
           },
         ],
-      }),
-    });
+      });
 
     if (!res.ok) {
       const text = await res.text();

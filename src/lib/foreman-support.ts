@@ -11,7 +11,7 @@ export function getForemanSupportAnswer(message: string): string | null {
     return "As the company owner, open **Settings → Team Members**, then select **Edit permissions** beside the teammate. Choose their role, adjust any permission or entity access settings, and select **Save changes**.";
   }
   if (/\b(where|find|view|open|see)\b/.test(text)) {
-    if (/\borders\b/.test(text)) return "Open **Settings → Orders** to see accessible BuildOS service orders. For orders tied to one deal, open that deal’s **Services & Orders** tab.";
+    if (/\borders\b/.test(text)) return "Open **Settings → Orders** to see accessible Builtraa service orders. For orders tied to one deal, open that deal’s **Services & Orders** tab.";
     if (/\b(documents?|vaults?)\b/.test(text)) return "Open **Settings → Documents** and choose a deal to open its document vault. You can also open **Documents** directly inside the deal.";
     if (/\b(seats?|subscription|plan)\b/.test(text)) {
       const pro = PLAN_CATALOG.find((plan) => plan.id === "pro");

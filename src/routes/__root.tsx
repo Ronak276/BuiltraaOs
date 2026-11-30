@@ -12,7 +12,6 @@ import { supabase } from "@/integrations/supabase/client";
 
 
 import appCss from "../styles.css?url";
-import buildosLogo from "@/assets/buildos-logo.png.asset.json";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import { ConfirmDialogHost } from "@/components/confirm-dialog";
@@ -98,17 +97,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "BuildOS — The Operating System for Real Estate Development" },
-      { name: "description", content: "From the first address to the final inspection. BuildOS runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step." },
-      { name: "author", content: "BuildOS" },
-      { property: "og:title", content: "BuildOS — The Operating System for Real Estate Development" },
-      { property: "og:description", content: "From the first address to the final inspection. BuildOS runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step." },
+      { title: "Builtraa — The Operating System for Real Estate Development" },
+      { name: "description", content: "From the first address to the final inspection. Builtraa runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step." },
+      { name: "author", content: "Builtraa" },
+      { property: "og:title", content: "Builtraa — The Operating System for Real Estate Development" },
+      { property: "og:description", content: "From the first address to the final inspection. Builtraa runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "twitter:title", content: "BuildOS — The Operating System for Real Estate Development" },
-      { name: "twitter:description", content: "From the first address to the final inspection. BuildOS runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step." },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/305a349e-8a49-4dfc-8b6e-55b181d9ff86/id-preview-8858518c--a40ee533-76ea-443c-8887-2bff0d2fe1b7.lovable.app-1781127585472.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/305a349e-8a49-4dfc-8b6e-55b181d9ff86/id-preview-8858518c--a40ee533-76ea-443c-8887-2bff0d2fe1b7.lovable.app-1781127585472.png" },
+      { name: "twitter:title", content: "Builtraa — The Operating System for Real Estate Development" },
+      { name: "twitter:description", content: "From the first address to the final inspection. Builtraa runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step." },
+      { property: "og:image", content: "/builtraa-icon.png" },
+      { name: "twitter:image", content: "/builtraa-icon.png" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -118,8 +117,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap",
       },
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", type: "image/png", href: "/buildos-logo.png" },
-      { rel: "apple-touch-icon", href: "/buildos-logo.png" },
+      { rel: "icon", type: "image/png", href: "/builtraa-icon.png" },
+      { rel: "apple-touch-icon", href: "/builtraa-icon.png" },
     ],
 
   }),

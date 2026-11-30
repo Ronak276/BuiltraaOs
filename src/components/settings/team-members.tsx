@@ -352,7 +352,7 @@ export function TeamMembersPane() {
       {inviteOpen && company?.id && (
         <InviteModal
           companyId={company.id}
-          companyName={company.name || "BuildOS Builder"}
+          companyName={company.name || "Builtraa Builder"}
           onClose={() => setInviteOpen(false)}
           onCreated={refresh}
         />

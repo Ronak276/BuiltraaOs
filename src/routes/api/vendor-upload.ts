@@ -152,7 +152,7 @@ export const Route = createFileRoute("/api/vendor-upload")({
               });
             </script>`
           : "<h1>Renewal link unavailable</h1><p>Ask your builder to send a new renewal link.</p>";
-        return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BuildOS Vendor Renewal</title><style>body{font:16px system-ui;color:#0f172a;background:#f8fafc;margin:0;padding:24px}main{max-width:520px;margin:8vh auto;background:white;border:1px solid #e2e8f0;border-radius:12px;padding:24px}form{display:grid;gap:12px}button{justify-self:start;padding:10px 16px;background:#28306e;color:white;border:0;border-radius:6px}</style><main>${content}</main></html>`, {
+        return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Builtraa Vendor Renewal</title><style>body{font:16px system-ui;color:#0f172a;background:#f8fafc;margin:0;padding:24px}main{max-width:520px;margin:8vh auto;background:white;border:1px solid #e2e8f0;border-radius:12px;padding:24px}form{display:grid;gap:12px}button{justify-self:start;padding:10px 16px;background:#28306e;color:white;border:0;border-radius:6px}</style><main>${content}</main></html>`, {
           status: renewal ? 200 : 410,
           headers,
         });

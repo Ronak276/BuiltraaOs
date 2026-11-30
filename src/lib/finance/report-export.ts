@@ -170,7 +170,7 @@ export async function exportReportPdf(report: FinanceReport, companyHeader: stri
  */
 export function generateReportExcel(
   report: FinanceReport,
-  companyName: string = "BuildOS"
+  companyName: string = "Builtraa"
 ): { wb: XLSX.WorkBook; base64: string; filename: string } {
   const wb = XLSX.utils.book_new();
 
@@ -208,7 +208,7 @@ export function generateReportExcel(
     rows.push([]);
   }
 
-  rows.push(["Underwritten on BuildOS."]);
+  rows.push(["Underwritten on Builtraa."]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws["!cols"] = autoFitColumnWidths(rows);
@@ -222,7 +222,7 @@ export function generateReportExcel(
 /**
  * Downloads the branded Excel workbook to the browser.
  */
-export function exportReportExcel(report: FinanceReport, companyName: string = "BuildOS") {
+export function exportReportExcel(report: FinanceReport, companyName: string = "Builtraa") {
   const { wb, filename } = generateReportExcel(report, companyName);
   downloadExcelWorkbook(wb, filename);
 }

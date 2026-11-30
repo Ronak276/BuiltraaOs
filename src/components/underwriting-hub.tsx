@@ -566,7 +566,7 @@ function MemoDialog({
 
           <footer className="pt-3 border-t border-border flex items-center justify-between gap-3 text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
             <span>Generated {formatWhen(memo.generated_at)}</span>
-            <span>Underwritten on BuildOS.</span>
+            <span>Underwritten on Builtraa.</span>
           </footer>
         </article>
 
@@ -705,7 +705,7 @@ function DeckDialog({
           ))}
           <div className="pt-3 border-t border-border flex items-center justify-between gap-3 text-[10px] font-mono uppercase tracking-widest text-muted-foreground">
             <span>Generated {formatWhen(deck.generated_at)}</span>
-            <span>Underwritten on BuildOS.</span>
+            <span>Underwritten on Builtraa.</span>
           </div>
         </div>
 

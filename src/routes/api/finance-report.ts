@@ -13,7 +13,7 @@ import { authenticateApiRequest } from "@/lib/api-auth.server";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
-const SYSTEM = `You turn a construction developer's plain-language request for a financial report into report parameters for BuildOS Finance.
+const SYSTEM = `You turn a construction developer's plain-language request for a financial report into report parameters for Builtraa Finance.
 
 You never produce numbers, estimates or projections. You only choose parameters. Reply with ONE JSON object, no prose, no code fence:
 {
@@ -27,7 +27,7 @@ You never produce numbers, estimates or projections. You only choose parameters.
   "min_amount": number | null,
   "note": one short sentence, plain language, saying what you built and naming anything the platform does not hold
 }
-Vendor filters only work with source "bills". If the request needs data BuildOS does not store, still return the nearest report you can and say what is missing in "note".`;
+Vendor filters only work with source "bills". If the request needs data Builtraa does not store, still return the nearest report you can and say what is missing in "note".`;
 
 export const Route = createFileRoute("/api/finance-report")({
   server: {
@@ -40,28 +40,23 @@ export const Route = createFileRoute("/api/finance-report")({
         }
         const userId = auth.userId;
 
-        const apiKey = process.env.ANTHROPIC_API_KEY;
-        if (!apiKey) return new Response("Missing ANTHROPIC_API_KEY", { status: 500 });
+        const { fetchGeminiMessages, getGeminiApiKey } = await import("@/lib/gemini-client.server");
+        const apiKey = getGeminiApiKey();
+        if (!apiKey) return new Response("Missing GEMINI_API_KEY", { status: 500 });
 
         const body = (await request.json()) as { prompt: string; scope?: string; project?: string | null };
         const today = new Date().toISOString().slice(0, 10);
 
-        const res = await fetch(ANTHROPIC_URL, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-api-key": apiKey,
-            "anthropic-version": ANTHROPIC_VERSION,
-          },
-          body: JSON.stringify({
-            model: MODEL,
+        const res = await fetchGeminiMessages(
+          {
             max_tokens: 800,
             system: `${SYSTEM}\n\nToday is ${today}. Current scope: ${body.scope ?? "portfolio"}${
               body.project ? ` (one project selected)` : ""
             }.`,
             messages: [{ role: "user", content: String(body.prompt ?? "").slice(0, 2000) }],
-          }),
-        });
+          },
+          apiKey,
+        );
 
         if (!res.ok) {
           const detail = await res.text();

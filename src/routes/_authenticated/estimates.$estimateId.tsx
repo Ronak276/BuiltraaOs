@@ -236,7 +236,7 @@ const ALL_COLUMNS: { key: ColKey; label: string; construction_only?: boolean; tr
 const TRACKING_COLS = ALL_COLUMNS.filter((c) => c.tracking).map((c) => c.key);
 
 export const Route = createFileRoute("/_authenticated/estimates/$estimateId")({
-  head: () => ({ meta: [{ title: "BuildOS — Estimate" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Estimate" }] }),
   component: EstimateDetail,
 });
 
@@ -1344,7 +1344,7 @@ function EstimateDetail() {
             {/* Left Column: Brand Logo + Company Name & Subtitle */}
             <div className="flex items-center gap-3.5 max-w-[55%]">
               <img
-                src={branding?.logoDataUrl || "/buildos-logo.png"}
+                src={branding?.logoDataUrl || "/builtraa-logo.png"}
                 alt="Logo"
                 className="h-10 max-w-[120px] object-contain shrink-0"
                 onError={(e) => {
@@ -1353,7 +1353,7 @@ function EstimateDetail() {
               />
               <div className="min-w-0">
                 <h1 className="font-display font-bold text-lg text-foreground tracking-tight leading-snug truncate">
-                  {branding?.name || "BUILDOS"}
+                  {branding?.name || "BUILTRAA"}
                 </h1>
                 <p className="text-xs text-muted-foreground font-mono mt-0.5 tracking-wider uppercase font-semibold">
                   {isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE"}

@@ -395,7 +395,7 @@ export function VendorRequirementsPane() {
                   <Info className="size-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-semibold">Automated Evaluation:</span> When any vendor assigned to{" "}
-                    <strong>{selectedTrade}</strong> completes self-onboarding or submits documents, BuildOS will automatically verify these{" "}
+                    <strong>{selectedTrade}</strong> completes self-onboarding or submits documents, Builtraa will automatically verify these{" "}
                     <strong>{(currentTradeRule.requiredDocCodes || []).length} required document(s)</strong>.
                   </div>
                 </div>
@@ -534,7 +534,7 @@ export function VendorRequirementsPane() {
         <TabsContent value="standard" className="space-y-4 mt-0">
           <SectionCard
             title="Global Standard Documents"
-            description="Base set of onboarding documents enabled across the BuildOS company directory."
+            description="Base set of onboarding documents enabled across the Builtraa company directory."
             icon={FileText}
           >
             <div className="space-y-3">

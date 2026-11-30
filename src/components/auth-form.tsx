@@ -102,7 +102,7 @@ export function AuthForm({ initialMode = "signin", onSuccess, showHomeLink = tru
   return (
     <div>
       <h2 className="font-display font-extrabold text-2xl mb-1">
-        {mode === "signin" ? "Sign in to BuildOS" : "Create your BuildOS account"}
+        {mode === "signin" ? "Sign in to Builtraa" : "Create your Builtraa account"}
       </h2>
       <p className="text-sm text-muted-foreground mb-5">
         {mode === "signin" ? "Welcome back." : "Start managing jobs in minutes."}

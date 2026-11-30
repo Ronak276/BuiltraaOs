@@ -19,15 +19,15 @@ export const Route = createFileRoute("/_authenticated/schedules/")({
     search.new === "1" ? { new: "1" } : {},
   head: () => ({
     meta: [
-      { title: "BuildOS — Build Schedule" },
+      { title: "Builtraa — Build Schedule" },
       {
         name: "description",
-        content: "Every construction and pre-development schedule you've built in BuildOS.",
+        content: "Every construction and pre-development schedule you've built in Builtraa.",
       },
-      { property: "og:title", content: "BuildOS — Build Schedule" },
+      { property: "og:title", content: "Builtraa — Build Schedule" },
       {
         property: "og:description",
-        content: "Every construction and pre-development schedule you've built in BuildOS.",
+        content: "Every construction and pre-development schedule you've built in Builtraa.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },

@@ -74,18 +74,18 @@ export function buildOwnersRepAgreement(opts: {
   const t = quote.tier;
   const pct = `${(t.pct * 100).toFixed(1)}%`;
   const party = opts.companyName || opts.clientName || "Client";
-  const property = opts.propertyAddress || "the Project property identified in BuildOS";
+  const property = opts.propertyAddress || "the Project property identified in Builtraa";
 
   return [
     {
       id: "parties",
       title: "1. Parties, Project & Engagement",
       body: [
-        `This Owner's Representative Services Agreement (the "Agreement") is entered into between BuildOS ("BuildOS", "we", "us") and ${party} ("Owner", "you").`,
+        `This Owner's Representative Services Agreement (the "Agreement") is entered into between Builtraa ("Builtraa", "we", "us") and ${party} ("Owner", "you").`,
         `Project: ${property}.`,
         `Engagement: ${t.tierLabel} — ${t.name}. ${t.engagement}`,
         `${t.summary}`,
-        "BuildOS acts as your independent owner's representative. BuildOS is not the general contractor, architect, or engineer on the Project.",
+        "Builtraa acts as your independent owner's representative. Builtraa is not the general contractor, architect, or engineer on the Project.",
       ],
     },
     {
@@ -145,9 +145,9 @@ export function buildOwnersRepAgreement(opts: {
       id: "standard",
       title: "6. Standard of Care, Independence & Disclosure",
       body: [
-        "BuildOS will perform its services with the care and skill ordinarily exercised by owner's representatives on comparable projects.",
-        "BuildOS does not direct construction means, methods, sequences, or site safety, and does not guarantee any budget, schedule, sale price, or other outcome.",
-        "Where a BuildOS affiliate may bid or perform construction work on the Project, BuildOS will disclose that interest in writing before you commit and will offer independent third-party review.",
+        "Builtraa will perform its services with the care and skill ordinarily exercised by owner's representatives on comparable projects.",
+        "Builtraa does not direct construction means, methods, sequences, or site safety, and does not guarantee any budget, schedule, sale price, or other outcome.",
+        "Where a Builtraa affiliate may bid or perform construction work on the Project, Builtraa will disclose that interest in writing before you commit and will offer independent third-party review.",
       ],
       bullets: OWNERS_REP_DISCLOSURES,
     },
@@ -165,7 +165,7 @@ export function buildOwnersRepAgreement(opts: {
       title: "8. Acknowledgements & Signature",
       body: [
         "By initialing each section above and signing below, you acknowledge that you have read the entire Agreement, that you understand the scope of services and the fee and payment terms, and that you are authorized to bind the Owner.",
-        `You authorize BuildOS to invoice ${money(quote.dueAtSigning)} at signing and ${money(quote.monthly)} monthly for ${quote.installments} months thereafter, subject to true-up as described in Section 3.`,
+        `You authorize Builtraa to invoice ${money(quote.dueAtSigning)} at signing and ${money(quote.monthly)} monthly for ${quote.installments} months thereafter, subject to true-up as described in Section 3.`,
         "Your typed name, initials, drawn signature, timestamp and IP address are recorded as your electronic signature and have the same legal effect as a handwritten signature.",
       ],
     },

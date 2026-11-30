@@ -1,5 +1,3 @@
-import logoAsset from "@/assets/buildos-logo.png.asset.json";
-
 type Props = {
   className?: string;
   /** Approx height in px; image keeps aspect ratio */
@@ -7,21 +5,19 @@ type Props = {
 };
 
 /**
- * BuildOS wordmark + glyph. Uses the official logo asset from public.
+ * Builtraa wordmark + glyph. Uses the official logo asset from public.
  */
 export function BrandLogo({ className = "", height = 32 }: Props) {
   return (
     <img
-      src="/buildos-logo.png"
+      src="/builtraa-logo.png"
       onError={(e) => {
         const target = e.currentTarget;
-        if (!target.src.includes("Media")) {
-          target.src = "/Media (1).jpg";
-        } else if (logoAsset?.url && !target.src.includes(logoAsset.url)) {
-          target.src = logoAsset.url;
+        if (!target.src.includes("builtraa-icon")) {
+          target.src = "/builtraa-icon.png";
         }
       }}
-      alt="BuildOS — Modern Development"
+      alt="Builtraa — Modern Development"
       style={{ height }}
       className={`w-auto max-w-full select-none object-contain ${className}`}
     />

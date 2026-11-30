@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { GEMINI_MODEL, fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 
 // In-memory cache to prevent repeated database lookups during streaming / tool loops
 let cachedApiKey: { key: string; source: "database" | "environment" | "none"; timestamp: number } | null = null;
@@ -111,18 +112,14 @@ export async function getClaudeApiKeyWithMeta(options?: { userId?: string; bypas
     };
   }
 
-  // 3. Fallback to environment variable if configured
-  const envKey = process.env.ANTHROPIC_API_KEY || process.env.VITE_ANTHROPIC_API_KEY || "";
-  if (envKey.trim()) {
-    let trimmed = envKey.trim();
-    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-      trimmed = trimmed.slice(1, -1).trim();
-    }
-    cachedApiKey = { key: trimmed, source: "environment", timestamp: now };
+  // 3. Fallback to Gemini environment variable (Anthropic disabled — Gemini-only)
+  const geminiKey = getGeminiApiKey();
+  if (geminiKey) {
+    cachedApiKey = { key: geminiKey, source: "environment", timestamp: now };
     return {
-      apiKey: trimmed,
+      apiKey: geminiKey,
       source: "environment",
-      maskedKey: maskApiKey(trimmed),
+      maskedKey: maskApiKey(geminiKey),
       tableReady,
     };
   }
@@ -163,7 +160,7 @@ export async function saveClaudeApiKey(
         {
           key: "claude_api_key",
           value: trimmed,
-          description: "Anthropic Claude API Key for BuildOS AI services",
+          description: "Anthropic Claude API Key for Builtraa AI services",
           updated_at: new Date().toISOString(),
           updated_by: userId || null,
         },
@@ -225,34 +222,27 @@ export async function testAnthropicKey(apiKey: string): Promise<{
 
   const start = Date.now();
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": trimmed,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-5-5",
+    const res = await fetchGeminiMessages(
+      {
         max_tokens: 1,
         messages: [{ role: "user", content: "ping" }],
-      }),
-    });
+      },
+      trimmed,
+    );
 
     const latencyMs = Date.now() - start;
 
     if (res.ok) {
-      return { ok: true, model: "claude-sonnet-5-5", latencyMs };
+      return { ok: true, model: GEMINI_MODEL, latencyMs };
     }
 
-    let errDetail = `Anthropic API returned status ${res.status}`;
+    let errDetail = `Gemini API returned status ${res.status}`;
     try {
       const json = await res.json();
       if (json?.error?.message) {
         errDetail = json.error.message;
       }
     } catch {
-      // fallback to status text
       const txt = await res.text().catch(() => "");
       if (txt) errDetail = txt;
     }
@@ -261,7 +251,7 @@ export async function testAnthropicKey(apiKey: string): Promise<{
   } catch (err: any) {
     return {
       ok: false,
-      error: `Connection to Anthropic failed: ${err?.message || String(err)}`,
+      error: `Connection to Gemini failed: ${err?.message || String(err)}`,
       latencyMs: Date.now() - start,
     };
   }

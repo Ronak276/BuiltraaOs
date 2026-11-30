@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
 
     const gmailUser = Deno.env.get("GMAIL_USER") || "guptaronak243@gmail.com";
     const gmailPass = Deno.env.get("GMAIL_PASS") || "kmqslavutznjeerq";
-    const from = payload.from || `BuildOS <${gmailUser}>`;
+    const from = payload.from || `Builtraa <${gmailUser}>`;
 
     const transporter = nodemailer.createTransport({
       service: "gmail",

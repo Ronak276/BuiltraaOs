@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -132,14 +133,7 @@ export const extractHoldingDocument = createServerFn({ method: "POST" })
     }
     const b64 = btoa(binary);
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
+    const res = await fetchGeminiMessages({
         model: MODEL,
         max_tokens: 4096,
         system: HOLDING_SYSTEM,
@@ -154,8 +148,7 @@ export const extractHoldingDocument = createServerFn({ method: "POST" })
             ],
           },
         ],
-      }),
-    });
+      });
 
     if (!res.ok) {
       const text = await res.text();

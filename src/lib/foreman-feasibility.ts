@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -371,15 +372,7 @@ export function buildForcedEmitFromResponse(
 }
 
 export async function callAnthropicNonStreaming(apiKey: string, body: Record<string, unknown>) {
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-    },
-    body: JSON.stringify(body),
-  });
+  const res = await fetchGeminiMessages(body);
   if (!res.ok) throw new Error(`Anthropic ${res.status}: ${await res.text()}`);
   return res.json();
 }

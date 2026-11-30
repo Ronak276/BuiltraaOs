@@ -68,7 +68,7 @@ import {
 import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 export const Route = createFileRoute("/_authenticated/projects/$projectId")({
-  head: () => ({ meta: [{ title: "BuildOS — Project" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Project" }] }),
   component: ProjectDetail,
 });
 

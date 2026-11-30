@@ -447,7 +447,7 @@ export function buildCashFlowReport(
       { label: "Job number", value: f.deal.id.slice(0, 8).toUpperCase() },
       { label: "Lender / client", value: lenderLine },
       { label: "Reporting period", value: `${shortDate(backStart)} – ${shortDate(fwdEnd)}` },
-      { label: "Prepared by", value: `BuildOS for ${opts.companyName}` },
+      { label: "Prepared by", value: `Builtraa for ${opts.companyName}` },
     ],
     heroCount: 3,
     cards: [
@@ -832,7 +832,7 @@ export function buildPortfolioCashFlowReport(
     meta: [
       { label: "Portfolio", value: `${list.length} projects` },
       { label: "Reporting period", value: `${shortDate(backStart)} – ${shortDate(fwdEnd)}` },
-      { label: "Prepared by", value: `BuildOS for ${opts.companyName}` },
+      { label: "Prepared by", value: `Builtraa for ${opts.companyName}` },
     ],
     heroCount: 3,
     cards: [

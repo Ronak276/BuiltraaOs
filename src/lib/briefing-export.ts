@@ -173,5 +173,5 @@ export async function exportBriefingToPdf(briefing: BriefingForExport) {
     margin,
   });
 
-  downloadAndReturnPdfBlob(doc, `buildos-portfolio-review-${briefing.briefing_date}.pdf`);
+  downloadAndReturnPdfBlob(doc, `builtraa-portfolio-review-${briefing.briefing_date}.pdf`);
 }

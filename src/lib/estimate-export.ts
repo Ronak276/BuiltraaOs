@@ -1,7 +1,6 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx";
-import logoAsset from "@/assets/buildos-logo.png.asset.json";
 import { loadCompanyBranding } from "@/lib/company-branding";
 import { ensureBrandFonts, getActiveBrandFont } from "@/lib/brand-fonts";
 import {
@@ -10,9 +9,9 @@ import {
   getAllSubcategories,
 } from "@/lib/cost-categories";
 
-// Brand palette (matches --primary indigo family)
-const BRAND_DEEP: [number, number, number] = [40, 48, 110];
-const BRAND: [number, number, number] = [66, 82, 168];
+// Brand palette (matches --primary Builtraa crimson family)
+const BRAND_DEEP: [number, number, number] = [184, 13, 59];
+const BRAND: [number, number, number] = [239, 20, 78];
 const INK: [number, number, number] = [24, 26, 34];
 const MUTED: [number, number, number] = [120, 124, 138];
 const RULE: [number, number, number] = [225, 227, 235];
@@ -57,9 +56,8 @@ function resolveItemSpine(it: Item): SpineCategory {
 
 async function loadLogo(): Promise<string | null> {
   const candidates = [
-    "/buildos-logo.png",
-    "/buildos-logo.jpg",
-    logoAsset.url,
+    "/builtraa-logo.png",
+    "/builtraa-icon.png",
   ];
 
   for (const src of candidates) {
@@ -136,7 +134,7 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
   // ===== Branded header =====
   const branding = await loadCompanyBranding();
   const logo = branding?.logoDataUrl || (await loadLogo());
-  const companyTitle = branding?.name || "BUILDOS";
+  const companyTitle = branding?.name || "BUILTRAA";
   const docSubtitle = isConstruction ? "CONSTRUCTION ESTIMATE" : "PROJECT ESTIMATE";
 
   // ===== Left block: Logo + Company name + Subtitle / License =====
@@ -343,7 +341,7 @@ export async function exportEstimateToPdf(estimate: Estimate, items: Item[]) {
     doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
-    doc.text("Underwritten on BuildOS.  ·  Project Estimate", margin, pageH - 20);
+    doc.text("Underwritten on Builtraa.  ·  Project Estimate", margin, pageH - 20);
     doc.text(`Page ${i} of ${pageCount}`, pageW - margin, pageH - 20, { align: "right" });
   }
 
@@ -387,7 +385,7 @@ export function exportEstimateToExcel(estimate: Estimate, items: Item[]) {
   rows.push(["", "", "", "", "", "", "", `Margin (${num(estimate.margin_pct)}%)`, "", t.margin]);
   rows.push(["", "", "", "", "", "", "", "GRAND TOTAL", "", t.total]);
   rows.push([]);
-  rows.push(["Underwritten on BuildOS."]);
+  rows.push(["Underwritten on Builtraa."]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws["!cols"] = [

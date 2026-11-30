@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -17,7 +18,7 @@ const ReadPlanInput = z.object({
   instructions: z.string().optional(),
 });
 
-const SYSTEM_PROMPT = `You are Foreman, an elite construction takeoff expert for BuildOS.
+const SYSTEM_PROMPT = `You are Foreman, an elite construction takeoff expert for Builtraa.
 You are reviewing the user's uploaded architectural construction drawings, blueprints, or plan sheets.
 
 Your goal is to provide a concise, high-impact, easy-to-read plan takeoff summary formatted as clean subpoints.
@@ -169,20 +170,12 @@ export const readPlanWithClaude = createServerFn({ method: "POST" })
       text: userPrompt,
     });
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-      body: JSON.stringify({
+    const res = await fetchGeminiMessages({
         model: MODEL,
         max_tokens: 2048,
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: contentBlocks }],
-      }),
-    });
+      });
 
     if (!res.ok) {
       const errText = await res.text();

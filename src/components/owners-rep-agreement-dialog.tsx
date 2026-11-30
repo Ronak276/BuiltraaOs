@@ -370,7 +370,7 @@ export function OwnersRepAgreementDialog({
 
         // Trigger download of signed PDF for the customer
         pdfRes.download(
-          `BuildOS-Owners-Rep-Agreement-${agreement.id.slice(0, 8)}-Executed.pdf`,
+          `Builtraa-Owners-Rep-Agreement-${agreement.id.slice(0, 8)}-Executed.pdf`,
         );
       } catch (pdfErr) {
         console.warn("Could not save PDF to storage:", pdfErr);

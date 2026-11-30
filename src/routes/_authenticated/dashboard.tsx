@@ -39,7 +39,7 @@ import { LAUNCH_FLAGS } from "@/lib/feature-flags";
 import { isScheduleTaskComplete } from "@/lib/schedule-types";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
-  head: () => ({ meta: [{ title: "BuildOS — Dashboard" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Dashboard" }] }),
   component: Dashboard,
 });
 
@@ -965,7 +965,7 @@ function SetupNudge({
             <Rocket className="size-5" />
           </div>
           <div>
-            <h3 className="font-display font-bold text-sm">Get started with BuildOS</h3>
+            <h3 className="font-display font-bold text-sm">Get started with Builtraa</h3>
             <p className="text-xs text-muted-foreground mt-0.5">
               {pct}% complete — finish setup to unlock the full dashboard.
             </p>
@@ -1022,7 +1022,7 @@ function FirstTimeHero({ name, onAddProperty }: { name: string | null; onAddProp
             </h1>
             <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
               You don't need permits, plans, or a developer mindset.
-              Just a property — BuildOS handles the rest.
+              Just a property — Builtraa handles the rest.
             </p>
             <div className="mt-6 flex items-center gap-3">
               <button

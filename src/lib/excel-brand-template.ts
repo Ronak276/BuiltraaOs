@@ -9,10 +9,10 @@ export type ExcelHeaderOpts = {
 };
 
 /**
- * Creates standard branded header rows for BuildOS Excel exports.
+ * Creates standard branded header rows for Builtraa Excel exports.
  */
 export function buildBrandedExcelHeader(opts: ExcelHeaderOpts): (string | number)[][] {
-  const company = opts.companyName || "BuildOS";
+  const company = opts.companyName || "Builtraa";
   const dateStr = new Date().toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
@@ -20,7 +20,7 @@ export function buildBrandedExcelHeader(opts: ExcelHeaderOpts): (string | number
   });
 
   const rows: (string | number)[][] = [
-    ["BUILDOS ENTERPRISE REPORTING", "", "", ""],
+    ["BUILTRAA ENTERPRISE REPORTING", "", "", ""],
     ["Organization", company, "", ""],
     ["Document Title", opts.reportTitle, "", ""],
   ];

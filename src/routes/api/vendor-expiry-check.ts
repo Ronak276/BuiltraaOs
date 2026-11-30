@@ -192,7 +192,7 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
                   <p style="font-size: 14px; line-height: 1.6; color: #475569; margin-bottom: 20px;">
                     ${!doc.date ? `Please upload a current <strong>${doc.type}</strong> for your vendor record.` : isExpired
                       ? `Our compliance records indicate that your <strong>${doc.type}</strong> expired on <strong>${escapeHtml(doc.date ?? "")}</strong> (${Math.abs(doc.days)} days ago). Active jobsites and payment releases require current certificates.`
-                      : `This is a reminder that your <strong>${doc.type}</strong> on file with BuildOS is scheduled to expire on <strong>${escapeHtml(doc.date ?? "")}</strong> (in <strong>${doc.days} days</strong>).`
+                      : `This is a reminder that your <strong>${doc.type}</strong> on file with Builtraa is scheduled to expire on <strong>${escapeHtml(doc.date ?? "")}</strong> (in <strong>${doc.days} days</strong>).`
                     }
                   </p>
 
@@ -209,7 +209,7 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
                   </div>
 
                   <p style="font-size: 12px; line-height: 1.5; color: #94a3b8; text-align: center; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px;">
-                    Automated Compliance Monitoring via BuildOS. Please reply or contact support if you need assistance.
+                    Automated Compliance Monitoring via Builtraa. Please reply or contact support if you need assistance.
                   </p>
                 </div>
               `;
@@ -220,7 +220,7 @@ export const Route = createFileRoute("/api/vendor-expiry-check")({
                 ...(recipientMode === "vendor_only" ? [] : [{
                   name: "Company",
                   address: companyEmail,
-                  html: `<p>A compliance reminder is due for <strong>${escapeHtml(v.name)}</strong>.</p><p>Document: ${doc.type}. Expiration: ${escapeHtml(doc.date?.slice(0, 10) || "Not on file")}.</p><p>Open Directory in BuildOS and look up vendor ${v.id.replace(/[^a-zA-Z0-9_-]/g, "")}.</p>`,
+                  html: `<p>A compliance reminder is due for <strong>${escapeHtml(v.name)}</strong>.</p><p>Document: ${doc.type}. Expiration: ${escapeHtml(doc.date?.slice(0, 10) || "Not on file")}.</p><p>Open Directory in Builtraa and look up vendor ${v.id.replace(/[^a-zA-Z0-9_-]/g, "")}.</p>`,
                 }]),
               ];
               const deliveries: Array<{ recipient: string; status: "sent" | "failed"; error?: string }> = [];

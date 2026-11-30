@@ -60,8 +60,8 @@
   --font-mono: "IBM Plex Mono", "JetBrains Mono", monospace;
 }
 
-/* Blueprint Authority — Stripe-tier finance trust + builder warmth.
-   BG #F7F8FA · Surface #FFF · Ink #1A1F2E · Primary indigo #2B3B8F · Amber #F5A623 */
+/* Builtraa — Crimson Authority: Stripe-tier finance trust + modern builder energy.
+   BG #F7F8FA · Surface #FFF · Ink #1A1F2E · Primary crimson #EF144E · Amber #F5A623 */
 :root {
   --radius: 1.25rem;
 
@@ -74,11 +74,11 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.22 0.025 260);
 
-  /* Primary = Blueprint Indigo #2B3B8F */
-  --primary: oklch(0.41 0.14 268);
+  /* Primary = Builtraa Crimson #EF144E */
+  --primary: oklch(0.585 0.235 12);
   --primary-foreground: oklch(0.99 0.003 255);
-  --primary-deep: oklch(0.30 0.12 268);     /* deeper indigo for headings/hover */
-  --primary-soft: oklch(0.72 0.10 262);     /* mid indigo for gradients/sky */
+  --primary-deep: oklch(0.46 0.195 12);     /* deeper crimson #B80D3B for headings/hover */
+  --primary-soft: oklch(0.72 0.14 10);      /* soft rose #F76B8A for gradients */
 
   --secondary: oklch(0.96 0.005 255);
   --secondary-foreground: oklch(0.28 0.03 260);
@@ -86,35 +86,35 @@
   --muted: oklch(0.96 0.005 255);
   --muted-foreground: oklch(0.50 0.02 258);
 
-  /* Builder warmth — soft amber chip */
-  --accent: oklch(0.96 0.04 85);
-  --accent-foreground: oklch(0.42 0.12 65);
+  /* Soft rose chip */
+  --accent: oklch(0.965 0.018 12);
+  --accent-foreground: oklch(0.46 0.195 12);
 
   /* Amber accent — CTAs highlights, warning, hero glints */
   --accent-amber: oklch(0.78 0.15 75);       /* #F5A623 */
   --accent-amber-deep: oklch(0.62 0.14 60);  /* deeper amber */
 
-  --destructive: oklch(0.58 0.22 25);
+  --destructive: oklch(0.55 0.22 25);
   --destructive-foreground: oklch(1 0 0);
 
   --border: oklch(0.92 0.005 258);
   --input: oklch(0.95 0.005 258);
-  --ring: oklch(0.41 0.14 268);
+  --ring: oklch(0.585 0.235 12);
 
   --sidebar: oklch(1 0 0);
   --sidebar-foreground: oklch(0.25 0.025 260);
-  --sidebar-primary: oklch(0.41 0.14 268);
+  --sidebar-primary: oklch(0.585 0.235 12);
   --sidebar-primary-foreground: oklch(0.99 0.003 255);
-  --sidebar-accent: oklch(0.96 0.01 260);
-  --sidebar-accent-foreground: oklch(0.30 0.12 268);
+  --sidebar-accent: oklch(0.965 0.015 10);
+  --sidebar-accent-foreground: oklch(0.46 0.195 12);
   --sidebar-border: oklch(0.92 0.005 258);
-  --sidebar-ring: oklch(0.41 0.14 268);
+  --sidebar-ring: oklch(0.585 0.235 12);
 
-  /* Premium indigo-tinted shadow */
+  /* Premium crimson-tinted shadow */
   --shadow-elegant:
     0 1px 0 color-mix(in oklab, var(--foreground) 3%, transparent),
     0 1px 2px color-mix(in oklab, var(--foreground) 5%, transparent),
-    0 14px 32px -18px color-mix(in oklab, var(--primary-deep) 35%, transparent);
+    0 14px 32px -18px color-mix(in oklab, var(--primary-deep) 30%, transparent);
 }
 
 @layer base {

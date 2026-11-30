@@ -71,7 +71,7 @@ export function ForemanPanel({
         <h3 className="text-sm font-semibold">Ask Foreman</h3>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        Describe the report you want. Foreman builds it from what's already in BuildOS and never estimates a figure.
+        Describe the report you want. Foreman builds it from what's already in Builtraa and never estimates a figure.
       </p>
       <Textarea
         value={prompt}

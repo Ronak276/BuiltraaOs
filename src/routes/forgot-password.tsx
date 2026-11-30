@@ -7,8 +7,8 @@ import { BrandLogo } from "@/components/brand-logo";
 export const Route = createFileRoute("/forgot-password")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Reset password" },
-      { name: "description", content: "Reset your BuildOS password." },
+      { title: "Builtraa — Reset password" },
+      { name: "description", content: "Reset your Builtraa password." },
     ],
   }),
   component: ForgotPasswordPage,

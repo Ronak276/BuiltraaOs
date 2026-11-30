@@ -302,7 +302,7 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-display font-bold text-sm">Foreman</span>
                   <span className="text-[11px] text-muted-foreground font-mono">
-                    foreman@buildos
+                    foreman@builtraa
                   </span>
                 {isToday ? (
                     <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600">
@@ -442,7 +442,7 @@ export function ForemanBriefingSection({ liveOpenItems }: { liveOpenItems?: numb
             <footer className="border-t border-border/60 pt-4 flex items-center gap-2">
               <Mail className="size-3.5 text-muted-foreground" />
               <p className="text-[11px] text-muted-foreground">
-                Sent by Foreman · Underwritten on BuildOS.
+                Sent by Foreman · Underwritten on Builtraa.
               </p>
             </footer>
           </div>

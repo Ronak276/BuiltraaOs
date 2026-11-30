@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -253,23 +254,14 @@ export async function buildConstructionEstimate(
 
 ${quantityBasis(data)}${planSection(data)}Apply your parametric unit costs scaled to these inputs. Every line item must carry a real qty and unit from the QUANTITY BASIS (LS only for genuinely unmeasurable fees). Keep the concrete driveway separate from the garage slab. Produce all 16 categories in the specified order. Call emit_estimate now.`;
 
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    signal: AbortSignal.timeout(90_000),
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-    },
-    body: JSON.stringify({
+  const res = await fetchGeminiMessages({
       model: MODEL,
       max_tokens: 4500,
       system: SYSTEM,
       tools: [EMIT_ESTIMATE_TOOL],
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: userPrompt }],
-    }),
-  });
+    });
   if (!res.ok) {
     const errBody = await res.text();
     console.error("[generateConstructionEstimate] Anthropic error", res.status, errBody);

@@ -45,7 +45,7 @@ const day = (iso: string | null | undefined) => {
 };
 
 /**
- * Renders a high-end corporate BuildOS invoice or combined billing statement PDF.
+ * Renders a high-end corporate Builtraa invoice or combined billing statement PDF.
  */
 export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) {
   if (!invoices || invoices.length === 0) return;
@@ -65,7 +65,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   let y = drawBrandedHeader(doc, {
     documentType: isSingle ? "Official Tax Invoice" : "Billing Statement",
     documentSubtitle: isSingle ? `INVOICE ${single.invoice_number}` : `${invoices.length} INVOICES STATEMENT`,
-    propertyLine: "BuildOS Modern Real Estate Development & Construction Platform",
+    propertyLine: "Builtraa Modern Real Estate Development & Construction Platform",
     margin,
     logoDataUrl: logo,
   });
@@ -89,7 +89,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.setFont(fontName, "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...PDF_COLORS.BRAND_DEEP);
-  doc.text("BuildOS Inc.", margin + 14, metaBoxY + 34);
+  doc.text("Builtraa Inc.", margin + 14, metaBoxY + 34);
 
   doc.setFont(fontName, "normal");
   doc.setFontSize(8.5);
@@ -97,7 +97,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.text("Enterprise Real Estate & Construction OS", margin + 14, metaBoxY + 48);
 
   doc.setTextColor(...PDF_COLORS.MUTED);
-  doc.text("support@buildos.com  ·  www.buildos.com", margin + 14, metaBoxY + 62);
+  doc.text("support@builtraa.com  ·  www.builtraa.com", margin + 14, metaBoxY + 62);
 
   // Right Card: Billed To / Recipient
   const rightColX = margin + colW + 16;
@@ -112,7 +112,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.setFont(fontName, "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...PDF_COLORS.INK);
-  const cleanBillTo = billTo || "BuildOS Account";
+  const cleanBillTo = billTo || "Builtraa Account";
   doc.text(cleanBillTo.length > 32 ? `${cleanBillTo.slice(0, 32)}…` : cleanBillTo, rightColX + 14, metaBoxY + 34);
 
   doc.setFont(fontName, "normal");
@@ -181,7 +181,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   const tableBody = isSingle
     ? [
         [
-          `BuildOS ${single.plan_name}\n• Continuous Workspace Underwriting, Estimating, AI Foreman\n• Multi-Tenant Cloud Architecture & Real-time Feasibility`,
+          `Builtraa ${single.plan_name}\n• Continuous Workspace Underwriting, Estimating, AI Foreman\n• Multi-Tenant Cloud Architecture & Real-time Feasibility`,
           `${day(single.period_start)}\n– ${day(single.period_end)}`,
           money(single.subtotal),
           single.discount ? `-${money(single.discount)}` : "—",
@@ -191,7 +191,7 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
       ]
     : invoices.map((i) => [
         i.invoice_number,
-        `BuildOS ${i.plan_name}`,
+        `Builtraa ${i.plan_name}`,
         `${day(i.period_start)} – ${day(i.period_end)}`,
         money(i.subtotal),
         i.discount ? `-${money(i.discount)}` : "—",
@@ -279,11 +279,11 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text("Payment Method: Credit Card / Electronic Direct Debit", margin + 12, bottomY + 46);
   doc.text("Transaction Status: Complete (Auto-renewing subscription)", margin + 12, bottomY + 58);
-  doc.text("Receipt ID: Registered in BuildOS Accounts Ledger", margin + 12, bottomY + 70);
+  doc.text("Receipt ID: Registered in Builtraa Accounts Ledger", margin + 12, bottomY + 70);
 
   doc.setFont(fontName, "italic");
   doc.setFontSize(7);
-  doc.text("Thank you for your business. For billing inquiries, email billing@buildos.com", margin + 12, bottomY + 88);
+  doc.text("Thank you for your business. For billing inquiries, email billing@builtraa.com", margin + 12, bottomY + 88);
 
   // Right Block: Financial Calculation Breakdown
   const sumX = margin + blockW + 20;
@@ -325,17 +325,17 @@ export async function exportInvoicesPdf(invoices: InvoiceDoc[], billTo: string) 
   doc.text("Balance Due:", sumX + 14, bottomY + 94);
   doc.text("$0.00", sumX + blockW - 14, bottomY + 94, { align: "right" });
 
-  // 6. Professional BuildOS Footer across all pages
+  // 6. Professional Builtraa Footer across all pages
   drawBrandedFooters(doc, {
-    documentTitle: isSingle ? `BuildOS Official Invoice — ${single.invoice_number}` : "BuildOS Statement of Account",
+    documentTitle: isSingle ? `Builtraa Official Invoice — ${single.invoice_number}` : "Builtraa Statement of Account",
     confidential: false,
     generatedAt: new Date().toISOString(),
   });
 
   // 7. Trigger Clean Download
   const filename = isSingle
-    ? `buildos-invoice-${single.invoice_number}.pdf`
-    : "buildos-billing-statement.pdf";
+    ? `builtraa-invoice-${single.invoice_number}.pdf`
+    : "builtraa-billing-statement.pdf";
 
   await downloadAndReturnPdfBlob(doc, filename);
 }

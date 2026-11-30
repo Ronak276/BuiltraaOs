@@ -74,7 +74,7 @@ import { useVendorAssignments, useVendorBills, type VendorBillItem } from "@/hoo
 export const Route = createFileRoute("/vendor-onboard/$token")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Vendor Self-Onboarding & Compliance" },
+      { title: "Builtraa — Vendor Self-Onboarding & Compliance" },
       {
         name: "description",
         content:
@@ -775,7 +775,7 @@ function VendorOnboardingPage() {
                 window.location.href = "/";
               }}
             >
-              Return to BuildOS Home
+              Return to Builtraa Home
             </Button>
           </div>
         </div>
@@ -793,7 +793,7 @@ function VendorOnboardingPage() {
             <BrandLogo height={38} className="shrink-0" />
             <div>
               <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-primary">
-                BuildOS Network · Trade Partner Registration
+                Builtraa Network · Trade Partner Registration
               </div>
               <h2 className="text-xs font-semibold text-muted-foreground truncate">
                 Invited by {recordData?.company_name || "General Contractor"}

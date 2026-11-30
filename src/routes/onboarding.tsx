@@ -15,7 +15,7 @@ export const Route = createFileRoute("/onboarding")({
     if (error || !data.user) throw redirect({ to: "/auth" });
     return { user: data.user };
   },
-  head: () => ({ meta: [{ title: "BuildOS — Complete your profile" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Complete your profile" }] }),
   component: OnboardingPage,
 });
 
@@ -126,7 +126,7 @@ function OnboardingPage() {
       });
 
       setDone(true);
-      toast.success("Welcome to BuildOS");
+      toast.success("Welcome to Builtraa");
       setTimeout(() => navigate({ to: "/dashboard" }), 1400);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save profile");
@@ -155,9 +155,9 @@ function OnboardingPage() {
               </span>
             </div>
             <p className="text-sm text-muted-foreground mb-6">
-              {step === 0 && "A few basics so BuildOS knows who you are."}
+              {step === 0 && "A few basics so Builtraa knows who you are."}
               {step === 1 && "We'll tailor the workspace to how you build."}
-              {step === 2 && "Optional details that help us improve BuildOS."}
+              {step === 2 && "Optional details that help us improve Builtraa."}
             </p>
 
             <Stepper current={step} />
@@ -165,7 +165,7 @@ function OnboardingPage() {
             <form onSubmit={submit} className="space-y-5 mt-7">
               {step === 0 && (
                 <>
-                  <Field label="Full name" required helper="How we'll address you inside BuildOS.">
+                  <Field label="Full name" required helper="How we'll address you inside Builtraa.">
                     <input required value={fullName} onChange={(e) => setFullName(e.target.value)} className={inputCls} placeholder="Alex Rivera" />
                   </Field>
                   <div>
@@ -273,7 +273,7 @@ function OnboardingPage() {
 
               {step === 2 && (
                 <>
-                  <Field label="What will you use BuildOS for?" helper="One sentence is plenty — this helps us prioritize the roadmap.">
+                  <Field label="What will you use Builtraa for?" helper="One sentence is plenty — this helps us prioritize the roadmap.">
                     <textarea
                       value={primaryUseCase}
                       onChange={(e) => setPrimaryUseCase(e.target.value)}
@@ -312,7 +312,7 @@ function OnboardingPage() {
                     disabled={busy}
                     className="ml-auto inline-flex items-center gap-1.5 brand-gradient text-white font-display font-bold text-sm px-5 py-2.5 rounded-md hover:opacity-95 transition disabled:opacity-50 shadow-md shadow-primary/20"
                   >
-                    {busy ? "Saving…" : "Enter BuildOS"} <ArrowRight className="w-4 h-4" />
+                    {busy ? "Saving…" : "Enter Builtraa"} <ArrowRight className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -361,7 +361,7 @@ function ConfirmationState({ name }: { name: string }) {
       </p>
       <div className="mt-6 inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-muted-foreground">
         <Sparkles className="w-3.5 h-3.5 text-primary" />
-        Loading BuildOS
+        Loading Builtraa
       </div>
     </div>
   );

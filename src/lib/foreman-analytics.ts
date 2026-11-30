@@ -96,7 +96,7 @@ export const ANALYTICS_TOOLS = [
   {
     name: "get_orders_and_services",
     description:
-      "BuildOS service orders placed on the account (status, service, amount, deal, fulfillment). Use for 'what have we ordered', 'is the permit runner engaged', spend on services.",
+      "Builtraa service orders placed on the account (status, service, amount, deal, fulfillment). Use for 'what have we ordered', 'is the permit runner engaged', spend on services.",
     input_schema: {
       type: "object",
       properties: { deal_id: { type: "string" }, status: { type: "string" } },
@@ -221,7 +221,7 @@ export async function runAnalyticsTool(
         project_id: s("project_id"),
       });
       if (!estimateId) {
-        return { found: false, note: "No estimate exists yet for this property. The budget has not been built in BuildOS." };
+        return { found: false, note: "No estimate exists yet for this property. The budget has not been built in Builtraa." };
       }
       const [{ data: estimate }, { data: items }, { data: bills }] = await Promise.all([
         supabase

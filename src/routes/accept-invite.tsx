@@ -19,8 +19,8 @@ export const Route = createFileRoute("/accept-invite")({
   }),
   head: () => ({
     meta: [
-      { title: "BuildOS — Accept Team Invitation" },
-      { name: "description", content: "Join your company workspace on BuildOS." },
+      { title: "Builtraa — Accept Team Invitation" },
+      { name: "description", content: "Join your company workspace on Builtraa." },
     ],
   }),
   component: AcceptInvitePage,

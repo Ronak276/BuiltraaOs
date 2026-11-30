@@ -274,7 +274,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
       token,
       memberId,
       companyId: company.id,
-      companyName: company.name || "BuildOS Builder",
+      companyName: company.name || "Builtraa Builder",
       email,
       role: data.role,
       roleLabel: ROLE_LABEL[data.role],
@@ -337,7 +337,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
                   <td style="vertical-align: middle;">
                     <img
                       src="${publicLogoUrl}"
-                      alt="BuildOS"
+                      alt="Builtraa"
                       width="155"
                       height="45"
                       style="display: block; width: 155px; max-width: 155px; height: 45px; border: 0; outline: none; text-decoration: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 20px; font-weight: 800; color: #28306e; line-height: 45px;"
@@ -354,7 +354,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
 
             <!-- Main Greeting -->
             <h2 style="font-size: 20px; color: #181a22; margin: 0 0 12px; font-weight: 700; letter-spacing: -0.01em;">
-              Join ${company.name} on BuildOS
+              Join ${company.name} on Builtraa
             </h2>
             
             <p style="font-size: 15px; line-height: 1.6; color: #374151; margin-bottom: 20px;">
@@ -401,7 +401,7 @@ export const inviteTeamMember = createServerFn({ method: "POST" })
 
       const mailRes = await sendEmail({
         to: email,
-        subject: `${inviterName} invited you to join ${company.name} on BuildOS`,
+        subject: `${inviterName} invited you to join ${company.name} on Builtraa`,
         html: emailHtml,
         attachments: logoAttachments.length > 0 ? logoAttachments : undefined,
       });
@@ -702,7 +702,7 @@ export const getInviteDetails = createServerFn({ method: "POST" })
           token,
           memberId: member.id,
           companyId: member.company_id,
-          companyName: comp?.name || "BuildOS Builder",
+          companyName: comp?.name || "Builtraa Builder",
           email: member.email,
           role: member.role,
           roleLabel: ROLE_LABEL[member.role as CompanyRole] || member.role,

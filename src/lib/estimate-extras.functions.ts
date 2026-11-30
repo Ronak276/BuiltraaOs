@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -211,7 +212,7 @@ export const generateDrawSchedule = createServerFn({ method: "POST" })
     // Foreman names the draws — amounts and dates stay exactly as computed.
     let labels: Record<number, { name: string; milestone: string; description: string }> = {};
     let notes: string | undefined;
-    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    const apiKey = getGeminiApiKey();
     if (apiKey) {
       const SYSTEM = `You are Foreman, a senior construction project manager. You are given a draw schedule that has ALREADY been computed from the estimate lines, the build schedule dates and vendor payment terms. Your only job is to name each draw and write one plain-language line explaining what it covers and why the money is needed by that date. Never restate or alter amounts, percentages or dates. Call out long-lead material money that sits in an earlier draw than the work it belongs to. No markdown tables, no dividers. You MUST call emit_draw_labels.`;
 
@@ -232,22 +233,14 @@ ${plan.draws
 Call emit_draw_labels now.`;
 
       try {
-        const res = await fetch(ANTHROPIC_URL, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-api-key": apiKey,
-            "anthropic-version": ANTHROPIC_VERSION,
-          },
-          body: JSON.stringify({
+        const res = await fetchGeminiMessages({
             model: MODEL,
             max_tokens: 2000,
             system: SYSTEM,
             tools: [DRAW_TOOL],
             tool_choice: { type: "auto" },
             messages: [{ role: "user", content: userPrompt }],
-          }),
-        });
+          });
         if (res.ok) {
           const json = (await res.json()) as {
             content: Array<{ type: string; name?: string; input?: unknown }>;

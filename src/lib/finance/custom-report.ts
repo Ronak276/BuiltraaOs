@@ -125,7 +125,7 @@ export function buildCustomReport(
     subtitle: deals.length === 1 ? dealLabel(deals[0].deal) : `${deals.length} projects`,
     meta: [
       { label: "Parameters", value: paramLine },
-      { label: "Prepared by", value: `BuildOS for ${opts.companyName}` },
+      { label: "Prepared by", value: `Builtraa for ${opts.companyName}` },
     ],
     heroCount: 2,
     cards: [

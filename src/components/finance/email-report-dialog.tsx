@@ -38,7 +38,7 @@ export function EmailReportDialog({
   open,
   onOpenChange,
   reportTitle,
-  companyName = "BuildOS",
+  companyName = "Builtraa",
   availableFormats = DEFAULT_FORMATS,
   onGenerateAttachments,
 }: EmailReportDialogProps) {
@@ -160,7 +160,7 @@ export function EmailReportDialog({
             Email Report Directly
           </DialogTitle>
           <DialogDescription>
-            Send static, branded attachments to partners, lenders or investors directly from BuildOS.
+            Send static, branded attachments to partners, lenders or investors directly from Builtraa.
           </DialogDescription>
         </DialogHeader>
 

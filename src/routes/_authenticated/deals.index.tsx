@@ -42,7 +42,7 @@ import { Settings2 } from "lucide-react";
 
 
 export const Route = createFileRoute("/_authenticated/deals/")({
-  head: () => ({ meta: [{ title: "BuildOS — Portfolio" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Portfolio" }] }),
   component: DealsPage,
 });
 
@@ -294,7 +294,7 @@ function DeveloperDealsPage() {
       const { data, error } = await supabase
         .from("deals")
         .select(
-          "id, customer_id, address, model_name, lot_number, is_parent, parent_deal_id, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
+          "id, address, city, state, status, decision, zoning_code, arv_estimate, strategy, created_at, owner_id, project_id, converted_to_project, lifecycle, feasibility_data",
         )
         .order("created_at", { ascending: false });
       if (error) throw error;

@@ -1,5 +1,5 @@
 /**
- * BuildOS Standard Formatters (US Locale Enforced)
+ * Builtraa Standard Formatters (US Locale Enforced)
  *
  * Guarantees that numbers, currencies, dates, and timestamps are always
  * formatted according to US standards ('en-US'), regardless of client

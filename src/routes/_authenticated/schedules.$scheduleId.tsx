@@ -45,7 +45,7 @@ import { useProvidePageContext } from "@/lib/page-context";
 type ViewMode = "list" | "gantt" | "month" | "week" | "draws";
 
 export const Route = createFileRoute("/_authenticated/schedules/$scheduleId")({
-  head: () => ({ meta: [{ title: "BuildOS — Schedule" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Schedule" }] }),
   component: SchedulePage,
 });
 
@@ -1197,7 +1197,7 @@ function SchedulePage() {
         open={scheduleEmailOpen}
         onOpenChange={setScheduleEmailOpen}
         reportTitle={`Master Schedule — ${displayTitle || "Project"}`}
-        companyName="BuildOS"
+        companyName="Builtraa"
         onGenerateAttachments={async (formats) => {
           const atts: ReportAttachment[] = [];
           const opts = {

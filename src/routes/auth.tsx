@@ -7,8 +7,8 @@ import { AuthForm } from "@/components/auth-form";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Sign in" },
-      { name: "description", content: "Sign in or create an account on BuildOS." },
+      { title: "Builtraa — Sign in" },
+      { name: "description", content: "Sign in or create an account on Builtraa." },
     ],
   }),
   component: AuthPage,

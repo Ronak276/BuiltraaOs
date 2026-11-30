@@ -273,7 +273,7 @@ export function DealFinanceModule({
                   try {
                     const dealFacts = await loadDealFinance(deal.id);
                     if (dealFacts) {
-                      const costReport = buildCostStatement(dealFacts, { companyName: "BuildOS" });
+                      const costReport = buildCostStatement(dealFacts, { companyName: "Builtraa" });
                       await exportReportPdf(costReport, [propertyLine || deal.address || "Deal Financial Statement"]);
                     } else {
                       await exportDevelopmentBudgetPdf(uw, {
@@ -311,7 +311,7 @@ export function DealFinanceModule({
                   try {
                     const dealFacts = await loadDealFinance(deal.id);
                     if (dealFacts) {
-                      const costReport = buildCostStatement(dealFacts, { companyName: "BuildOS" });
+                      const costReport = buildCostStatement(dealFacts, { companyName: "Builtraa" });
                       exportReportExcel(costReport, propertyLine || deal.address || "Deal Financial Statement");
                     } else {
                       exportDevelopmentBudgetExcel(uw, {
@@ -906,7 +906,7 @@ export function DealFinanceModule({
         open={emailDialogOpen}
         onOpenChange={setEmailDialogOpen}
         reportTitle={`Deal Finance Module & Forecast — ${deal.address || "Deal"}`}
-        companyName="BuildOS"
+        companyName="Builtraa"
         onGenerateAttachments={generateAttachments}
       />
     </div>

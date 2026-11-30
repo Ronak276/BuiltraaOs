@@ -6,7 +6,7 @@ const corsHeaders = {
 };
 
 const SYSTEM_PROMPT =
-  "You are the BuildOS Permit AI. Given a project's jurisdiction, zoning code, selected strategy, and plan-set summary, assess the likelihood of plan-check revisions and flag compliance issues against typical city zoning and building-code requirements (setbacks, height, FAR/coverage, egress, Title 24 energy, fire/WUI where applicable). Be specific and conservative. You MUST call the permit_assessment tool.";
+  "You are the Builtraa Permit AI. Given a project's jurisdiction, zoning code, selected strategy, and plan-set summary, assess the likelihood of plan-check revisions and flag compliance issues against typical city zoning and building-code requirements (setbacks, height, FAR/coverage, egress, Title 24 energy, fire/WUI where applicable). Be specific and conservative. You MUST call the permit_assessment tool.";
 
 const TOOL = {
   name: "permit_assessment",

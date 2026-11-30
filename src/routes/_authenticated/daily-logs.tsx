@@ -17,13 +17,13 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/_authenticated/daily-logs")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Daily Logs" },
+      { title: "Builtraa — Daily Logs" },
       {
         name: "description",
         content:
           "Daily field logs for every job — written with Foreman, who asks for the details you leave out so each day's record is complete.",
       },
-      { property: "og:title", content: "BuildOS — Daily Logs" },
+      { property: "og:title", content: "Builtraa — Daily Logs" },
       {
         property: "og:description",
         content: "A complete day-by-day field record for every project, captured in a short chat with Foreman.",

@@ -8,7 +8,7 @@ import { PLANS } from "@/lib/plans";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/plans")({
-  head: () => ({ meta: [{ title: "BuildOS — Plans & Pricing" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Plans & Pricing" }] }),
   component: PublicPlansPage,
 });
 
@@ -71,7 +71,7 @@ function PublicPlansPage() {
             Pick the plan that matches your pipeline
           </h1>
           <p className="text-sm sm:text-base text-muted-foreground mt-3 leading-relaxed">
-            From a single home build to a full development shop — BuildOS scales with
+            From a single home build to a full development shop — Builtraa scales with
             you. Same Foreman AI, same marketplace, more headroom as you grow.
           </p>
         </div>
@@ -119,7 +119,7 @@ function PublicPlansPage() {
       </main>
 
       <footer className="border-t border-border py-8 text-center text-xs text-muted-foreground">
-        © {new Date().getFullYear()} BuildOS™ · Modern Development
+        © {new Date().getFullYear()} Builtraa™ · Modern Development
       </footer>
 
       <AuthDialog open={authOpen} onOpenChange={setAuthOpen} initialMode={authMode} />

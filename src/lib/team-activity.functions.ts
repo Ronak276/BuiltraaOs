@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -234,23 +235,15 @@ Write like a short note to the business owner. Say who is carrying load, who has
       ],
     };
 
-    if (process.env["ANTHROPIC_API_KEY"]) {
+    if (getGeminiApiKey()) {
       try {
-        const res = await fetch(ANTHROPIC_URL, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-api-key": process.env["ANTHROPIC_API_KEY"] ?? "",
-            "anthropic-version": ANTHROPIC_VERSION,
-          },
-          body: JSON.stringify({
+        const res = await fetchGeminiMessages({
             model: MODEL,
             max_tokens: 1500,
             tools: [TOOL],
             tool_choice: { type: "auto" },
             messages: [{ role: "user", content: prompt }],
-          }),
-        });
+          });
 
         if (res.ok) {
           const json = (await res.json()) as { content?: Array<{ type: string; name?: string; input?: unknown }> };

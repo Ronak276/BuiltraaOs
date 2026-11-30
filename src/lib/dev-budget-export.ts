@@ -150,7 +150,7 @@ export async function generateDevelopmentBudgetPdf(
     margin,
   });
 
-  const filename = `buildos-development-budget-${slug(opts.propertyLine)}.pdf`;
+  const filename = `builtraa-development-budget-${slug(opts.propertyLine)}.pdf`;
   const base64 = getPdfBase64(doc);
   return { doc, base64, filename };
 }
@@ -179,7 +179,7 @@ export function generateDevelopmentBudgetExcel(
     uw.sources[k] === "verified" ? "Verified" : uw.sources[k] === "override" ? "Entered" : "Pending";
 
   const headerRows = buildBrandedExcelHeader({
-    companyName: opts.companyName || "BuildOS",
+    companyName: opts.companyName || "Builtraa",
     reportTitle: "Development Budget & Underwriting Pro-Forma",
     scopeOrProperty: opts.propertyLine,
     subtitle: `Strategy: ${opts.strategyLabel} · Timeline: ${uw.months.toFixed(1)} months`,
@@ -214,7 +214,7 @@ export function generateDevelopmentBudgetExcel(
   rows.push(["Margin", "Profit Margin on ARV", `${uw.margin.toFixed(1)}%`, "Sales Margin"]);
   rows.push(["", "", "", ""]);
 
-  rows.push(["Underwritten on BuildOS.", "", "", ""]);
+  rows.push(["Underwritten on Builtraa.", "", "", ""]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws["!cols"] = [
@@ -225,7 +225,7 @@ export function generateDevelopmentBudgetExcel(
   ];
 
   XLSX.utils.book_append_sheet(wb, ws, "Development Budget");
-  const filename = `buildos-development-budget-${slug(opts.propertyLine)}.xlsx`;
+  const filename = `builtraa-development-budget-${slug(opts.propertyLine)}.xlsx`;
   const base64 = getExcelBase64(wb);
   return { wb, base64, filename };
 }

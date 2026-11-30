@@ -41,7 +41,7 @@ export const Route = createFileRoute("/_authenticated/marketplace/onboard")({
       {
         name: "description",
         content:
-          "Set up your vendor listing on the BuildOS marketplace: business info, service category, coverage area, and credentials.",
+          "Set up your vendor listing on the Builtraa marketplace: business info, service category, coverage area, and credentials.",
       },
     ],
   }),
@@ -291,7 +291,7 @@ function VendorOnboardPage() {
             Back to marketplace
           </Link>
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
-            List your business on BuildOS
+            List your business on Builtraa
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
             Show up in front of developers actively scoping projects. It takes about 5 minutes —
@@ -976,7 +976,7 @@ function ReviewStep({
             onCheckedChange={(v) => update("agreeTerms", Boolean(v))}
           />
           <Label htmlFor="terms" className="text-sm font-normal leading-relaxed">
-            I agree to the BuildOS Vendor Terms and confirm the information above is accurate.
+            I agree to the Builtraa Vendor Terms and confirm the information above is accurate.
           </Label>
         </div>
       </div>

@@ -25,7 +25,7 @@ import { getOwnersRepDocuments } from "@/lib/owners-rep-storage";
 
 
 export const Route = createFileRoute("/_authenticated/marketplace")({
-  head: () => ({ meta: [{ title: "BuildOS — Marketplace" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Marketplace" }] }),
   component: MarketplaceRoute,
 });
 
@@ -127,7 +127,7 @@ function vendorMonogram(name: string) {
     .join("");
 }
 
-// Presentation-only copy overrides for BuildOS first-party services.
+// Presentation-only copy overrides for Builtraa first-party services.
 // Matched by lowercased service name substring. Does not change data or pricing.
 const BUILDOS_SERVICE_COPY: { match: string; blurb: string; turnaround: string }[] = [
   {
@@ -164,7 +164,7 @@ const BUILDOS_SERVICE_COPY: { match: string; blurb: string; turnaround: string }
   {
     match: "owner's rep",
     blurb:
-      "A BuildOS owner's representative runs the build on your behalf. Three tiers — Oversight (1.5%), Owner's Rep (2.0%), Full Delivery (3.0%) — priced off your project cost, with a $10,000 per-project minimum.",
+      "A Builtraa owner's representative runs the build on your behalf. Three tiers — Oversight (1.5%), Owner's Rep (2.0%), Full Delivery (3.0%) — priced off your project cost, with a $10,000 per-project minimum.",
     turnaround: "Pick a tier to see your quote. Engagement begins within 7 business days of order.",
   },
 
@@ -367,12 +367,12 @@ function MarketplacePage() {
           </TabsList>
 
           <TabsContent value="catalog" className="space-y-12">
-            {/* BuildOS Services */}
+            {/* Builtraa Services */}
             <section className="space-y-4">
               <div>
-                <h2 className="font-display text-2xl font-bold">BuildOS Services</h2>
+                <h2 className="font-display text-2xl font-bold">Builtraa Services</h2>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Fulfilled by the BuildOS team — billed flat, delivered in-platform.
+                  Fulfilled by the Builtraa team — billed flat, delivered in-platform.
                 </p>
               </div>
               <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -399,7 +399,7 @@ function MarketplacePage() {
                         return (
                           <div className="space-y-2">
                             <p className="text-sm text-muted-foreground leading-relaxed">
-                              {copy?.blurb ?? s.description ?? "Delivered by the BuildOS team."}
+                              {copy?.blurb ?? s.description ?? "Delivered by the Builtraa team."}
                             </p>
                             {copy?.turnaround && (
                               <p className="text-xs font-medium text-foreground/80">

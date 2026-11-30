@@ -9,8 +9,8 @@ type RecoveryState = "checking" | "ready" | "invalid";
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Set new password" },
-      { name: "description", content: "Set a new password for your BuildOS account." },
+      { title: "Builtraa — Set new password" },
+      { name: "description", content: "Set a new password for your Builtraa account." },
     ],
   }),
   component: ResetPasswordPage,

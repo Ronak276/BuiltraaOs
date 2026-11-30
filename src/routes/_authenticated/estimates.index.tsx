@@ -20,7 +20,7 @@ import { formatUSD, formatDateUS } from "@/lib/formatters";
 
 
 export const Route = createFileRoute("/_authenticated/estimates/")({
-  head: () => ({ meta: [{ title: "BuildOS — Estimates & Budgets" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Estimates & Budgets" }] }),
   validateSearch: (search: Record<string, unknown>): {
     new?: "construction" | "1";
     tab?: "all" | "working" | "budgets";

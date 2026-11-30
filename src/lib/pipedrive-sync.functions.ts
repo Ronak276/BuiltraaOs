@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 const PD_BASE = "https://api.pipedrive.com/v1";
-const TARGET_PIPELINE = "BUILDOS PIPELINE";
+const TARGET_PIPELINE = "BUILTRAA PIPELINE";
 
 // In-memory cache; re-resolved on failure
 let cachedPipeline: { pipelineId: number; stageId: number } | null = null;
@@ -62,7 +62,7 @@ async function syncProfile(profile: any): Promise<{ personId: number; dealId: nu
   }
 
   // 2) Person
-  const displayName = profile.full_name || profile.display_name || profile.company || "BuildOS user";
+  const displayName = profile.full_name || profile.display_name || profile.company || "Builtraa user";
   const person = await pd<{ data: { id: number } }>("/persons", {
     method: "POST",
     body: {
@@ -76,7 +76,7 @@ async function syncProfile(profile: any): Promise<{ personId: number; dealId: nu
 
   // Person note with persona/intent fields
   const personNote =
-    `BuildOS signup\n` +
+    `Builtraa signup\n` +
     `Role: ${profile.role ?? "—"}\n` +
     `User type: ${profile.user_type ?? "—"}\n` +
     `Primary use case: ${profile.primary_use_case ?? "—"}\n` +
@@ -87,8 +87,8 @@ async function syncProfile(profile: any): Promise<{ personId: number; dealId: nu
     body: { content: personNote.replace(/\n/g, "<br>"), person_id: personId },
   }).catch(() => {});
 
-  // 3) Deal in BUILDOS PIPELINE → first stage
-  const dealTitle = `${profile.company || displayName} — BuildOS signup`;
+  // 3) Deal in BUILTRAA PIPELINE → first stage
+  const dealTitle = `${profile.company || displayName} — Builtraa signup`;
   const dealPayload = {
     title: dealTitle,
     person_id: personId,
@@ -104,7 +104,7 @@ async function syncProfile(profile: any): Promise<{ personId: number; dealId: nu
   const dealId = deal.data.id;
 
   const dealNote =
-    `BuildOS signup\n` +
+    `Builtraa signup\n` +
     `User type: ${profile.user_type ?? "—"}\n` +
     `Primary use case: ${profile.primary_use_case ?? "—"}\n` +
     `Annual volume: ${profile.annual_volume ?? "—"}\n` +

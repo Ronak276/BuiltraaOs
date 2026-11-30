@@ -1,11 +1,10 @@
 import { jsPDF } from "jspdf";
-import logoAsset from "@/assets/buildos-logo.png.asset.json";
 import { ensureBrandFonts } from "./brand-fonts";
 
 export { ensureBrandFonts };
 
 /**
- * Creates a pre-configured jsPDF document instance with BuildOS brand fonts (Manrope) registered.
+ * Creates a pre-configured jsPDF document instance with Builtraa brand fonts (Manrope) registered.
  */
 export async function createBrandedPdf(opts: {
   orientation?: "p" | "portrait" | "l" | "landscape";
@@ -32,14 +31,14 @@ export function getActiveBrandFont(doc: jsPDF): string {
 }
 
 export const PDF_COLORS = {
-  BRAND_DEEP: [40, 48, 110] as [number, number, number], // #28306e Deep Navy/Indigo
-  BRAND: [66, 82, 168] as [number, number, number],       // #4252a8 Royal Brand Blue
+  BRAND_DEEP: [184, 13, 59] as [number, number, number],  // #B80D3B Deep Crimson
+  BRAND: [239, 20, 78] as [number, number, number],       // #EF144E Builtraa Primary Crimson
   INK: [24, 26, 34] as [number, number, number],          // #181a22 High-contrast text
   MUTED: [120, 124, 138] as [number, number, number],     // #787c8a Secondary text
   RULE: [225, 227, 235] as [number, number, number],      // #e1e3eb Dividers
   ZEBRA: [247, 248, 251] as [number, number, number],     // #f7f8fb Alternating rows
   WHITE: [255, 255, 255] as [number, number, number],
-  ACCENT_BG: [240, 243, 255] as [number, number, number],
+  ACCENT_BG: [254, 242, 245] as [number, number, number], // #FEF2F5 Soft Rose Tint
 };
 
 let cachedLogoDataUrl: string | null = null;
@@ -112,7 +111,7 @@ async function trimImageWhitespace(dataUrl: string): Promise<string> {
 }
 
 /**
- * Loads the BuildOS logo as a data URL, trimmed flush to its visual mark, with in-memory caching.
+ * Loads the Builtraa logo as a data URL, trimmed flush to its visual mark, with in-memory caching.
  */
 export async function loadBuildOsLogo(): Promise<string | null> {
   if (cachedLogoDataUrl) return cachedLogoDataUrl;
@@ -122,7 +121,7 @@ export async function loadBuildOsLogo(): Promise<string | null> {
     try {
       const fs = await import("fs");
       const path = await import("path");
-      const filePath = path.resolve(process.cwd(), "public/buildos-logo.png");
+      const filePath = path.resolve(process.cwd(), "public/builtraa-logo.png");
       if (fs.existsSync(filePath)) {
         const buf = fs.readFileSync(filePath);
         cachedLogoDataUrl = `data:image/png;base64,${buf.toString("base64")}`;
@@ -133,9 +132,7 @@ export async function loadBuildOsLogo(): Promise<string | null> {
     }
   }
 
-  const candidateUrls = ["/buildos-logo.png", "/buildos-logo.jpg", "/Media (1).jpg", logoAsset?.url].filter(
-    Boolean,
-  ) as string[];
+  const candidateUrls = ["/builtraa-logo.png", "/builtraa-icon.png"];
 
   for (const url of candidateUrls) {
     try {
@@ -173,7 +170,7 @@ export type BrandedHeaderOpts = {
 };
 
 /**
- * Draws the standardized BuildOS branded header on the first page of a document.
+ * Draws the standardized Builtraa branded header on the first page of a document.
  * Returns the starting Y coordinate for subsequent document content.
  */
 export function drawBrandedHeader(doc: jsPDF, opts: BrandedHeaderOpts): number {
@@ -271,7 +268,7 @@ function drawFallbackLogo(doc: jsPDF, margin: number) {
   doc.setFont(fontName, "bold");
   doc.setFontSize(15);
   doc.setTextColor(...PDF_COLORS.INK);
-  doc.text("BUILDOS", margin + 28, margin + 11);
+  doc.text("BUILTRAA", margin + 28, margin + 11);
 }
 
 export type BrandedFooterOpts = {
@@ -282,7 +279,7 @@ export type BrandedFooterOpts = {
 };
 
 /**
- * Iterates through all pages in the jsPDF document and draws the standardized BuildOS footer.
+ * Iterates through all pages in the jsPDF document and draws the standardized Builtraa footer.
  */
 export function drawBrandedFooters(doc: jsPDF, opts?: BrandedFooterOpts) {
   const fontName = getActiveBrandFont(doc);
@@ -317,7 +314,7 @@ export function drawBrandedFooters(doc: jsPDF, opts?: BrandedFooterOpts) {
     doc.setFont(fontName, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...PDF_COLORS.MUTED);
-    doc.text("Underwritten on BuildOS.", pageW / 2, pageH - 32, { align: "center" });
+    doc.text("Underwritten on Builtraa.", pageW / 2, pageH - 32, { align: "center" });
 
     // Right pagination
     doc.text(`Page ${p} of ${total}`, pageW - margin, pageH - 32, { align: "right" });

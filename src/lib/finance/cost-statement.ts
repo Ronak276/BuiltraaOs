@@ -342,7 +342,7 @@ export function buildCostStatement(f: DealFinance, opts: { companyName: string }
     meta: [
       { label: "Project", value: dealLabel(f.deal) },
       { label: "Job number", value: f.deal.id.slice(0, 8).toUpperCase() },
-      { label: "Prepared by", value: `BuildOS for ${opts.companyName}` },
+      { label: "Prepared by", value: `Builtraa for ${opts.companyName}` },
     ],
     heroCount: 3,
     cards: [
@@ -456,7 +456,7 @@ export function buildRolledStatement(
     subtitle: `${deals.length} project${deals.length === 1 ? "" : "s"}`,
     meta: [
       { label: "Projects", value: String(deals.length) },
-      { label: "Prepared by", value: `BuildOS for ${opts.companyName}` },
+      { label: "Prepared by", value: `Builtraa for ${opts.companyName}` },
     ],
     heroCount: 3,
     cards: [

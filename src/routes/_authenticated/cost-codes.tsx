@@ -50,7 +50,7 @@ import {
 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/cost-codes")({
-  head: () => ({ meta: [{ title: "BuildOS — Cost Code Catalog" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Cost Code Catalog" }] }),
   component: CostCodesPage,
 });
 
@@ -259,7 +259,7 @@ export function CostCodesPage() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `BuildOS_Cost_Codes_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute("download", `Builtraa_Cost_Codes_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

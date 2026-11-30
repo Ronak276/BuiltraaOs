@@ -113,7 +113,7 @@ export function PipedrivePane() {
       badge={<StatusBadge ok={connected} />}
     >
       <div>
-        <ConfigRow label="Target pipeline" value={<span className="font-mono">BUILDOS PIPELINE</span>} />
+        <ConfigRow label="Target pipeline" value={<span className="font-mono">BUILTRAA PIPELINE</span>} />
         <ConfigRow label="API token" value="•••••••• (server-stored)" mono />
         <ConfigRow
           label="Synced workspace user"

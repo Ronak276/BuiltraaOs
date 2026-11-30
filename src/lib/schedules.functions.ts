@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -354,22 +355,14 @@ Emit the full phased schedule now via emit_schedule. Keep task names short (<= 6
 
     try {
       const startedAt = Date.now();
-      const res = await fetch(ANTHROPIC_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify({
+      const res = await fetchGeminiMessages({
           model: MODEL,
           max_tokens: 8192,
           system: SYSTEM_PROMPT,
           tools: [SCHEDULE_TOOL],
           tool_choice: { type: "auto" },
           messages: [{ role: "user", content: userPrompt }],
-        }),
-      });
+        });
 
       if (!res.ok) {
         const errBody = await res.text();
@@ -774,22 +767,14 @@ Requirements:
     let propertySummary = "Single-family residential construction project.";
 
     try {
-      const res = await fetch(ANTHROPIC_URL, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-        },
-        body: JSON.stringify({
+      const res = await fetchGeminiMessages({
           model: MODEL,
           max_tokens: 8192,
           system: SYSTEM_PROMPT,
           tools: [SCHEDULE_TOOL],
           tool_choice: { type: "auto" },
           messages: [{ role: "user", content: userBlocks }],
-        }),
-      });
+        });
 
       if (!res.ok) {
         const errBody = await res.text();

@@ -21,14 +21,14 @@ export async function paymentReceipt(
   const margin = 48;
   const contentW = pageW - margin * 2;
 
-  // Load official BuildOS logo image
+  // Load official Builtraa logo image
   const logo = await loadBuildOsLogo();
 
-  // Draw Standard BuildOS Branded Header
+  // Draw Standard Builtraa Branded Header
   let currentY = drawBrandedHeader(doc, {
     documentType: "Payment Receipt",
     documentSubtitle: "Official Transaction Record",
-    companyName: companyName || "BuildOS General Contractor",
+    companyName: companyName || "Builtraa General Contractor",
     propertyLine: projectName,
     margin,
     logoDataUrl: logo,
@@ -145,7 +145,7 @@ export async function paymentReceipt(
   doc.setFontSize(8);
   doc.setTextColor(...PDF_COLORS.MUTED);
   doc.text(
-    "This electronic payment receipt serves as verified proof of settlement within the BuildOS construction financial ledger. All transactions are permanently cryptographically logged in the project audit record.",
+    "This electronic payment receipt serves as verified proof of settlement within the Builtraa construction financial ledger. All transactions are permanently cryptographically logged in the project audit record.",
     margin + 14,
     currentY + 32,
     { maxWidth: contentW - 28 },

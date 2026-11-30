@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -69,7 +70,7 @@ const TAKEOFF_TOOL = {
   },
 } as const;
 
-const SYSTEM = `You are Foreman, an expert construction takeoff reader for BuildOS.
+const SYSTEM = `You are Foreman, an expert construction takeoff reader for Builtraa.
 
 You are given a residential plan set (PDF sheets or images: floor plans, elevations, foundation plan, electrical plan, site plan/survey).
 Read ALL visible information from the drawings, title blocks, and schedule tables.
@@ -164,22 +165,14 @@ export const extractPlanSet = createServerFn({ method: "POST" })
       text: "Perform the takeoff on this plan set and call emit_plan_takeoff. Return null for anything the set does not clearly show.",
     });
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-      body: JSON.stringify({
+    const res = await fetchGeminiMessages({
         model: MODEL,
         max_tokens: 4096,
         system: SYSTEM,
         tools: [TAKEOFF_TOOL],
         tool_choice: { type: "auto" },
         messages: [{ role: "user", content }],
-      }),
-    });
+      });
     if (!res.ok) {
       const body = await res.text();
       console.error("[extractPlanSet] Anthropic error", res.status, body.slice(0, 500));

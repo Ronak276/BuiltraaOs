@@ -13,8 +13,8 @@ export const PUBLIC_BUILDOS_LOGO_URL = "https://iili.io/nE42oZv.png";
 function getLogoData(): Buffer | null {
   try {
     const candidates = [
-      path.resolve(process.cwd(), "public/buildos-logo.png"),
-      path.resolve(process.cwd(), "public/buildos-logo.jpg"),
+      path.resolve(process.cwd(), "public/builtraa-logo.png"),
+      path.resolve(process.cwd(), "public/builtraa-logo.png"),
     ];
     for (const p of candidates) {
       if (fs.existsSync(p)) return fs.readFileSync(p);
@@ -28,7 +28,7 @@ function getLogoData(): Buffer | null {
  */
 export async function getVendorContext(vendorId: string, companyId?: string | null, vendorName?: string | null) {
   let companyName = "Apex Construction";
-  let companyEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || process.env.GMAIL_USER || "support@buildosportal.com";
+  let companyEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || process.env.GMAIL_USER || "support@builtraaportal.com";
   let companyPhone = "";
 
   // 1. Resolve Company Details Dynamically
@@ -395,7 +395,7 @@ export async function sendVendorOnboardingEmail(params: {
             <td style="vertical-align: middle;">
               <img
                 src="${PUBLIC_BUILDOS_LOGO_URL}"
-                alt="BuildOS"
+                alt="Builtraa"
                 width="155"
                 height="45"
                 border="0"
@@ -420,7 +420,7 @@ export async function sendVendorOnboardingEmail(params: {
       </p>
 
       <p style="font-size: 15px; line-height: 1.6; color: #374151; margin-bottom: 20px;">
-        <strong>${params.companyName}</strong> has invited <strong>${params.vendorName}</strong> to create an account and complete vendor onboarding on BuildOS. Once verified, you will be cleared as an approved vendor for active construction projects and purchase orders.
+        <strong>${params.companyName}</strong> has invited <strong>${params.vendorName}</strong> to create an account and complete vendor onboarding on Builtraa. Once verified, you will be cleared as an approved vendor for active construction projects and purchase orders.
       </p>
 
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 20px; margin-bottom: 26px;">
@@ -441,8 +441,8 @@ export async function sendVendorOnboardingEmail(params: {
       </div>
 
       <div style="border-top: 1px solid #e5e7eb; padding-top: 16px; margin-top: 24px; font-size: 12px; color: #9ca3af; text-align: center;">
-        <p style="margin: 0 0 4px;">Sent by ${params.companyName} via BuildOS Vendor Management</p>
-        <p style="margin: 0;">If you have questions, contact <a href="mailto:${params.companyEmail || process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || 'support@buildosportal.com'}" style="color: #6b7280;">${params.companyEmail || process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || 'support@buildosportal.com'}</a>.</p>
+        <p style="margin: 0 0 4px;">Sent by ${params.companyName} via Builtraa Vendor Management</p>
+        <p style="margin: 0;">If you have questions, contact <a href="mailto:${params.companyEmail || process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || 'support@builtraaportal.com'}" style="color: #6b7280;">${params.companyEmail || process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || 'support@builtraaportal.com'}</a>.</p>
       </div>
     </div>
   `;
@@ -702,7 +702,7 @@ export async function updateVendorOnboardingSubmission(
 
   // Item 7: Dispatch GC Notification on submission
   try {
-    const notifyEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || process.env.GMAIL_USER || "support@buildosportal.com";
+    const notifyEmail = process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER || process.env.GMAIL_USER || "support@builtraaportal.com";
     await sendEmail({
       to: notifyEmail,
       subject: `🔔 Vendor Credentials Submitted: ${merged.vendor_name || "Trade Partner"}`,
@@ -718,7 +718,7 @@ export async function updateVendorOnboardingSubmission(
             <p style="margin: 4px 0;"><strong>Status:</strong> ${merged.onboarding_status === "approved" ? "Approved & Compliant" : "Docs In / Pending Review"}</p>
           </div>
           <p style="color: #64748b; font-size: 12px; margin-bottom: 0;">
-            Log in to BuildOS to inspect attached W-9, COI, and State Trade License in the Document Vault.
+            Log in to Builtraa to inspect attached W-9, COI, and State Trade License in the Document Vault.
           </p>
         </div>
       `,

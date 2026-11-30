@@ -1,5 +1,5 @@
 /**
- * Subscription catalog for BuildOS accounts.
+ * Subscription catalog for Builtraa accounts.
  *
  * Presentation + math source of truth. Billing is not live yet: nothing here
  * charges a card. When real charging is switched on, `priceId` maps each plan
@@ -95,12 +95,12 @@ export function periodPrice(plan: SubscriptionPlan, cycle: BillingCycle): number
 }
 
 export const SUPPORT = {
-  email: "support@buildosdev.com",
+  email: "support@builtraadev.com",
   responseWindow: "Replies within 1 hour during business hours",
   hours: "Monday to Friday, 8:00am – 6:00pm ET",
-  managerName: "BuildOS Client Success",
+  managerName: "Builtraa Client Success",
   managerRole: "Your success team",
-  scheduleUrl: "mailto:support@buildosdev.com?subject=Schedule%20a%20call%20with%20BuildOS",
+  scheduleUrl: "mailto:support@builtraadev.com?subject=Schedule%20a%20call%20with%20Builtraa",
   disputeWindow: "48 hours",
 } as const;
 

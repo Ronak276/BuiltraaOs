@@ -671,7 +671,7 @@ export const processInvoicePayment = createServerFn({ method: "POST" })
           payment_method: pmRow.provider_ref,
           off_session: true,
           confirm: true,
-          description: `BuildOS Invoice Settlement #${data.invoiceId.slice(0, 8)}`,
+          description: `Builtraa Invoice Settlement #${data.invoiceId.slice(0, 8)}`,
           metadata: {
             userId: data.userId,
             invoiceId: data.invoiceId,
@@ -769,7 +769,7 @@ export const upgradeSubscriptionWithPayment = createServerFn({ method: "POST" })
           payment_method: pmRow.provider_ref,
           off_session: true,
           confirm: true,
-          description: `BuildOS Plan Upgrade to ${data.targetPlan.toUpperCase()} (${descMethod})`,
+          description: `Builtraa Plan Upgrade to ${data.targetPlan.toUpperCase()} (${descMethod})`,
           metadata: {
             userId: data.userId,
             fromPlan: sub.plan_id,
@@ -846,7 +846,7 @@ export const upgradeSubscriptionWithPayment = createServerFn({ method: "POST" })
             recipientEmail: data.userEmail,
             userId: data.userId,
             category: "billing_invoices",
-            title: `⚡ BuildOS Receipt: Upgraded to ${data.targetPlan.charAt(0).toUpperCase() + data.targetPlan.slice(1)} Plan`,
+            title: `⚡ Builtraa Receipt: Upgraded to ${data.targetPlan.charAt(0).toUpperCase() + data.targetPlan.slice(1)} Plan`,
             message: `Your subscription has been successfully upgraded to ${data.targetPlan} (${data.targetCycle}). Your receipt is attached below.`,
             details: [
               { label: "New Plan", value: `${data.targetPlan.toUpperCase()} (${data.targetCycle})` },

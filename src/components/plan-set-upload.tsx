@@ -114,7 +114,7 @@ export async function ensurePlansFolder(dealId: string, ownerId: string): Promis
 
 /**
  * Final plan set handoff for the Design & Engineering stage.
- * If BuildOS or a marketplace vendor delivered the plans, this shows a
+ * If Builtraa or a marketplace vendor delivered the plans, this shows a
  * "Plans in hand" confirmation instead of an upload prompt.
  */
 export function PlanSetUpload({
@@ -361,7 +361,7 @@ export function PlanSetUpload({
           <p className="mt-1 text-xs text-muted-foreground leading-relaxed">
             {hasPlans
               ? deliveredByBuildOS && planFiles.length === 0
-                ? "Your plan set was delivered through BuildOS and filed in your documents."
+                ? "Your plan set was delivered through Builtraa and filed in your documents."
                 : `${planFiles.length} file${planFiles.length === 1 ? "" : "s"} filed under “${PLANS_FOLDER_NAME}” in your documents.`
               : `Add the permit-ready drawings from your architect. We'll file them under “${PLANS_FOLDER_NAME}” in your documents automatically.`}
           </p>

@@ -44,7 +44,7 @@ export const OWNERS_REP_TIERS: OwnersRepTier[] = [
       "Inspection & milestone monitoring",
       "Early-warning variance escalation — what we see, why, what we'd change",
       "Weekly status updates + Monthly Owner's Report",
-      "BuildOS platform access — one source of truth",
+      "Builtraa platform access — one source of truth",
     ],
   },
   {
@@ -90,8 +90,8 @@ export const OWNERS_REP_DISCLOSURES = [
   "Billing: 25% mobilization plus a one-time $2,500 onboarding/cleanup fee due at signing; the 75% balance is billed in equal monthly installments amortized over ten (10) months.",
   "Minimum project fee of $10,000 — $12,000 if the active engagement runs beyond ten (10) months.",
   "The fee is charged whether or not your GC uses our team — the independent tracking and the team's availability is the service.",
-  "BuildOS is an independent owner's representative, not the GC, architect, or engineer. We do not direct means, methods, or site safety, and we do not guarantee any budget, schedule, or sale outcome.",
-  "Where a BuildOS affiliate may bid or perform construction, we disclose that interest in writing before you commit and offer independent third-party review.",
+  "Builtraa is an independent owner's representative, not the GC, architect, or engineer. We do not direct means, methods, or site safety, and we do not guarantee any budget, schedule, or sale outcome.",
+  "Where a Builtraa affiliate may bid or perform construction, we disclose that interest in writing before you commit and offer independent third-party review.",
   "Either party may terminate a project engagement on thirty (30) days' written notice; mobilization and onboarding fees are non-refundable.",
   "This quote is an estimate. Final fee is trued up on the same percentage basis if construction cost changes materially, and is confirmed in the signed Owner's Representative Services Agreement (Exhibit B).",
 ];

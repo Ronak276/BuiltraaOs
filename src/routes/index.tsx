@@ -25,17 +25,17 @@ import type { LucideIcon } from "lucide-react";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "BuildOS — The Operating System for Real Estate Development" },
+      { title: "Builtraa — The Operating System for Real Estate Development" },
       {
         name: "description",
         content:
-          "From the first address to the final inspection. BuildOS runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step.",
+          "From the first address to the final inspection. Builtraa runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step.",
       },
-      { property: "og:title", content: "BuildOS — The Operating System for Real Estate Development" },
+      { property: "og:title", content: "Builtraa — The Operating System for Real Estate Development" },
       {
         property: "og:description",
         content:
-          "From the first address to the final inspection. BuildOS runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step.",
+          "From the first address to the final inspection. Builtraa runs feasibility, underwriting, entitlement, estimating, bidding, permits, draws, and construction — with an AI agent at every step.",
       },
     ],
   }),
@@ -188,7 +188,7 @@ function Landing() {
           </span>
         </h1>
         <p className="mt-8 text-lg text-muted-foreground max-w-3xl mx-auto text-pretty">
-          BuildOS takes you from deal to done — feasibility, underwriting, entitlement strategy,
+          Builtraa takes you from deal to done — feasibility, underwriting, entitlement strategy,
           estimating, bidding, permits, draw schedules, and full construction management — with an
           AI agent that runs the analysis, fills the dashboard, and moves the work forward at
           every step.
@@ -233,7 +233,7 @@ function Landing() {
           </h2>
           <p className="mt-6 text-base md:text-lg text-muted-foreground text-pretty">
             Most teams stitch together a spreadsheet for feasibility, one app for construction, and
-            a dozen email threads for everything else. BuildOS runs the whole lifecycle in a single
+            a dozen email threads for everything else. Builtraa runs the whole lifecycle in a single
             workspace — and an AI agent works it with you end to end.
           </p>
         </div>
@@ -267,7 +267,7 @@ function Landing() {
             icon={Store}
             title="The marketplace"
             badge="Available"
-            body="Access vetted third-party development and construction tools without leaving BuildOS — one platform, one bill."
+            body="Access vetted third-party development and construction tools without leaving Builtraa — one platform, one bill."
             onClick={() => handleFeatureClick("/marketplace")}
           />
         </div>
@@ -280,7 +280,7 @@ function Landing() {
           <button onClick={() => openAuth("signin")} className="hover:text-foreground transition">Sign In</button>
         </div>
         <div>
-          © {new Date().getFullYear()} BuildOS™ · Modern Development
+          © {new Date().getFullYear()} Builtraa™ · Modern Development
         </div>
       </footer>
     </div>

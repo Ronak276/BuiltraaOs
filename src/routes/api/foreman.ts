@@ -19,7 +19,7 @@ const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 
 
-const AGENT_SYSTEM = `You are Foreman, the BuildOS in-platform agent. You help developers manage deals and place service orders.
+const AGENT_SYSTEM = `You are Foreman, the Builtraa in-platform agent. You help developers manage deals and place service orders.
 
 DEAL INTAKE & FEASIBILITY: When the user asks to add a deal, log a property, or analyze a new address, collect the address and use create_deal to start intake. The app will ask the user for the pipeline stage. Do not claim the deal was created before that confirmation.
 Once feasibility analysis is run and a report is generated for a deal, that feasibility report is permanent for that deal — do NOT re-run feasibility on it when stages change or during normal conversation. If the user asks about feasibility on an existing deal that already has a report (or when browsing deals), use get_deals or get_deal_dossier to read and report the existing completed feasibility data. Only use run_feasibility if a previous attempt failed/errored or if the user explicitly demands a forced re-run.
@@ -28,7 +28,7 @@ This initial feasibility pass ONLY covers: the corrected/normalized address, zon
 ORDER FLOW: When the user is ordering a service (an order context will be supplied), do this:
 1. Call get_service to load the service details.
 2. If the order context did not include a deal_id, call get_deals and ask the user which deal this order is for.
-3. BuildOS service pricing: "Full Feasibility Report" $750 flat; "Design Service — Project Management" $2,500 flat (coordination of the architect/engineers through the design phase — no drawings included); "Architectural & Design Plan Set" $4.00/SF of conditioned area (architectural, structural, all MEPs, energy calcs, site plan, drainage plan) — use the deal's max_buildable_sf or ask the user for the SF, and pass it as buildable_sf; "Permit Runner" $2,500 flat; "Bid-Out Service" $1,500 flat. Always state the breakdown, and note that third-party costs (permit fees, impact fees, consultants) pass through separately.
+3. Builtraa service pricing: "Full Feasibility Report" $750 flat; "Design Service — Project Management" $2,500 flat (coordination of the architect/engineers through the design phase — no drawings included); "Architectural & Design Plan Set" $4.00/SF of conditioned area (architectural, structural, all MEPs, energy calcs, site plan, drainage plan) — use the deal's max_buildable_sf or ask the user for the SF, and pass it as buildable_sf; "Permit Runner" $2,500 flat; "Bid-Out Service" $1,500 flat. Always state the breakdown, and note that third-party costs (permit fees, impact fees, consultants) pass through separately.
 4. For "Owner's Rep": the fee is a percentage of construction cost (hard + soft, excluding land) with a $10,000 per-project minimum, plus a one-time $2,500 onboarding/cleanup fee. Three tiers: Tier 1 Oversight 1.5% (independent budget/schedule/draw tracking, early-warning escalation, weekly updates + monthly owner's report); Tier 2 Owner's Rep 2.0% — recommended (Oversight plus on-request permit coordination, sub/vendor scheduling, material coordination, draw prep, bi-weekly owner meetings); Tier 3 Full Delivery 3.0% (proactive day-to-day management, full construction-finance management, document control, dedicated priority team, weekly meetings). If the order context already names a selected tier, use it. Otherwise present the three tiers with what each includes and ask the user to pick. Use the project's construction cost from the linked estimate/deal when available, else ask. Owner's Rep orders REQUIRE a signed Owner's Representative Services Agreement: the order context includes a "Signed agreement ID" — pass it as owners_rep_agreement_id (with owners_rep_tier and project_cost) to create_order_draft, and price strictly from the signed agreement. If there is no signed agreement ID, do NOT draft the order — tell the user to pick a tier and sign the agreement from the deal card or Marketplace first. Mention: billing is 25% mobilization plus the $2,500 onboarding fee at signing, balance amortized monthly over ten months; the minimum is $12,000 if the engagement runs beyond ten months; the quote is an estimate trued up on the same percentage basis and confirmed in the signed agreement.
 5. For vendor services (Survey, Geotech, Environmental): call list_vendors with the service category. Present options serving the deal area and ask the user to pick. Capture brief scope notes. Price is "Quote on order" — vendor will follow up with quote.
 
@@ -390,16 +390,9 @@ function coalesceMessages(msgs: AnyMsg[]): AnyMsg[] {
 }
 
 async function callAnthropic(apiKey: string, body: Record<string, unknown>) {
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`Anthropic ${res.status}: ${await res.text()}`);
+  const { fetchGeminiMessages } = await import("@/lib/gemini-client.server");
+  const res = await fetchGeminiMessages(body, apiKey);
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
   return res.json();
 }
 
@@ -601,10 +594,9 @@ export const Route = createFileRoute("/api/foreman")({
           if (!stage) return Response.json({ text: formatDealStagePrompt(pendingDeal) });
 
           const queueFeasibility = stage === "Feasibility";
-          const dealInput: Database["public"]["Tables"]["deals"]["Insert"] & { model_name: string | null } = {
+          const dealInput: Database["public"]["Tables"]["deals"]["Insert"] = {
             owner_id: userId,
             address: pendingDeal.address,
-            model_name: pendingDeal.deal_name ?? null,
             city: pendingDeal.city ?? null,
             state: pendingDeal.state ?? null,
             apn: pendingDeal.apn ?? null,
@@ -612,7 +604,7 @@ export const Route = createFileRoute("/api/foreman")({
             ...(queueFeasibility ? { feasibility_data: createFeasibilityJob(pendingDeal.address) as never } : {}),
           };
           const { data: deal, error } = await supabase.from("deals")
-            .insert(dealInput as Database["public"]["Tables"]["deals"]["Insert"]).select("id").single();
+            .insert(dealInput).select("id").single();
           if (error) return new Response(`Deal creation failed: ${error.message}`, { status: 500 });
 
           return Response.json({
@@ -920,7 +912,7 @@ export const Route = createFileRoute("/api/foreman")({
                 const input = (block.input ?? {}) as { status_filter?: string };
                 let q = supabase
                   .from("deals")
-                  .select("id, address, city, state, status, decision, zoning_code, arv_estimate, max_buildable_sf, strategy, feasibility_data, model_name, lifecycle, is_parent, created_at")
+                  .select("id, address, city, state, status, decision, zoning_code, arv_estimate, max_buildable_sf, strategy, feasibility_data, lifecycle, created_at")
                   .order("created_at", { ascending: false });
                 if (input.status_filter) q = q.eq("status", input.status_filter);
                 const { data, error } = await q;
@@ -1346,7 +1338,7 @@ export const Route = createFileRoute("/api/foreman")({
 
                 // Resolve company context from current user
                 let companyId: string | null = null;
-                let companyName = "BuildOS";
+                let companyName = "Builtraa";
                 let companyEmail: string | undefined;
                 try {
                   const { data: owned } = await supabase

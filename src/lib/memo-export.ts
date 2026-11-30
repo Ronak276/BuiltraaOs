@@ -193,7 +193,7 @@ export async function exportMemoPdf(memo: MemoDoc, propertyLine: string) {
   paragraph(ctx, `${memo.recommendation?.call ?? ""} — ${memo.recommendation?.rationale ?? ""}`);
 
   finish(ctx, memo.generated_at);
-  download(doc, `buildos-development-memo-${slug(propertyLine)}.pdf`);
+  download(doc, `builtraa-development-memo-${slug(propertyLine)}.pdf`);
 }
 
 export async function exportDeckPdf(deck: DeckDoc, propertyLine: string) {
@@ -222,5 +222,5 @@ export async function exportDeckPdf(deck: DeckDoc, propertyLine: string) {
   });
 
   finish(ctx, deck.generated_at);
-  download(doc, `buildos-pitch-deck-${slug(propertyLine)}.pdf`);
+  download(doc, `builtraa-pitch-deck-${slug(propertyLine)}.pdf`);
 }

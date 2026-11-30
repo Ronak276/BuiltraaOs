@@ -7,7 +7,7 @@ function html(value: string) {
 }
 
 function page(body: string, status = 200) {
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BuildOS bid request</title><style>body{font:16px system-ui;margin:3rem auto;max-width:660px;padding:0 1rem;color:#172036}p{white-space:pre-wrap}textarea{display:block;width:100%;min-height:8rem;margin:.5rem 0 1rem}</style><main>${body}</main></html>`, {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Builtraa bid request</title><style>body{font:16px system-ui;margin:3rem auto;max-width:660px;padding:0 1rem;color:#172036}p{white-space:pre-wrap}textarea{display:block;width:100%;min-height:8rem;margin:.5rem 0 1rem}</style><main>${body}</main></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",

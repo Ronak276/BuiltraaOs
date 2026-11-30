@@ -59,9 +59,9 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
   const from =
     opts.from ||
     process.env.SMTP_FROM ||
-    (process.env.GMAIL_USER ? `BuildOS <${process.env.GMAIL_USER}>` : undefined) ||
+    (process.env.GMAIL_USER ? `Builtraa <${process.env.GMAIL_USER}>` : undefined) ||
     process.env.MAIL_FROM ||
-    "BuildOS <onboarding@resend.dev>";
+    "Builtraa <onboarding@resend.dev>";
 
   // -------------------------------------------------------------
   // Provider 1: Supabase Edge Function (send-email)
@@ -184,7 +184,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
       });
 
       const info = await transporter.sendMail({
-        from: from.includes("<") ? from : `"BuildOS" <${from}>`,
+        from: from.includes("<") ? from : `"Builtraa" <${from}>`,
         to: recipients.join(", "),
         subject: opts.subject,
         text: opts.text,
@@ -226,7 +226,7 @@ export async function sendEmail(opts: SendEmailOptions): Promise<SendEmailResult
 
       const resendFrom =
         process.env.RESEND_FROM ||
-        (from.includes("@resend.dev") ? from : "BuildOS <onboarding@resend.dev>");
+        (from.includes("@resend.dev") ? from : "Builtraa <onboarding@resend.dev>");
 
       const r = await fetch("https://api.resend.com/emails", {
         method: "POST",

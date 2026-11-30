@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import * as XLSX from "xlsx";
@@ -143,12 +144,9 @@ async function readPdf(
 }
 
 async function callClaude(b64: string, system: string, tool: unknown, toolName: string, ask: string) {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = getGeminiApiKey();
   if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({
+  const res = await fetchGeminiMessages({
       model: MODEL,
       max_tokens: 8192,
       system,
@@ -163,8 +161,7 @@ async function callClaude(b64: string, system: string, tool: unknown, toolName: 
           ],
         },
       ],
-    }),
-  });
+    });
   if (!res.ok) throw new Error(reportAiError("anthropic", res.status, await res.text(), "Loan documents"));
   const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };
   const toolUse = json.content.find((c) => c.type === "tool_use" && c.name === toolName);
@@ -173,12 +170,9 @@ async function callClaude(b64: string, system: string, tool: unknown, toolName: 
 }
 
 async function callClaudeWithText(system: string, tool: unknown, toolName: string, ask: string) {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = getGeminiApiKey();
   if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({
+  const res = await fetchGeminiMessages({
       model: MODEL,
       max_tokens: 8192,
       system,
@@ -190,8 +184,7 @@ async function callClaudeWithText(system: string, tool: unknown, toolName: strin
           content: [{ type: "text", text: ask }],
         },
       ],
-    }),
-  });
+    });
   if (!res.ok) throw new Error(reportAiError("anthropic", res.status, await res.text(), "Loan documents"));
   const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };
   const toolUse = json.content.find((c) => c.type === "tool_use" && c.name === toolName);

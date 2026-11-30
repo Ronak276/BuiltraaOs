@@ -279,7 +279,7 @@ async function exportFeasibilityPdf(
   const logo = await loadBuildOsLogo();
   let y = drawBrandedHeader(doc, {
     documentType: "MUNICIPAL FEASIBILITY & ZONING AUDIT",
-    documentSubtitle: "BUILDOS FOREMAN ENGINE · AI PROPERTY INTELLIGENCE",
+    documentSubtitle: "BUILTRAA FOREMAN ENGINE · AI PROPERTY INTELLIGENCE",
     propertyLine: propertyLabel,
     margin,
     logoDataUrl: logo,
@@ -643,7 +643,7 @@ async function exportFeasibilityPdf(
 
   // Draw standardized branded footers
   drawBrandedFooters(doc, {
-    documentTitle: "BuildOS Municipal Feasibility & Zoning Audit",
+    documentTitle: "Builtraa Municipal Feasibility & Zoning Audit",
     confidential: true,
     margin,
   });
@@ -654,7 +654,7 @@ async function exportFeasibilityPdf(
     .replace(/^-|-$/g, "")
     .slice(0, 50);
 
-  doc.save(`buildos-${cleanSlug || "feasibility-report"}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`builtraa-${cleanSlug || "feasibility-report"}-${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 /**
@@ -743,7 +743,7 @@ async function exportGeneralChatReport(doc: jsPDF, input: ChatReportInput) {
   const logo = await loadBuildOsLogo();
   let y = drawBrandedHeader(doc, {
     documentType: "FOREMAN ADVISORY REPORT",
-    documentSubtitle: "BUILDOS PROPERTY INTELLIGENCE",
+    documentSubtitle: "BUILTRAA PROPERTY INTELLIGENCE",
     propertyLine: input.subtitle || "Executive Project Advisory",
     margin,
     logoDataUrl: logo,
@@ -848,7 +848,7 @@ async function exportGeneralChatReport(doc: jsPDF, input: ChatReportInput) {
     .replace(/^-|-$/g, "")
     .slice(0, 50);
 
-  doc.save(`buildos-${slug || "foreman-report"}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`builtraa-${slug || "foreman-report"}-${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 /**

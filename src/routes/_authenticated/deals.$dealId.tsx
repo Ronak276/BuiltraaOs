@@ -137,7 +137,7 @@ import {
 type DealSearch = { order_id?: string; checkout?: "success" | "cancel"; tab?: string };
 
 export const Route = createFileRoute("/_authenticated/deals/$dealId")({
-  head: () => ({ meta: [{ title: "BuildOS — Deal" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Deal" }] }),
   component: DealDetail,
   validateSearch: (s: Record<string, unknown>): DealSearch => ({
     order_id: typeof s.order_id === "string" ? s.order_id : undefined,
@@ -4094,7 +4094,7 @@ function UnderwritingPanel({
         open={budgetEmailOpen}
         onOpenChange={setBudgetEmailOpen}
         reportTitle={`Development Budget — ${propertyLine || deal.address || "Project"}`}
-        companyName="BuildOS"
+        companyName="Builtraa"
         onGenerateAttachments={async (formats) => {
           const atts: ReportAttachment[] = [];
           const opts = {
@@ -4462,7 +4462,7 @@ function RoadmapPhase({
   );
 }
 
-/** All BuildOS first-party services — compact bar + slide-over with the full set. */
+/** All Builtraa first-party services — compact bar + slide-over with the full set. */
 function BuildOSServicesPanel({
   services,
   orderedServiceIds,
@@ -4491,7 +4491,7 @@ function BuildOSServicesPanel({
           <Sparkles className="size-4" />
         </span>
         <span className="min-w-0">
-          <span className="block font-display font-bold text-sm text-foreground">BuildOS Services</span>
+          <span className="block font-display font-bold text-sm text-foreground">Builtraa Services</span>
           <span className="block truncate text-xs text-muted-foreground">
             {buildos.map((s) => s.name).join(" · ")}
           </span>
@@ -4511,7 +4511,7 @@ function BuildOSServicesPanel({
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="w-full sm:max-w-md flex flex-col gap-0 p-0">
           <SheetHeader className="p-6 pb-4 border-b border-border">
-            <SheetTitle className="font-display font-bold text-lg">Order a BuildOS service</SheetTitle>
+            <SheetTitle className="font-display font-bold text-lg">Order a Builtraa service</SheetTitle>
             <SheetDescription className="text-sm leading-relaxed">
               Order any of these for this property — Foreman walks you through it right here, no marketplace trip required.
             </SheetDescription>
@@ -5648,7 +5648,7 @@ function FeasibilityStatusBanner({
             <AlertDescription className="text-sky-100/80 text-xs mt-1">
               {status === "queued"
                 ? "Feasibility analysis is queued and will start shortly…"
-                : "BuildOS is researching municipal zoning codes, setbacks, and calculating the buildable envelope in the background. You can safely navigate away — your report will finish and be saved automatically."}
+                : "Builtraa is researching municipal zoning codes, setbacks, and calculating the buildable envelope in the background. You can safely navigate away — your report will finish and be saved automatically."}
             </AlertDescription>
           </div>
         </div>
@@ -5735,7 +5735,7 @@ function RunFeasibilityButton({
   const run = async () => {
     setIsRunning(true);
     toast.info("Feasibility started in background", {
-      description: "Feel free to navigate anywhere in BuildOS. We will notify you as soon as the report is ready.",
+      description: "Feel free to navigate anywhere in Builtraa. We will notify you as soon as the report is ready.",
       duration: 5000,
     });
     await rerunFeasibility(dealId);

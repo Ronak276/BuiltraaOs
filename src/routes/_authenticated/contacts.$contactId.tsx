@@ -51,7 +51,7 @@ function getErrorMessage(error: unknown, fallback: string) {
 }
 
 export const Route = createFileRoute("/_authenticated/contacts/$contactId")({
-  head: () => ({ meta: [{ title: "BuildOS — Client Profile" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Client Profile" }] }),
   component: ContactProfilePage,
 });
 

@@ -36,7 +36,7 @@ import { NotificationsPane } from "@/components/settings/notifications-pane";
 import { ROLE_LABEL, isUserRole } from "@/lib/user-role";
 
 export const Route = createFileRoute("/_authenticated/settings")({
-  head: () => ({ meta: [{ title: "BuildOS — Settings" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Settings" }] }),
   component: SettingsPage,
 });
 
@@ -322,7 +322,7 @@ function MyProfile() {
 
   return (
     <div className="space-y-6">
-      <PaneHeader title="My Profile" subtitle="How you appear across BuildOS." />
+      <PaneHeader title="My Profile" subtitle="How you appear across Builtraa." />
 
       <Card>
         <CardTitle icon={User}>Personal Info</CardTitle>

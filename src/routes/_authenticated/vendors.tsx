@@ -96,13 +96,13 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/_authenticated/vendors")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Directory" },
+      { title: "Builtraa — Directory" },
       {
         name: "description",
         content:
           "Your company's vendor directory — subs, suppliers and trade partners you assign to estimate line items and schedule tasks.",
       },
-      { property: "og:title", content: "BuildOS — Directory" },
+      { property: "og:title", content: "Builtraa — Directory" },
       {
         property: "og:description",
         content: "Manage the vendors your team assigns to estimates and schedules.",
@@ -3060,7 +3060,7 @@ function VendorsPanel() {
                 <span>Invite {inviteModalVendor.name}</span>
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
-                Enter the vendor's email address. BuildOS will dispatch a branded self-onboarding
+                Enter the vendor's email address. Builtraa will dispatch a branded self-onboarding
                 link where they can submit their W-9, COI, and contractor license.
               </DialogDescription>
             </DialogHeader>

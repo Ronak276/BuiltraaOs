@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -48,7 +49,7 @@ const REPLY_TOOL = {
 
 function buildSystem(input: z.infer<typeof ChatInput>, questionsUsed: number, forced: boolean) {
   const remaining = Math.max(0, MAX_RETENTION_QUESTIONS - questionsUsed);
-  return `You are Foreman, the assistant inside BuildOS, a construction development platform. A customer wants to ${input.intent === "cancel" ? "cancel their subscription" : "move to a smaller plan"}.
+  return `You are Foreman, the assistant inside Builtraa, a construction development platform. A customer wants to ${input.intent === "cancel" ? "cancel their subscription" : "move to a smaller plan"}.
 
 Their plan: ${input.currentPlan}${input.targetPlan ? `. They want: ${input.targetPlan}` : ""}.
 What the change means for them: ${input.quoteSummary}
@@ -72,20 +73,13 @@ export const foremanSubscriptionChat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => ChatInput.parse(input))
   .handler(async ({ data }) => {
-    const apiKey = process.env['ANTHROPIC_API_KEY'];
+    const apiKey = getGeminiApiKey();
     if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
 
     const questionsUsed = data.messages.filter((m) => m.role === "assistant").length;
     const forced = questionsUsed >= MAX_RETENTION_QUESTIONS;
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
+    const res = await fetchGeminiMessages({
         model: MODEL,
         max_tokens: 1024,
         system: buildSystem(data, questionsUsed, forced),
@@ -103,8 +97,7 @@ export const foremanSubscriptionChat = createServerFn({ method: "POST" })
                       : "I'd like to move to a smaller plan.",
                 },
               ],
-      }),
-    });
+      });
 
     if (!res.ok) {
       const text = await res.text();

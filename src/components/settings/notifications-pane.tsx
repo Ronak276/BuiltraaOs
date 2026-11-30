@@ -166,23 +166,23 @@ export function NotificationsPane() {
           category: testCategory,
           title:
             testCategory === "billing_invoices"
-              ? "⚡ BuildOS: New Invoice #INV-2026-042 Ready"
+              ? "⚡ Builtraa: New Invoice #INV-2026-042 Ready"
               : testCategory === "project_updates"
-              ? "⚡ BuildOS Site Alert: Milestone #3 Completed"
-              : "⚡ BuildOS Test Notification: Email Delivery Verified",
+              ? "⚡ Builtraa Site Alert: Milestone #3 Completed"
+              : "⚡ Builtraa Test Notification: Email Delivery Verified",
           message:
             testCategory === "billing_invoices"
               ? "Your monthly subscription invoice has been processed. A receipt has been attached to your account."
               : testCategory === "project_updates"
               ? "Daily foreman logs have been updated for 124 Ocean Ave. Structural framing is now 100% complete."
-              : "This is a real-time verification email confirming that your BuildOS notification delivery pipeline via Resend is operational.",
+              : "This is a real-time verification email confirming that your Builtraa notification delivery pipeline via Resend is operational.",
           details: [
             { label: "Notification Type", value: testCategory.replace("_", " ").toUpperCase() },
             { label: "Recipient", value: testEmail.trim() },
             { label: "Dispatch Time", value: new Date().toLocaleTimeString() },
             { label: "Status", value: "Verified & Active" },
           ],
-          actionLabel: "View in BuildOS",
+          actionLabel: "View in Builtraa",
           actionUrl: window.location.origin + "/settings",
         },
       });
@@ -279,7 +279,7 @@ export function NotificationsPane() {
       {/* Card 2: In-App Alerts */}
       <SectionCard
         title="In-app alerts"
-        description="Notifications and toasts delivered while you are actively working in BuildOS."
+        description="Notifications and toasts delivered while you are actively working in Builtraa."
         icon={Bell}
       >
         <div className="divide-y divide-border/50">

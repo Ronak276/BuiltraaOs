@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -138,7 +139,7 @@ export const extractFinancingDocument = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    const apiKey = getGeminiApiKey();
     if (!apiKey) throw new Error("Missing ANTHROPIC_API_KEY");
 
     const { data: deal, error: dealErr } = await context.supabase
@@ -162,14 +163,7 @@ export const extractFinancingDocument = createServerFn({ method: "POST" })
     }
     const b64 = btoa(binary);
 
-    const res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
+    const res = await fetchGeminiMessages({
         model: MODEL,
         max_tokens: 4096,
         system: SYSTEM,
@@ -184,8 +178,7 @@ export const extractFinancingDocument = createServerFn({ method: "POST" })
             ],
           },
         ],
-      }),
-    });
+      });
 
     if (!res.ok) throw new Error(`Anthropic ${res.status}: ${await res.text()}`);
     const json = (await res.json()) as { content: Array<{ type: string; name?: string; input?: unknown }> };

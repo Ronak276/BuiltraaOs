@@ -82,7 +82,7 @@ export async function generateSchedulePdf({
   schedule,
   tasks,
   address,
-  companyName = "BuildOS",
+  companyName = "Builtraa",
 }: ScheduleExportOpts): Promise<{ doc: jsPDF; base64: string; filename: string }> {
   const doc = await createBrandedPdf({ unit: "pt", format: "letter" });
   const fontName = getActiveBrandFont(doc);
@@ -276,7 +276,7 @@ export function generateScheduleExcel({
   schedule,
   tasks,
   address,
-  companyName = "BuildOS",
+  companyName = "Builtraa",
 }: ScheduleExportOpts): { wb: XLSX.WorkBook; base64: string; filename: string } {
   const wb = XLSX.utils.book_new();
 
@@ -327,7 +327,7 @@ export function generateScheduleExcel({
     rows.push([]);
   }
 
-  rows.push(["Underwritten on BuildOS."]);
+  rows.push(["Underwritten on Builtraa."]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws["!cols"] = autoFitColumnWidths(rows);

@@ -34,9 +34,9 @@ export const Route = createFileRoute("/_authenticated/finance")({
   }),
   head: () => ({
     meta: [
-      { title: "BuildOS — Finance" },
-      { name: "description", content: "Pull BuildOS financial reports for a project, your portfolio or the whole company." },
-      { property: "og:title", content: "BuildOS — Finance" },
+      { title: "Builtraa — Finance" },
+      { name: "description", content: "Pull Builtraa financial reports for a project, your portfolio or the whole company." },
+      { property: "og:title", content: "Builtraa — Finance" },
       { property: "og:description", content: "Cash flow and cost statements built from the numbers already on your deals." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },

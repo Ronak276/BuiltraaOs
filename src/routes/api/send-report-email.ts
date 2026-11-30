@@ -21,8 +21,8 @@ export interface SendEmailPayload {
 function getLogoData(): { base64: string } | null {
   try {
     const candidatePaths = [
-      path.resolve(process.cwd(), "public/buildos-logo.png"),
-      path.resolve(process.cwd(), "public/buildos-logo.jpg"),
+      path.resolve(process.cwd(), "public/builtraa-logo.png"),
+      path.resolve(process.cwd(), "public/builtraa-logo.png"),
     ];
     for (const p of candidatePaths) {
       if (fs.existsSync(p)) {
@@ -68,8 +68,8 @@ export const Route = createFileRoute("/api/send-report-email")({
             );
           }
 
-          const subject = body.subject || `${body.reportTitle || "Report"} — BuildOS`;
-          const company = body.companyName || "BuildOS Enterprise";
+          const subject = body.subject || `${body.reportTitle || "Report"} — Builtraa`;
+          const company = body.companyName || "Builtraa Enterprise";
           const userNote = body.message ? body.message.replace(/\n/g, "<br/>") : "";
 
           const logoData = getLogoData();
@@ -84,7 +84,7 @@ export const Route = createFileRoute("/api/send-report-email")({
                     <td style="vertical-align: middle;">
                       <img
                         src="https://iili.io/nE42oZv.png"
-                        alt="BuildOS"
+                        alt="Builtraa"
                         width="155"
                         height="45"
                         border="0"
@@ -131,7 +131,7 @@ export const Route = createFileRoute("/api/send-report-email")({
 
               <!-- Footer -->
               <div style="border-top: 1px solid #e1e3eb; padding-top: 16px; font-size: 11px; color: #94a3b8; display: flex; justify-content: space-between;">
-                <span>Underwritten on BuildOS.</span>
+                <span>Underwritten on Builtraa.</span>
                 <span style="float: right;">Generated ${new Date().toLocaleDateString("en-US", { dateStyle: "medium" })}</span>
               </div>
             </div>

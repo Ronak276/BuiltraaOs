@@ -1,3 +1,4 @@
+import { fetchGeminiMessages, getGeminiApiKey } from "@/lib/gemini-client.server";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -119,22 +120,14 @@ async function callAnthropicForcedTool(opts: {
   userText: string;
   tool: { name: string; description: string; input_schema: Record<string, unknown> };
 }) {
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": opts.apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
+  const res = await fetchGeminiMessages({
       model: MODEL,
       max_tokens: 4096,
       system: opts.system,
       tools: [opts.tool],
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: opts.userText }],
-    }),
-  });
+    });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Anthropic ${res.status}: ${text}`);

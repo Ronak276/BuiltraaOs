@@ -44,7 +44,7 @@ import {
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/projects/")({
-  head: () => ({ meta: [{ title: "BuildOS — Projects" }] }),
+  head: () => ({ meta: [{ title: "Builtraa — Projects" }] }),
   component: ProjectsIndex,
 });
 

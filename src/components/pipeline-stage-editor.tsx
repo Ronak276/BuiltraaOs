@@ -215,7 +215,7 @@ export function PipelineStageEditor({
             variant="ghost"
             disabled={busy}
             onClick={() => {
-              if (!window.confirm("Reset to the BuildOS default stages?")) return;
+              if (!window.confirm("Reset to the Builtraa default stages?")) return;
               void run(() => resetToDefaults(), "Stages reset");
             }}
           >

@@ -207,7 +207,7 @@ export const sendBidRequest = createServerFn({ method: "POST" }).middleware([req
       url.searchParams.set("token", token);
       let success = false;
       try {
-        success = (await sendEmail({ to: vendor.email!, subject: request.subject, html: `<p>You have a BuildOS bid request.</p><p><a href="${url.href}">Open bid request</a></p>` })).success;
+        success = (await sendEmail({ to: vendor.email!, subject: request.subject, html: `<p>You have a Builtraa bid request.</p><p><a href="${url.href}">Open bid request</a></p>` })).success;
       } catch {
         success = false;
       } finally {

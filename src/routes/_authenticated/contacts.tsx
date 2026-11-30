@@ -9,7 +9,7 @@ import { ContactsTab } from "@/components/contacts-tab";
 export const Route = createFileRoute("/_authenticated/contacts")({
   head: () => ({
     meta: [
-      { title: "BuildOS — Contacts & Clients" },
+      { title: "Builtraa — Contacts & Clients" },
       {
         name: "description",
         content: "Manage clients, prospects, lenders, architects, and link contacts to active jobs or deals.",
