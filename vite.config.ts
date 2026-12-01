@@ -4,7 +4,20 @@
 //     componentTagger (dev-only), VITE_* env injection, @ path alias, React/TanStack dedupe,
 //     error logger plugins, and sandbox detection (port/host/strictPort).
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
+import fs from "node:fs";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+
+// On Windows, mismatched folder casing in cwd (e.g. BuiltraaOS vs BuiltraaOs) causes
+// Vite + TanStack Start SSR route matching to 404 on every request. Normalize cwd to
+// the real on-disk casing before Vite and plugins read process.cwd().
+try {
+  const realCwd = fs.realpathSync.native(process.cwd());
+  if (realCwd !== process.cwd()) {
+    process.chdir(realCwd);
+  }
+} catch {
+  // Ignore if cwd cannot be resolved
+}
 
 export default defineConfig({
   tanstackStart: {
