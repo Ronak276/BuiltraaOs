@@ -239,11 +239,15 @@ export async function buildAccountSnapshot(
   const funding = dealIds.length
     ? await supabase.from("project_funding").select("deal_id, mode, days_to_fund, funding_draws(*)").in("deal_id", dealIds)
     : null;
-  if (funding?.error) throw new Error(funding.error.message);
+  if (funding?.error) {
+    const msg = funding.error.message || "";
+    const missingTable = funding.error.code === "PGRST205" || funding.error.code === "42P01" || msg.includes("schema cache") || msg.includes("does not exist");
+    if (!missingTable) throw new Error(msg);
+  }
   type Funding = Pick<Tables<"project_funding">, "deal_id" | "mode" | "days_to_fund"> & {
     funding_draws: Tables<"funding_draws">[];
   };
-  const fundingByDeal = new Map((funding?.data as Funding[] | undefined ?? []).map((row) => [row.deal_id, row]));
+  const fundingByDeal = new Map(((!funding?.error && Array.isArray(funding?.data) ? funding.data : []) as Funding[]).map((row) => [row.deal_id, row]));
   const drawAlerts: BriefingAlert[] = [];
   const drawActions: BriefingAction[] = [];
   const overdueFunding = new Map<string, { count: number; totalAmount: number; actions: string[] }>();
