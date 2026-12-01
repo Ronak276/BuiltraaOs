@@ -88,7 +88,7 @@ function parseCSVText(text: string): string[][] {
 
 const VALID_SPINE_CATEGORIES = new Set(["ACQ", "PRE", "CON", "FIN", "HOLD", "DIS", "REV"]);
 
-export function CostCodesPage() {
+function CostCodesPage() {
   const { config, companyId } = useCompanyConfiguration();
   const updateConfig = useUpdateCompanyConfiguration();
 
