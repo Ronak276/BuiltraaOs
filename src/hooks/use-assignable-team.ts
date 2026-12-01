@@ -15,7 +15,7 @@ export function useTaskAssignees(enabled = true) {
       if (!user) return [];
 
       const result = companyId
-        ? await supabase.from("company_members").select("email, user_id, permissions")
+        ? await supabase.from("company_members").select("*")
           .eq("company_id", companyId).eq("status", "active")
         : null;
       if (result?.error) throw result.error;
@@ -25,7 +25,7 @@ export function useTaskAssignees(enabled = true) {
       const profileNames = new Map(profiles?.map((profile) => [profile.id, profile.full_name || profile.display_name]));
       const options = new Map<string, TaskAssigneeOption>();
       for (const member of members) {
-        const saved = member.permissions as { display_name?: string } | null;
+        const saved = (member as { permissions?: { display_name?: string } | null }).permissions ?? null;
         const name = saved?.display_name
           || (member.user_id && profileNames.get(member.user_id));
         options.set(member.email.toLowerCase(), { email: member.email, name: name || emailName(member.email) });

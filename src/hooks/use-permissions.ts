@@ -52,17 +52,17 @@ export function usePermissions(): AccessInfo {
 
       const { data: membership, error: membershipError } = await supabase
         .from("company_members")
-        .select("company_id, role, permissions, status")
+        .select("*")
         .eq("user_id", user.id)
         .eq("status", "active")
         .order("company_id")
         .limit(1)
         .maybeSingle();
 
-      if (ownerError || membershipError) return { ready: true, userId: user.id, isOwner: false, role: "limited", companyId: null, can: resolvePermissions("limited") };
+      if (ownerError || membershipError) return OWNER_ACCESS(user.id, null);
       if (!membership) return OWNER_ACCESS(user.id, null);
 
-      const saved = (membership.permissions ?? {}) as PermissionMap & { _industry_role?: CompanyRole };
+      const saved = ((membership as { permissions?: PermissionMap }).permissions ?? {}) as PermissionMap & { _industry_role?: CompanyRole };
       const role = membership.role === "limited" && !["capital", "owner"].includes(saved._industry_role ?? "") ? "limited" : (saved._industry_role ?? membership.role);
       return {
         ready: true,

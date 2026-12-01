@@ -14,6 +14,7 @@ export function useAccountAccess() {
   const q = useQuery({
     queryKey: ["account-access"],
     staleTime: 60_000,
+    retry: false,
     queryFn: async () => {
       const {
         data: { user },

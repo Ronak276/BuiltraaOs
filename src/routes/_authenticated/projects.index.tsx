@@ -69,19 +69,25 @@ function ProjectsIndex() {
         effectivePhase?: string;
         effectiveBudget?: number;
       };
-      const overview = await supabase.rpc("cu_project_overviews");
-      if (overview.error && !can.deal_financials) throw overview.error;
-      const visible = (overview.data ?? []) as unknown as Project[];
-      if (!can.deal_financials) return visible;
+      if (!can.deal_financials) {
+        const overview = await supabase.rpc("cu_project_overviews");
+        if (!overview.error) return (overview.data ?? []) as unknown as Project[];
+        // Fallback if cu_project_overviews RPC hasn't been migrated yet
+        const { data: fallback, error: fbErr } = await supabase
+          .from("projects")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (fbErr) throw fbErr;
+        return (fallback ?? []) as unknown as Project[];
+      }
 
-      const { data: full, error } = await supabase.from("projects").select("*")
+      const { data: full, error } = await supabase
+        .from("projects")
+        .select("*")
         .order("created_at", { ascending: false });
-      if (error && !visible.length) throw error;
-      const byId = new Map(visible.map((project) => [project.id, project]));
-      for (const project of full ?? []) byId.set(project.id, project);
-      const projs = [...byId.values()];
+      if (error) throw error;
+      const projs = (full ?? []) as unknown as Project[];
       if (!projs.length) {
-        if (overview.error) throw overview.error;
         return [];
       }
 

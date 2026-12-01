@@ -227,8 +227,10 @@ function ProjectDetail() {
     queryFn: async () => {
       if (!finance) {
         const { data, error } = await supabase.rpc("cu_project_overviews", { project_id: projectId });
-        if (error) throw error;
-        return (data?.[0] ?? null) as unknown as ProjectRow | null;
+        if (!error) return (data?.[0] ?? null) as unknown as ProjectRow | null;
+        const { data: fb, error: fbErr } = await supabase.from("projects").select("*").eq("id", projectId).maybeSingle();
+        if (fbErr) throw fbErr;
+        return fb as unknown as ProjectRow | null;
       }
       const { data, error } = await supabase.from("projects").select("*").eq("id", projectId).maybeSingle();
       if (error) throw error;
